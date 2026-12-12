@@ -419,6 +419,14 @@ impl ToneVersion {
         self.0 >= SHADOWS_DEEP_TONE_VERSION
     }
 
+    /// Lowered Highlights pull by a share of their amount under raised
+    /// Exposure and hold what nears white under it (exposure_highlights.rs).
+    /// No version of its own: until 1.0 the current tone version changes in
+    /// place (EXHL4, 2026-12-12).
+    pub fn highlights_under_exposure(self) -> bool {
+        self.0 >= SHADOWS_DEEP_TONE_VERSION
+    }
+
     /// The Whites amount (recipe units) the renderer applies for the slider
     /// value `value`: from version 17 raised Whites follow the reference
     /// editors' travel.

@@ -1157,6 +1157,77 @@ fn lowered_clarity_compiles_only_for_its_recipes() {
     }
 }
 
+/// Lowered Highlights under raised Exposure compile their code only where
+/// both can meet on a photograph whose rule changes them: either slider
+/// alone, a photograph that keeps all of the pull (or whose share is not
+/// known), older tone versions and other looks keep the pipelines they had.
+#[test]
+fn lowered_highlights_under_raised_exposure_compile_only_for_their_recipes() {
+    let adjusted = |profile: &serde_json::Value, share: f32, mapper: u32| {
+        let mut adjustments = get_all_adjustments_from_json(profile, true, Some(mapper));
+        adjustments.global.highlights_under_exposure = share;
+        adjustments
+    };
+    let features = |profile: &serde_json::Value, share: f32| {
+        preview_features(&adjusted(profile, share, 3)) & EXPOSURE_HIGHLIGHTS_FEATURE
+    };
+    let current = |mut profile: serde_json::Value| {
+        profile["toneVersion"] = json!(crate::image_processing::TONE_VERSION);
+        profile
+    };
+    let pair = current(json!({"exposure": 1.0, "highlights": -40}));
+    assert_eq!(features(&pair, 0.5), EXPOSURE_HIGHLIGHTS_FEATURE);
+    assert!(needs_feature_pipeline(&adjusted(&pair, 0.5, 3)));
+    // One slider on a layer, the other on the photo.
+    let mut layers = current(local_profile(json!({"highlights": -30})));
+    layers["exposure"] = json!(0.5);
+    assert_eq!(features(&layers, 0.65), EXPOSURE_HIGHLIGHTS_FEATURE);
+    for (edit, share) in [
+        (pair.clone(), 0.0),
+        (pair.clone(), 1.0),
+        (current(json!({"exposure": 1.0})), 0.5),
+        (current(json!({"highlights": -40})), 0.5),
+        (current(json!({"exposure": -1.0, "highlights": -40})), 0.5),
+        (current(json!({"exposure": 1.0, "highlights": 40})), 0.5),
+        (
+            json!({"exposure": 1.0, "highlights": -40, "toneVersion": 27}),
+            0.5,
+        ),
+        (current(local_profile(json!({"highlights": -30}))), 0.5),
+    ] {
+        assert_eq!(features(&edit, share), 0, "{edit} at {share}");
+    }
+    // Another look than the Camera Raw look.
+    assert_eq!(
+        preview_features(&adjusted(&pair, 0.5, 1)) & EXPOSURE_HIGHLIGHTS_FEATURE,
+        0
+    );
+    // The Basic panel's variant of a photograph the rule changes holds the
+    // block whatever the sliders say, so the first drag of one slider
+    // across the other compiles nothing (EXHL4 review r2); the export under
+    // a compile limit, which renders with that variant otherwise, takes the
+    // bit by its recipe, so an edit with either slider alone exports with
+    // the variant it had (review r1).
+    let basic = |profile: &serde_json::Value, share: f32| {
+        idle_compiles::basic_features(0, &adjusted(profile, share, 3)) & EXPOSURE_HIGHLIGHTS_FEATURE
+    };
+    let exported = |profile: &serde_json::Value, share: f32| {
+        export_display_features(&adjusted(profile, share, 3)) & EXPOSURE_HIGHLIGHTS_FEATURE
+    };
+    assert_eq!(basic(&pair, 0.5), EXPOSURE_HIGHLIGHTS_FEATURE);
+    assert_eq!(exported(&pair, 0.5), EXPOSURE_HIGHLIGHTS_FEATURE);
+    for edit in [
+        current(json!({})),
+        current(json!({"exposure": 1.0})),
+        current(json!({"highlights": -40})),
+    ] {
+        assert_eq!(basic(&edit, 0.5), EXPOSURE_HIGHLIGHTS_FEATURE, "{edit}");
+        assert_eq!(exported(&edit, 0.5), 0, "{edit}");
+        assert_eq!((basic(&edit, 1.0), basic(&edit, 0.0)), (0, 0), "{edit}");
+    }
+    assert_eq!((basic(&pair, 1.0), exported(&pair, 1.0)), (0, 0));
+}
+
 /// A photo for lowered Clarity: a flat grey left third, and on the right a
 /// log-luminance sine of ±1 EV around the same grey with a period of 3 % of
 /// the long edge (the medium scale Clarity works at).
@@ -1532,10 +1603,11 @@ fn variant_table_directories_stay_small() {
     // level, and each directory touched adds one second-level list. The top
     // level doubles every second feature bit: 2^9 directories at 2^39
     // variants (12 KB), 2^10 since tone version 27's bit (24 KB), 2^11 since
-    // structure version 4's bit (48 KB).
+    // structure version 4's bit (48 KB), 2^12 since the bit of lowered
+    // Highlights under raised Exposure (96 KB).
     let table = variant_table::<std::sync::OnceLock<wgpu::ComputePipeline>>();
     let fresh = table.directory_bytes();
-    assert!(fresh <= 48 << 10, "fresh table directory {fresh} B");
+    assert!(fresh <= 96 << 10, "fresh table directory {fresh} B");
     assert!(table.pages().next().is_none());
     for features in [
         RAW_DEFAULT_PREVIEW_FEATURES,
@@ -1558,9 +1630,12 @@ fn variant_table_directories_stay_small() {
         used <= fresh + 3 * directory,
         "used table directory {used} B"
     );
-    // Twelve such tables in a processor stay near 4 MB of directories (a
-    // flat directory took 6 MB each at 2^38).
-    assert!(12 * used <= 4 << 20, "12 tables: {} B", 12 * used);
+    // Thirteen such tables in a processor (the general pipelines of lowered
+    // Highlights under raised Exposure are one more) stay near 5 MB of
+    // directories with three directories touched in each (a flat directory
+    // took 6 MB each at 2^38); fresh they hold 1.2 MB together.
+    assert!(13 * used <= 5 << 20, "13 tables: {} B", 13 * used);
+    assert!(13 * fresh <= 5 << 18, "13 fresh tables: {} B", 13 * fresh);
 }
 
 /// `features` without the tone-version-5 bit, which every keyless recipe of
@@ -11935,6 +12010,15 @@ fn effect_pass_profiles() -> Vec<serde_json::Value> {
         json!({"contrast":15,"toneVersion":19,"masks":[
             local_mask("t", json!({"shadows":50,"highlights":-30,"whites":20,"blacks":-20})),
             local_mask("c", json!({"hue":10,"saturation":20,"exposure":-0.4}))]}),
+        // Lowered Highlights under raised Exposure on a photograph that
+        // keeps half of the pull (`set_test_highlights_under_exposure`), on
+        // the photo and on layers: the share acts in the split's tone part,
+        // the shoulder in the main pass after it.
+        json!({"exposure":1.5,"highlights":-80,"contrast":10,
+            "toneVersion":crate::image_processing::TONE_VERSION,
+            "testHighlightsUnderExposure":0.5,"masks":[
+            local_mask("e", json!({"exposure":0.8})),
+            local_mask("h", json!({"highlights":-40}))]}),
     ]
 }
 
@@ -12000,8 +12084,9 @@ fn effect_passes_render_the_one_pass_frames() {
     let (width, height) = (517, 389);
     let view = input(&context, width, height, 31);
     let profiles = effect_pass_profiles();
-    // All effects, layers, grain alone, the Basic panel.
-    const EXPORTED: [usize; 4] = [2, 6, 7, 11];
+    // All effects, layers, grain alone, the Basic panel, lowered Highlights
+    // under raised Exposure.
+    const EXPORTED: [usize; 5] = [2, 6, 7, 11, 13];
     // Name, frame, frame with sums, 16-bit export, frames with sums.
     type Rendered = (String, Vec<u8>, Vec<u8>, Option<Vec<u16>>, usize);
     let render = |passes: bool, split: bool| -> Vec<Rendered> {
@@ -12028,8 +12113,15 @@ fn effect_passes_render_the_one_pass_frames() {
                     continue;
                 }
                 let processor = effect_pass_processor(&context, width, height, passes);
-                let adjustments =
+                let mut adjustments =
                     get_all_adjustments_from_json(profile, raw, Some(if raw { 3 } else { 0 }));
+                set_test_highlights_under_exposure(&mut adjustments, profile);
+                if index == 13 {
+                    assert_eq!(
+                        preview_features(&adjustments) & EXPOSURE_HIGHLIGHTS_FEATURE != 0,
+                        raw
+                    );
+                }
                 prepare_preview_pipeline(&processor, preview_features(&adjustments));
                 let masks = generated_profile_masks(profile, width, height);
                 let request =
@@ -12128,7 +12220,7 @@ fn effect_passes_render_the_one_pass_frames() {
         assert_eq!(unsplit.3, split.3, "{}: 16-bit export differs", unsplit.0);
         exports += usize::from(split.3.is_some());
     }
-    assert_eq!((passes.len(), exports), (17, 4));
+    assert_eq!((passes.len(), exports), (19, 5));
     // Layered profiles did render with sums.
     assert!(passes.iter().any(|case| case.4 > 0));
 }
@@ -14970,6 +15062,178 @@ fn camera_raw_shadow_gains_stay_smooth_down_to_black() {
     }
 }
 
+/// Lowered Highlights under raised Exposure (EXHL4, engine
+/// exposure_highlights.rs; shader `exposure_highlights_weights`,
+/// `exposure_highlights_shoulder`) on a grey and a warm ramp from black to
+/// past white. Either slider alone, the pair on a photograph the rule leaves
+/// alone and older tone versions render byte for byte as without the rule;
+/// the pair pulls less, keeps its tones in order and holds them under
+/// white; both come in smoothly from Exposure 0 and Highlights 0; and the
+/// general shader renders the pair as the specialized export does.
+#[test]
+#[ignore = "requires a native GPU; lowered Highlights under raised Exposure on ramps from black to past white"]
+fn lowered_highlights_under_raised_exposure_pull_by_a_share_under_white() {
+    let context = context();
+    let (width, height) = (2048u32, 8u32);
+    let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
+    // Scene light from 2^-10 to 2^3 across the columns: grey in the upper
+    // rows, a warm colour in the lower ones.
+    let level = |x: u32| (2.0f32).powf(-10.0 + 13.0 * x as f32 / (width - 1) as f32);
+    let data: Vec<f16> = (0..height)
+        .flat_map(|y| (0..width).map(move |x| (x, y)))
+        .flat_map(|(x, y)| {
+            let v = level(x);
+            let colour = if y < height / 2 {
+                [v, v, v]
+            } else {
+                [v, 0.8 * v, 0.45 * v]
+            };
+            [
+                f16::from_f32(colour[0]),
+                f16::from_f32(colour[1]),
+                f16::from_f32(colour[2]),
+                f16::ONE,
+            ]
+        })
+        .collect();
+    let view = context
+        .device
+        .create_texture_with_data(
+            &context.queue,
+            &wgpu::TextureDescriptor {
+                label: Some("Grey and warm ramp"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            },
+            TextureDataOrder::MipMajor,
+            bytemuck::cast_slice(&data),
+        )
+        .create_view(&Default::default());
+    // The 16-bit export (R, G, B per pixel) as RAW files render: the Camera
+    // Raw look with neutral colour and renderVersion 10's scene black.
+    let render = |recipe: &serde_json::Value, share: f64, general: bool| -> Vec<u16> {
+        let mut recipe = recipe.clone();
+        recipe["testHighlightsUnderExposure"] = json!(share);
+        recipe["renderVersion"] = json!(new_edit_render_version());
+        if recipe["toneVersion"].is_null() {
+            recipe["toneVersion"] = json!(crate::image_processing::TONE_VERSION);
+        }
+        let mut adjustments = get_all_adjustments_from_json(&recipe, true, Some(2));
+        adjustments.global.tonemapper_mode = 3;
+        set_test_image_key(&mut adjustments, &recipe);
+        adjustments.global.profile_curve[15][3] = 2.0;
+        adjustments.global.profile_curve[15][0] = 1.0;
+        processor
+            .force_general_pipeline
+            .store(general, Ordering::Relaxed);
+        let (pixels, ..) = processor
+            .run(
+                &view,
+                width,
+                height,
+                RenderRequest {
+                    adjustments: adjustments.clone(),
+                    mask_bitmaps: &[],
+                    lut: None,
+                    roi: None,
+                },
+                false,
+                RenderOutputPrecision::SixteenBit,
+            )
+            .unwrap();
+        processor
+            .force_general_pipeline
+            .store(false, Ordering::Relaxed);
+        let RenderedPixels::U16(pixels) = pixels else {
+            unreachable!()
+        };
+        pixels.chunks(4).flat_map(|p| [p[0], p[1], p[2]]).collect()
+    };
+    let largest_step =
+        |a: &[u16], b: &[u16]| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+    let pair = json!({"exposure": 2.0, "highlights": -100});
+
+    // What the rule leaves alone, byte for byte.
+    for recipe in [
+        json!({}),
+        json!({"exposure": 2.0}),
+        json!({"highlights": -100}),
+        json!({"exposure": -1.0, "highlights": -100}),
+        json!({"exposure": 2.0, "highlights": 60}),
+        json!({"exposure": 2.0, "highlights": -100, "toneVersion": 27}),
+    ] {
+        assert!(
+            render(&recipe, 0.5, false) == render(&recipe, 0.0, false),
+            "{recipe} changed with the rule"
+        );
+    }
+    let without = render(&pair, 0.0, false);
+    assert!(
+        render(&pair, 1.0, false) == without,
+        "a photograph that keeps all of the pull changed"
+    );
+
+    // The pair on a photograph that keeps half of the pull.
+    let with = render(&pair, 0.5, false);
+    let sum = |pixels: &[u16]| pixels.iter().map(|v| *v as u64).sum::<u64>();
+    assert!(sum(&with) > sum(&without), "the pair pulls no less");
+    let white = *with.iter().max().unwrap();
+    assert!(
+        *without.iter().max().unwrap() > 65200 && white < 65200 && white > 62000,
+        "white {white} against {} without the rule",
+        without.iter().max().unwrap()
+    );
+    for row in [0, height - 1] {
+        let at = |x: u32, channel: usize| with[((row * width + x) * 3) as usize + channel];
+        for channel in 0..3 {
+            let falls = (1..width)
+                .filter(|&x| at(x, channel) + 8 < at(x - 1, channel))
+                .count();
+            assert_eq!(falls, 0, "row {row}, channel {channel}: tones out of order");
+        }
+    }
+
+    // Both sliders come in smoothly: a small step of either from 0 moves no
+    // value far from the render without the rule.
+    for recipe in [
+        json!({"exposure": 0.05, "highlights": -100}),
+        json!({"exposure": 2.0, "highlights": -2}),
+    ] {
+        let step = largest_step(&render(&recipe, 0.5, false), &render(&recipe, 0.0, false));
+        assert!(step < 200, "{recipe}: a step of {step} codes");
+    }
+    // And grow with Exposure up to +2 EV, where the rule is whole.
+    let moved = |exposure: f64| {
+        let recipe = json!({"exposure": exposure, "highlights": -100});
+        let (with, without) = (render(&recipe, 0.5, false), render(&recipe, 0.0, false));
+        with.iter()
+            .zip(&without)
+            .map(|(a, b)| a.abs_diff(*b) as u64)
+            .sum::<u64>()
+    };
+    let steps = [0.5, 1.0, 1.5, 2.0].map(moved);
+    assert!(
+        steps.windows(2).all(|pair| pair[0] < pair[1]) && steps[0] > 0,
+        "the change by Exposure: {steps:?}"
+    );
+
+    // The general shader (recipes it renders, `exposure_highlights_general_
+    // pipelines`) against the specialized export: within rounding.
+    let general = render(&pair, 0.5, true);
+    let step = largest_step(&general, &with);
+    assert!(step <= 256, "general against specialized: {step} codes");
+    assert!(largest_step(&general, &without) > 1000);
+}
+
 #[test]
 #[ignore = "requires a native GPU; Camera Raw look tone sliders on a ramp from black to past white"]
 fn camera_raw_tone_sliders_keep_tones_in_order() {
@@ -15227,6 +15491,19 @@ fn set_test_image_key(adjustments: &mut AllAdjustments, recipe: &serde_json::Val
     adjustments.global.image_key_median = recipe["imageKeyMedian"].as_f64().unwrap_or(0.0) as f32;
     // A measured airlight (airlight.rs), as the image key.
     adjustments.global.airlight = recipe["testAirlight"].as_f64().unwrap_or(0.0) as f32;
+    set_test_highlights_under_exposure(adjustments, recipe);
+}
+
+/// Sets the share of lowered Highlights kept under raised Exposure
+/// (exposure_highlights.rs, from the decode's key and spread) from a recipe's
+/// `testHighlightsUnderExposure` (test-only field; 0 = unknown, as without).
+fn set_test_highlights_under_exposure(
+    adjustments: &mut AllAdjustments,
+    recipe: &serde_json::Value,
+) {
+    adjustments.global.highlights_under_exposure = recipe["testHighlightsUnderExposure"]
+        .as_f64()
+        .unwrap_or(0.0) as f32;
 }
 
 /// A bright frame's image key (snow under an overcast sky): log2(p / 0.006)

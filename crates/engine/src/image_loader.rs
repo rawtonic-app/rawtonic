@@ -580,6 +580,9 @@ pub struct DecodeMeasures {
     pub image_key: Option<crate::image_key::ImageKey>,
     /// Airlight level (airlight.rs) for lowered Dehaze version 3.
     pub airlight: Option<f32>,
+    /// The image key's outer percentiles (image_key.rs) for lowered
+    /// Highlights under raised Exposure (exposure_highlights.rs).
+    pub image_spread: Option<crate::image_key::ImageSpread>,
 }
 
 impl DecodeMeasures {
@@ -595,13 +598,14 @@ impl DecodeMeasures {
                     || crate::noise_level::measure_blocks(image),
                 )
             },
-            || crate::image_key::measure(image),
+            || crate::image_key::measure_with_spread(image),
         );
         Self {
             noise_level,
             block_noise_level,
-            image_key,
+            image_key: image_key.map(|(key, _)| key),
             airlight,
+            image_spread: image_key.map(|(_, spread)| spread),
         }
     }
 
@@ -618,6 +622,10 @@ impl DecodeMeasures {
         if let Some(key) = self.image_key {
             crate::image_key::record(path, key);
             log::info!("Image key for '{path}': {key:?}");
+        }
+        if let Some(spread) = self.image_spread {
+            crate::image_key::record_spread(path, spread);
+            log::info!("Image spread for '{path}': {spread:?}");
         }
         if let Some(level) = self.airlight {
             crate::airlight::record(path, level);

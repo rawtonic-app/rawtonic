@@ -286,6 +286,7 @@ fn measures_of(facts: Option<&SourceFacts>) -> Option<DecodeMeasures> {
         block_noise_level: facts.block_noise_level,
         image_key: facts.measured_image_key(),
         airlight: facts.airlight,
+        image_spread: facts.image_spread,
     })
 }
 
@@ -1011,6 +1012,23 @@ fn made_for_exactly(header: &Header, source: &Path, kind: ProxyKind, recipe: &Va
         == wanted_variant(&header_frames(header, source, kind), source, recipe)
 }
 
+/// Whether the Standard preview a tile of the RAW `source` with `recipe` is
+/// developed from keeps the image spread (facts version 27 on): only then
+/// does the tile show how lowered Highlights under raised Exposure render
+/// from the decode (`exposure_highlights`). A preview from before it renders
+/// the pair as it did, until a decode renews it, like every measure added
+/// to the facts before (airlight, block noise level); the tile's key
+/// follows (`thumbnails.rs`).
+pub(crate) fn standard_keeps_image_spread(source: &Path, recipe: &Value) -> bool {
+    // The first preview that may show the recipe decides, as for
+    // `standard_display_copy_is_stale`.
+    preview_paths(source, ProxyKind::Standard, Some(recipe))
+        .filter_map(|path| read_header(&path))
+        .find(|header| standard_recipe_fits(header, source, recipe) != Some(false))
+        .and_then(|header| header.facts)
+        .is_some_and(|facts| facts.image_spread.is_some())
+}
+
 /// Check the original and decoder preferences of the selected proxy.
 /// Offline the requested recipe decides which frame fits, even if the
 /// master has since been edited in another frame.
@@ -1222,6 +1240,7 @@ impl SourceData {
             facts.block_noise_level = measures.block_noise_level;
             facts.set_image_key(measures.image_key);
             facts.airlight = measures.airlight;
+            facts.image_spread = measures.image_spread;
         }
         SourceData {
             facts: Some(facts),
@@ -1582,6 +1601,17 @@ fn register_facts(source: &Path, header: &Header) {
                         .filter(|_| other.noise_level.map(f32::to_bits) == level.map(f32::to_bits))
                 });
             }
+            // Likewise the image spread (27, lowered Highlights under raised
+            // Exposure): of the same decode, told by its image key.
+            if facts.image_spread.is_none() && facts.image_key.is_some() {
+                let bits = |facts: &SourceFacts| {
+                    facts.measured_image_key().map(|key| key.map(f32::to_bits))
+                };
+                let key = bits(&facts);
+                facts.image_spread = newest_measure(source, |other| {
+                    other.image_spread.filter(|_| bits(other) == key)
+                });
+            }
             source_facts::register(&path, facts)
         }
         None => log::info!(
@@ -1592,7 +1622,7 @@ fn register_facts(source: &Path, header: &Header) {
 
 /// A decode measure (`read`) the newest facts of `source`'s previews that
 /// keep it hold, if any.
-fn newest_measure(source: &Path, read: impl Fn(&SourceFacts) -> Option<f32>) -> Option<f32> {
+fn newest_measure<T>(source: &Path, read: impl Fn(&SourceFacts) -> Option<T>) -> Option<T> {
     [ProxyKind::Full, ProxyKind::Standard]
         .into_iter()
         .filter_map(|kind| read_header(&proxy_path_of(source, kind)?)?.facts)
@@ -2535,6 +2565,18 @@ pub(crate) fn write_for_test(source: &Path, image: &DynamicImage, size: u32) {
 pub(crate) fn record_standard_frames_for_test(source: &Path, frames: Vec<u32>) {
     tests::edit_header(&proxy_path(source).unwrap(), |header| {
         header.facts.as_mut().unwrap().frames = Some(frames);
+    });
+}
+
+/// Test hook: the Standard preview of `source` keeps the image key and
+/// spread `measured` of its decode (None: a preview from before the spread,
+/// with the key alone).
+#[cfg(test)]
+pub(crate) fn record_image_spread_for_test(source: &Path, measured: Option<[f32; 3]>) {
+    tests::edit_header(&proxy_path(source).unwrap(), |header| {
+        let facts = header.facts.as_mut().unwrap();
+        facts.set_image_key(Some([0.1, 0.6, 0.3]));
+        facts.image_spread = measured;
     });
 }
 
@@ -4287,6 +4329,63 @@ pub(crate) mod tests {
         assert!(read(&moved, &settings).is_some(), "kept where it was");
     }
 
+    /// EXHL4 review r1/r2: a preview from before the image spread still
+    /// stands for every recipe (rejecting it sent Compare and the browser to
+    /// a fast decode without any measures), and says that it does not keep
+    /// the spread, so a tile developed from it keeps its key until a decode
+    /// renews the preview (`standard_keeps_image_spread`, thumbnails.rs).
+    #[test]
+    fn a_preview_says_whether_it_keeps_the_image_spread() {
+        let dir = tempfile::tempdir().unwrap();
+        let photo = session_with_photo(dir.path(), b"raw bytes");
+        let settings = AppSettings::default();
+        // A saved edit, so the recipes below ask for the master's decode.
+        let metadata =
+            serde_json::json!({ "version": 1, "rating": 0, "adjustments": {"contrast": 5} });
+        fs::write(photo.with_file_name("A.ORF.rrdata"), metadata.to_string()).unwrap();
+        let variant = crate::image_loader::stored_decode_variant(&photo.to_string_lossy());
+        let measures = |image_spread| DecodeMeasures {
+            noise_level: Some(0.01),
+            block_noise_level: Some(0.008),
+            image_key: Some([0.1, 0.6, 0.3]),
+            airlight: Some(0.4),
+            image_spread,
+        };
+        let pair = serde_json::json!({"exposure": 1.0, "highlights": -40});
+        let on_layers = serde_json::json!({"exposure": 1.0,
+            "masks": [{"adjustments": {"highlights": -20}}]});
+        let single = [
+            serde_json::json!({"exposure": 1.0}),
+            serde_json::json!({"highlights": -40}),
+            serde_json::json!({"exposure": -1.0, "highlights": -40}),
+        ];
+        let current = |recipe: &Value| standard_header_is_current(&photo, &settings, recipe);
+        let keeps = |recipe: &Value| standard_keeps_image_spread(&photo, recipe);
+        let image = gradient(80, 60);
+        // No preview: nothing keeps it.
+        assert!(!keeps(&pair));
+        write(&photo, &image, 40, &settings, variant, Some(measures(None))).unwrap();
+        assert!(single.iter().all(current) && current(&pair) && current(&on_layers));
+        assert!(!keeps(&pair) && !keeps(&on_layers));
+        let spread = Some([0.05, 0.5, 0.7]);
+        write(
+            &photo,
+            &image,
+            40,
+            &settings,
+            variant,
+            Some(measures(spread)),
+        )
+        .unwrap();
+        assert!(single.iter().all(current) && current(&pair) && current(&on_layers));
+        assert!(keeps(&pair) && keeps(&on_layers));
+        // And its measures reach the render with the spread.
+        assert_eq!(
+            read(&photo, &settings).unwrap().measures,
+            Some(measures(spread))
+        );
+    }
+
     /// A preview keeps the measures of the decode it was made from, not the
     /// last full decode of the file (another recipe's decode may be newer).
     #[test]
@@ -4302,6 +4401,7 @@ pub(crate) mod tests {
             block_noise_level: Some(0.008),
             image_key: Some([0.1, 0.6, 0.3]),
             airlight: Some(0.4),
+            image_spread: Some([0.05, 0.5, 0.7]),
         };
         write(
             &photo,

@@ -25,6 +25,7 @@ pub mod diffraction;
 pub mod dust;
 pub mod edge_fringe;
 pub mod embedded_lens;
+pub mod exposure_highlights;
 pub mod face_retouch;
 pub mod file_io;
 pub mod film_grain;

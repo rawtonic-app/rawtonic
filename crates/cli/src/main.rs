@@ -1349,6 +1349,20 @@ fn decode(path: &std::path::Path, repeats: u32, fast: bool) -> Result<()> {
         "measures_ms": measures_ms,
         "noise_level": measures.and_then(|m| m.noise_level),
         "image_key": measures.and_then(|m| m.image_key),
+        "image_spread": measures.and_then(|m| m.image_spread),
+        // Lowered Highlights under raised Exposure (exposure_highlights.rs):
+        // the scene EV of the frame's 5th, 50th, 85th and 95th percentile at
+        // the file's baseline, and the share of the pull the rule keeps.
+        "highlights_under_exposure": measures
+            .and_then(|m| m.image_key.zip(m.image_spread))
+            .map(|(key, spread)| {
+                let baseline = rawtonic_engine::baseline_exposure::base_look(&path.to_string_lossy())
+                    .baseline_for(rawtonic_engine::image_processing::RENDER_VERSION);
+                serde_json::json!({
+                    "scene_ev": rawtonic_engine::exposure_highlights::levels(key, spread, baseline),
+                    "strength": rawtonic_engine::exposure_highlights::strength(key, spread, baseline),
+                })
+            }),
         "airlight": measures.and_then(|m| m.airlight),
         "measures": "rawdecode only: file bytes in memory to oriented linear RGB (CPU demosaic, system allocator); excludes file read, GPU develop, encoding and the app's mimalloc tuning",
     }))

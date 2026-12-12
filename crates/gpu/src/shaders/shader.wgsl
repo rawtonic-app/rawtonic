@@ -104,6 +104,11 @@ override SHADOWS_V27: bool = false;
 // only for recipes of that version that raise Shadows
 // (gpu_processing.rs `SHADOWS_V28_FEATURE`).
 override SHADOWS_V28: bool = false;
+// Lowered Highlights under raised Exposure (`exposure_highlights_weights`,
+// `exposure_highlights_shoulder`), compiled only for recipes that can have
+// both on a photo the rule changes, so every other recipe's pipeline keeps
+// the code it had (gpu_processing.rs `EXPOSURE_HIGHLIGHTS_FEATURE`).
+override EXPOSURE_HIGHLIGHTS: bool = false;
 // Colour mixer response 2 or 3 (`apply_hsl_panel_v2`, `apply_hsl_panel_v3`)
 // with a slider moved, for the same reason (gpu_processing.rs
 // `HSL_V2_FEATURE`).
@@ -477,7 +482,9 @@ struct GlobalAdjustments {
     // 1: the manual CA sliders sample red and blue bilinearly (manualCaVersion 2);
     // 0: at the shifted position rounded to a whole pixel.
     ca_subpixel: u32,
-    _pad_luma_nr1: u32,
+    // The share of lowered Highlights' pull kept under raised Exposure
+    // (engine exposure_highlights.rs); 0 = unknown and 1 change nothing.
+    highlights_under_exposure: f32,
     bw_toning_lut: array<vec4<f32>, 32>,
 }
 
@@ -5239,6 +5246,51 @@ fn apply_highlights_adjustment_v14(
     }
 
     return final_color;
+}
+
+// Lowered Highlights under raised Exposure (engine exposure_highlights.rs;
+// notes: benchmark-results/exhl4-2026-12-12). Camera Raw pulls its
+// highlights less than this slider once Exposure is raised, by a share the
+// photograph sets (`highlights_under_exposure`), and holds what nears white
+// under it. Both come in with Exposure, smoothly from 0 and whole from
+// EXPOSURE_HIGHLIGHTS_FULL_EV on (measured at +2 EV with Highlights −100
+// only); the shoulder also with the Highlights amount. Either slider alone
+// renders as before: at Exposure 0 both weights are 0, and without lowered
+// Highlights there is no pull to scale and no shoulder.
+const EXPOSURE_HIGHLIGHTS_FULL_EV: f32 = 2.0;
+
+// Whether the pair's rule applies: a RAW with the Camera Raw look and the
+// current tone version, on a photograph the rule changes.
+fn exposure_highlights_active(is_raw: u32) -> bool {
+    let share = adjustments.global.highlights_under_exposure;
+    return is_raw == 1u && base_look_is_camera_raw() && adjustments.global.tone_version > 27.5
+        && share > 0.0 && share < 1.0;
+}
+
+// x: the share of the Highlights amount that pulls; y: the shoulder's weight.
+fn exposure_highlights_weights(exposure: f32, highlights: f32) -> vec2<f32> {
+    if (exposure <= 0.0 || highlights >= 0.0) {
+        return vec2<f32>(1.0, 0.0);
+    }
+    let raised = smoothstep(0.0, EXPOSURE_HIGHLIGHTS_FULL_EV, exposure);
+    let lowered = smoothstep(0.0, 1.0, -highlights / HL_K100);
+    return vec2<f32>(mix(1.0, adjustments.global.highlights_under_exposure, raised), raised * lowered);
+}
+
+// The shoulder under white: a display channel keeps its value up to the
+// knee and nears EXPOSURE_HIGHLIGHTS_LIMIT above it (slope 1 at the knee,
+// (1 + t²)^(−3/2) beyond). A channel with more scene light before Exposure
+// (`light`, linear, 1 = the base curve's white) gets more room.
+const EXPOSURE_HIGHLIGHTS_KNEE: f32 = 0.935;
+const EXPOSURE_HIGHLIGHTS_LIMIT: f32 = 0.994;
+const EXPOSURE_HIGHLIGHTS_DIM: f32 = 0.04;
+
+fn exposure_highlights_shoulder(display: vec3<f32>, light: vec3<f32>, weight: f32) -> vec3<f32> {
+    let room = EXPOSURE_HIGHLIGHTS_LIMIT - EXPOSURE_HIGHLIGHTS_KNEE
+        - EXPOSURE_HIGHLIGHTS_DIM / (1.0 + 4.0 * light);
+    let t = max(display - EXPOSURE_HIGHLIGHTS_KNEE, vec3<f32>(0.0)) / room;
+    let held = min(display, vec3<f32>(EXPOSURE_HIGHLIGHTS_KNEE)) + room * t / sqrt(1.0 + t * t);
+    return mix(display, held, weight);
 }
 
 fn apply_linear_exposure(color_in: vec3<f32>, exposure_adj: f32) -> vec3<f32> {
@@ -13687,6 +13739,17 @@ fn main(
     let tonal_blurred = textureLoad(tonal_blur_texture, id.xy, 0).rgb;
     let clarity_blurred = textureLoad(clarity_blur_texture, id.xy, 0).rgb;
     let structure_blurred = textureLoad(structure_blur_texture, id.xy, 0).rgb;
+    // Lowered Highlights under raised Exposure pull by a share of their
+    // amount and hold what nears white under it (`exposure_highlights_*`).
+    // Here, after the blurred photos are read, so every part of a split main
+    // pass has both values and the effects' terms pass stays as it is
+    // (display_variant_ir.rs).
+    var highlights_shoulder = 0.0;
+    if (EXPOSURE_HIGHLIGHTS && exposure_highlights_active(is_raw)) {
+        let pair = exposure_highlights_weights(t_exposure, t_highlights);
+        t_highlights *= pair.x;
+        highlights_shoulder = pair.y;
+    }
 
     // Layers that change noise reduction or sharpening need their own amounts.
     let cached_detail = adjustments.detail_cache.x != 0u
@@ -13998,6 +14061,14 @@ fn main(
             } else {
                 default_tonemapped = blacks_v9_black_point(default_tonemapped, clamp(-t_blacks * 0.4, 0.0, 1.0));
             }
+        }
+        // Apart from the lines above, so pipelines without
+        // EXPOSURE_HIGHLIGHTS compile the code they always had. The scene
+        // light is the decode's own pixel before Exposure, in units of the
+        // base curve's white and no more than it.
+        if (EXPOSURE_HIGHLIGHTS && highlights_shoulder > 0.0) {
+            let light = min(max(initial_linear_rgb, vec3<f32>(0.0)) * exp2(adjustments.global.baseline_exposure), vec3<f32>(1.0));
+            default_tonemapped = exposure_highlights_shoulder(default_tonemapped, light, highlights_shoulder);
         }
     } else if (is_raw == 1u) {
         var srgb_emulated = linear_to_srgb(composite_rgb_linear);
