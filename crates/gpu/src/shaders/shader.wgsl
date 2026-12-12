@@ -5258,6 +5258,7 @@ fn apply_highlights_adjustment_v14(
 // renders as before: at Exposure 0 both weights are 0, and without lowered
 // Highlights there is no pull to scale and no shoulder.
 const EXPOSURE_HIGHLIGHTS_FULL_EV: f32 = 2.0;
+const EXPOSURE_HIGHLIGHTS_SHOULDER_SHARE: f32 = 0.75;
 
 // Whether the pair's rule applies: a RAW with the Camera Raw look and the
 // current tone version, on a photograph the rule changes.
@@ -5274,7 +5275,13 @@ fn exposure_highlights_weights(exposure: f32, highlights: f32) -> vec2<f32> {
     }
     let raised = smoothstep(0.0, EXPOSURE_HIGHLIGHTS_FULL_EV, exposure);
     let lowered = smoothstep(0.0, 1.0, -highlights / HL_K100);
-    return vec2<f32>(mix(1.0, adjustments.global.highlights_under_exposure, raised), raised * lowered);
+    let share = adjustments.global.highlights_under_exposure;
+    // The shoulder is whole on a photograph that keeps at most
+    // EXPOSURE_HIGHLIGHTS_SHOULDER_SHARE of the pull (the shares it was
+    // measured with) and fades out as the share nears all of it, so
+    // photographs of one series that differ a little render alike.
+    let shoulder = clamp((1.0 - share) / (1.0 - EXPOSURE_HIGHLIGHTS_SHOULDER_SHARE), 0.0, 1.0);
+    return vec2<f32>(mix(1.0, share, raised), raised * lowered * shoulder);
 }
 
 // The shoulder under white: a display channel keeps its value up to the

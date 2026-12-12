@@ -15226,6 +15226,18 @@ fn lowered_highlights_under_raised_exposure_pull_by_a_share_under_white() {
         "the change by Exposure: {steps:?}"
     );
 
+    // A photograph that keeps nearly all of the pull renders nearly as one
+    // that keeps all of it: the shoulder fades out with the share, so the
+    // photographs of a series do not fall apart (EXHL4's series check), and
+    // the change grows as the share falls.
+    let nearly = largest_step(&render(&pair, 0.99, false), &without);
+    let most = largest_step(&render(&pair, 0.9, false), &without);
+    let half = largest_step(&with, &without);
+    assert!(
+        nearly < 400 && nearly < most && most < half,
+        "steps from all of the pull: {nearly} at 0.99, {most} at 0.9, {half} at 0.5"
+    );
+
     // The general shader (recipes it renders, `exposure_highlights_general_
     // pipelines`) against the specialized export: within rounding.
     let general = render(&pair, 0.5, true);
