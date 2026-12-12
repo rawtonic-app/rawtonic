@@ -27347,6 +27347,143 @@ fn luma_noise_version_2_removes_isolated_specks_and_keeps_point_lights() {
     );
 }
 
+/// What the luminance noise reduction leaves of small bright features on a
+/// noisy grey field, as shares of their height in the noise-free render
+/// without noise reduction: pairs of pixels six noise levels high (dots: one
+/// high neighbour, which the 3 x 3 step before the filter takes for a
+/// line), 2 x 2 blocks of the same height (points of the scene: the
+/// neighbours share the rise) and pairs forty noise levels high (lights).
+fn lone_dot_shares(context: &GpuContext, amount: u32) -> [f64; 3] {
+    const SIZE: usize = 768;
+    const GREY: f32 = 0.18;
+    // ISO 3200-like: 2000 electrons at white, 3 electrons read noise.
+    const FULL: f32 = 2000.0;
+    let sigma = (GREY * FULL + 9.0).sqrt() / FULL;
+    let features = [(2usize, 6.0f32), (4, 6.0), (2, 40.0)];
+    let mut clean = vec![[GREY; 3]; SIZE * SIZE];
+    // Kind of feature per pixel (1-based), 0 elsewhere.
+    let mut kind = vec![0u8; SIZE * SIZE];
+    for (n, (y, x)) in (24..SIZE - 24)
+        .step_by(16)
+        .flat_map(|y| (24..SIZE - 24).step_by(16).map(move |x| (y, x)))
+        .enumerate()
+    {
+        let k = n % features.len();
+        let (pixels, height) = features[k];
+        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)].into_iter().take(pixels) {
+            let i = (y + dy) * SIZE + x + dx;
+            clean[i] = [GREY + height * sigma; 3];
+            kind[i] = k as u8 + 1;
+        }
+    }
+    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let mut gaussian = || {
+        let mut uniform = || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((state >> 40) as f32 + 0.5) / (1u64 << 24) as f32
+        };
+        let (u1, u2) = (uniform(), uniform());
+        (-2.0 * u1.ln()).sqrt() * (std::f32::consts::TAU * u2).cos()
+    };
+    let noisy: Vec<[f32; 3]> = clean
+        .iter()
+        .map(|p| {
+            let v = p[0] + (p[0] * FULL + 9.0).sqrt() / FULL * gaussian();
+            [v.max(0.0); 3]
+        })
+        .collect();
+    let level = rawtonic_rawdecode::noise_level::measure(&image::DynamicImage::ImageRgb32F(
+        image::Rgb32FImage::from_raw(SIZE as u32, SIZE as u32, noisy.as_flattened().to_vec())
+            .unwrap(),
+    ))
+    .unwrap();
+    let processor = GpuProcessor::new(context.clone(), SIZE as u32, SIZE as u32).unwrap();
+    let render = |rgb: &[[f32; 3]], recipe: serde_json::Value, noise: f32| -> Vec<f64> {
+        let view = linear_texture(context, rgb, SIZE as u32, SIZE as u32);
+        let mut adjustments = get_all_adjustments_from_json(&recipe, true, None);
+        adjustments.global.noise_level = noise;
+        let (pixels, ..) = processor
+            .run(
+                &view,
+                SIZE as u32,
+                SIZE as u32,
+                RenderRequest {
+                    adjustments,
+                    mask_bitmaps: &[],
+                    lut: None,
+                    roi: None,
+                },
+                false,
+                RenderOutputPrecision::SixteenBit,
+            )
+            .unwrap();
+        let RenderedPixels::U16(words) = pixels else {
+            unreachable!()
+        };
+        let channels = words.len() / (SIZE * SIZE);
+        words
+            .chunks(channels)
+            .map(|p| f64::from(p[1]) / 65535.0)
+            .collect()
+    };
+    let truth = render(
+        &clean,
+        json!({"sharpness": 0, "lumaNoiseReduction": 0, "colorNoiseReduction": 0}),
+        0.0,
+    );
+    let out = render(
+        &noisy,
+        json!({"sharpness": 40, "lumaNoiseReduction": amount, "colorNoiseReduction": 25,
+               "lumaNoiseVersion": 2}),
+        level,
+    );
+    // A feature pixel's height: its value above the mean of the 5 x 5
+    // border around its feature's first pixel.
+    let mut sums = [[0.0f64; 2]; 3];
+    for y in 2..SIZE - 3 {
+        for x in 2..SIZE - 3 {
+            let k = kind[y * SIZE + x];
+            if k == 0 || kind[y * SIZE + x - 1] != 0 || kind[(y - 1) * SIZE + x] != 0 {
+                continue;
+            }
+            let height = |image: &[f64]| {
+                let mut border = 0.0;
+                for dy in -2i32..=3 {
+                    for dx in -2i32..=3 {
+                        if dy == -2 || dy == 3 || dx == -2 || dx == 3 {
+                            border += image[(y as i32 + dy) as usize * SIZE + (x as i32 + dx) as usize];
+                        }
+                    }
+                }
+                let (mut sum, mut n) = (0.0, 0.0);
+                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    if kind[(y + dy) * SIZE + x + dx] == k {
+                        sum += image[(y + dy) * SIZE + x + dx];
+                        n += 1.0;
+                    }
+                }
+                sum / n - border / 20.0
+            };
+            sums[k as usize - 1][0] += height(&out);
+            sums[k as usize - 1][1] += height(&truth);
+        }
+    }
+    sums.map(|[kept, full]| kept / full)
+}
+
+#[test]
+#[ignore = "requires a native GPU; lone dots after the luminance noise reduction"]
+fn luminance_noise_reduction_removes_lone_dots_and_keeps_scene_points() {
+    let context = context();
+    let [dots, points, lights] = lone_dot_shares(&context, 15);
+    println!("kept of their height: dots {dots:.3}, points {points:.3}, lights {lights:.3}");
+    assert!(dots < 0.6 * points, "dots {dots:.3}, points {points:.3}");
+    assert!(points > 0.5, "points of the scene dimmed: {points:.3}");
+    assert!(lights > 0.9, "lights dimmed: {lights:.3}");
+}
+
 /// A byte mask as the renderer takes it.
 fn masked(image: GrayImage) -> Arc<MaskBitmap> {
     Arc::new(image.into())
