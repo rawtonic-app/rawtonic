@@ -666,13 +666,18 @@ def chain_registration(base_reg, old16, new16, cr16):
     reg is None, and the caller registers new16 to Camera Raw on its own, when
       - no similarity was found,
       - the similarity moves no frame corner by CHAIN_MIN_PX (1 px) or more: the moved geometry is then not a
-        framing change. Two renders of the same geometry fit 0.25 px from identity at most (median 0.02 px) over
-        the val photos' default vs Exposure +2 renders (89 of 90; c140, a moon on black, gives no fit; GATEREG1);
-        1 px is four times that and twice the 0.5 px move that starts this path, so a fit near identity never
-        replaces the registration of a local warp,
-      - or the composed geometry still leaves more than CHAIN_MAX_RESIDUAL (the 0.5 px move threshold) between
-        the two renders over their overlap, or too little structure to tell.
-    info (for the report): scale, rotation (degrees), shift (px), corner_px, inliers, residual_px, used."""
+        framing change. Measured on renders of the same geometry with a strong tone change, not a bound
+        (GATEREG1, notes: benchmark-results/gatereg1-2026-12-12): default vs Exposure +2 of the val photos, where
+        the cutoff was chosen, fit at most 0.25 px from identity (median 0.02 px; 89 of 90, c140, a moon on
+        black, gives no fit); held out, the chk photos' default vs Exposure +2 and both custom white balances
+        (108 pairs) at most 0.12 px. 1 px is four times the largest and twice the 0.5 px move that starts this
+        path, so a fit near identity does not replace the registration of a local warp,
+      - the composed geometry still leaves more than CHAIN_MAX_RESIDUAL (the 0.5 px move threshold) between
+        the two renders over their overlap, or too little structure to tell,
+      - or the composed registration matches Camera Raw's structure below REG_QUALITY_MIN (an unregistered
+        result only warns; a fresh registration may register where the baseline's did not).
+    info (for the report): scale, rotation (degrees), shift (px), corner_px, inliers, residual_px, quality, used,
+    and the reason when it was not used."""
     info = {"used": False}
     sim = similarity(old16, new16)
     if sim is None:
@@ -721,6 +726,12 @@ def chain_registration(base_reg, old16, new16, cr16):
     mx, my, valid = maps(reg)
     reg["quality"] = structure_match(cv2.remap(f32(new16), mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT),
                                      f32(cr16), valid)
+    info["quality"] = round(reg["quality"], 3)
+    if reg["quality"] < REG_QUALITY_MIN:
+        # the baseline's registration did not match Camera Raw (or no longer does for this framing): composing it
+        # would carry that misregistration over and turn this render's failures into warnings
+        info["reason"] = f"composed registration matches Camera Raw only {reg['quality']:.2f} < {REG_QUALITY_MIN}"
+        return None, info
     info["used"] = True
     return reg, info
 

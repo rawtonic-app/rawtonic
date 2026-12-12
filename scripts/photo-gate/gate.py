@@ -285,15 +285,16 @@ def ref_png(refs, pid, name):
     return refs / "refs" / pid / f"{name}.png"
 
 
-def _metrics_cached(rdir, pid, reg_key, edits, refs, reg, bases):
+def _metrics_cached(rdir, pid, reg_key, edits, refs, reg, bases, mask=None, store=True):
     """Window arrays and summaries of every edit of one rendered photo under registration `reg`; the cache is
     used only while every render and reference it was made from is unchanged. bases: edit -> the Camera Raw
-    default render its change is measured from (`def`, or a default of the edit's own reference batch)."""
+    default render its change is measured from (`def`, or a default of the edit's own reference batch).
+    mask: measure only these reference pixels too (`reg_key` must name it); store=False: no cache."""
     import numpy as np
     import measure
     cache = rdir / pid / f"metrics-v{measure.METRIC_VERSION}-{reg_key}.npz"
     meta = cache.with_suffix(".json")
-    if cache.exists() and meta.exists():
+    if store and cache.exists() and meta.exists():
         summ = json.loads(meta.read_text())
         if set(summ) == set(edits) and all(
                 summ[e].get("render_sha256") == sha256_file(rdir / pid / f"{e}.png")
@@ -304,6 +305,8 @@ def _metrics_cached(rdir, pid, reg_key, edits, refs, reg, bases):
             wins = {e: {k.split("__", 1)[1]: d[k] for k in d.files if k.split("__", 1)[0] == e} for e in summ}
             return summ, wins
     mx, my, valid = measure.maps(reg)
+    if mask is not None:
+        valid = valid & mask
     names = set(edits) | {bases[e] for e in edits}
     crs = {e: measure.Reference(measure.load16(ref_png(refs, pid, e))) for e in names}
     summ, wins = {}, {}
@@ -320,9 +323,11 @@ def _metrics_cached(rdir, pid, reg_key, edits, refs, reg, bases):
         s["render_sha256"] = sha256_file(rdir / pid / f"{e}.png")
         s["ref_sha256"] = sha256_file(ref_png(refs, pid, e))
         summ[e], wins[e] = s, w
-    np.savez_compressed(cache.with_suffix(".part.npz"), **{f"{e}__{k}": v for e, w in wins.items() for k, v in w.items()})
-    os.replace(cache.with_suffix(".part.npz"), cache)
-    meta.write_text(json.dumps(summ))
+    if store:
+        np.savez_compressed(cache.with_suffix(".part.npz"),
+                            **{f"{e}__{k}": v for e, w in wins.items() for k, v in w.items()})
+        os.replace(cache.with_suffix(".part.npz"), cache)
+        meta.write_text(json.dumps(summ))
     return summ, wins
 
 
@@ -381,11 +386,19 @@ def measure_photo(job):
             if creg is not None:
                 reg, key = creg, f"chain{measure.CHAIN_VERSION}-" + bsum["def"]["render_sha256"][:12]
             else:
-                reg, key = registration(new_dir, pid, refs), "own"
-        nsum, nwin = _metrics_cached(new_dir, pid, key, edits, refs, reg, bases)
+                reg, key = registration(new_dir, pid, refs), "own-on-" + bsum["def"]["render_sha256"][:12]
         bmx, bmy, bvalid = measure.maps(base_reg)
         nmx, nmy, nvalid = measure.maps(reg)
-        valid = nvalid & bvalid   # spots only where both renders were registered (the same mask without a move)
+        valid = nvalid & bvalid   # where both renders were registered (without a move both masks are the same)
+        if moved:
+            # both renders measured on the reference pixels both cover: a reframed render that covers less of the
+            # frame would otherwise lose pixels from its border windows and summaries and read as worse there
+            nsum, nwin = _metrics_cached(new_dir, pid, key, edits, refs, reg, bases, mask=bvalid)
+            bsum, bwin = _metrics_cached(base_dir, pid, "shared", known, refs, base_reg, bases, mask=nvalid,
+                                         store=False)
+            out["base"] = bsum
+        else:
+            nsum, nwin = _metrics_cached(new_dir, pid, key, edits, refs, reg, bases)
         win, ys, xs = measure.window_grid(base_reg["ref"][1], base_reg["ref"][0])
         def_unchanged = nsum["def"]["render_sha256"] == bsum["def"]["render_sha256"]
         ref_def = measure.Reference(measure.load16(refs / "refs" / pid / "def.png"))

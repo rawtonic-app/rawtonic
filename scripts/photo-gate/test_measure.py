@@ -222,14 +222,15 @@ class ChainRegistration(unittest.TestCase):
         cls.cr = _view(cls.scene, k=-0.04, k2=0.08)   # Camera Raw's own, wavy lens correction
         cls.old = _view(cls.scene, wide=1.09, k=0.015, gamma=1.08)   # baseline: wider than Camera Raw, barrel
 
-    def gate(self, new, edit_new=None):
-        """measure_photo on a one-photo set (default render only) against the baseline render, and the verdict."""
+    def gate(self, new, old=None):
+        """measure_photo on a one-photo set (default render only) against the baseline render (`old`, default the
+        class's), and the verdict."""
         import tempfile
         import gate
         import logic
         with tempfile.TemporaryDirectory() as t:
             t = Path(t)
-            for d, im in (("refs/p", self.cr), ("base/p", self.old), ("new/p", new)):
+            for d, im in (("refs/p", self.cr), ("base/p", self.old if old is None else old), ("new/p", new)):
                 (t / d).mkdir(parents=True)
                 measure.save16(t / d / "def.png", im)
             (t / "crops").mkdir()
@@ -277,6 +278,30 @@ class ChainRegistration(unittest.TestCase):
         self.assertTrue(failures and worse, (failures, worse))
         for x in worse:   # all of them near the frame's border
             self.assertLess(min(x["px"], x["py"], VW - x["px"] - x["w"], VH - x["py"] - x["h"]), 60, x)
+
+    def test_a_reframing_that_covers_less_of_the_frame_passes(self):
+        # the baseline already shows Camera Raw's framing and the new render is 9 % tighter, so it covers only the
+        # middle of the frame: both renders are measured on the pixels both cover, else border windows lose their
+        # outer pixels in one render only and read as worse
+        old = _view(self.scene, k=0.015, gamma=1.08, patch=(200, 40, 50))   # an error both keep, at the crop edge
+        new = old.astype(np.float32)
+        yy, xx = np.mgrid[0:VH, 0:VW].astype(np.float32)
+        cx, cy = (VW - 1) / 2, (VH - 1) / 2
+        new = cv2.remap(new, cx + (xx - cx) / 1.09, cy + (yy - cy) / 1.09, cv2.INTER_LINEAR)
+        r, failures, _ = self.gate(np.rint(new).astype(np.uint16), old=old)
+        self.assertTrue(r["geometry_chain"]["used"], r["geometry_chain"])
+        self.assertEqual(failures, [])
+
+    def test_a_poor_composed_registration_falls_back(self):
+        keep = measure.REG_QUALITY_MIN
+        measure.REG_QUALITY_MIN = 1.01   # no registration can reach it
+        try:
+            new = _view(self.scene, wide=1.09, k=0.015, gamma=1.08, zoom=1.09)
+            reg, info = measure.chain_registration(measure.register(self.old, self.cr), self.old, new, self.cr)
+        finally:
+            measure.REG_QUALITY_MIN = keep
+        self.assertIsNone(reg)
+        self.assertIn("matches Camera Raw only", info["reason"])
 
     def test_framing_and_distortion_change_passes(self):
         # LENSK1F-like: the lens correction changed (less barrel) and the render was reframed
