@@ -207,18 +207,20 @@ pub fn apply_base_look(
     });
     crate::hdr_source::apply(global, path);
     let registered = || crate::source_facts::registered(path);
-    let (noise_level, block_noise_level, image_key, airlight) = match measures {
+    let (noise_level, block_noise_level, image_key, airlight, image_spread) = match measures {
         Some(measures) => (
             measures.noise_level,
             measures.block_noise_level,
             measures.image_key,
             measures.airlight,
+            measures.image_spread,
         ),
         None => (
             crate::noise_level::for_path(path),
             crate::noise_level::blocks_for_path(path),
             crate::image_key::for_path(path),
             crate::airlight::for_path(path),
+            crate::image_key::spread_for_path(path),
         ),
     };
     // Luminance noise version 3 sets its filter by the flattest blocks'
@@ -230,12 +232,19 @@ pub fn apply_base_look(
             .unwrap_or(0.0),
         block_noise_level.or_else(|| registered().and_then(|facts| facts.block_noise_level)),
     );
-    let [low, high, median] = image_key
-        .or_else(|| registered().and_then(|facts| facts.measured_image_key()))
-        .unwrap_or([0.0; 3]);
+    let image_key = image_key.or_else(|| registered().and_then(|facts| facts.measured_image_key()));
+    let [low, high, median] = image_key.unwrap_or([0.0; 3]);
     global.image_key = high;
     global.image_key_low = low;
     global.image_key_median = median;
+    // Lowered Highlights under raised Exposure keep a share of their pull
+    // that the frame's light sets (exposure_highlights.rs); 0 where it is
+    // unknown (an offline photo whose preview's facts predate it): all of it.
+    global.highlights_under_exposure = image_key
+        .zip(image_spread.or_else(|| registered().and_then(|facts| facts.image_spread)))
+        .map_or(0.0, |(key, spread)| {
+            crate::exposure_highlights::strength(key, spread, global.baseline_exposure)
+        });
     global.airlight = airlight
         .or_else(|| registered().and_then(|facts| facts.airlight))
         .unwrap_or(0.0);
@@ -1080,9 +1089,20 @@ mod tests {
             block_noise_level: Some(0.008),
             image_key: Some([0.1, 0.6, 0.3]),
             airlight: Some(0.4),
+            image_spread: Some([0.05, 0.5, 0.7]),
         };
         let mut global = GlobalAdjustments::default();
         super::apply_base_look(&mut global, path, Some(&own), None);
+        // The share of lowered Highlights kept under raised Exposure, from
+        // the same decode's key and spread (a bright frame: all of it).
+        assert_eq!(
+            global.highlights_under_exposure,
+            crate::exposure_highlights::strength(
+                [0.1, 0.6, 0.3],
+                [0.05, 0.5, 0.7],
+                global.baseline_exposure
+            )
+        );
         assert_eq!(
             (
                 global.noise_level,

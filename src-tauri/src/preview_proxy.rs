@@ -286,6 +286,7 @@ fn measures_of(facts: Option<&SourceFacts>) -> Option<DecodeMeasures> {
         block_noise_level: facts.block_noise_level,
         image_key: facts.measured_image_key(),
         airlight: facts.airlight,
+        image_spread: facts.image_spread,
     })
 }
 
@@ -1222,6 +1223,7 @@ impl SourceData {
             facts.block_noise_level = measures.block_noise_level;
             facts.set_image_key(measures.image_key);
             facts.airlight = measures.airlight;
+            facts.image_spread = measures.image_spread;
         }
         SourceData {
             facts: Some(facts),
@@ -1582,6 +1584,17 @@ fn register_facts(source: &Path, header: &Header) {
                         .filter(|_| other.noise_level.map(f32::to_bits) == level.map(f32::to_bits))
                 });
             }
+            // Likewise the image spread (27, lowered Highlights under raised
+            // Exposure): of the same decode, told by its image key.
+            if facts.image_spread.is_none() && facts.image_key.is_some() {
+                let bits = |facts: &SourceFacts| {
+                    facts.measured_image_key().map(|key| key.map(f32::to_bits))
+                };
+                let key = bits(&facts);
+                facts.image_spread = newest_measure(source, |other| {
+                    other.image_spread.filter(|_| bits(other) == key)
+                });
+            }
             source_facts::register(&path, facts)
         }
         None => log::info!(
@@ -1592,7 +1605,7 @@ fn register_facts(source: &Path, header: &Header) {
 
 /// A decode measure (`read`) the newest facts of `source`'s previews that
 /// keep it hold, if any.
-fn newest_measure(source: &Path, read: impl Fn(&SourceFacts) -> Option<f32>) -> Option<f32> {
+fn newest_measure<T>(source: &Path, read: impl Fn(&SourceFacts) -> Option<T>) -> Option<T> {
     [ProxyKind::Full, ProxyKind::Standard]
         .into_iter()
         .filter_map(|kind| read_header(&proxy_path_of(source, kind)?)?.facts)
@@ -4302,6 +4315,7 @@ pub(crate) mod tests {
             block_noise_level: Some(0.008),
             image_key: Some([0.1, 0.6, 0.3]),
             airlight: Some(0.4),
+            image_spread: Some([0.05, 0.5, 0.7]),
         };
         write(
             &photo,

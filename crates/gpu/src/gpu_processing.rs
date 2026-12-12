@@ -4684,7 +4684,7 @@ struct FlareParams {
     _pad: [u32; 2],
 }
 
-const PREVIEW_PIPELINE_COUNT: usize = 1 << 43;
+const PREVIEW_PIPELINE_COUNT: usize = 1 << 44;
 /// The measured noise level above which the luminance noise reduction's
 /// edge-preserving pass fades in (shader.wgsl `LUMA_NR_EDGE_NOISE.x`).
 /// Exports of quieter photos, and of recipes without luminance noise
@@ -4720,7 +4720,7 @@ const LUMA_NR_EDGE_NOISE_START: f32 = 0.005;
 /// 549755813888, raised Shadows' deep lift and median-key gain of tone
 /// version 28 1099511627776, fixed-in-pixels two-scale Texture of structure
 /// version 4 2199023255552, lowered Clarity of clarity version 5
-/// 4398046511104.
+/// 4398046511104, lowered Highlights under raised Exposure 8796093022208.
 const ALL_PREVIEW_FEATURES: usize = PREVIEW_PIPELINE_COUNT - 1;
 /// Contrast, Shadows, Whites or Blacks on the photo or a layer. With the
 /// relight bit, the costliest code for a cold NVIDIA driver cache to compile:
@@ -4913,6 +4913,11 @@ const STRUCTURE_V4_FEATURE: usize = 1 << 41;
 /// `clarity_lower_gain`), compiled only for recipes that lower Clarity so
 /// other recipes keep their bits.
 const CLARITY_LOWER_FEATURE: usize = 1 << 42;
+/// Lowered Highlights under raised Exposure (`EXPOSURE_HIGHLIGHTS`, shader
+/// `exposure_highlights_weights`, `exposure_highlights_shoulder`), compiled
+/// only for recipes that can have both on a photo whose rule changes them
+/// (`exposure_highlights`), so other recipes keep their bits.
+const EXPOSURE_HIGHLIGHTS_FEATURE: usize = 1 << 43;
 
 /// Slots per page of a [`VariantTable`]: features that differ only in the
 /// low bits (detail, noise reduction, tone, relight, sharpening responses)
@@ -5281,6 +5286,11 @@ pub struct GpuProcessor {
     /// `range2_pipelines` with lowered Clarity (`CLARITY_LOWER`), with or
     /// without Structure version 4 (`clarity_lower_slot`).
     clarity_lower_general_pipelines:
+        VariantTable<std::sync::OnceLock<Option<wgpu::ComputePipeline>>>,
+    /// `range2_pipelines` with lowered Highlights under raised Exposure
+    /// (`EXPOSURE_HIGHLIGHTS`), with or without Structure version 4 and
+    /// lowered Clarity (`exposure_highlights_slot`).
+    exposure_highlights_general_pipelines:
         VariantTable<std::sync::OnceLock<Option<wgpu::ComputePipeline>>>,
     /// The global curve table in `curve_luts_buffer`'s first slot.
     curve_table_loaded: Mutex<Option<Arc<Vec<[f32; 4]>>>>,
@@ -6692,6 +6702,35 @@ fn structure_v4(adjustments: &AllAdjustments) -> bool {
         && (g.structure != 0.0 || masks().any(|m| m.structure != 0.0))
 }
 
+/// Whether the recipe can lower Highlights under raised Exposure on a photo
+/// whose rule changes that (`EXPOSURE_HIGHLIGHTS`; engine
+/// exposure_highlights.rs): a RAW with the Camera Raw look and the tone
+/// version that has the rule, a share of the pull between none and all, and
+/// both sliders that way on the photo or a layer. Either slider alone, and
+/// every other photo, keeps the pipeline it had.
+fn exposure_highlights(adjustments: &AllAdjustments) -> bool {
+    let g = &adjustments.global;
+    let masks = || {
+        adjustments
+            .mask_adjustments
+            .iter()
+            .take(adjustments.mask_count as usize)
+    };
+    exposure_highlights_photo(g)
+        && (g.exposure > 0.0 || masks().any(|m| m.exposure > 0.0))
+        && (g.highlights < 0.0 || masks().any(|m| m.highlights < 0.0))
+}
+
+/// Whether the rule for lowered Highlights under raised Exposure changes
+/// this photo at all (shader `exposure_highlights_active`).
+fn exposure_highlights_photo(g: &crate::image_processing::GlobalAdjustments) -> bool {
+    g.is_raw_image == 1
+        && g.tonemapper_mode == 3
+        && ToneVersion::from_uniform(g.tone_version).highlights_under_exposure()
+        && g.highlights_under_exposure > 0.0
+        && g.highlights_under_exposure < 1.0
+}
+
 /// Whether the recipe lowers Clarity of clarity version 5, on the photo or a
 /// layer (`CLARITY_LOWER`).
 fn clarity_lower(adjustments: &AllAdjustments) -> bool {
@@ -7149,6 +7188,11 @@ fn preview_features(adjustments: &AllAdjustments) -> usize {
         } else {
             0
         }
+        | if exposure_highlights(adjustments) {
+            EXPOSURE_HIGHLIGHTS_FEATURE
+        } else {
+            0
+        }
         | if dehaze_v2 { DEHAZE_V2_FEATURE } else { 0 }
         | if glow { GLOW_FEATURE } else { 0 }
         | if halation { HALATION_FEATURE } else { 0 }
@@ -7301,6 +7345,7 @@ fn needs_feature_pipeline(adjustments: &AllAdjustments) -> bool {
         || presence_v3(adjustments)
         || structure_v4(adjustments)
         || clarity_lower(adjustments)
+        || exposure_highlights(adjustments)
         || dehaze_v2(adjustments)
         || dehaze_v3(adjustments)
 }
@@ -7559,6 +7604,14 @@ fn clarity_lower_slot(mixer_slot: usize, structure_v4: bool) -> usize {
     mixer_slot * 2 + usize::from(structure_v4)
 }
 const _: () = assert!(MIXER_FEATURE_SLOTS * 2 <= PREVIEW_PIPELINE_COUNT);
+
+/// The slot in `GpuProcessor::exposure_highlights_general_pipelines` of a
+/// `mixer_feature_slot`, with or without Structure version 4 and lowered
+/// Clarity.
+fn exposure_highlights_slot(mixer_slot: usize, structure_v4: bool, clarity_lower: bool) -> usize {
+    clarity_lower_slot(mixer_slot, structure_v4) * 2 + usize::from(clarity_lower)
+}
+const _: () = assert!(MIXER_FEATURE_SLOTS * 4 <= PREVIEW_PIPELINE_COUNT);
 
 /// Per mask layer: the curve data its table was built from, and whether the
 /// table passed the tolerance check. Rebuilt only when that layer changes.
@@ -9111,6 +9164,7 @@ fn variant_constants(
         ("SHADOWS_V28", ((features >> 40) & 1) as f64),
         ("STRUCTURE_V4", ((features >> 41) & 1) as f64),
         ("CLARITY_LOWER", ((features >> 42) & 1) as f64),
+        ("EXPOSURE_HIGHLIGHTS", ((features >> 43) & 1) as f64),
     ];
     if deferred {
         constants.push(("DEFER_OUTPUT", 1.0));
@@ -10288,6 +10342,7 @@ impl GpuProcessor {
             mixer_feature_pipelines: MixerFeaturePipelines::new(),
             structure_v4_general_pipelines: variant_table(),
             clarity_lower_general_pipelines: variant_table(),
+            exposure_highlights_general_pipelines: variant_table(),
             curve_table_loaded: Mutex::new(None),
             detail_bgl,
             detail_layout,
@@ -11760,7 +11815,26 @@ impl GpuProcessor {
             let clarity_lower = clarity_lower(adjustments);
             let dehaze = dehaze_v2(adjustments);
             let dehaze3 = dehaze_v3(adjustments);
-            let slot = if clarity_lower {
+            let slot = if exposure_highlights(adjustments) {
+                &self.exposure_highlights_general_pipelines[exposure_highlights_slot(
+                    mixer_feature_slot(
+                        0,
+                        vibrance_level(adjustments),
+                        tone_level(adjustments),
+                        sharpen_level(adjustments),
+                        relight_range_level(adjustments),
+                        long,
+                        profile,
+                        edge,
+                        hsl,
+                        presence,
+                        dehaze,
+                        dehaze3,
+                    ),
+                    structure_v4,
+                    clarity_lower,
+                )]
+            } else if clarity_lower {
                 &self.clarity_lower_general_pipelines[clarity_lower_slot(
                     mixer_feature_slot(
                         0,
@@ -12578,8 +12652,28 @@ impl GpuProcessor {
         let clarity_lower = clarity_lower(adjustments);
         let dehaze = dehaze_v2(adjustments);
         let dehaze3 = dehaze_v3(adjustments);
+        let exposure_highlights = exposure_highlights(adjustments);
         let on = |enabled: bool| if enabled { 1.0 } else { 0.0 };
-        let slot = if clarity_lower {
+        let slot = if exposure_highlights {
+            &self.exposure_highlights_general_pipelines[exposure_highlights_slot(
+                mixer_feature_slot(
+                    output.index(),
+                    vibrance,
+                    tone,
+                    sharpen,
+                    level,
+                    long,
+                    profile,
+                    edge,
+                    hsl,
+                    presence,
+                    dehaze,
+                    dehaze3,
+                ),
+                structure_v4,
+                clarity_lower,
+            )]
+        } else if clarity_lower {
             &self.clarity_lower_general_pipelines[clarity_lower_slot(
                 mixer_feature_slot(
                     output.index(),
@@ -12669,6 +12763,7 @@ impl GpuProcessor {
                         ("PRESENCE_V3", on(presence)),
                         ("STRUCTURE_V4", on(structure_v4)),
                         ("CLARITY_LOWER", on(clarity_lower)),
+                        ("EXPOSURE_HIGHLIGHTS", on(exposure_highlights)),
                         ("DEHAZE_V2", on(dehaze)),
                         ("DEHAZE_V3", on(dehaze3)),
                     ],
