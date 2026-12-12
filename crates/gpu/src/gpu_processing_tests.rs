@@ -1202,26 +1202,30 @@ fn lowered_highlights_under_raised_exposure_compile_only_for_their_recipes() {
         preview_features(&adjusted(&pair, 0.5, 1)) & EXPOSURE_HIGHLIGHTS_FEATURE,
         0
     );
-    // The Basic panel's variant (which also exports under a compile limit)
-    // holds it for the same recipes only: an edit with either slider alone
-    // exports with the variant it had (EXHL4 review r1).
+    // The Basic panel's variant of a photograph the rule changes holds the
+    // block whatever the sliders say, so the first drag of one slider
+    // across the other compiles nothing (EXHL4 review r2); the export under
+    // a compile limit, which renders with that variant otherwise, takes the
+    // bit by its recipe, so an edit with either slider alone exports with
+    // the variant it had (review r1).
     let basic = |profile: &serde_json::Value, share: f32| {
         idle_compiles::basic_features(0, &adjusted(profile, share, 3)) & EXPOSURE_HIGHLIGHTS_FEATURE
     };
+    let exported = |profile: &serde_json::Value, share: f32| {
+        export_display_features(&adjusted(profile, share, 3)) & EXPOSURE_HIGHLIGHTS_FEATURE
+    };
     assert_eq!(basic(&pair, 0.5), EXPOSURE_HIGHLIGHTS_FEATURE);
-    for (edit, share) in [
-        (pair.clone(), 1.0),
-        (current(json!({})), 0.5),
-        (current(json!({"exposure": 1.0})), 0.5),
-        (current(json!({"highlights": -40})), 0.5),
+    assert_eq!(exported(&pair, 0.5), EXPOSURE_HIGHLIGHTS_FEATURE);
+    for edit in [
+        current(json!({})),
+        current(json!({"exposure": 1.0})),
+        current(json!({"highlights": -40})),
     ] {
-        assert_eq!(basic(&edit, share), 0, "{edit} at {share}");
-        assert_eq!(
-            export_display_features(&adjusted(&edit, share, 3)) & EXPOSURE_HIGHLIGHTS_FEATURE,
-            0,
-            "{edit} at {share}"
-        );
+        assert_eq!(basic(&edit, 0.5), EXPOSURE_HIGHLIGHTS_FEATURE, "{edit}");
+        assert_eq!(exported(&edit, 0.5), 0, "{edit}");
+        assert_eq!((basic(&edit, 1.0), basic(&edit, 0.0)), (0, 0), "{edit}");
     }
+    assert_eq!((basic(&pair, 1.0), exported(&pair, 1.0)), (0, 0));
 }
 
 /// A photo for lowered Clarity: a flat grey left third, and on the right a

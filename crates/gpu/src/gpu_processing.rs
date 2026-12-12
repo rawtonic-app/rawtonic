@@ -7396,7 +7396,7 @@ fn refuses_export(inlined: usize) -> bool {
 /// the session.
 fn export_display_features(adjustments: &AllAdjustments) -> usize {
     let features = preview_features(adjustments);
-    if features & idle_compiles::BASIC_FEATURES == 0 {
+    let superset = if features & idle_compiles::BASIC_FEATURES == 0 {
         features
     } else if effect_passes::here() {
         // With the effect passes one variant serves the frames and the
@@ -7404,7 +7404,12 @@ fn export_display_features(adjustments: &AllAdjustments) -> usize {
         idle_compiles::serving_features(features, adjustments)
     } else {
         idle_compiles::basic_features(features, adjustments)
-    }
+    };
+    // Lowered Highlights under raised Exposure by the recipe, not by the
+    // photo as the Basic superset takes it for drags: an edit with either
+    // slider alone exports with the variant it had before the rule (its
+    // bytes; the editor's variant of such a photo holds the block idle).
+    superset & !EXPOSURE_HIGHLIGHTS_FEATURE | (features & EXPOSURE_HIGHLIGHTS_FEATURE)
 }
 
 /// The variant code of the detail stage alone (shader.wgsl `detail_stage`):

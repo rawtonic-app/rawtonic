@@ -1012,17 +1012,21 @@ fn made_for_exactly(header: &Header, source: &Path, kind: ProxyKind, recipe: &Va
         == wanted_variant(&header_frames(header, source, kind), source, recipe)
 }
 
-/// Whether the preview with `header` of the RAW `source` keeps an image key
-/// without the image spread (its facts predate version 27) that `recipe`
-/// renders by (`exposure_highlights::in_recipe`). A preview without any
-/// measured key (a tiny or black frame) has no spread to wait for.
-fn lacks_image_spread(header: &Header, source: &Path, recipe: &Value) -> bool {
-    header
-        .facts
-        .as_ref()
-        .is_some_and(|facts| facts.image_key.is_some() && facts.image_spread.is_none())
-        && crate::formats::is_raw_file(source)
-        && rawtonic_engine::exposure_highlights::in_recipe(recipe)
+/// Whether the Standard preview a tile of the RAW `source` with `recipe` is
+/// developed from keeps the image spread (facts version 27 on): only then
+/// does the tile show how lowered Highlights under raised Exposure render
+/// from the decode (`exposure_highlights`). A preview from before it renders
+/// the pair as it did, until a decode renews it, like every measure added
+/// to the facts before (airlight, block noise level); the tile's key
+/// follows (`thumbnails.rs`).
+pub(crate) fn standard_keeps_image_spread(source: &Path, recipe: &Value) -> bool {
+    // The first preview that may show the recipe decides, as for
+    // `standard_display_copy_is_stale`.
+    preview_paths(source, ProxyKind::Standard, Some(recipe))
+        .filter_map(|path| read_header(&path))
+        .find(|header| standard_recipe_fits(header, source, recipe) != Some(false))
+        .and_then(|header| header.facts)
+        .is_some_and(|facts| facts.image_spread.is_some())
 }
 
 /// Check the original and decoder preferences of the selected proxy.
@@ -1069,14 +1073,6 @@ fn header_is_current(
             &master,
             true,
         );
-    }
-    // A preview from before the image spread (facts version 27) does not
-    // stand for a recipe that lowers Highlights under raised Exposure: its
-    // render would keep the whole pull while Develop and the export, from
-    // the decode, pull by the photo's share. The decode it falls back to
-    // renews the preview with the spread.
-    if recipe.is_some_and(|recipe| lacks_image_spread(header, source, recipe)) {
-        return false;
     }
     let master = master_recipe(source);
     let source_str = source.to_string_lossy();
@@ -2569,6 +2565,18 @@ pub(crate) fn write_for_test(source: &Path, image: &DynamicImage, size: u32) {
 pub(crate) fn record_standard_frames_for_test(source: &Path, frames: Vec<u32>) {
     tests::edit_header(&proxy_path(source).unwrap(), |header| {
         header.facts.as_mut().unwrap().frames = Some(frames);
+    });
+}
+
+/// Test hook: the Standard preview of `source` keeps the image key and
+/// spread `measured` of its decode (None: a preview from before the spread,
+/// with the key alone).
+#[cfg(test)]
+pub(crate) fn record_image_spread_for_test(source: &Path, measured: Option<[f32; 3]>) {
+    tests::edit_header(&proxy_path(source).unwrap(), |header| {
+        let facts = header.facts.as_mut().unwrap();
+        facts.set_image_key(Some([0.1, 0.6, 0.3]));
+        facts.image_spread = measured;
     });
 }
 
@@ -4321,14 +4329,13 @@ pub(crate) mod tests {
         assert!(read(&moved, &settings).is_some(), "kept where it was");
     }
 
-    /// EXHL4 review r1: a preview from before the image spread does not
-    /// stand for a recipe that lowers Highlights under raised Exposure while
-    /// the RAW can be read (Compare and the browser would render the whole
-    /// pull, Develop and the export the photo's share); for every other
-    /// recipe, and once it keeps the spread, it does.
+    /// EXHL4 review r1/r2: a preview from before the image spread still
+    /// stands for every recipe (rejecting it sent Compare and the browser to
+    /// a fast decode without any measures), and says that it does not keep
+    /// the spread, so a tile developed from it keeps its key until a decode
+    /// renews the preview (`standard_keeps_image_spread`, thumbnails.rs).
     #[test]
-    fn a_preview_without_the_image_spread_does_not_stand_for_lowered_highlights_under_raised_exposure()
-     {
+    fn a_preview_says_whether_it_keeps_the_image_spread() {
         let dir = tempfile::tempdir().unwrap();
         let photo = session_with_photo(dir.path(), b"raw bytes");
         let settings = AppSettings::default();
@@ -4353,10 +4360,13 @@ pub(crate) mod tests {
             serde_json::json!({"exposure": -1.0, "highlights": -40}),
         ];
         let current = |recipe: &Value| standard_header_is_current(&photo, &settings, recipe);
+        let keeps = |recipe: &Value| standard_keeps_image_spread(&photo, recipe);
         let image = gradient(80, 60);
+        // No preview: nothing keeps it.
+        assert!(!keeps(&pair));
         write(&photo, &image, 40, &settings, variant, Some(measures(None))).unwrap();
-        assert!(single.iter().all(current));
-        assert!(!current(&pair) && !current(&on_layers));
+        assert!(single.iter().all(current) && current(&pair) && current(&on_layers));
+        assert!(!keeps(&pair) && !keeps(&on_layers));
         let spread = Some([0.05, 0.5, 0.7]);
         write(
             &photo,
@@ -4367,12 +4377,13 @@ pub(crate) mod tests {
             Some(measures(spread)),
         )
         .unwrap();
-        assert!(single.iter().all(current));
-        assert!(current(&pair) && current(&on_layers));
-        // A preview of a frame without any measured key has no spread to
-        // wait for: it stands as before.
-        write(&photo, &image, 40, &settings, variant, None).unwrap();
-        assert!(current(&pair));
+        assert!(single.iter().all(current) && current(&pair) && current(&on_layers));
+        assert!(keeps(&pair) && keeps(&on_layers));
+        // And its measures reach the render with the spread.
+        assert_eq!(
+            read(&photo, &settings).unwrap().measures,
+            Some(measures(spread))
+        );
     }
 
     /// A preview keeps the measures of the decode it was made from, not the
