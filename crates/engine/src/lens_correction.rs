@@ -558,6 +558,23 @@ impl LensDistortionParams {
         self
     }
 
+    /// The same parameters framed so the corrected photo keeps the
+    /// uncorrected one's scale at its centre (its focal length), zoomed in
+    /// further only where the frame would not fill, never wider: how a
+    /// camera's built-in correction frames. For a PTLens fit mapping corner
+    /// to corner (`get_distortion_params`, model 1) that is a minimum zoom of
+    /// its constant term d = 1 − a − b − c, the centre's scale; a
+    /// pincushion's d below 1 keeps the fill as it is. Others unchanged.
+    pub fn keeping_centre_scale(self) -> Self {
+        if self.model == 1 && self.convention == 0 {
+            let d = 1.0 - self.k1 - self.k2 - self.k3;
+            let zoom = self.zoom.max(d);
+            self.with_zoom(zoom)
+        } else {
+            self
+        }
+    }
+
     /// The same parameters with the zoom as the camera's framing itself
     /// (`exact`) or as its minimum.
     pub fn with_exact_zoom(mut self, exact: bool) -> Self {
@@ -1803,6 +1820,22 @@ mod tests {
         let x: f64 = 1.0 / 1.6;
         let expected = 1.0 - 2.0777 * x.powi(2) + 2.2485 * x.powi(4) - 1.0106 * x.powi(6);
         assert!((brightness(&apsc, 1.0) - expected).abs() < 1e-4);
+    }
+
+    /// The built-in framing's minimum zoom is the corner-to-corner fit's
+    /// centre scale d; a pincushion (d < 1) and lensfun's own conventions
+    /// keep theirs.
+    #[test]
+    fn keeping_the_centre_scale_zooms_to_the_fits_constant_term() {
+        let barrel = LensDistortionParams::ptlens(0.2, -0.5, 0.05, [0.0; 3]).keeping_centre_scale();
+        assert!((barrel.zoom - 1.25).abs() < 1e-12);
+        assert!(!barrel.exact_zoom);
+        let pincushion =
+            LensDistortionParams::ptlens(0.0, 0.03, 0.0, [0.0; 3]).keeping_centre_scale();
+        assert_eq!(pincushion.zoom, 1.0);
+        let mut own = LensDistortionParams::ptlens(0.2, -0.5, 0.05, [0.0; 3]);
+        own.convention = super::lensfun_profile::CONVENTION;
+        assert_eq!(own.keeping_centre_scale().zoom, 1.0);
     }
 
     fn tca_params(tca: &str) -> LensDistortionParams {

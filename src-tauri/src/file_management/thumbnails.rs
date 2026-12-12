@@ -301,20 +301,31 @@ std::thread_local! {
         const { std::cell::Cell::new(rawtonic_engine::source_facts::VERSION) };
 }
 
-/// The key a never-edited RAW's tile (no lens mode) was cached under by the
-/// previous `source_facts::VERSION` (LCOMP1 raised it to 25 for the
-/// compacts' lensfun default): its current form otherwise, so a tile whose
-/// original is unavailable is found after an upgrade. `None` where the key
-/// does not name the facts version.
-fn thumbnail_hash_before_facts(
+/// The `source_facts::VERSION` of the oldest release whose never-edited
+/// tiles may still be cached (0.1.0-beta.1).
+const OLDEST_RELEASED_FACTS_VERSION: u32 = 24;
+
+/// The keys a never-edited RAW's tile (no lens mode) was cached under by
+/// earlier `source_facts::VERSION`s back to the oldest release's (LCOMP1
+/// raised it to 25 for the compacts' lensfun default, LENSK1F to 26 for the
+/// PowerShots' framing), newest first: their current form otherwise, so a
+/// tile whose original is unavailable is found after an upgrade from any of
+/// them. Empty where the key does not name the facts version.
+fn thumbnail_hashes_before_facts(
     path_str: &str,
     adjustments_bytes: &[u8],
     engine: u32,
-) -> Option<String> {
-    let previous = rawtonic_engine::source_facts::VERSION.checked_sub(1)?;
-    let now = thumbnail_hash_for_engine(path_str, adjustments_bytes, engine)?;
-    thumbnail_hash_for_facts(path_str, adjustments_bytes, engine, previous)
+) -> Vec<String> {
+    let Some(now) = thumbnail_hash_for_engine(path_str, adjustments_bytes, engine) else {
+        return Vec::new();
+    };
+    (OLDEST_RELEASED_FACTS_VERSION..rawtonic_engine::source_facts::VERSION)
+        .rev()
+        .filter_map(|version| {
+            thumbnail_hash_for_facts(path_str, adjustments_bytes, engine, version)
+        })
         .filter(|before| *before != now)
+        .collect()
 }
 
 fn thumbnail_hash_for_facts(
@@ -2965,10 +2976,14 @@ fn older_tile_keys_of_engine(path_str: &str, adjustments_bytes: &[u8], engine: u
         thumbnail_hash_with_display_copy_renewed(path_str, adjustments_bytes, engine),
         thumbnail_hash_with_display_copy_held(path_str, adjustments_bytes, engine),
         thumbnail_hash_before_refreshes(path_str, adjustments_bytes, engine),
-        thumbnail_hash_before_facts(path_str, adjustments_bytes, engine),
     ]
     .into_iter()
     .flatten()
+    .chain(thumbnail_hashes_before_facts(
+        path_str,
+        adjustments_bytes,
+        engine,
+    ))
     .collect()
 }
 
@@ -4322,19 +4337,47 @@ mod share_lookup_tests {
         let engine = crate::preview_proxy::ENGINE_VERSION;
         let preset = br#"{"exposure":0.5}"#;
         let new = super::compute_thumbnail_cache_hash(&path, preset).unwrap();
-        let before = super::thumbnail_hash_before_facts(&path, preset, engine).unwrap();
-        assert_ne!(new, before);
-        assert!(super::older_tile_keys(&path, preset).contains(&before));
+        let before = super::thumbnail_hashes_before_facts(&path, preset, engine);
+        assert!(!before.is_empty() && !before.contains(&new));
+        let older = super::older_tile_keys(&path, preset);
+        assert!(before.iter().all(|key| older.contains(key)));
         // Back to the current version afterwards.
         assert_eq!(
             super::compute_thumbnail_cache_hash(&path, preset).unwrap(),
             new
         );
         let lens_set = br#"{"exposure":0.5,"lensCorrectionMode":"manual"}"#;
-        assert_eq!(
-            super::thumbnail_hash_before_facts(&path, lens_set, engine),
-            None
-        );
+        assert!(super::thumbnail_hashes_before_facts(&path, lens_set, engine).is_empty());
+    }
+
+    /// Every facts version since the oldest release keys an offline tile
+    /// that is still looked for: a tile cached by 0.1.0-beta.1 (facts 24)
+    /// is found two version bumps later, not only the one just before.
+    #[test]
+    fn a_never_edited_tile_of_the_oldest_release_is_found() {
+        let temp = tempfile::tempdir().unwrap();
+        let raw = temp.path().join("IMG_1995.CR2");
+        std::fs::write(&raw, b"not read for the key").unwrap();
+        let path = raw.to_string_lossy().into_owned();
+        let engine = crate::preview_proxy::ENGINE_VERSION;
+        let preset = br#"{"exposure":0.5}"#;
+        let beta1 = super::thumbnail_hash_for_facts(
+            &path,
+            preset,
+            engine,
+            super::OLDEST_RELEASED_FACTS_VERSION,
+        )
+        .unwrap();
+        let previous = super::thumbnail_hash_for_facts(
+            &path,
+            preset,
+            engine,
+            rawtonic_engine::source_facts::VERSION - 1,
+        )
+        .unwrap();
+        assert_ne!(beta1, previous);
+        let older = super::older_tile_keys(&path, preset);
+        assert!(older.contains(&beta1) && older.contains(&previous));
     }
 
     /// A RAW tile of a new edit (a Reset's recipe) changes its key with
@@ -6467,8 +6510,13 @@ mod lens_tile_tests {
         let settings = AppSettings::default();
         let lookup = || ThumbnailCacheEntry::lookup(path, dir, &settings, |_, _| {}).unwrap();
         let online = lookup().developed_hash;
-        let old =
-            thumbnail_hash_before_facts(path, b"", crate::preview_proxy::ENGINE_VERSION).unwrap();
+        let old = thumbnail_hash_for_facts(
+            path,
+            b"",
+            crate::preview_proxy::ENGINE_VERSION,
+            rawtonic_engine::source_facts::VERSION - 1,
+        )
+        .unwrap();
         std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o000)).unwrap();
         if std::fs::File::open(&source).is_ok() {
             return;

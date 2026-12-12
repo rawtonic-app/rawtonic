@@ -67,9 +67,9 @@ def gate_recipe(src):
     `embedded_lens::apply_default_checked`: the camera's own lens data, else a Lensfun profile only for a
     Canon EOS R CR3/DNG whose EXIF lens name matches one Lensfun lens exactly, or for the fixed lens of a
     compact Camera Raw corrects by default (Nikon COOLPIX unless Auto distortion control was Off, PowerShot CR2s
-    from lens-data layout 3 on) via its camera mount; `embedded_lens::lensfun_default`). The Develop editor differs on that
-    Lensfun fallback: it reads only the camera's data (`get_camera_lens_profile`), so those photos show no
-    correction there (GATELENS1, a gap of the editor, not of the gate). With the fixture's `"manual"` mode and
+    from lens-data layout 3 on) via its camera mount; `embedded_lens::lensfun_default`). The Develop editor starts
+    a never-edited RAW with the same default, Lensfun fallback included (`get_camera_lens_profile` with
+    `never_edited`: `embedded_lens::never_edited_lens`, DEVLENS1). With the fixture's `"manual"` mode and
     no lens data the gate rendered without any lens correction while Camera Raw's references correct
     vignetting: corners up to −1.4 EV (CAMB1, notes benchmark-results/camb1-2026-12-11)."""
     rec = json.loads((Path(src) / NEW_EDIT_RECIPE).read_text())
