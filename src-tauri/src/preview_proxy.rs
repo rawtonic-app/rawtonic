@@ -152,7 +152,8 @@ const READ_VERSIONS: [u32; 3] = [1, 2, 3];
 /// (WB2000 magenta sun) (2026-11-29).
 /// 67: Sony YCbCr raws (M and S raw sizes) are camera RGB under their as-shot
 /// multipliers instead of balanced RGB under unity (2026-12-11).
-pub const ENGINE_VERSION: u32 = 67;
+/// 68: RAF decode uses fixed black levels for 22 Fujifilm models (2026-12-12).
+pub const ENGINE_VERSION: u32 = 68;
 /// What a reduced copy (a Standard proxy, a thumbnail's source) keeps of the
 /// photograph's colours. 1: colours beyond sRGB (the working space's negative
 /// channels) survive the reduction, as the export develops them (2026-11-21;
