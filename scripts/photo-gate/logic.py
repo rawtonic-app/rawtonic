@@ -56,7 +56,9 @@ HALO_SLACK = 0.25
 HALO_MEDIAN_GROWTH = 0.15    # L* an edit's median Halo90 excess over Camera Raw (over the photos) may grow
 # MESSBAU1 (2026-12-12), notes benchmark-results/messbau1-2026-12-12: growth budgets against the baseline only where
 # both perception studies (MESS2A, MESS2B) and BLIND2 point at a visible loss; never an absolute bar against Camera Raw.
-BLACK_EDGE_GROWTH = 0.5      # percentage points of the frame the default render's pure black border may grow ...
+BLACK_EDGE_GROWTH = 1.5      # percentage points of the frame the default render's pure black border may grow ...
+                             # (near-black shadows of dark scenes cross L* 0.5 easily: a 1 % colour change moved it up
+                             # to 1.35 pp on c043 and hi02; c043's missing lens crop is +2.2 pp, lens corners +2.6 pp)
 BLACK_EDGE_SLACK = 0.5       # ... failing only where it then exceeds Camera Raw's by more than this (black lens corners)
 CHROMA_DROP = 0.03           # a photo x edit's saturated-colour chroma ratio (ours / Camera Raw on C* > 30) may fall ...
 CHROMA_SLACK = 0.03          # ... failing only where it ends paler than Camera Raw by more than this (< 0.97)
@@ -265,7 +267,7 @@ def decide(photos, ids, results, base, partial=False, compared=False):
         if black_edge_worse(r, b):
             # framing is measured on each image's own frame, without the registration: an unregistered photo fails too
             failures.append(f"{k[0]}/{k[1]} pure black border {b['black_edge']:.2f} -> {r['black_edge']:.2f} % of the frame "
-                            f"(Camera Raw {r['black_edge_cr']:.2f} %): black corners or edges grew by more than "
+                            f"(Camera Raw {r['black_edge_cr']:.2f} %): pure black at the frame's edge (lens corners, crushed shadows) grew by more than "
                             f"{BLACK_EDGE_GROWTH} pp")
         if r.get("geometry_moved"):
             warnings.append(f"{k[0]}/{k[1]} geometry moved by {r['geometry_moved']:.2f} px against the baseline"

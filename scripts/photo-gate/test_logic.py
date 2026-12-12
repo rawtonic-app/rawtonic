@@ -434,6 +434,9 @@ class DirectedRules(unittest.TestCase):
         res = self.full(black_edge=0.2, black_edge_cr=3.0)
         res[("p2", "def")] = summ(black_edge=2.9, black_edge_cr=3.0)
         self.assertEqual(self.gate(res, base)[0], logic.PASS)
+        # near-black shadows of a dark scene crossing L* 0.5 by a small tone change: within the budget
+        res[("p2", "def")] = summ(black_edge=1.2, black_edge_cr=0.0)
+        self.assertEqual(self.gate(res, self.full(black_edge=0.0, black_edge_cr=0.0))[0], logic.PASS)
 
     def test_a_baseline_without_the_directed_fields_is_not_judged(self):
         res = self.full(chroma_sat=0.5, black_edge=9.0, black_edge_cr=0.0)
