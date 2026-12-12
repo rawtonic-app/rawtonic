@@ -25,7 +25,8 @@
 //! halo) within version 4's. Version 4 failed by up to 16 L* (rims) and
 //! 2.3 × (edge-band variance against the flat's change). Lowered Clarity
 //! (`clarity_lower`, CLDM1) flattens the medium scale by design, so its
-//! rims are held to CLDM1's measured values instead (see `cap`).
+//! rims are held to CLDM1's measured values instead (see `cap`), beside
+//! Camera Raw's measured rims on the same charts (`camera_raw_rim`).
 //!
 //! Run: `cargo test -p rawtonic-gpu -- --ignored clarity_rim`;
 //! `CLARITY_RIM_OUT=<file>` writes the measurement as JSON to a new file,
@@ -344,6 +345,23 @@ fn measure(l: &Layout, reference: &[f32], edit: &[f32]) -> (Vec<BarMeasure>, [f6
     (out, plateaus)
 }
 
+/// Camera Raw 18.7's largest rim (L*, the wide block) at lowered Clarity
+/// `amount` on this chart, written as a DNG of our own with every level
+/// scaled so that a RAW renders its bars at this chart's L* (about 60):
+/// CLDRIM1, notes: benchmark-results/cldrim1-2026-12-12.
+fn camera_raw_rim(short_side: u32, dark: bool, amount: i32) -> f64 {
+    match (short_side > 1080, dark, amount <= -100) {
+        (false, true, false) => 6.7,
+        (false, true, true) => 11.7,
+        (true, true, false) => 7.3,
+        (true, true, true) => 12.8,
+        (false, false, false) => 4.3,
+        (false, false, true) => 7.5,
+        (true, false, false) => 4.7,
+        (true, false, true) => 8.2,
+    }
+}
+
 /// A layer covering the whole photo with Clarity +100 and nothing else.
 fn clarity_layer(recipe: &mut Value) {
     recipe["masks"] = json!([{"id": "all", "name": "all", "visible": true, "invert": false, "opacity": 100,
@@ -414,34 +432,49 @@ fn clarity_rim() {
                         let blotch = b.mottle_block / b.mottle_block_reference * b.flat_gain_block;
                         let mottled = mottle > 1.2 * b.flat_gain.max(1.0)
                             || (blotch.is_finite() && blotch > 1.2 * b.flat_gain_block.max(1.0));
-                        let bad = if amount < 0 {
+                        let (bad, bar) = if amount < 0 {
                             // Lowered Clarity (`clarity_lower`) flattens the
                             // medium scale (2.5 % of the long edge) the way
                             // Camera Raw's does, so a structure that wide
                             // darkens towards its edges by design: its photos'
                             // Halo90 stays below Camera Raw's in the median
                             // (CLDM1, notes: benchmark-results/
-                            // cldm1-2026-12-11). Camera Raw's own rims on this
-                            // chart are not measured; until they are, the
-                            // rims may not grow beyond CLDM1's (largest at the
-                            // wide block: 2.7 / 5.3 L* on the dark ground,
-                            // 5.6 / 9.4 on the moderate one at −50 / −100).
+                            // cldm1-2026-12-11). The rims may not grow beyond
+                            // CLDM1's (largest at the wide block: 2.7 / 5.3
+                            // L* on the dark ground, 5.6 / 9.4 on the moderate
+                            // one at −50 / −100). Camera Raw's on these charts
+                            // (`camera_raw_rim`, CLDRIM1) do not replace the
+                            // caps: on the dark ground ours stay below half of
+                            // Camera Raw's (the ground's noise keeps the
+                            // guided filters at the edge; a better result is
+                            // kept, not loosened to Camera Raw's), on the
+                            // moderate ground they are 0.6 to 1.1 L* above
+                            // Camera Raw's, a gap a pixel change must close
+                            // (G06) before the caps can move down to it.
                             let cap = match (ground < 0.01, amount <= -100) {
                                 (true, false) => 3.0,
                                 (true, true) => 5.8,
                                 (false, false) => 6.1,
                                 (false, true) => 10.3,
                             };
-                            b.rim > cap || (!wide && mottled)
-                        } else if wide {
-                            b.rim > version_4_halo[s] + 0.05
+                            let camera_raw = camera_raw_rim(short_side, ground < 0.01, amount);
+                            (
+                                b.rim > cap || (!wide && mottled),
+                                format!("cap {cap:.1}, Camera Raw's {camera_raw:.1}"),
+                            )
                         } else {
-                            b.rim > 1.0 || mottled
+                            let halo = version_4_halo[s];
+                            let bad = if wide {
+                                b.rim > halo + 0.05
+                            } else {
+                                b.rim > 1.0 || mottled
+                            };
+                            (bad, format!("version 4's wide halo {halo:.2}"))
                         };
                         if bad {
                             failures.push(format!(
-                                "{key}, {} px σ{}: rim {:.2} (version 4's wide halo {:.2}), edge-band variance × {mottle:.2} (flat × {:.2}), blotches × {blotch:.2} (flat × {:.2})",
-                                b.width, b.softness, b.rim, version_4_halo[s], b.flat_gain, b.flat_gain_block
+                                "{key}, {} px σ{}: rim {:.2} ({bar}), edge-band variance × {mottle:.2} (flat × {:.2}), blotches × {blotch:.2} (flat × {:.2})",
+                                b.width, b.softness, b.rim, b.flat_gain, b.flat_gain_block
                             ));
                         }
                     }
