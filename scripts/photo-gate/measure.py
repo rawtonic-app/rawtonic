@@ -4,7 +4,8 @@ Both images are 16-bit sRGB. Ours is exported at full size and reduced to the re
 INTER_AREA (as the references were). A registration of our default render to Camera Raw's default render
 (ECC affine, then a smooth cubic displacement field from phase correlation of gradient tiles: lens and
 geometry only, never local tone) is made once per baseline and reused for every edit and for the change
-under test, so a change is measured on the same pixels as its baseline.
+under test, so a change is measured on the same pixels as its baseline; a change that moved the geometry is
+registered from it through the measured geometry between our two renders (`chain_registration`, GATEREG1).
 
 Per photo x edit (CIEDE2000 on CIELAB D65):
   median, p95          over the registered pixels
@@ -235,6 +236,10 @@ def maps(reg):
         oy = cv2.remap(dy, gx, gy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
         mx, my = (cv2.remap(mx, xx + ox, yy + oy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE),
                   cv2.remap(my, xx + ox, yy + oy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE))
+    if reg.get("chain"):
+        # a geometry-moved render registered from the baseline's registration (chain_registration): the positions
+        # above are in the baseline render, the chain takes them to the same scene points in this render
+        mx, my = chain_apply(reg["chain"], mx, my)
     valid = (mx >= 2) & (my >= 2) & (mx < wo - 3) & (my < ho - 3)
     return mx, my, valid
 
@@ -564,7 +569,7 @@ def structure_mask(a16, b16):
     return cv2.dilate(m.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
 
 
-def geometry_shift(a16, b16):
+def geometry_shift(a16, b16, inside=None):
     """(shift, structured): p99 displacement (px) between two of our renders of one photo over the tiles that
     hold structure, and the share of 48 px tiles that do; inf when their sizes differ, None when the
     structured share is below GEOM_MIN_STRUCTURED (the frame is too sparse to tell a shift from noise).
@@ -573,10 +578,13 @@ def geometry_shift(a16, b16):
     The smooth field comes from 48 px tiles of gradient magnitude of rank-equalised log luminance, which
     turns noise on black into strong gradients: a moon on black read 0.59 px for two renders that differ only
     in noise (c140, renderVersion 25 vs 26). So the gradients count only inside `structure_mask`, and the p99
-    is taken over tiles holding structure, not over a field that is zero where nothing was measured."""
+    is taken over tiles holding structure, not over a field that is zero where nothing was measured.
+    inside: only these pixels count (b warped onto a's grid has no content outside their overlap)."""
     if a16.shape != b16.shape:
         return float("inf"), 1.0
     mask = structure_mask(a16, b16)
+    if inside is not None:
+        mask &= inside
 
     def gm(x):
         e = equalise(np.log(lum(f32(x)) + 1e-3))
@@ -591,6 +599,130 @@ def geometry_shift(a16, b16):
     if structured < GEOM_MIN_STRUCTURED:
         return None, structured
     return float(np.percentile(mag[covered], 99)), structured
+
+
+# A render whose geometry moved (geometry_shift > GEOM_MOVED_PX) is registered from the baseline's registration
+# composed with the measured geometry between our two renders (GATEREG1): an intended framing or distortion change
+# then lands on the same Camera Raw pixels as its baseline, instead of a fresh registration to Camera Raw whose
+# border fit differs from the baseline's and reads as edge spots (LENSK1F: 12 failures within 60 px of the border).
+GEOM_MOVED_PX = 0.5
+CHAIN_VERSION = 1
+CHAIN_MIN_PX = 1.0         # the similarity must move a frame corner by at least this much (see chain_registration)
+CHAIN_MAX_RESIDUAL = GEOM_MOVED_PX
+CHAIN_MIN_INLIERS = 50
+
+
+def similarity(a16, b16):
+    """(S, inliers): the similarity (2x3: scale, rotation, shift) taking a pixel of render a to the same scene point
+    in render b, fitted with RANSAC (fixed seed: the gate is deterministic) to SIFT matches of rank-equalised log
+    luminance (robust to the tone differences of two builds); None with fewer than CHAIN_MIN_INLIERS agreeing
+    matches."""
+    def u8(x):
+        return np.clip(equalise(np.log(lum(f32(x)) + 1e-3)) * 255 + 0.5, 0, 255).astype(np.uint8)
+    sift = cv2.SIFT_create(nfeatures=6000)
+    ka, da = sift.detectAndCompute(u8(a16), None)
+    kb, db = sift.detectAndCompute(u8(b16), None)
+    if da is None or db is None or len(ka) < CHAIN_MIN_INLIERS or len(kb) < CHAIN_MIN_INLIERS:
+        return None
+    good = [m[0] for m in cv2.BFMatcher(cv2.NORM_L2).knnMatch(da, db, k=2)
+            if len(m) == 2 and m[0].distance < 0.75 * m[1].distance]
+    if len(good) < CHAIN_MIN_INLIERS:
+        return None
+    pa = np.float32([ka[g.queryIdx].pt for g in good])
+    pb = np.float32([kb[g.trainIdx].pt for g in good])
+    cv2.setRNGSeed(20261212)
+    S, inl = cv2.estimateAffinePartial2D(pa, pb, method=cv2.RANSAC, ransacReprojThreshold=1.0, maxIters=5000,
+                                         confidence=0.999, refineIters=50)
+    if S is None or int(inl.sum()) < CHAIN_MIN_INLIERS:
+        return None
+    return S.astype(np.float64), int(inl.sum())
+
+
+def _field_at(r, qx, qy):
+    """A residual field (`_residual_field`, tile units) sampled at pixel positions."""
+    gx = ((qx - r["T"] / 2) / r["step"]).astype(np.float32)
+    gy = ((qy - r["T"] / 2) / r["step"]).astype(np.float32)
+    ox = cv2.remap(np.array(r["dx"], np.float32), gx, gy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    oy = cv2.remap(np.array(r["dy"], np.float32), gx, gy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    return ox, oy
+
+
+def chain_apply(chain, qx, qy):
+    """Positions in the baseline render -> the same scene points in the new render: the residual fields (the last
+    refinement first, as maps() composes them) and then the similarity."""
+    for r in reversed(chain["refine"]):
+        ox, oy = _field_at(r, qx, qy)
+        qx, qy = qx + ox, qy + oy
+    S = np.array(chain["similarity"])
+    return ((S[0, 0] * qx + S[0, 1] * qy + S[0, 2]).astype(np.float32),
+            (S[1, 0] * qx + S[1, 1] * qy + S[1, 2]).astype(np.float32))
+
+
+def chain_registration(base_reg, old16, new16, cr16):
+    """(reg, info): the registration of `new16` (a render whose geometry moved against the baseline render `old16`)
+    as the baseline's registration `base_reg` composed with the geometry from old16 to new16: a similarity (SIFT +
+    RANSAC), then two passes of the smooth residual field `register` uses (a distortion change a similarity cannot
+    follow; our two renders differ in geometry only, so this fit is far steadier than one to Camera Raw's tones).
+    reg is None, and the caller registers new16 to Camera Raw on its own, when
+      - no similarity was found,
+      - the similarity moves no frame corner by CHAIN_MIN_PX (1 px) or more: the moved geometry is then not a
+        framing change. Two renders of the same geometry fit 0.25 px from identity at most (median 0.02 px) over
+        the val photos' default vs Exposure +2 renders (89 of 90; c140, a moon on black, gives no fit; GATEREG1);
+        1 px is four times that and twice the 0.5 px move that starts this path, so a fit near identity never
+        replaces the registration of a local warp,
+      - or the composed geometry still leaves more than CHAIN_MAX_RESIDUAL (the 0.5 px move threshold) between
+        the two renders over their overlap, or too little structure to tell.
+    info (for the report): scale, rotation (degrees), shift (px), corner_px, inliers, residual_px, used."""
+    info = {"used": False}
+    sim = similarity(old16, new16)
+    if sim is None:
+        info["reason"] = "no similarity between the two renders"
+        return None, info
+    S, n = sim
+    ho, wo = old16.shape[:2]
+    hn, wn = new16.shape[:2]
+    corners = np.array([[0, 0], [wo - 1, 0], [0, ho - 1], [wo - 1, ho - 1]], np.float64)
+    corner_px = float(np.hypot(*(corners @ S[:, :2].T + S[:, 2] - corners).T).max())
+    info.update({"scale": round(float(np.sqrt(abs(np.linalg.det(S[:, :2])))), 5),
+                 "rotation": round(float(np.degrees(np.arctan2(S[1, 0], S[0, 0]))), 4),
+                 "shift": [round(float(S[0, 2]), 2), round(float(S[1, 2]), 2)],
+                 "corner_px": round(corner_px, 3), "inliers": n})
+    if corner_px < CHAIN_MIN_PX:
+        info["reason"] = f"similarity within {CHAIN_MIN_PX} px of identity"
+        return None, info
+    chain = {"version": CHAIN_VERSION, "similarity": S.tolist(), "refine": []}
+    eo = equalise(np.log(lum(f32(old16)) + 1e-3))
+    en = equalise(np.log(lum(f32(new16)) + 1e-3))
+    xx, yy = np.meshgrid(np.arange(wo, dtype=np.float32), np.arange(ho, dtype=np.float32))
+
+    def gm(x):
+        return np.hypot(cv2.Sobel(x, cv2.CV_32F, 1, 0), cv2.Sobel(x, cv2.CV_32F, 0, 1))
+
+    def onto_old():
+        cx, cy = chain_apply(chain, xx, yy)
+        inside = (cx >= 2) & (cy >= 2) & (cx < wn - 3) & (cy < hn - 3)
+        inside = cv2.erode(inside.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+        return cx, cy, inside
+    for _ in range(2):
+        cx, cy, inside = onto_old()
+        ew = cv2.remap(en, cx, cy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        chain["refine"].append(_residual_field(gm(eo) * inside, gm(ew) * inside))
+    cx, cy, inside = onto_old()
+    nw = np.clip(np.rint(cv2.remap(new16.astype(np.float32), cx, cy, cv2.INTER_LINEAR,
+                                   borderMode=cv2.BORDER_REPLICATE)), 0, 65535).astype(np.uint16)
+    residual, structured = geometry_shift(old16, nw, inside)
+    info["residual_px"] = None if residual is None else round(residual, 3)
+    if residual is None or residual > CHAIN_MAX_RESIDUAL:
+        info["reason"] = ("too little structure to check the composed geometry" if residual is None else
+                          f"composed geometry leaves {residual:.2f} px > {CHAIN_MAX_RESIDUAL} px")
+        return None, info
+    reg = {k: v for k, v in base_reg.items() if k != "inputs"}
+    reg.update(ours=[wn, hn], chain=chain)
+    mx, my, valid = maps(reg)
+    reg["quality"] = structure_match(cv2.remap(f32(new16), mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT),
+                                     f32(cr16), valid)
+    info["used"] = True
+    return reg, info
 
 
 def crop_strip(images, labels, y0, x0, win, scale=2):

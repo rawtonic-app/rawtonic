@@ -368,15 +368,24 @@ def measure_photo(job):
             out["results"] = {e: dict(s, worse_windows=[], unchanged=True, **_unregistered(base_reg))
                               for e, s in bsum.items()}
             return out
-        shift, structured = measure.geometry_shift(measure.load16(base_dir / pid / "def.png"),
-                                                   measure.load16(new_dir / pid / "def.png"))
-        moved = shift is not None and shift > 0.5   # None: too little structure to judge; keep the baseline's registration
-        use_own = moved
-        reg = registration(new_dir, pid, refs) if use_own else base_reg
-        key = "own" if use_own else "base-" + bsum["def"]["render_sha256"][:12]
+        old_def, new_def = measure.load16(base_dir / pid / "def.png"), measure.load16(new_dir / pid / "def.png")
+        shift, structured = measure.geometry_shift(old_def, new_def)
+        # None: too little structure to judge; keep the baseline's registration
+        moved = shift is not None and shift > measure.GEOM_MOVED_PX
+        reg, key, chain = base_reg, "base-" + bsum["def"]["render_sha256"][:12], None
+        if moved:
+            # the baseline's registration composed with the geometry between our two renders; a fresh registration
+            # to Camera Raw only when that geometry is no framing change (GATEREG1)
+            creg, chain = measure.chain_registration(base_reg, old_def, new_def,
+                                                     measure.load16(refs / "refs" / pid / "def.png"))
+            if creg is not None:
+                reg, key = creg, f"chain{measure.CHAIN_VERSION}-" + bsum["def"]["render_sha256"][:12]
+            else:
+                reg, key = registration(new_dir, pid, refs), "own"
         nsum, nwin = _metrics_cached(new_dir, pid, key, edits, refs, reg, bases)
-        bmx, bmy, _ = measure.maps(base_reg)
-        nmx, nmy, _ = measure.maps(reg)
+        bmx, bmy, bvalid = measure.maps(base_reg)
+        nmx, nmy, nvalid = measure.maps(reg)
+        valid = nvalid & bvalid   # spots only where both renders were registered (the same mask without a move)
         win, ys, xs = measure.window_grid(base_reg["ref"][1], base_reg["ref"][0])
         def_unchanged = nsum["def"]["render_sha256"] == bsum["def"]["render_sha256"]
         ref_def = measure.Reference(measure.load16(refs / "refs" / pid / "def.png"))
@@ -405,6 +414,7 @@ def measure_photo(job):
                 s["abs_worse_count"] = len(aw)
             if moved:
                 s["geometry_moved"] = shift
+                s["geometry_chain"] = chain
             elif shift is None:
                 s["geometry_unchecked"] = structured
             s.update(_unregistered(reg))
@@ -415,7 +425,6 @@ def measure_photo(job):
             cr = measure.f32(ref.rgb16)
             nw = measure.warp(measure.load16(new_dir / pid / f"{e}.png"), nmx, nmy)
             bw = measure.warp(measure.load16(base_dir / pid / f"{e}.png"), bmx, bmy)
-            _, _, valid = measure.maps(reg)
             change = None
             if prefix:
                 if def_labs is None:
