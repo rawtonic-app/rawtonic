@@ -29,9 +29,16 @@ if [[ ! -x "$venv/bin/python" ]]; then
     echo "photo-gate: FAIL: needs Python 3.11–3.13 for numpy/OpenCV wheels (or set RAWTONIC_PHOTO_GATE_VENV)"
     exit 1
   fi
-  echo "photo-gate: creating $venv ($py, numpy, OpenCV)"
+  echo "photo-gate: creating $venv ($py, numpy, OpenCV, FLIP)"
   "$py" -m venv "$venv"
-  "$venv/bin/python" -m pip install --quiet -r "$here/photo-gate/requirements.txt"
+fi
+# a venv made from an older requirements.txt gets the new pins once (MESSBAU1 added FLIP)
+if ! cmp -s "$here/photo-gate/requirements.txt" "$venv/.requirements.txt"; then
+  if "$venv/bin/python" -m pip install --quiet -r "$here/photo-gate/requirements.txt"; then
+    cp "$here/photo-gate/requirements.txt" "$venv/.requirements.txt"
+  else
+    echo "photo-gate: warning: pip could not install requirements.txt (no network?); without FLIP its column stays empty"
+  fi
 fi
 export RAWTONIC_PHOTO_GATE_REFS="$refs"
 exec "$venv/bin/python" "$here/photo-gate/gate.py" "$@"

@@ -318,6 +318,12 @@ export const CREDITS: Credit[] = [
     url: 'https://github.com/opencv/opencv-python',
     what: 'Development tool only, not in the app: image registration and resizing of the real-photo test gate.',
     license: 'Apache-2.0; wheel packaging MIT; bundled FFmpeg LGPL-2.1-or-later'
+  },
+  {
+    name: 'FLIP (flip-evaluator)',
+    url: 'https://github.com/NVlabs/flip',
+    what: 'Development tool only, not in the app: image difference column of the real-photo test gate (NVIDIA).',
+    license: 'BSD-3-Clause'
   }
 ];
 

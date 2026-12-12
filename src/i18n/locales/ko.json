@@ -2253,6 +2253,7 @@
         "Depth Anything V2 Small": "Depth masks.",
         "DirectX Shader Compiler": "On Windows, Microsoft's shader compiler (dxcompiler.dll, dxil.dll), with which ONNX Runtime's WebGPU plugin runs the AI models on the GPU (Microsoft).",
         "EasyPortrait face parsing (FPN + ResNet-50)": "얼굴 리터치용 눈 영역과 치아(SberDevices: A. Kapitanov, K. Kvanchiani, E. Petrova, K. Efremyan, A. Sautin). 변경: ONNX와 Core ML로 변환, CC BY-SA 4.0으로 공개.",
+        "FLIP (flip-evaluator)": "Development tool only, not in the app: image difference column of the real-photo test gate (NVIDIA).",
         "Jiff / Unicode CLDR": "Windows 표준 시간대 이름과 IANA 식별자의 매핑.",
         "jxl-oxide": "Opens JPEG XL files (Wonwoo Choi), with a Rawtonic correction for empty Modular streams.",
         "kamadak-exif": "EXIF 읽기. 64 KiB를 넘는 HEIF EXIF 항목을 허용하는 Rawtonic 자체 수정이 적용되어 있습니다.",

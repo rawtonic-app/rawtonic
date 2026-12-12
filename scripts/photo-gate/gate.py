@@ -292,7 +292,8 @@ def _metrics_cached(rdir, pid, reg_key, edits, refs, reg, bases, mask=None, stor
     mask: measure only these reference pixels too (`reg_key` must name it); store=False: no cache."""
     import numpy as np
     import measure
-    cache = rdir / pid / f"metrics-v{measure.METRIC_VERSION}-{reg_key}.npz"
+    # a cache made without the optional FLIP package lacks its column: it is named apart, so installing FLIP fills it
+    cache = rdir / pid / f"metrics-v{measure.METRIC_VERSION}-{reg_key}{'' if measure._flip else '-noflip'}.npz"
     meta = cache.with_suffix(".json")
     if store and cache.exists() and meta.exists():
         summ = json.loads(meta.read_text())
@@ -305,6 +306,7 @@ def _metrics_cached(rdir, pid, reg_key, edits, refs, reg, bases, mask=None, stor
             wins = {e: {k.split("__", 1)[1]: d[k] for k in d.files if k.split("__", 1)[0] == e} for e in summ}
             return summ, wins
     mx, my, valid = measure.maps(reg)
+    reg_valid = valid
     if mask is not None:
         valid = valid & mask
     names = set(edits) | {bases[e] for e in edits}
@@ -312,9 +314,12 @@ def _metrics_cached(rdir, pid, reg_key, edits, refs, reg, bases, mask=None, stor
     summ, wins = {}, {}
     def_lab = None
     for e in ["def"] + [x for x in edits if x != "def"]:
-        ours = measure.warp(measure.load16(rdir / pid / f"{e}.png"), mx, my)
+        ours16 = measure.load16(rdir / pid / f"{e}.png")
+        ours = measure.warp(ours16, mx, my)
         if e == "def":
             s, w, def_lab = measure.measure(crs[e], ours, valid)
+            # framing is the registration's own business, so it is measured on its whole coverage, not a shared mask
+            s.update(measure.frame(ours16, crs[e].rgb16, mx, my, reg_valid))
         else:
             b = crs[bases[e]]
             prof = measure.edge_profiles(b.lab[..., 0], valid, measure.halo_seed(pid))
@@ -572,8 +577,9 @@ def write_report(path, head, verdict, failures, warnings, notes, results, base, 
                      f"{fmt(L.median([results[k]['halo_cr'] for k in ks]))} | "
                      f"{(fmt(ex_b) + ' → ') if ex_b is not None else ''}{fmt(L.median([L.halo_excess(results[k]) for k in ks]))} | "
                      f"{above} |")
+    lines += directed_lines(results, base)
     lines += list(extra)
-    absw = [(w["new"] - w["base"], k, w) for k, r in results.items() for w in r.get("abs_worse_windows", [])]
+    absw =[(w["new"] - w["base"], k, w) for k, r in results.items() for w in r.get("abs_worse_windows", [])]
     absw.sort(key=lambda t: -t[0])
     n_abs = sum(r.get("abs_worse_count", 0) for r in results.values())
     n_abs_spots = sum(r.get("abs_worse_spots", 0) for r in results.values())
@@ -606,6 +612,82 @@ def write_report(path, head, verdict, failures, warnings, notes, results, base, 
               "than 16-bit sRGB TIFF, colours beyond sRGB (Camera Raw's references are sRGB; such windows are marked "
               "reference clipped and only warned about), other GPUs than the baseline's host."]
     path.write_text("\n".join(lines) + "\n")
+
+
+def directed_lines(results, base):
+    """Report sections of the directed columns (MESSBAU1): colour, tone and highlights per edit, framing per photo."""
+    import logic as L
+    edits = sorted({k[1] for k in results if "flip" in results[k]}, key=lambda e: (e != "def", e))   # measured v5
+    if not edits:
+        return []
+
+    def med(src, ks, f):
+        return L.median([src[k][f] for k in ks if k in src and src[k].get(f) is not None])
+
+    def pair(ks, f, n=3):
+        new = fmt(med(results, ks, f), n)
+        if base and any(base.get(k, {}).get(f) is not None for k in ks):
+            return f"{fmt(med(base, ks, f), n)} → {new}"
+        return new
+    out = ["", "## Directed columns (MESSBAU1; medians over the photos, baseline → now)", "",
+           "Against Camera Raw, with a direction: ratios ours / Camera Raw (1 = Camera Raw, < 1 paler or flatter), L* "
+           "differences ours − Camera Raw. Chroma C* > 30: our mean C* over Camera Raw's on its saturated colours; top "
+           "tenth: on its most colourful tenth; paler: photos below 0.95. Highlight detail: gradient of L* in Camera Raw's "
+           "L* ≥ 80. FLIP: LDR-FLIP mean (information). Fails (against the baseline): a photo's shortfall below Camera "
+           f"Raw on C* > 30 (1 − ratio, 0 when as colourful or more) grows by more than {L.CHROMA_DROP} and ends above "
+           f"{L.CHROMA_SLACK}, an edit's median growth over its registered photos exceeds {L.CHROMA_MEDIAN_DROP} "
+           "(edits: the smaller growth on the absolute and change measure).", "",
+           "| edit | photos | chroma C* > 30 | paler (< 0.95) | chroma top tenth | highlight detail | FLIP |",
+           "|---|---|---|---|---|---|---|"]
+    for e in edits:
+        ks = [k for k in results if k[1] == e and not results[k].get("error")]
+        paler = sum(1 for k in ks if results[k].get("chroma_sat") is not None and results[k]["chroma_sat"] < 0.95)
+        out.append(f"| {e} | {len(ks)} | {pair(ks, 'chroma_sat')} | {paler} | {pair(ks, 'chroma_top')} | "
+                   f"{pair(ks, 'hi_detail')} | {pair(ks, 'flip')} |")
+    out += ["", "Tone per band of Camera Raw's L* (shadows < 20, mid 20–70, highlights ≥ 70; medians, now). `def`: signed "
+            "L* error ours − Camera Raw. Edits: the edit's mean L* lift from its default render, ours / Camera Raw's "
+            "(too strong, too weak or the wrong way).", "",
+            "| edit | shadows | mid tones | highlights |", "|---|---|---|---|"]
+    for e in edits:
+        ks = [k for k in results if k[1] == e and not results[k].get("error")]
+        if e == "def":
+            cells = [fmt(med(results, ks, f"tone_{b}"), 2) for b in ("sh", "mid", "hi")]
+        else:
+            cells = [f"{fmt(med(results, ks, f'lift_{b}'), 1)} / {fmt(med(results, ks, f'lift_{b}_cr'), 1)}"
+                     for b in ("sh", "mid", "hi")]
+        out.append(f"| {e} | " + " | ".join(cells) + " |")
+    defs = [k for k in results if k[1] == "def" and results[k].get("chroma_sat") is not None]
+    palest = sorted(defs, key=lambda k: results[k]["chroma_sat"])[:10]
+    if palest:
+        out += ["", "Palest saturated colours of the default render (C* > 30 ratio, baseline → now): " + ", ".join(
+            f"{k[0]} {fmt(base[k]['chroma_sat']) + ' → ' if base.get(k, {}).get('chroma_sat') is not None else ''}"
+            f"{fmt(results[k]['chroma_sat'])}" for k in palest) + "."]
+    fr = [k for k in results if k[1] == "def" and results[k].get("frame_scale") is not None]
+    if fr:
+        def off(s):
+            return (abs(s["frame_scale"] - 1) > 0.02 or s["black_edge"] > s["black_edge_cr"] + L.BLACK_EDGE_SLACK
+                    or abs(s["corner"] - s["corner_cr"]) > 2)
+        flagged = sorted((k for k in fr if off(results[k])),
+                         key=lambda k: -(abs(results[k]["frame_scale"] - 1) * 100
+                                         + max(0, results[k]["black_edge"] - results[k]["black_edge_cr"])
+                                         + abs(results[k]["corner"] - results[k]["corner_cr"]) / 2))
+        out += ["", "## Framing before the registration (MESSBAU1; default render, per photo)", "",
+                "The registration maps Camera Raw's frame into ours and the comparison keeps only the overlap, so a "
+                "missing lens crop or black corners vanish from every other measure. Field-of-view scale: Camera Raw's "
+                "field over ours along the frame's centre lines (< 1: ours shows more). Cover: percent of Camera Raw's "
+                "frame our render covers. Pure black border (L* ≤ 0.5, connected to the frame's edge) and corner − "
+                "centre L* on each image's own frame. Fails: our black border grows by more than "
+                f"{L.BLACK_EDGE_GROWTH} pp against the baseline and exceeds Camera Raw's by more than {L.BLACK_EDGE_SLACK}. "
+                f"Listed: scale off by > 2 %, black border above Camera Raw's, or corner − centre off by > 2 L* "
+                f"({len(flagged)} of {len(fr)} photos).", "",
+                "| photo | FOV scale | cover % | black border ours (baseline → now) / CR % | corner − centre ours / CR L* |",
+                "|---|---|---|---|---|"]
+        for k in flagged[:30]:
+            s, b = results[k], base.get(k, {})
+            bb = f"{fmt(b['black_edge'])} → " if b.get("black_edge") is not None else ""
+            out.append(f"| {k[0]} | {fmt(s['frame_scale'], 3)} | {fmt(s['frame_cover'], 1)} | {bb}{fmt(s['black_edge'])} / "
+                       f"{fmt(s['black_edge_cr'])} | {fmt(s['corner'], 1)} / {fmt(s['corner_cr'], 1)} |")
+    return out
 
 
 # ---------------------------------------------------------------- main
@@ -879,7 +961,11 @@ def check_log(commit, baseline, verdict, failures, results):
 
 BLESS_FIELDS = ("median", "p95", "mean_hi", "mean_sh", "worst_window", "clip_pp", "refclip_pct", "effect",
                 "effect_err", "chg_median", "chg_p95", "chg_worst_window", "render_sha256",
-                "clipn_ours", "clipp_ours", "clipn_cr", "clipp_cr", "clipn_more", "clipp_more", "halo", "halo_cr")
+                "clipn_ours", "clipp_ours", "clipn_cr", "clipp_cr", "clipn_more", "clipp_more", "halo", "halo_cr",
+                # MESSBAU1
+                "chroma_sat", "chroma_top", "chg_chroma_sat", "chg_chroma_top", "tone_sh", "tone_mid", "tone_hi",
+                "lift_sh", "lift_mid", "lift_hi", "lift_sh_cr", "lift_mid_cr", "lift_hi_cr", "hi_detail", "flip",
+                "frame_scale", "frame_cover", "black_edge", "black_edge_cr", "corner", "corner_cr")
 
 
 def bless(refs, rdir, commit, cli_sha, results, path, portrait_results=None):
