@@ -7305,10 +7305,13 @@ fn apply_band_contrast_log_v5(
 // median, but it ends above Camera Raw's on 5 of 89 val photos at −50 and 6
 // at −100, and more than the photo gate's 0.25 L* above it on 1 and 2 of
 // them (at most 0.44 L*; none of the 36 chk photos), on lit edges against
-// dark ground. Against the 0.8 % band the change sits about 0.02 dE00
-// further from Camera Raw's in the median; fewer halos were the user's
-// choice (2026-12-11 rule: the better result wins on Camera Raw's weak
-// points; notes: benchmark-results/cldm1-2026-12-11, cldfb1-2026-12-12).
+// dark ground. The trade: against the 0.8 % band the change sits further
+// from Camera Raw's (val −100 median 0.35 → 0.37 dE00, 55 of 89 photos
+// worse, mean +0.015) and a sine probe's flattening moves away from Camera
+// Raw's (rms 0.074 → 0.084), which missed CLDFB1's stop rule; shipping it for
+// fewer halos was the coordinator's decision (2026-12-12) under the user's
+// rule that the better result wins on Camera Raw's weak points such as halos
+// (2026-12-11; notes: benchmark-results/cldm1-2026-12-11, cldfb1-2026-12-12).
 const CLARITY_LOWER_TAU: vec2<f32> = vec2<f32>(45.0, 30.0);
 const CLARITY_LOWER_FROM: f32 = 12.0;
 const CLARITY_LOWER_K50: vec3<f32> = vec3<f32>(0.645463, 0.259682, 0.142419);
