@@ -34773,38 +34773,20 @@ fn texture_level_field_counts_toward_the_blur_cache_budget() {
             profile["colorNoiseReduction"] = json!(25);
             profile["lumaNoiseReduction"] = json!(15);
         }
-        let mut adjustments = get_all_adjustments_from_json(&profile, true, Some(2));
-        adjustments.global.detail_scale = detail_scale;
-        prepare_preview_pipeline(&processor, preview_features(&adjustments));
         // A fresh input frees the field of the previous photo.
         let view = input(&context, width, height, 17);
         let mut times = Vec::new();
         for frame in 0..10 {
             let mut profile = profile.clone();
             profile["exposure"] = json!(0.01 * (frame % 2) as f64);
-            let mut adjustments = get_all_adjustments_from_json(&profile, true, Some(2));
-            adjustments.global.detail_scale = detail_scale;
-            let start = Instant::now();
-            processor
-                .run(
-                    &view,
-                    width,
-                    height,
-                    RenderRequest {
-                        adjustments: adjustments.clone(),
-                        mask_bitmaps: &[],
-                        lut: None,
-                        roi: None,
-                    },
-                    true,
-                    RenderOutputPrecision::EightBit,
-                )
-                .unwrap();
-            context
-                .device
-                .poll(wgpu::PollType::wait_indefinitely())
-                .unwrap();
-            times.push(start.elapsed().as_secs_f64() * 1000.0);
+            times.push(display_frame_ms(
+                &processor,
+                &context,
+                &view,
+                &profile,
+                (width, height),
+                detail_scale,
+            ));
         }
         let cache = processor.blur_cache.lock().unwrap();
         let median = |mut values: Vec<f64>| {
@@ -34844,21 +34826,22 @@ fn texture_level_field_counts_toward_the_blur_cache_budget() {
             structure != 0.0,
             "{name}: the level field is made for exactly the recipes that use Texture"
         );
-        // The field's size is the block grid's: one R32Float texel per block
-        // and reference level (31 of them for Texture).
+        // The field's texture is the block grid's: one R32Float texel per block
+        // and reference level (31 of them for Texture), plus the edge column
+        // and row a block step above 1 carries (a block step of 1 has none, so
+        // the knife edge is exactly the frame).
         let levels = 31;
-        let expected = match (name, structure != 0.0) {
+        let expected = match name {
             // The knife edge: the radius falls to 7 px, `texture_block_step`
             // picks 1, and the field is as large as the frame (471 MiB).
-            ("texture_ds020", true) | ("texture_nr_ds020", true) => 2304 * 1728 * levels * 4,
+            "texture_ds020" | "texture_nr_ds020" => 2304 * 1728 * levels * 4,
             // Radius 8 px: block step 2, a quarter of the field.
-            ("texture_ds024", true) => 1152 * 864 * levels * 4,
-            // Radius 34 px (full resolution): block step 8.
-            ("texture_ds100", true) | ("texture_nr_ds100", true) => 288 * 216 * levels * 4,
+            "texture_ds024" => 1154 * 866 * levels * 4,
             // Radius 17 px: block step 4.
-            ("texture_ds050", true) => 576 * 432 * levels * 4,
-            (_, false) => 0,
-            other => panic!("{other:?}: no expected field size"),
+            "texture_ds050" => 578 * 434 * levels * 4,
+            // Radius 34 px (full resolution): block step 8.
+            "texture_ds100" | "texture_nr_ds100" => 290 * 218 * levels * 4,
+            _ => 0,
         };
         assert_eq!(fields, expected, "{name}: the field's accounted bytes");
         if expected > BLUR_CACHE_BYTES {
@@ -34875,4 +34858,69 @@ fn texture_level_field_counts_toward_the_blur_cache_budget() {
             );
         }
     }
+
+    // Texture reset to 0 on the same input: the field nothing reads any more
+    // goes, and the tiles get their room back instead of being rebuilt every
+    // frame (review r1).
+    let view = input(&context, width, height, 17);
+    let mut recipe = json!({"structure": 100.0, "structureVersion": 4, "exposure": 0.0,
+        "sharpness": 40, "colorNoiseReduction": 25, "lumaNoiseReduction": 15});
+    let _ = display_frame_ms(&processor, &context, &view, &recipe, (width, height), 0.20);
+    assert!(
+        processor.blur_cache.lock().unwrap().texture_field.is_some(),
+        "Texture 100 made no field"
+    );
+    recipe["structure"] = json!(0.0);
+    let _ = display_frame_ms(&processor, &context, &view, &recipe, (width, height), 0.20);
+    let cache = processor.blur_cache.lock().unwrap();
+    assert!(
+        cache.texture_field.is_none(),
+        "the field of the reset Texture stays in the cache"
+    );
+    assert_eq!(
+        cache.field_bytes(),
+        0,
+        "the released field is still counted"
+    );
+    assert!(
+        cache.bytes > 0 && cache.bytes <= cache.tile_budget(),
+        "the tiles keep no budget after a Texture reset ({} of {})",
+        cache.bytes,
+        cache.tile_budget()
+    );
+}
+
+/// One display frame of `view` with `recipe` and its wall time in ms.
+fn display_frame_ms(
+    processor: &GpuProcessor,
+    context: &GpuContext,
+    view: &wgpu::TextureView,
+    recipe: &serde_json::Value,
+    (width, height): (u32, u32),
+    detail_scale: f32,
+) -> f64 {
+    let mut adjustments = get_all_adjustments_from_json(recipe, true, Some(2));
+    adjustments.global.detail_scale = detail_scale;
+    prepare_preview_pipeline(processor, preview_features(&adjustments));
+    let start = Instant::now();
+    processor
+        .run(
+            view,
+            width,
+            height,
+            RenderRequest {
+                adjustments: adjustments.clone(),
+                mask_bitmaps: &[],
+                lut: None,
+                roi: None,
+            },
+            true,
+            RenderOutputPrecision::EightBit,
+        )
+        .unwrap();
+    context
+        .device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+    start.elapsed().as_secs_f64() * 1000.0
 }

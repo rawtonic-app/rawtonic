@@ -13966,6 +13966,30 @@ impl GpuProcessor {
         // The large blur's colour before the field joins it (version 4 with
         // Dehaze or Glow), as large as a tile's input region.
         let mut large_colour_target: Option<wgpu::TextureView> = None;
+        // The fields this recipe does not read go with it: a field kept from
+        // an earlier recipe would hold the tiles' room out of the cache while
+        // nothing reads it (TEXMEM1, review r1: Texture reset to 0 on a 100 MP
+        // photo left its 471 MiB field and every following frame rebuilt its
+        // blur tiles). It is made again when that recipe comes back, beside the
+        // one render of the other recipe it costs.
+        {
+            let mut cache = blur_cache.lock().unwrap_or_else(|e| e.into_inner());
+            if clarity_field.is_none() {
+                cache.clarity_field = None;
+            }
+            if edge_gate.is_none() {
+                cache.edge_gate = None;
+            }
+            if shadows_region.is_none() {
+                cache.shadows_field = None;
+            }
+            if texture_field.is_none() {
+                cache.texture_field = None;
+            }
+            if clarity_lower_field.is_none() {
+                cache.clarity_lower_field = None;
+            }
+        }
         // Display frames cache the detail stage with the blurs when every tile
         // of the frame fits the cache budget together, the fields' room taken
         // off first: a tile cached beside a field the budget never saw was

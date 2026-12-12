@@ -1103,11 +1103,14 @@ impl ClarityBasePasses {
         };
         let (bx, by) = (params.blocks_x, params.blocks_y);
         let (px, py) = params.block_texture_size();
-        // One texture at a time beside the one the pass before it reads: with
-        // a one-pixel block step an intermediate is as large as the whole
-        // frame (471 MiB on the largest preview of a 100 MP photo), and
-        // creating all three up front held 1.4 GiB where two suffice
-        // (TEXMEM1; the second is freed as the vertical pass' target is made).
+        // Two textures, not three: the vertical pass writes the field into the
+        // blocks texture the first pass read (the passes are ordered and the
+        // submission boundary carries the barrier), so the build holds one
+        // field-sized texture beside the rows. With a one-pixel block step each
+        // of them is as large as the whole frame — 471 MiB on the app's largest
+        // preview of a 100 MP photo, where three of them peaked at 1.4 GiB
+        // (TEXMEM1). Version 4's base field, one texel per block, keeps its own
+        // target (15.2 MiB for that frame).
         let blocks = texture("Clarity Levels Blocks", px, py);
         let buffer = gpu_util::create_buffer_init(
             device,
@@ -1202,20 +1205,19 @@ impl ClarityBasePasses {
             (bx, py, layers),
             "clarity levels blur",
         );
-        // The blocks were read once; the vertical pass only needs the rows.
-        drop(blocks);
-        let field = texture("Clarity Levels Field", bx, by);
+        // The blocks were read once; the field lands in their texture (its
+        // blocks, and only those, are read from it afterwards).
         run(
             &lp.blur_v,
-            blur(&across, &field),
+            blur(&across, &blocks),
             (bx, by, layers),
             "clarity levels blur",
         );
         Ok(Field {
-            view: field,
+            view: blocks,
             params,
             pixel_radius: radius,
-            bytes: field_texture_bytes((bx, by), layers),
+            bytes: field_texture_bytes((px, py), layers),
         })
     }
 }
