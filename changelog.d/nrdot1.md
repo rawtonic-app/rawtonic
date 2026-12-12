@@ -1,0 +1,2 @@
+### Changes to existing edits
+- **Fewer lone bright pixels after noise reduction.** With luminance noise reduction on, single bright or dark pixels that stood out of calm areas of high-ISO photos are pulled back into their surroundings. On 15 held-out high-ISO photos the median count at the default amount drops from 106 to 44 per megapixel (Camera Raw: 5). Stars, specular highlights and small print keep their brightness. Edits with luminance noise reduction may look slightly different at 100 %.

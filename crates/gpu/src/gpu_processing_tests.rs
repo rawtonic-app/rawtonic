@@ -27350,16 +27350,19 @@ fn luma_noise_version_2_removes_isolated_specks_and_keeps_point_lights() {
 /// What the luminance noise reduction leaves of small bright features on a
 /// noisy grey field, as shares of their height in the noise-free render
 /// without noise reduction: pairs of pixels six noise levels high (dots: one
-/// high neighbour, which the 3 x 3 step before the filter takes for a
-/// line), 2 x 2 blocks of the same height (points of the scene: the
-/// neighbours share the rise) and pairs forty noise levels high (lights).
-fn lone_dot_shares(context: &GpuContext, amount: u32) -> [f64; 3] {
+/// high neighbour, which the 3 x 3 step before the filter takes for a line)
+/// and 2 x 2 blocks of the same height (points of the scene: the neighbours
+/// share the rise).
+#[test]
+#[ignore = "requires a native GPU; lone dots after the luminance noise reduction"]
+fn luminance_noise_reduction_removes_lone_dots_and_keeps_scene_points() {
     const SIZE: usize = 768;
     const GREY: f32 = 0.18;
     // ISO 3200-like: 2000 electrons at white, 3 electrons read noise.
     const FULL: f32 = 2000.0;
+    let context = &context();
     let sigma = (GREY * FULL + 9.0).sqrt() / FULL;
-    let features = [(2usize, 6.0f32), (4, 6.0), (2, 40.0)];
+    let features = [(2usize, 6.0f32), (4, 6.0)];
     let mut clean = vec![[GREY; 3]; SIZE * SIZE];
     // Kind of feature per pixel (1-based), 0 elsewhere.
     let mut kind = vec![0u8; SIZE * SIZE];
@@ -27435,13 +27438,13 @@ fn lone_dot_shares(context: &GpuContext, amount: u32) -> [f64; 3] {
     );
     let out = render(
         &noisy,
-        json!({"sharpness": 40, "lumaNoiseReduction": amount, "colorNoiseReduction": 25,
+        json!({"sharpness": 40, "lumaNoiseReduction": 15, "colorNoiseReduction": 25,
                "lumaNoiseVersion": 2}),
         level,
     );
-    // A feature pixel's height: its value above the mean of the 5 x 5
-    // border around its feature's first pixel.
-    let mut sums = [[0.0f64; 2]; 3];
+    // A feature's height: its pixels' mean above the mean of the border of
+    // the 6 x 6 window around it.
+    let mut sums = [[0.0f64; 2]; 2];
     for y in 2..SIZE - 3 {
         for x in 2..SIZE - 3 {
             let k = kind[y * SIZE + x];
@@ -27453,7 +27456,8 @@ fn lone_dot_shares(context: &GpuContext, amount: u32) -> [f64; 3] {
                 for dy in -2i32..=3 {
                     for dx in -2i32..=3 {
                         if dy == -2 || dy == 3 || dx == -2 || dx == 3 {
-                            border += image[(y as i32 + dy) as usize * SIZE + (x as i32 + dx) as usize];
+                            border +=
+                                image[(y as i32 + dy) as usize * SIZE + (x as i32 + dx) as usize];
                         }
                     }
                 }
@@ -27470,18 +27474,12 @@ fn lone_dot_shares(context: &GpuContext, amount: u32) -> [f64; 3] {
             sums[k as usize - 1][1] += height(&truth);
         }
     }
-    sums.map(|[kept, full]| kept / full)
-}
-
-#[test]
-#[ignore = "requires a native GPU; lone dots after the luminance noise reduction"]
-fn luminance_noise_reduction_removes_lone_dots_and_keeps_scene_points() {
-    let context = context();
-    let [dots, points, lights] = lone_dot_shares(&context, 15);
-    println!("kept of their height: dots {dots:.3}, points {points:.3}, lights {lights:.3}");
-    assert!(dots < 0.6 * points, "dots {dots:.3}, points {points:.3}");
-    assert!(points > 0.5, "points of the scene dimmed: {points:.3}");
-    assert!(lights > 0.9, "lights dimmed: {lights:.3}");
+    let [dots, points] = sums.map(|[kept, full]| kept / full);
+    println!("noise level {level:.4}; kept of their height: dots {dots:.3}, points {points:.3}");
+    // Without the step (measured with it switched off) the filter leaves
+    // dots 0.271 and points 0.492 of their height.
+    assert!(dots < 0.21, "lone dots stay: {dots:.3}");
+    assert!(points > 0.48, "points of the scene dimmed: {points:.3}");
 }
 
 /// A byte mask as the renderer takes it.

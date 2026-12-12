@@ -10120,18 +10120,20 @@ fn luma_speck(coords_i: vec2<i32>, max_idx: vec2<i32>, is_raw: u32, l_c: f32, si
 
 // --- Lone dots after the luminance noise reduction ---
 // The filter leaves single pixels standing out of a calm surrounding: at
-// ISO 6400 to 12800 a median of 79 bright dots per megapixel at the default
+// ISO 6400 to 12800 a median of 80 bright dots per megapixel at the default
 // amount against 4 in Camera Raw, 477 on an X-Trans frame (notes:
-// benchmark-results/nrdot1-2026-12-12). What tells such a dot from a point
-// of the scene is not its height but its shape: the lens and the
-// demosaicing spread a star, a specular light or a hair over the nearest
-// pixels, a noise dot stands alone. Measured on the results, scene points
-// stand out of the mean of their 5 x 5 border at most 1.4 times as far as
-// their second highest nearest pixel does (90th percentile; stars, clean
-// frames' peaks), noise dots 2 to 3.7 times (median). Bounding every pixel
-// that leaves its surroundings' range by less than a few noise levels, as
-// the 3 x 3 step before the filter does, removed more dots but dimmed the
-// scene's own peaks by 6 to 12 %.
+// benchmark-results/nrdot1-2026-12-12). They stand five to six noise levels
+// out before the filter already, which leaves 80 % of them and 41 to 48 %
+// of the noise around them. What tells such a dot from a point of the
+// scene is not its height but its shape: the lens and the demosaicing
+// spread a star, a specular light or a hair over the nearest pixels, a
+// noise dot stands alone. Measured on the results, scene points stand out
+// of the mean of their 5 x 5 border at most 1.4 times as far as their
+// highest nearest pixel does (90th percentile; stars, clean frames'
+// peaks), noise dots 2 to 3.7 times (median). Bounding every pixel that
+// leaves its surroundings' range by less than a few noise levels, as the
+// 3 x 3 step before the filter does, removed more dots but dimmed the
+// scene's own peaks by 6 to 12 % and lost 7 % of the stars.
 //
 // So a pixel's result is pulled into the range of the 16 pixels of its
 // 5 x 5 border, widened by LUMA_DOT_MARGIN of the noise left there, where
@@ -10141,15 +10143,21 @@ fn luma_speck(coords_i: vec2<i32>, max_idx: vec2<i32>, is_raw: u32, l_c: f32, si
 // or a point of the scene. The border's results are estimated with this
 // pixel's band keeps without its own share of the local energies (what the
 // filter does around it), the nearest pixels' with its own keeps: a
-// neighbour that shares the rise is kept as the pixel is (with the keeps
-// around it, four times as many peaks of the clean frames were taken for
-// dots). A lone pixel further than LUMA_DOT_FAR noise
-// levels out of the range is a light and stays; without that bound the
-// clean frames' peaks lost 3 %. The noise level there is the photo's
-// profile or, where higher, what the pixel's surroundings hold
-// (`luma_dot_noise`): on X-Trans frames at ISO 6400 the profile lay so far
-// below the pixels' noise that nearly every dot passed as a light. The
-// sharpening loses the same share at that pixel (`nr_speck_sharpen`).
+// neighbour that shares the rise is kept as the pixel is (estimated with
+// the keeps around it, four times as many peaks of the clean frames were
+// taken for dots). Three bounds keep the scene's own points:
+// - A lone pixel further than LUMA_DOT_FAR noise levels out of the range
+//   is a light and stays; without that the clean frames' peaks lost 3 %.
+//   The noise level is the photo's profile or, where higher, what the
+//   pixel's surroundings hold (`luma_dot_noise`): on X-Trans frames at
+//   ISO 6400 the profile lay so far below the pixels' noise that nearly
+//   every dot passed as a light.
+// - Where the filter keeps the surroundings' finest band as detail
+//   (texture, edges, print), the pixel belongs to it and stays by that
+//   share; without that a frame of embers at ISO 1600 lost 1.6 % of its
+//   peaks.
+// - The sharpening loses the same share at that pixel
+//   (`nr_speck_sharpen`).
 // Fades in with the amount up to its default, and out towards half-size
 // renders, whose pixels average several of the photo's.
 const LUMA_DOT_LONE: vec2<f32> = vec2<f32>(1.5, 2.5);
@@ -10237,6 +10245,28 @@ fn luma_dot(coords_i: vec2<i32>, max_idx: vec2<i32>, is_raw: u32, out: f32, keep
     let share = strength * lone * keep_far;
     nr_speck_sharpen = max(nr_speck_sharpen, share * smoothstep(0.0, 1.0, beyond / margin - 1.0));
     return mix(out, clamp(out, lo - margin, hi + margin), share);
+}
+
+/// What the lone-dot step adds to the pixel's luminance after noise
+/// reduction (nothing, or a step towards its surroundings). `own_out` is
+/// the pixel's result as its neighbours' are estimated, from the input's
+/// luminance (the centre passed to the filter is taken within the gamut,
+/// which differs for colours beyond it); `keep` its band keeps, `own` its
+/// two bands in brightness units of `unit`, `e0` and `e_quadrants` the
+/// energy sums, `noise` the profile's noise there.
+fn luma_dot_shift(
+    coords_i: vec2<i32>, max_idx: vec2<i32>, is_raw: u32, own_out: f32, keep: vec2<f32>, own: vec2<f32>,
+    e0: vec2<f32>, e_quadrants: vec4<f32>, noise2: vec2<f32>, residual: vec2<f32>, noise: f32, unit: f32,
+    detail: f32, strength: f32
+) -> f32 {
+    var around_edges = luma_nr_keep_around(e0, own * own, noise2);
+    if (!LEGACY_DETAIL_SCALE && detail < 1.0) {
+        around_edges.y = luma_nr_reduced_coarse_keep(around_edges.y, detail);
+    }
+    let around = residual + (vec2<f32>(1.0) - residual) * around_edges;
+    let sig = max(noise, luma_dot_noise(e_quadrants, own.x * own.x)) * unit;
+    let calm = 1.0 - around_edges.x;
+    return luma_dot(coords_i, max_idx, is_raw, own_out, around, keep, sig, strength * calm) - own_out;
 }
 
 // --- Multi-scale colour noise reduction (rawtonic_engine::color_noise) ---
@@ -10817,16 +10847,9 @@ fn apply_noise_reduction_default(
         if (dot_strength > 0.0) {
             // The energies were summed over the input before the 3 x 3 step.
             let own = vec2<f32>(get_luma(v_c) - speck_shift - l1_c, l1_c - l2_c) / unit;
-            var around_edges = luma_nr_keep_around(e0, own * own, noise2);
-            if (!LEGACY_DETAIL_SCALE && detail < 1.0) {
-                around_edges.y = luma_nr_reduced_coarse_keep(around_edges.y, detail);
-            }
-            let around = residual + (vec2<f32>(1.0) - residual) * around_edges;
-            let sig = max(sigma_n * prof, luma_dot_noise(e_quadrants, own.x * own.x)) * unit;
-            // Where the filter keeps the surroundings' finest band as
-            // detail, the pixel belongs to it.
-            let calm = 1.0 - around_edges.x;
-            new_luma = max(luma_dot(coords_i, max_idx, is_raw, new_luma, around, keep, sig, dot_strength * calm), 0.0);
+            let own_out = l2_c + dot(c_bands, keep) - edge_removed;
+            new_luma = max(new_luma + luma_dot_shift(coords_i, max_idx, is_raw, own_out, keep, own, e0, e_quadrants,
+                noise2, residual, sigma_n * prof, unit, detail, dot_strength), 0.0);
         }
     }
 
@@ -11091,16 +11114,9 @@ fn apply_noise_reduction_refined(
         if (dot_strength > 0.0) {
             // The energies were summed over the input before the 3 x 3 step.
             let own = vec2<f32>(get_luma(v_c) - speck_shift - l1_c, l1_c - l2_c) / unit;
-            var around_edges = luma_nr_keep_around(e0, own * own, noise2);
-            if (!LEGACY_DETAIL_SCALE && detail < 1.0) {
-                around_edges.y = luma_nr_reduced_coarse_keep(around_edges.y, detail);
-            }
-            let around = residual + (vec2<f32>(1.0) - residual) * around_edges;
-            let sig = max(sigma_n * prof, luma_dot_noise(e_quadrants, own.x * own.x)) * unit;
-            // Where the filter keeps the surroundings' finest band as
-            // detail, the pixel belongs to it.
-            let calm = 1.0 - around_edges.x;
-            new_luma = max(luma_dot(coords_i, max_idx, is_raw, new_luma, around, keep, sig, dot_strength * calm), 0.0);
+            let own_out = l2_c + dot(c_bands, keep) - edge_removed;
+            new_luma = max(new_luma + luma_dot_shift(coords_i, max_idx, is_raw, own_out, keep, own, e0, e_quadrants,
+                noise2, residual, sigma_n * prof, unit, detail, dot_strength), 0.0);
         }
     }
 
