@@ -60,9 +60,10 @@ BLACK_EDGE_GROWTH = 1.5      # percentage points of the frame the default render
                              # (near-black shadows of dark scenes cross L* 0.5 easily: a 1 % colour change moved it up
                              # to 1.35 pp on c043 and hi02; c043's missing lens crop is +2.2 pp, lens corners +2.6 pp)
 BLACK_EDGE_SLACK = 0.5       # ... failing only where it then exceeds Camera Raw's by more than this (black lens corners)
-CHROMA_DROP = 0.03           # a photo x edit's saturated-colour chroma ratio (ours / Camera Raw on C* > 30) may fall ...
-CHROMA_SLACK = 0.03          # ... failing only where it ends paler than Camera Raw by more than this (< 0.97)
-CHROMA_MEDIAN_DROP = 0.01    # an edit's median fall of that ratio over its photos (with its median paler than Camera Raw)
+CHROMA_DROP = 0.03           # a photo x edit's shortfall of saturated-colour chroma below Camera Raw's (1 - ours / Camera
+                             # Raw on C* > 30, 0 where ours is as colourful or more) may grow ...
+CHROMA_SLACK = 0.03          # ... failing only where it then exceeds this (ratio < 0.97)
+CHROMA_MEDIAN_DROP = 0.01    # an edit's median growth of that shortfall over its registered photos
 
 NEW_EDIT_RECIPE = Path("crates/engine/tests/fixtures/new-edit-recipe.raw.json")
 # The recipe key whose absence marks a never-edited photo (`lensCorrectionMode`, src/utils/neverEdited.ts).
@@ -261,7 +262,7 @@ def decide(photos, ids, results, base, partial=False, compared=False):
         cd = chroma_drop(r, b, k[1] != "def")
         if cd is not None and cd > CHROMA_DROP and r["chroma_sat"] < 1 - CHROMA_SLACK:
             msg = (f"{k[0]}/{k[1]} saturated colours paler: chroma ratio to Camera Raw (C* > 30) {b['chroma_sat']:.3f} -> "
-                   f"{r['chroma_sat']:.3f} (fell {cd:.3f}"
+                   f"{r['chroma_sat']:.3f} (shortfall below Camera Raw grew {cd:.3f}"
                    + (", the smaller fall of the change and absolute measures" if k[1] != "def" else "") + ")")
             (warnings if r.get("unregistered") is not None else failures).append(msg + _unreg(r))
         if black_edge_worse(r, b):
@@ -301,13 +302,16 @@ def decide(photos, ids, results, base, partial=False, compared=False):
             failures.append(f"edit {edit}: median Halo90 excess over Camera Raw {ho:+.2f} -> {hn:+.2f} L* "
                             f"(+{hn - ho:.2f} > {HALO_MEDIAN_GROWTH})")
     for edit in sorted({k[1] for k in results}):
-        ks = [k for k in results if k[1] == edit and k in base and not results[k].get("error")]
+        # registered photos only (a failed registration compares misaligned pixels; its own rules only warn)
+        ks = [k for k in results if k[1] == edit and k in base and not results[k].get("error")
+              and results[k].get("unregistered") is None]
         drops = [d for d in (chroma_drop(results[k], base[k], edit != "def") for k in ks) if d is not None]
         md = median(drops)
-        mr = median([results[k]["chroma_sat"] for k in ks if results[k].get("chroma_sat") is not None])
-        if md is not None and md > CHROMA_MEDIAN_DROP and mr is not None and mr < 1:
-            failures.append(f"edit {edit}: saturated colours paler on most photos: median fall of the chroma ratio to "
-                            f"Camera Raw {md:.3f} > {CHROMA_MEDIAN_DROP} over {len(drops)} photos (median ratio now {mr:.3f})")
+        if md is not None and md > CHROMA_MEDIAN_DROP:
+            mr = median([results[k]["chroma_sat"] for k in ks if chroma_drop(results[k], base[k], edit != "def") is not None])
+            failures.append(f"edit {edit}: saturated colours paler on most photos: median growth of the chroma shortfall "
+                            f"below Camera Raw {md:.3f} > {CHROMA_MEDIAN_DROP} over {len(drops)} photos (median ratio now "
+                            f"{mr:.3f})")
     if failures:
         verdict = FAIL
     elif partial:
@@ -338,18 +342,24 @@ def halo_worse(r, b):
     return r["halo"] - b["halo"] > HALO_GROWTH and r["halo"] > r["halo_cr"] + HALO_SLACK
 
 
+def shortfall(ratio):
+    """How much paler than Camera Raw a chroma ratio is (0 where ours is as colourful or more)."""
+    return max(0.0, 1.0 - ratio)
+
+
 def chroma_drop(r, b, edit):
-    """How far a photo x edit's saturated-colour chroma ratio fell against the baseline (MESSBAU1), or None without
-    both numbers. An edit counts by the smaller fall of the absolute and the change measure (GATED1): a paler default
-    render alone does not turn every edit red, nor does an edit that only follows a changed default."""
+    """How much a photo x edit's saturated-colour chroma shortfall below Camera Raw grew against the baseline
+    (MESSBAU1), or None without both numbers. Only the part below Camera Raw counts: an oversaturated photo moving
+    towards Camera Raw's colour is no loss. An edit counts by the smaller growth on the absolute and the change measure
+    (GATED1): a paler default render alone does not turn every edit red, nor does an edit that only follows it."""
     if r.get("chroma_sat") is None or b.get("chroma_sat") is None:
         return None
-    d = b["chroma_sat"] - r["chroma_sat"]
+    d = shortfall(r["chroma_sat"]) - shortfall(b["chroma_sat"])
     if not edit:
         return d
     if r.get("chg_chroma_sat") is None or b.get("chg_chroma_sat") is None:
         return None
-    return min(d, b["chg_chroma_sat"] - r["chg_chroma_sat"])
+    return min(d, shortfall(r["chg_chroma_sat"]) - shortfall(b["chg_chroma_sat"]))
 
 
 def black_edge_worse(r, b):

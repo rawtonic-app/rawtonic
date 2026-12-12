@@ -633,9 +633,10 @@ def directed_lines(results, base):
            "Against Camera Raw, with a direction: ratios ours / Camera Raw (1 = Camera Raw, < 1 paler or flatter), L* "
            "differences ours − Camera Raw. Chroma C* > 30: our mean C* over Camera Raw's on its saturated colours; top "
            "tenth: on its most colourful tenth; paler: photos below 0.95. Highlight detail: gradient of L* in Camera Raw's "
-           "L* ≥ 80. FLIP: LDR-FLIP mean (information). Fails (against the baseline): a photo's C* > 30 ratio falls by "
-           f"more than {L.CHROMA_DROP} to below {1 - L.CHROMA_SLACK:.2f}, an edit's median fall exceeds "
-           f"{L.CHROMA_MEDIAN_DROP} (edits: the smaller fall of the absolute and change measure).", "",
+           "L* ≥ 80. FLIP: LDR-FLIP mean (information). Fails (against the baseline): a photo's shortfall below Camera "
+           f"Raw on C* > 30 (1 − ratio, 0 when as colourful or more) grows by more than {L.CHROMA_DROP} and ends above "
+           f"{L.CHROMA_SLACK}, an edit's median growth over its registered photos exceeds {L.CHROMA_MEDIAN_DROP} "
+           "(edits: the smaller growth on the absolute and change measure).", "",
            "| edit | photos | chroma C* > 30 | paler (< 0.95) | chroma top tenth | highlight detail | FLIP |",
            "|---|---|---|---|---|---|---|"]
     for e in edits:

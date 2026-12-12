@@ -421,6 +421,22 @@ class DirectedRules(unittest.TestCase):
         # the same fall where our colours stay above Camera Raw's is no loss
         self.assertEqual(self.gate(self.full(chroma_sat=1.035), self.full(chroma_sat=1.05))[0], logic.PASS)
 
+    def test_oversaturated_photos_moving_to_camera_raw_are_no_loss(self):
+        # review r1: half the photos too colourful and corrected onto Camera Raw, the rest unchanged below it
+        base = {k: summ(chroma_sat=1.10 if i % 2 else 0.95) for i, k in enumerate(self.full())}
+        res = {k: summ(chroma_sat=1.00 if i % 2 else 0.95) for i, k in enumerate(self.full())}
+        self.assertEqual(self.gate(res, base)[0], logic.PASS)
+
+    def test_unregistered_photos_do_not_add_up_to_an_edit_failure(self):
+        # review r1: the only photos with saturated colours failed their registration: warnings, not an edit failure
+        base, res = self.full(), self.full()
+        for p in ("p0", "p1"):
+            base[(p, "def")] = summ(chroma_sat=0.96)
+            res[(p, "def")] = summ(chroma_sat=0.90, unregistered=0.3)
+        v, f, w, _ = self.gate(res, base)
+        self.assertEqual(f, [])
+        self.assertEqual(len([x for x in w if "saturated colours paler" in x]), 2)
+
     def test_black_border_growth_beyond_camera_raws_fails(self):
         base = self.full(black_edge=0.0, black_edge_cr=0.0)
         res = self.full(black_edge=0.0, black_edge_cr=0.0)
