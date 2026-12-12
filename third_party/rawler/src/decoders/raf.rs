@@ -804,7 +804,13 @@ pub fn fuji_raw_rotate(img: &PixU16, dummy: bool) -> PixU16 {
 /// Rawtonic patch: camera entries taken from rawler 0.8.0 (RAWTONIC_PATCHES.md).
 #[cfg(test)]
 mod rawtonic_tests {
-  use super::{Camera, RafDecoder, RawlerError};
+  use super::{Camera, FujiIFD, RafDecoder, RawlerError};
+  use crate::bits::Endian;
+  use crate::decoders::{Decoder, RawDecodeParams};
+  use crate::formats::tiff::{Entry, IFD, Value};
+  use crate::rawsource::RawSource;
+  use std::collections::BTreeMap;
+  use std::sync::Arc;
 
   #[test]
   fn fuji_rotation_rejects_invalid_geometry_and_short_buffers() {
@@ -885,6 +891,76 @@ mod rawtonic_tests {
     }
   }
 
+  fn ifd(entries: &[(u16, Value)]) -> IFD {
+    let entries: BTreeMap<u16, Entry> = entries
+      .iter()
+      .map(|(tag, value)| {
+        (
+          *tag,
+          Entry {
+            tag: *tag,
+            value: value.clone(),
+            embedded: None,
+          },
+        )
+      })
+      .collect();
+    IFD {
+      offset: 0,
+      base: 0,
+      corr: 0,
+      next_ifd: 0,
+      entries,
+      endian: Endian::Little,
+      sub: Default::default(),
+      chain: Default::default(),
+    }
+  }
+
+  /// A decoder whose frame geometry is a `width` x `height` 16-bit strip
+  /// (twice as wide in bytes, for the bodies that store a second image).
+  fn decoder<'a>(loader: &'a crate::decoders::RawLoader, camera: crate::decoders::Camera, width: u32, height: u32) -> RafDecoder<'a> {
+    let mut main = ifd(&[]);
+    main.sub.insert(
+      FujiIFD::FujiIFD as u16,
+      vec![ifd(&[
+        (FujiIFD::StripOffsets as u16, Value::Long(vec![0])),
+        (FujiIFD::StripByteCounts as u16, Value::Long(vec![width * height * 4])),
+        (FujiIFD::RawImageFullWidth as u16, Value::Long(vec![width])),
+        (FujiIFD::RawImageFullHeight as u16, Value::Long(vec![height])),
+        (FujiIFD::WB_GRBLevels as u16, Value::Long(vec![1024, 1900, 1500, 1024])),
+      ])],
+    );
+    RafDecoder {
+      rawloader: loader,
+      ifd: main,
+      makernotes: ifd(&[]),
+      camera,
+      camera_compressed: None,
+    }
+  }
+
+  #[test]
+  fn raf_black_level_follows_camera_override_or_file_tag() {
+    let loader = crate::global_loader();
+    let file = RawSource::new_from_shared_vec(Arc::new(vec![0_u8; 192 * 64 * 4]));
+    for (model, expected) in [("X-T10", vec![1024.0]), ("X-T2", vec![1028.0; 36])] {
+      let camera = loader.get_cameras()[&("FUJIFILM".into(), model.into(), String::new())].clone();
+      let mut decoder = decoder(loader, camera, 192, 64);
+      let tag = FujiIFD::BlackLevel as u16;
+      decoder.ifd.sub.get_mut(&(FujiIFD::FujiIFD as u16)).unwrap()[0].entries.insert(
+        tag,
+        Entry {
+          tag,
+          value: Value::Long(vec![1028; 36]),
+          embedded: None,
+        },
+      );
+      let image = decoder.raw_image(&file, &RawDecodeParams::default(), false).unwrap();
+      assert_eq!(image.blacklevel.as_vec(), expected, "{model}");
+    }
+  }
+
   /// A dummy decode (frame geometry only, no samples) of a rotated SuperCCD
   /// RAF gives the frame and white balance a full decode gives, and never
   /// panics (PGRAF1). SF14 (PR #1465) made it an `Err` to avoid the
@@ -902,63 +978,6 @@ mod rawtonic_tests {
   /// layout of a real rotated file.
   #[test]
   fn a_dummy_decode_of_a_rotated_raf_matches_the_full_frame() {
-    use super::{FujiIFD, RafDecoder};
-    use crate::bits::Endian;
-    use crate::decoders::{Decoder, RawDecodeParams};
-    use crate::formats::tiff::{Entry, IFD, Value};
-    use crate::rawsource::RawSource;
-    use std::collections::BTreeMap;
-    use std::sync::Arc;
-
-    fn ifd(entries: &[(u16, Value)]) -> IFD {
-      let entries: BTreeMap<u16, Entry> = entries
-        .iter()
-        .map(|(tag, value)| {
-          (
-            *tag,
-            Entry {
-              tag: *tag,
-              value: value.clone(),
-              embedded: None,
-            },
-          )
-        })
-        .collect();
-      IFD {
-        offset: 0,
-        base: 0,
-        corr: 0,
-        next_ifd: 0,
-        entries,
-        endian: Endian::Little,
-        sub: Default::default(),
-        chain: Default::default(),
-      }
-    }
-
-    /// A decoder whose frame geometry is a `width` x `height` 16-bit strip
-    /// (twice as wide in bytes, for the bodies that store a second image).
-    fn decoder<'a>(loader: &'a crate::decoders::RawLoader, camera: crate::decoders::Camera, width: u32, height: u32) -> RafDecoder<'a> {
-      let mut main = ifd(&[]);
-      main.sub.insert(
-        FujiIFD::FujiIFD as u16,
-        vec![ifd(&[
-          (FujiIFD::StripOffsets as u16, Value::Long(vec![0])),
-          (FujiIFD::StripByteCounts as u16, Value::Long(vec![width * height * 4])),
-          (FujiIFD::RawImageFullWidth as u16, Value::Long(vec![width])),
-          (FujiIFD::RawImageFullHeight as u16, Value::Long(vec![height])),
-          (FujiIFD::WB_GRBLevels as u16, Value::Long(vec![1024, 1900, 1500, 1024])),
-        ])],
-      );
-      RafDecoder {
-        rawloader: loader,
-        ifd: main,
-        makernotes: ifd(&[]),
-        camera,
-        camera_compressed: None,
-      }
-    }
-
     let loader = crate::global_loader();
     let params = RawDecodeParams::default();
 
