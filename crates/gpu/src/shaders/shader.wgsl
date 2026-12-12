@@ -2203,16 +2203,28 @@ const CR_SHADOWS_LOWER_FIX_50 = array<f32, 17>(0.0, 0.0, 0.0, 0.14, 0.2, 0.15, 0
 const CR_SHADOWS_LOWER_FIX_100 = array<f32, 17>(0.0, 0.0, 0.0, 0.15, 0.35, 0.36, 0.24, 0.12, 0.03, 0.0, -0.05, -0.05, -0.04, -0.04, 0.0, 0.0, 0.0);
 const CR_KEY_LOWER_EXPONENT: f32 = 0.8;
 
+// EV the levels measured on the decode (image_key.rs: key, median, 10th
+// percentile) move by before the per-photo rules read them: the baseline
+// and the Exposure slider, so the rules read the scene as it stands after
+// the slider. Camera Raw does: the same final brightness reached by the
+// camera or by the slider gives the same Shadows, Highlights and Dehaze, so
+// an exposure bracket matched with the slider renders alike (notes:
+// benchmark-results/crser1-2026-12-12, series1a-2026-12-12,
+// scenepost1-2026-12-12). The global slider only: a mask's Exposure is
+// local and leaves the photo's statistics as they are. The airlight of
+// Dehaze follows the slider too (`dehaze3_air_level`); the noise levels do
+// not (signal and noise scale together).
+fn measured_level_ev() -> f32 {
+    return adjustments.global.baseline_exposure + adjustments.global.exposure;
+}
+
 // (K − K0, R − R0), limited; 0 without a key.
 fn cr_key_offset() -> vec2<f32> {
     let key = adjustments.global.image_key;
     if (key <= 0.0) {
         return vec2<f32>(0.0);
     }
-    // Without Exposure: Camera Raw's lift at Exposure +1 rose by what the
-    // display-level response already gives (20 cameras); adding Exposure
-    // to the key doubled that.
-    let k = log2(key) + adjustments.global.baseline_exposure - log2(CAMERA_RAW_BLACK_NEUTRAL);
+    let k = log2(key) + measured_level_ev() - log2(CAMERA_RAW_BLACK_NEUTRAL);
     let r = log2(key / max(adjustments.global.image_key_low, CR_RANGE_FLOOR));
     return vec2<f32>(
         clamp(k - CR_KEY0, -CR_KEY_RANGE, CR_KEY_RANGE),
@@ -3306,7 +3318,7 @@ fn cr_med_offset() -> f32 {
     if (m <= 0.0) {
         return 0.0;
     }
-    let km = log2(max(m, 1e-6)) + adjustments.global.baseline_exposure - log2(CAMERA_RAW_BLACK_NEUTRAL);
+    let km = log2(max(m, 1e-6)) + measured_level_ev() - log2(CAMERA_RAW_BLACK_NEUTRAL);
     return clamp(km - CR_MED0, -CR_MED_LOW, CR_MED_HIGH);
 }
 
@@ -4623,7 +4635,7 @@ fn hl_v3_shift(capped: bool) -> f32 {
     if (key <= 0.0 || median <= 0.0) {
         return 0.0;
     }
-    let offset = adjustments.global.baseline_exposure - log2(CAMERA_RAW_BLACK_NEUTRAL);
+    let offset = measured_level_ev() - log2(CAMERA_RAW_BLACK_NEUTRAL);
     let k = log2(key) + offset;
     let km = log2(max(median, CR_RANGE_FLOOR)) + offset;
     let kl = log2(max(adjustments.global.image_key_low, CR_RANGE_FLOOR)) + offset;
