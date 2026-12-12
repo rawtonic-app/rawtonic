@@ -168,6 +168,88 @@ mod rawtonic_dng_version_tests {
   }
 }
 
+#[cfg(test)]
+mod cfa_phase_tests {
+  use super::*;
+  use crate::dng::writer::DngWriter;
+  use crate::dng::{CropMode, DNG_VERSION_V1_4, DngCompression, DngPhotometricConversion};
+  use crate::pixarray::PixU16;
+  use crate::rawimage::WhiteLevel;
+  use std::io::Cursor;
+
+  fn check_color_channels(pattern: &str, left: usize, top: usize) {
+    let (width, height) = (32, 24);
+    let rgb = [1000_u16, 2000, 3000];
+    let cfa = CFA::new(pattern);
+    let samples = (0..width * height).map(|i| rgb[cfa.color_at(i / width, i % width)]).collect();
+    let camera = Camera {
+      make: "Rawtonic".to_string(),
+      model: "CFA phase test".to_string(),
+      active_area: Some([left, top, 0, 0]),
+      cfa,
+      ..Default::default()
+    };
+    let photometric = RawPhotometricInterpretation::Cfa(CFAConfig::new_from_camera(&camera));
+    let image = RawImage::new(
+      camera,
+      PixU16::new_with(samples, width, height),
+      1,
+      [1.0, 1.0, 1.0, f32::NAN],
+      photometric,
+      None,
+      Some(WhiteLevel::new(vec![65535])),
+      false,
+    )
+    .unwrap();
+
+    let mut bytes = Cursor::new(Vec::new());
+    let mut dng = DngWriter::new(&mut bytes, DNG_VERSION_V1_4).unwrap();
+    let mut raw = dng.subframe(0);
+    // The writer stores the pattern at ActiveArea, but keeps the full mosaic.
+    raw
+      .raw_image(
+        &image,
+        CropMode::ActiveArea,
+        DngCompression::Uncompressed,
+        DngPhotometricConversion::Original,
+        1,
+      )
+      .unwrap();
+    raw.finalize().unwrap();
+    dng.load_base_tags(&image).unwrap();
+    dng.close().unwrap();
+
+    let decoded = crate::decode(&RawSource::new_from_slice(bytes.get_ref()), &RawDecodeParams::default()).unwrap();
+    let area = decoded.active_area.unwrap();
+    assert_eq!((area.p.x, area.p.y), (left, top));
+    let RawPhotometricInterpretation::Cfa(config) = decoded.photometric else {
+      panic!("expected a CFA mosaic");
+    };
+    let RawImageData::Integer(samples) = decoded.data else {
+      panic!("expected integer samples");
+    };
+    for y in top..height {
+      for x in left..width {
+        assert_eq!(samples[y * width + x], rgb[config.cfa.color_at(y, x)], "channel at ({x}, {y})");
+      }
+    }
+  }
+
+  #[test]
+  fn bayer_channels_follow_active_area_origin() {
+    for (left, top) in [(0, 0), (4, 2), (1, 0), (0, 1), (3, 1)] {
+      check_color_channels("RGGB", left, top);
+    }
+  }
+
+  #[test]
+  fn xtrans_channels_follow_active_area_origin() {
+    for (left, top) in [(0, 0), (12, 6), (4, 0), (0, 1), (4, 7)] {
+      check_color_channels("GGRGGBGGBGGRBRGRBGGGBGGRGGRGGBRBGBRG", left, top);
+    }
+  }
+}
+
 /// Rawtonic patch (LJD1): a JPEG-to-DNG as Lightroom writes it for a
 /// converted JPEG, built for this test from a synthetic image (no
 /// photograph): LinearRaw RGB, 75x45 in 32x32 tiles (edge tiles padded),
@@ -844,13 +926,12 @@ impl<'a> DngDecoder<'a> {
     if cfa.width == 0 || cfa.height == 0 {
       return Err(RawlerError::DecoderFailed("DNG: empty CFA pattern".to_string()));
     }
-    // If DNG has active area, we need to calulate back the CFA pattern,
-    // because for DNG the CFAPattern is relative to ActiveArea and we
-    // use (0, 0) as starting point.
-    if let Some(active_area) = self.get_active_area_borders(raw) {
-      let top = active_area[0];
-      let left = active_area[1];
-      Ok(cfa.shift(left % cfa.width, top % cfa.height))
+    // Rawtonic patch (CFADNG1; dnglab 0f73e66e): CFAPattern starts at
+    // ActiveArea, and our CFA indexes the full mosaic. Shift backwards so
+    // the decoded CFA at (top, left) matches the tag at (0, 0).
+    if let Some([top, left, _, _]) = self.get_active_area_borders(raw) {
+      let back = |offset, period| (period - offset % period) % period;
+      Ok(cfa.shift(back(left, cfa.width), back(top, cfa.height)))
     } else {
       Ok(cfa)
     }
