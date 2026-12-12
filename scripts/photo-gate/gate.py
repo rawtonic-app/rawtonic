@@ -285,15 +285,16 @@ def ref_png(refs, pid, name):
     return refs / "refs" / pid / f"{name}.png"
 
 
-def _metrics_cached(rdir, pid, reg_key, edits, refs, reg, bases):
+def _metrics_cached(rdir, pid, reg_key, edits, refs, reg, bases, mask=None, store=True):
     """Window arrays and summaries of every edit of one rendered photo under registration `reg`; the cache is
     used only while every render and reference it was made from is unchanged. bases: edit -> the Camera Raw
-    default render its change is measured from (`def`, or a default of the edit's own reference batch)."""
+    default render its change is measured from (`def`, or a default of the edit's own reference batch).
+    mask: measure only these reference pixels too (`reg_key` must name it); store=False: no cache."""
     import numpy as np
     import measure
     cache = rdir / pid / f"metrics-v{measure.METRIC_VERSION}-{reg_key}.npz"
     meta = cache.with_suffix(".json")
-    if cache.exists() and meta.exists():
+    if store and cache.exists() and meta.exists():
         summ = json.loads(meta.read_text())
         if set(summ) == set(edits) and all(
                 summ[e].get("render_sha256") == sha256_file(rdir / pid / f"{e}.png")
@@ -304,6 +305,8 @@ def _metrics_cached(rdir, pid, reg_key, edits, refs, reg, bases):
             wins = {e: {k.split("__", 1)[1]: d[k] for k in d.files if k.split("__", 1)[0] == e} for e in summ}
             return summ, wins
     mx, my, valid = measure.maps(reg)
+    if mask is not None:
+        valid = valid & mask
     names = set(edits) | {bases[e] for e in edits}
     crs = {e: measure.Reference(measure.load16(ref_png(refs, pid, e))) for e in names}
     summ, wins = {}, {}
@@ -320,9 +323,11 @@ def _metrics_cached(rdir, pid, reg_key, edits, refs, reg, bases):
         s["render_sha256"] = sha256_file(rdir / pid / f"{e}.png")
         s["ref_sha256"] = sha256_file(ref_png(refs, pid, e))
         summ[e], wins[e] = s, w
-    np.savez_compressed(cache.with_suffix(".part.npz"), **{f"{e}__{k}": v for e, w in wins.items() for k, v in w.items()})
-    os.replace(cache.with_suffix(".part.npz"), cache)
-    meta.write_text(json.dumps(summ))
+    if store:
+        np.savez_compressed(cache.with_suffix(".part.npz"),
+                            **{f"{e}__{k}": v for e, w in wins.items() for k, v in w.items()})
+        os.replace(cache.with_suffix(".part.npz"), cache)
+        meta.write_text(json.dumps(summ))
     return summ, wins
 
 
@@ -368,15 +373,35 @@ def measure_photo(job):
             out["results"] = {e: dict(s, worse_windows=[], unchanged=True, **_unregistered(base_reg))
                               for e, s in bsum.items()}
             return out
-        shift, structured = measure.geometry_shift(measure.load16(base_dir / pid / "def.png"),
-                                                   measure.load16(new_dir / pid / "def.png"))
-        moved = shift is not None and shift > 0.5   # None: too little structure to judge; keep the baseline's registration
-        use_own = moved
-        reg = registration(new_dir, pid, refs) if use_own else base_reg
-        key = "own" if use_own else "base-" + bsum["def"]["render_sha256"][:12]
+        old_def, new_def = measure.load16(base_dir / pid / "def.png"), measure.load16(new_dir / pid / "def.png")
+        shift, structured = measure.geometry_shift(old_def, new_def)
+        # None: too little structure to judge; keep the baseline's registration
+        moved = shift is not None and shift > measure.GEOM_MOVED_PX
+        reg, key, chain = base_reg, "base-" + bsum["def"]["render_sha256"][:12], None
+        if moved:
+            # the baseline's registration composed with the geometry between our two renders; a fresh registration
+            # to Camera Raw only when that geometry is no framing change (GATEREG1)
+            creg, chain = measure.chain_registration(base_reg, old_def, new_def,
+                                                     measure.load16(refs / "refs" / pid / "def.png"))
+            if creg is not None:
+                reg, key = creg, f"chain{measure.CHAIN_VERSION}-" + bsum["def"]["render_sha256"][:12]
+            else:
+                reg, key = registration(new_dir, pid, refs), "own"
+        bmx, bmy, bvalid = measure.maps(base_reg)
+        nmx, nmy, nvalid = measure.maps(reg)
+        valid = nvalid & bvalid   # where both renders were registered (without a move both masks are the same)
         nsum, nwin = _metrics_cached(new_dir, pid, key, edits, refs, reg, bases)
-        bmx, bmy, _ = measure.maps(base_reg)
-        nmx, nmy, _ = measure.maps(reg)
+        standalone = None
+        if moved:
+            # the comparison measures both renders on the reference pixels both cover: a reframed render that covers
+            # less (or more) of the frame would otherwise lose (or gain) border pixels in its windows and summaries
+            # and read as worse there. The render's own numbers (its whole coverage) are what a bless records.
+            standalone = nsum
+            nsum, nwin = _metrics_cached(new_dir, pid, f"{key}-shared-" + bsum["def"]["render_sha256"][:12], edits,
+                                         refs, reg, bases, mask=bvalid)
+            bsum, bwin = _metrics_cached(base_dir, pid, "shared", known, refs, base_reg, bases, mask=nvalid,
+                                         store=False)
+            out["base"] = bsum
         win, ys, xs = measure.window_grid(base_reg["ref"][1], base_reg["ref"][0])
         def_unchanged = nsum["def"]["render_sha256"] == bsum["def"]["render_sha256"]
         ref_def = measure.Reference(measure.load16(refs / "refs" / pid / "def.png"))
@@ -405,6 +430,8 @@ def measure_photo(job):
                 s["abs_worse_count"] = len(aw)
             if moved:
                 s["geometry_moved"] = shift
+                s["geometry_chain"] = chain
+                s["standalone"] = {f: v for f, v in standalone[e].items() if f in BLESS_FIELDS}
             elif shift is None:
                 s["geometry_unchecked"] = structured
             s.update(_unregistered(reg))
@@ -415,7 +442,6 @@ def measure_photo(job):
             cr = measure.f32(ref.rgb16)
             nw = measure.warp(measure.load16(new_dir / pid / f"{e}.png"), nmx, nmy)
             bw = measure.warp(measure.load16(base_dir / pid / f"{e}.png"), bmx, bmy)
-            _, _, valid = measure.maps(reg)
             change = None
             if prefix:
                 if def_labs is None:
@@ -851,15 +877,20 @@ def check_log(commit, baseline, verdict, failures, results):
                 f"{fmt(dm)}\t{' '.join(meds)}\n")
 
 
+BLESS_FIELDS = ("median", "p95", "mean_hi", "mean_sh", "worst_window", "clip_pp", "refclip_pct", "effect",
+                "effect_err", "chg_median", "chg_p95", "chg_worst_window", "render_sha256",
+                "clipn_ours", "clipp_ours", "clipn_cr", "clipp_cr", "clipn_more", "clipp_more", "halo", "halo_cr")
+
+
 def bless(refs, rdir, commit, cli_sha, results, path, portrait_results=None):
-    keep = ("median", "p95", "mean_hi", "mean_sh", "worst_window", "clip_pp", "refclip_pct", "effect", "effect_err",
-            "chg_median", "chg_p95", "chg_worst_window", "render_sha256",
-            "clipn_ours", "clipp_ours", "clipn_cr", "clipp_cr", "clipn_more", "clipp_more", "halo", "halo_cr")
+    # a geometry-moved render was compared on the pixels it shares with the old baseline; the baseline records its
+    # own numbers over its whole coverage (`standalone`), as every other render's
     data = {"commit": commit, "cli_sha256": cli_sha, "hardware": hardware(),
             "set_sha256": sha256_file(logic.SET_TSV), "edits_sha256": sha256_file(logic.EDITS_TSV),
             "date": dt.date.today().isoformat(),
-            "renders": {f"{k[0]}/{k[1]}": {f: (round(r[f], 4) if isinstance(r.get(f), float) else r.get(f))
-                                           for f in keep if f in r} for k, r in sorted(results.items())}}
+            "renders": {f"{k[0]}/{k[1]}": {f: (round(v[f], 4) if isinstance(v.get(f), float) else v.get(f))
+                                           for f in BLESS_FIELDS if f in v}
+                        for k, r in sorted(results.items()) for v in [r.get("standalone", r)]}}
     if portrait_results:
         data["portrait"] = portrait_results
     tmp = path.with_suffix(".part")

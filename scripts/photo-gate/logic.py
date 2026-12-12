@@ -250,7 +250,8 @@ def decide(photos, ids, results, base, partial=False, compared=False):
                    f"along edges grew by more than {HALO_GROWTH} L* above Camera Raw's")
             (warnings if r.get("unregistered") is not None else failures).append(msg + _unreg(r))
         if r.get("geometry_moved"):
-            warnings.append(f"{k[0]}/{k[1]} geometry moved by {r['geometry_moved']:.2f} px against the baseline")
+            warnings.append(f"{k[0]}/{k[1]} geometry moved by {r['geometry_moved']:.2f} px against the baseline"
+                            + _chain_note(r.get("geometry_chain")))
         if r.get("geometry_unchecked") is not None and k[0] not in unchecked:
             unchecked.add(k[0])
             warnings.append(f"{k[0]} geometry not checked: only {100 * r['geometry_unchecked']:.1f} % of the frame has "
@@ -317,6 +318,18 @@ def clip_more(s):
 def clip_less(s):
     """Percent of pixels Camera Raw's render clips and ours does not."""
     return s["clip_hi_less"] + s["clip_lo_less"]
+
+
+def _chain_note(c):
+    """How a geometry-moved render was registered (measure.chain_registration's info)."""
+    if not c:
+        return ""
+    sim = (f"scale {c['scale']:.4f}, rotation {c['rotation']:.3f} deg, shift ({c['shift'][0]:.1f}, {c['shift'][1]:.1f}) px"
+           if c.get("scale") is not None else "")
+    if c.get("used"):
+        return (f"; registered through the baseline's registration and the measured geometry ({sim}, "
+                f"residual {c['residual_px']:.2f} px)")
+    return f"; registered to Camera Raw on its own ({c.get('reason', '')}{'; ' + sim if sim else ''})"
 
 
 def _unreg(r):

@@ -1,6 +1,7 @@
 """Tests of the photo gate's geometry check on synthetic frames (needs numpy and OpenCV, the gate's venv;
 skipped without them, so `scripts/check.sh` on a host without the venv still runs test_logic.py).
 Run: <refs>/.venv/bin/python scripts/photo-gate/test_measure.py"""
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -170,6 +171,222 @@ class Mess1Measures(unittest.TestCase):
         ref = measure.Reference(np.rint(rgb * 65535).astype(np.uint16))
         self.assertEqual(ref.clip_n.tolist(), n.tolist())
         self.assertEqual(ref.clip_p.tolist(), p.tolist())
+
+
+VW, VH = 900, 600
+
+
+def _scene(seed=5):
+    """A colour scene larger than every view: smooth random texture in each channel plus hard-edged rectangles."""
+    rng = np.random.default_rng(seed)
+    ch = []
+    for s in (2.5, 4.0, 6.0):
+        c = cv2.GaussianBlur(rng.random((1500, 2200), np.float32), (0, 0), s)
+        ch.append((c - c.min()) / (c.max() - c.min()))
+    img = np.ascontiguousarray(np.stack(ch, -1) * 0.6 + 0.2)
+    for _ in range(60):
+        x, y = int(rng.integers(0, 2100)), int(rng.integers(0, 1400))
+        cv2.rectangle(img, (x, y), (x + int(rng.integers(20, 120)), y + int(rng.integers(20, 120))),
+                      tuple(float(v) for v in rng.random(3)), -1)
+    return cv2.GaussianBlur(img, (0, 0), 1.0)
+
+
+def _view(scene, wide=1.0, k=0.0, k2=0.0, zoom=1.0, shift=(0.0, 0.0), gamma=1.0, patch=None):
+    """A 900x600 render of the scene: Camera Raw's framing at wide=1; `wide` > 1 shows more, k bends lines (barrel),
+    k2 adds an r^4 term (a wavy profile the registration's cubic only approximates, so a fresh registration of
+    another framing fits the border differently); zoom/shift then reframe that render as a similarity about the
+    centre (a framing change of the same render). gamma changes the tone (another editor); patch = (y, x, size)
+    pushes a square towards magenta (a real defect)."""
+    cx, cy = (VW - 1) / 2, (VH - 1) / 2
+    u, v = np.meshgrid(np.arange(VW, dtype=np.float64), np.arange(VH, dtype=np.float64))
+    qx, qy = cx + (u - cx) / zoom + shift[0], cy + (v - cy) / zoom + shift[1]
+    r2 = ((qx - cx) ** 2 + (qy - cy) ** 2) / (cx * cx + cy * cy)
+    f = 1.6 * wide * (1 + k * r2 + k2 * r2 * r2)
+    sx, sy = 1100 + f * (qx - cx), 750 + f * (qy - cy)
+    out = cv2.remap(scene, sx.astype(np.float32), sy.astype(np.float32), cv2.INTER_LINEAR) ** gamma
+    if patch is not None:
+        y, x, s = patch
+        out[y:y + s, x:x + s, 0] += 0.15
+        out[y:y + s, x:x + s, 1] -= 0.15
+    return np.rint(np.clip(out, 0, 1) * 65535).astype(np.uint16)
+
+
+@unittest.skipIf(measure is None, "numpy / OpenCV not installed")
+class ChainRegistration(unittest.TestCase):
+    """GATEREG1: a render whose framing changed is registered from the baseline's registration and the measured
+    geometry between our two renders, so an intended framing change leaves no edge spots and a real defect is
+    still found."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.scene = _scene()
+        cls.cr = _view(cls.scene, k=-0.04, k2=0.08)   # Camera Raw's own, wavy lens correction
+        cls.old = _view(cls.scene, wide=1.09, k=0.015, gamma=1.08)   # baseline: wider than Camera Raw, barrel
+
+    def gate(self, new, old=None, folder=None):
+        """measure_photo on a one-photo set (default render only) against the baseline render (`old`, default the
+        class's), and the verdict; in `folder` (kept, so its caches are reused) or a temporary one."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as t:
+            return self._gate(Path(folder or t), new, old)
+
+    def _gate(self, t, new, old):
+        import gate
+        import logic
+        for d, im in (("refs/p", self.cr), ("base/p", self.old if old is None else old), ("new/p", new)):
+            (t / d).mkdir(parents=True, exist_ok=True)
+            measure.save16(t / d / "def.png", im)
+        (t / "crops").mkdir(exist_ok=True)
+        o = gate.measure_photo(("p", ["def"], {"def": "def"}, str(t), str(t / "new"), str(t / "base"),
+                                str(t / "crops"), False))
+        self.assertNotIn("error", o)
+        r = o["results"]["def"]
+        verdict, failures, warnings, _ = logic.decide({}, ["p"], {("p", "def"): r}, {("p", "def"): o["base"]["def"]},
+                                                      partial=True, compared=True)
+        return r, failures, warnings
+
+    def test_similarity_recovers_a_framing_change(self):
+        new = _view(self.scene, wide=1.09, k=0.015, gamma=1.08, zoom=1.09, shift=(3.0, -2.0))
+        S, n = measure.similarity(self.old, new)
+        # new pixel u shows old position c + (u - c) / 1.09 + shift: old q -> new c + 1.09 (q - shift - c)
+        c = np.array([(VW - 1) / 2, (VH - 1) / 2])
+        want = np.array([[1.09, 0, 0], [0, 1.09, 0]])
+        want[:, 2] = c - 1.09 * (np.array([3.0, -2.0]) + c)
+        corners = np.array([[0, 0], [VW - 1, 0], [0, VH - 1], [VW - 1, VH - 1]], np.float64)
+        err = (corners @ S[:, :2].T + S[:, 2]) - (corners @ want[:, :2].T + want[:, 2])
+        self.assertLess(np.abs(err).max(), 0.2)
+        self.assertGreater(n, measure.CHAIN_MIN_INLIERS)
+
+    def test_framing_change_passes_without_edge_spots(self):
+        new = _view(self.scene, wide=1.09, k=0.015, gamma=1.08, zoom=1.09, shift=(3.0, -2.0))
+        r, failures, warnings = self.gate(new)
+        self.assertTrue(r["geometry_moved"] > measure.GEOM_MOVED_PX)
+        self.assertTrue(r["geometry_chain"]["used"], r["geometry_chain"])
+        self.assertEqual(failures, [])
+        self.assertEqual([x for x in r["spots"] if x["kind"] == "worse"], [])
+        self.assertEqual(r["worse_windows"], [])
+
+    def test_a_fresh_registration_of_the_framing_change_reads_as_edge_spots(self):
+        # the defect this path fixes (LENSK1F): registering the reframed render to Camera Raw on its own fits the
+        # border differently from the baseline's registration, and the gate reports spots there
+        new = _view(self.scene, wide=1.09, k=0.015, gamma=1.08, zoom=1.09, shift=(3.0, -2.0))
+        keep = measure.CHAIN_MIN_PX
+        measure.CHAIN_MIN_PX = float("inf")
+        try:
+            r, failures, _ = self.gate(new)
+        finally:
+            measure.CHAIN_MIN_PX = keep
+        self.assertFalse(r["geometry_chain"]["used"])
+        worse = [x for x in r["spots"] if x["kind"] == "worse" and x["area"] >= 100]
+        self.assertTrue(failures and worse, (failures, worse))
+        for x in worse:   # all of them near the frame's border
+            self.assertLess(min(x["px"], x["py"], VW - x["px"] - x["w"], VH - x["py"] - x["h"]), 60, x)
+
+    def test_a_reframing_that_covers_less_of_the_frame_passes(self):
+        # the baseline already shows Camera Raw's framing and the new render is 9 % tighter, so it covers only the
+        # middle of the frame: both renders are measured on the pixels both cover, else border windows lose their
+        # outer pixels in one render only and read as worse
+        old = _view(self.scene, k=0.015, gamma=1.08, patch=(200, 40, 50))   # an error both keep, at the crop edge
+        new = old.astype(np.float32)
+        yy, xx = np.mgrid[0:VH, 0:VW].astype(np.float32)
+        cx, cy = (VW - 1) / 2, (VH - 1) / 2
+        new = cv2.remap(new, cx + (xx - cx) / 1.09, cy + (yy - cy) / 1.09, cv2.INTER_LINEAR)
+        r, failures, _ = self.gate(np.rint(new).astype(np.uint16), old=old)
+        self.assertTrue(r["geometry_chain"]["used"], r["geometry_chain"])
+        self.assertEqual(failures, [])
+
+    def test_a_moved_render_keeps_its_own_numbers_for_a_bless_and_caches_them_apart(self):
+        # the comparison uses the pixels both renders cover; a bless records the render's own numbers, and the two
+        # measurements never share a cache entry (a rerun from the caches gives the same result)
+        # here the lens correction widens the frame: the new render covers the border the baseline did not
+        import tempfile
+        import gate
+        new = _view(self.scene, k=0.015, gamma=1.08, patch=(200, 40, 50))
+        yy, xx = np.mgrid[0:VH, 0:VW].astype(np.float32)
+        cx, cy = (VW - 1) / 2, (VH - 1) / 2
+        old = np.rint(cv2.remap(new.astype(np.float32), cx + (xx - cx) / 1.09, cy + (yy - cy) / 1.09,
+                                cv2.INTER_LINEAR)).astype(np.uint16)
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            first = self.gate(new, old=old, folder=t)
+            again = self.gate(new, old=old, folder=t)
+            caches = sorted(x.name for x in (t / "new/p").glob("metrics-*.json"))
+            r = first[0]
+            self.assertEqual(len(caches), 2, caches)
+            self.assertEqual((again[0]["median"], again[0]["standalone"]["median"], again[1]),
+                             (r["median"], r["standalone"]["median"], first[1]))
+            self.assertNotEqual(r["standalone"]["median"], r["median"])
+            gate.bless(t, t / "new", "c0", "cli", {("p", "def"): r}, t / "baseline.json")
+            stored = json.loads((t / "baseline.json").read_text())["renders"]["p/def"]
+        self.assertEqual(stored["median"], round(r["standalone"]["median"], 4))
+        self.assertNotIn("standalone", stored)
+
+    def test_a_poor_composed_registration_falls_back(self):
+        keep = measure.REG_QUALITY_MIN
+        measure.REG_QUALITY_MIN = 1.01   # no registration can reach it
+        try:
+            new = _view(self.scene, wide=1.09, k=0.015, gamma=1.08, zoom=1.09)
+            reg, info = measure.chain_registration(measure.register(self.old, self.cr), self.old, new, self.cr)
+        finally:
+            measure.REG_QUALITY_MIN = keep
+        self.assertIsNone(reg)
+        self.assertIn("matches Camera Raw only", info["reason"])
+
+    def test_framing_and_distortion_change_passes(self):
+        # LENSK1F-like: the lens correction changed (less barrel) and the render was reframed
+        new = _view(self.scene, wide=1.09, k=0.03, gamma=1.08, zoom=1.08)
+        r, failures, _ = self.gate(new)
+        self.assertTrue(r["geometry_chain"]["used"], r["geometry_chain"])
+        self.assertEqual(failures, [])
+
+    def test_real_defect_is_still_found_after_a_framing_change(self):
+        for patch in ((280, 400, 30), (250, 20, 20)):   # inside the frame and 20 px from its left border
+            new = _view(self.scene, wide=1.09, k=0.015, gamma=1.08, zoom=1.09, shift=(3.0, -2.0), patch=patch)
+            r, failures, _ = self.gate(new)
+            self.assertTrue(r["geometry_chain"]["used"])
+            worse = [x for x in r["spots"] if x["kind"] == "worse"]
+            self.assertEqual(len(worse), 1, worse)
+            y, x, s = patch
+            self.assertLess(abs(worse[0]["py"] + worse[0]["h"] / 2 - (y + s / 2)), s)
+            self.assertLess(abs(worse[0]["px"] + worse[0]["w"] / 2 - (x + s / 2)), s)
+            self.assertTrue(any("spot" in f for f in failures), failures)
+
+    def test_tone_change_keeps_the_baselines_registration(self):
+        r, failures, _ = self.gate(_view(self.scene, wide=1.09, k=0.015, gamma=1.1))
+        self.assertNotIn("geometry_moved", r)
+        self.assertNotIn("geometry_chain", r)
+        self.assertEqual(failures, [])
+
+    def test_near_identity_is_not_chained(self):
+        base_reg = measure.register(self.old, self.cr)
+        new = _view(self.scene, wide=1.09, k=0.015, gamma=1.08, shift=(0.6, 0.0))
+        reg, info = measure.chain_registration(base_reg, self.old, new, self.cr)
+        self.assertIsNone(reg)
+        self.assertFalse(info["used"])
+        self.assertLess(info["corner_px"], measure.CHAIN_MIN_PX)
+
+    def test_a_local_warp_after_a_framing_change_is_still_found(self):
+        # the reframed render also has a small region pushed 8 px sideways (a geometry bug): the smooth residual
+        # field does not follow it, so it stays a difference the gate reports
+        new = _view(self.scene, wide=1.09, k=0.015, gamma=1.08, zoom=1.09).astype(np.float32)
+        yy, xx = np.mgrid[0:VH, 0:VW].astype(np.float32)
+        bump = 8 * np.exp(-(((xx - 600) / 8) ** 2 + ((yy - 300) / 8) ** 2))
+        new = cv2.remap(new, xx + bump, yy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        r, failures, _ = self.gate(np.rint(new).astype(np.uint16))
+        self.assertTrue(r["geometry_chain"]["used"])
+        worse = [x for x in r["spots"] if x["kind"] == "worse"]
+        self.assertTrue(worse and all(abs(x["px"] + x["w"] / 2 - 600) < 30 and abs(x["py"] + x["h"] / 2 - 300) < 30
+                                      for x in worse), worse)
+
+    def test_a_change_the_composed_geometry_cannot_follow_is_registered_on_its_own(self):
+        # a much stronger barrel than the residual field can follow: the old path (own registration to Camera Raw)
+        new = _view(self.scene, wide=1.09, k=0.08, gamma=1.08, zoom=1.09)
+        reg, info = measure.chain_registration(measure.register(self.old, self.cr), self.old, new, self.cr)
+        self.assertIsNone(reg, info)
+        self.assertGreater(info["residual_px"], measure.CHAIN_MAX_RESIDUAL)
+        r, _, warnings = self.gate(new)
+        self.assertFalse(r["geometry_chain"]["used"])
+        self.assertTrue(any("registered to Camera Raw on its own" in w for w in warnings), warnings)
 
 
 if __name__ == "__main__":

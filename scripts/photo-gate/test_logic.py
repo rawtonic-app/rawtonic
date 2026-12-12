@@ -155,6 +155,21 @@ class Decide(unittest.TestCase):
         self.assertEqual([x for x in w if "geometry not checked" in x], [
             "p5 geometry not checked: only 1.2 % of the frame has structure, the baseline's registration is kept"])
 
+    def test_moved_geometry_names_how_it_was_registered(self):
+        res = self.full()
+        sim = {"scale": 1.0945, "rotation": 0.0, "shift": [-56.7, -37.8], "corner_px": 68.2, "inliers": 900}
+        res[("p5", "def")] = summ(geometry_moved=1.11, geometry_chain=dict(sim, used=True, residual_px=0.09))
+        res[("p6", "def")] = summ(geometry_moved=0.8, geometry_chain={"used": False, "scale": 1.0, "rotation": 0.0,
+                                                                      "shift": [0.4, 0.0], "corner_px": 0.4,
+                                                                      "reason": "similarity within 1.0 px of identity"})
+        v, f, w, _ = self.run_gate(res, self.full())
+        self.assertEqual((v, f), (logic.PASS, []))
+        self.assertIn("p5/def geometry moved by 1.11 px against the baseline; registered through the baseline's "
+                      "registration and the measured geometry (scale 1.0945, rotation 0.000 deg, shift (-56.7, -37.8) "
+                      "px, residual 0.09 px)", w)
+        self.assertIn("p6/def geometry moved by 0.80 px against the baseline; registered to Camera Raw on its own "
+                      "(similarity within 1.0 px of identity; scale 1.0000, rotation 0.000 deg, shift (0.4, 0.0) px)", w)
+
     def test_effect_falling_below_minimum_fails(self):
         base = {**self.full(), **self.full("vib", effect=0.9)}
         res = {**self.full(), **self.full("vib", effect=0.75)}
