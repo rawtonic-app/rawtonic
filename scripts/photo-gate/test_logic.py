@@ -373,5 +373,72 @@ class Mess1Rules(unittest.TestCase):
         self.assertTrue(any("band" in x for x in f) and any("hair" in x for x in f) and any("sleeve" in x for x in f))
 
 
+class DirectedRules(unittest.TestCase):
+    """MESSBAU1: saturated colours getting paler and black borders growing, against the baseline."""
+
+    def setUp(self):
+        self.photos = {f"p{i}": photo(f"p{i}", key=("low", "mid", "high")[i % 3]) for i in range(12)}
+        self.ids = sorted(self.photos)
+
+    def gate(self, res, base):
+        return logic.decide(self.photos, self.ids, res, base)
+
+    def full(self, edit="def", **kw):
+        return {(i, edit): summ(**kw) for i in self.ids}
+
+    def test_a_photo_whose_saturated_colours_get_paler_fails(self):
+        base = self.full(chroma_sat=0.96)
+        res = self.full(chroma_sat=0.96)
+        res[("p0", "def")] = summ(chroma_sat=0.91)
+        v, f, _, _ = self.gate(res, base)
+        self.assertEqual(v, logic.FAIL)
+        self.assertIn("saturated colours paler", f[0])
+
+    def test_paler_but_still_at_camera_raw_or_within_budget_passes(self):
+        base = self.full(chroma_sat=1.06)
+        res = self.full(chroma_sat=1.06)
+        res[("p0", "def")] = summ(chroma_sat=1.00)       # fell 0.06 onto Camera Raw's chroma: a gain, not a loss
+        res[("p1", "def")] = summ(chroma_sat=1.04)       # fell 0.02: within the budget
+        self.assertEqual(self.gate(res, base)[0], logic.PASS)
+
+    def test_an_edit_counts_the_smaller_fall_of_both_measures(self):
+        base = self.full("vib", chroma_sat=0.96, chg_chroma_sat=0.98)
+        res = self.full("vib", chroma_sat=0.96, chg_chroma_sat=0.98)
+        # the default render got paler (absolute fell), the edit's own change did not: not the edit's fault
+        res[("p0", "vib")] = summ(chroma_sat=0.90, chg_chroma_sat=0.98)
+        self.assertEqual(self.gate(res, base)[0], logic.PASS)
+        res[("p0", "vib")] = summ(chroma_sat=0.90, chg_chroma_sat=0.92)
+        v, f, _, _ = self.gate(res, base)
+        self.assertEqual(v, logic.FAIL)
+        self.assertIn("smaller fall", f[0])
+
+    def test_a_small_fall_on_most_photos_fails_the_edit(self):
+        base = self.full(chroma_sat=0.97)
+        res = self.full(chroma_sat=0.955)
+        v, f, _, _ = self.gate(res, base)
+        self.assertEqual(v, logic.FAIL)
+        self.assertTrue(any(x.startswith("edit def: saturated colours paler on most photos") for x in f))
+        # the same fall where our colours stay above Camera Raw's is no loss
+        self.assertEqual(self.gate(self.full(chroma_sat=1.035), self.full(chroma_sat=1.05))[0], logic.PASS)
+
+    def test_black_border_growth_beyond_camera_raws_fails(self):
+        base = self.full(black_edge=0.0, black_edge_cr=0.0)
+        res = self.full(black_edge=0.0, black_edge_cr=0.0)
+        res[("p2", "def")] = summ(black_edge=2.7, black_edge_cr=0.0, unregistered=0.3)
+        v, f, _, _ = self.gate(res, base)
+        self.assertEqual(v, logic.FAIL)   # framing does not depend on the registration: an unregistered photo fails too
+        self.assertTrue(any("pure black border" in x for x in f))
+
+    def test_black_border_camera_raw_shares_passes(self):
+        base = self.full(black_edge=0.2, black_edge_cr=3.0)     # a night sky reaching the frame's edge in both
+        res = self.full(black_edge=0.2, black_edge_cr=3.0)
+        res[("p2", "def")] = summ(black_edge=2.9, black_edge_cr=3.0)
+        self.assertEqual(self.gate(res, base)[0], logic.PASS)
+
+    def test_a_baseline_without_the_directed_fields_is_not_judged(self):
+        res = self.full(chroma_sat=0.5, black_edge=9.0, black_edge_cr=0.0)
+        self.assertEqual(self.gate(res, self.full())[0], logic.PASS)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

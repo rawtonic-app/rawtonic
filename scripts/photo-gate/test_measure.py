@@ -173,6 +173,73 @@ class Mess1Measures(unittest.TestCase):
         self.assertEqual(ref.clip_p.tolist(), p.tolist())
 
 
+def _lab_patch(L, a, b, h=120, w=160):
+    """A flat CIELAB colour as 16-bit sRGB (OpenCV's float conversion, D65)."""
+    lab = np.zeros((h, w, 3), np.float32)
+    lab[..., 0], lab[..., 1], lab[..., 2] = L, a, b
+    rgb = cv2.cvtColor(lab, cv2.COLOR_LAB2RGB)
+    return np.rint(np.clip(rgb, 0, 1) * 65535).astype(np.uint16)
+
+
+@unittest.skipIf(measure is None, "needs numpy and OpenCV (the gate's venv)")
+class DirectedMeasures(unittest.TestCase):
+    """MESSBAU1: the directed columns have the right sign and stay out of grey and dark scenes."""
+
+    def test_chroma_ratio_reads_paler_saturated_colours(self):
+        cr = measure.to_lab(measure.f32(np.concatenate([_lab_patch(55, 40, 30), _lab_patch(60, 2, 3)], 1)))
+        ours = measure.to_lab(measure.f32(np.concatenate([_lab_patch(55, 36, 27), _lab_patch(60, 2, 3)], 1)))
+        valid = np.ones(cr.shape[:2], bool)
+        sat, top = measure.chroma_ratios(ours, cr, valid)
+        self.assertAlmostEqual(sat, 0.9, delta=0.02)
+        self.assertAlmostEqual(top, 0.9, delta=0.02)
+        grey = measure.to_lab(measure.f32(_lab_patch(60, 2, 3)))
+        self.assertEqual(measure.chroma_ratios(grey, grey, np.ones(grey.shape[:2], bool)), (None, None))
+
+    def test_lift_per_band_has_a_sign(self):
+        ref_def = measure.Reference(_lab_patch(45, 0, 0))
+        ref = measure.Reference(_lab_patch(55, 0, 0))            # Camera Raw lifts the mid tones by 10
+        ours_def = measure.f32(_lab_patch(45, 0, 0))
+        valid = np.ones(ref.lab.shape[:2], bool)
+        _, _, def_lab = measure.measure(ref_def, ours_def, valid)
+        s, _, _ = measure.measure(ref, measure.f32(_lab_patch(40, 0, 0)), valid, ref_def, def_lab)   # ours darkens
+        self.assertAlmostEqual(s["lift_mid_cr"], 10, delta=0.3)
+        self.assertAlmostEqual(s["lift_mid"], -5, delta=0.3)
+        self.assertIsNone(s["lift_sh"])
+        self.assertAlmostEqual(s["tone_mid"], -15, delta=0.3)
+        self.assertIn("flip", s)
+
+    def test_highlight_detail_reads_flattened_highlights(self):
+        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+        tex = 88 + 6 * np.sin(xx / 3.0) * np.sin(yy / 4.0)
+        flat = 88 + 1.5 * np.sin(xx / 3.0) * np.sin(yy / 4.0)
+        valid = np.ones((H, W), bool)
+        self.assertAlmostEqual(measure.hi_detail(flat, tex, valid), 0.25, delta=0.05)
+        self.assertIsNone(measure.hi_detail(tex - 40, tex - 40, valid))    # no highlights
+
+    def test_black_edge_sees_lens_corners_not_a_dark_subject(self):
+        L = np.full((H, W), 50.0, np.float32)
+        L[300:500, 500:700] = 0.0                                 # a black object inside the frame
+        self.assertEqual(measure.black_edge(L), 0.0)
+        yy, xx = np.mgrid[0:H, 0:W]
+        L[np.hypot((xx - W / 2) / (W / 2), (yy - H / 2) / (H / 2)) > 1.25] = 0.0   # outside a lens's image circle
+        self.assertGreater(measure.black_edge(L), 1.0)
+        L[np.hypot((xx - W / 2) / (W / 2), (yy - H / 2) / (H / 2)) > 1.25] = 4.0   # dark grey corners are not black
+        self.assertEqual(measure.black_edge(L), 0.0)
+
+    def test_frame_of_a_wider_view(self):
+        """Ours shows 10 % more around the same centre: scale 0.9 along both centre lines, Camera Raw's frame covered."""
+        ours = np.full((VH, VW, 3), 30000, np.uint16)
+        cr = ours.copy()
+        reg = {"affine": [[0.9, 0, 0.05 * VW], [0, 0.9, 0.05 * VH]], "cx": [0] * 10, "cy": [0] * 10,
+               "ref": [VW, VH], "ours": [VW, VH], "refine": []}
+        mx, my, valid = measure.maps(reg)
+        f = measure.frame(ours, cr, mx, my, valid)
+        self.assertAlmostEqual(f["frame_scale"], 0.9, delta=0.005)
+        self.assertGreater(f["frame_cover"], 99.0)
+        self.assertEqual((f["black_edge"], f["black_edge_cr"]), (0.0, 0.0))
+        self.assertAlmostEqual(f["corner"], 0.0, delta=1e-6)
+
+
 VW, VH = 900, 600
 
 

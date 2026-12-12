@@ -36,14 +36,42 @@ Per photo x edit (CIEDE2000 on CIELAB D65):
                        locally flat sides, dL* = the edit's L* change from its default render (ours: our two renders;
                        Camera Raw: its two); a band or halo the edit draws along edges. Pixels of the reference grid
                        (1200/900 px).
+
+Directed columns (MESSBAU1, METRIC_VERSION 5; notes: benchmark-results/messbau1-2026-12-12). MESS2A and MESS2B found
+that no symmetric distance (dE00, FLIP, SSIM, LPIPS, ...) follows a photographer's verdict, while directed errors do:
+paler saturated colours, a tone band lifted too much or too little, lost highlight detail, black corners the
+registration cuts away. Each column has a direction; 1 (ratios) or 0 (differences) is Camera Raw's value.
+  chroma_sat           mean C* of ours over mean C* of Camera Raw on Camera Raw's saturated colours (C* > 30); < 1 paler
+  chroma_top           the same on Camera Raw's most colourful tenth (C* >= its p90, where that tenth has C* >= 10)
+  chg_chroma_*         (edits) the same on the change measure (our edit's change put on Camera Raw's default)
+  tone_sh/mid/hi       signed mean L* ours - Camera Raw on Camera Raw's shadows (L* < 20), mid tones (20-70) and
+                       highlights (>= 70)
+  lift_*, lift_*_cr    (edits) the edit's mean L* change from its default render in the same bands of Camera Raw's
+                       default: ours and Camera Raw's (too strong or too weak, with sign)
+  hi_detail            highlight detail: mean gradient of L* (blurred 0.8 px) of ours over Camera Raw's in Camera
+                       Raw's highlights (L* >= 80, eroded 2 px); < 1 flatter highlights
+  flip                 LDR-FLIP (NVIDIA, BSD-3-Clause, `flip-evaluator`, no weights) mean over the registered
+                       pixels at 67 pixels per degree; information only, None without the package
+  frame_* (def only)   framing apart from the registration's fit, per photo: frame_scale = field of view of Camera Raw
+                       over ours along the frame's centre lines (< 1: ours shows more, a lens crop missing), frame_cover
+                       = percent of Camera Raw's frame our render covers; unregistered, on each image's own frame:
+                       black_edge(_cr) = percent of the frame that is pure black (L* <= 0.5, blurred 1.5 px) and connected to
+                       its border (black lens corners), corner(_cr) = mean L* of the four 12 % corners minus the
+                       centre (35-65 %)
 """
 import zlib
 
 import cv2
 import numpy as np
 
+try:   # LDR-FLIP (BSD-3-Clause, no weights): an information column; the gate runs without it
+    import flip_evaluator as _flip
+except ImportError:
+    _flip = None
+
 REG_VERSION = 2      # registration: two affine starts and a quality score
-METRIC_VERSION = 4   # 3: change-measure windows of the edits (GATED1); 4: clipping split and Halo90 (MESS1)
+METRIC_VERSION = 5   # 3: change-measure windows of the edits (GATED1); 4: clipping split and Halo90 (MESS1);
+                     # 5: directed columns, framing and FLIP (MESSBAU1)
 REG_QUALITY_MIN = 0.5
 HI_L, SH_L = 90.0, 10.0
 CLASS_SHARE = 0.10
@@ -390,6 +418,136 @@ def halo_seed(pid):
     return zlib.crc32(pid.encode())
 
 
+# Directed columns (MESSBAU1). Definitions follow BLIND2 (C* > 30, L* bands, highlight detail, corners) and MESS2A
+# (most colourful tenth), notes: benchmark-results/blind2-2026-12-11, mess2a-2026-12-12.
+CHROMA_SAT = 30.0            # Camera Raw C* from which a colour counts as saturated
+CHROMA_TOP_PCT = 90          # Camera Raw's most colourful tenth ...
+CHROMA_TOP_MIN = 10.0        # ... judged only where it holds colour (mean C* >= 10): no column for a grey photo
+MIN_SHARE = 0.005            # a chroma or tone mask needs this share of the valid pixels (and >= 64 px)
+TONE_BANDS = (("sh", -1.0, 20.0), ("mid", 20.0, 70.0), ("hi", 70.0, 101.0))   # Camera Raw L*
+HI_DETAIL_L, HI_DETAIL_SHARE = 80.0, 0.002
+BLACK_L, BLACK_BLUR = 0.5, 1.5   # pure black (sRGB about 2 of 255): dark shadows of a scene stay out
+CORNER, CENTRE = 0.12, (0.35, 0.65)
+FLIP_PPD = 67.0              # FLIP's default viewing condition
+
+
+def chroma(lab):
+    return np.hypot(lab[..., 1], lab[..., 2])
+
+
+def _ratio(a, b, m):
+    s = float(b[m].astype(np.float64).sum())
+    return float(a[m].astype(np.float64).sum()) / s if s > 0 else None
+
+
+def chroma_ratios(lab, ref_lab, valid):
+    """(saturated, top): our mean C* over Camera Raw's on Camera Raw's saturated colours (C* > CHROMA_SAT) and on its
+    most colourful tenth (mean C* >= CHROMA_TOP_MIN there); None where the mask is too small. Same pixels, so the
+    ratio says paler (< 1) or more colourful (> 1) where Camera Raw's colour is strongest."""
+    c, cr = chroma(lab), chroma(ref_lab)
+    nmin = max(64, MIN_SHARE * int(valid.sum()))
+    sat = valid & (cr > CHROMA_SAT)
+    out_sat = _ratio(c, cr, sat) if sat.sum() >= nmin else None
+    out_top = None
+    if valid.sum() >= nmin:
+        top = valid & (cr >= np.percentile(cr[valid], CHROMA_TOP_PCT))
+        if top.sum() >= nmin and cr[top].mean() >= CHROMA_TOP_MIN:
+            out_top = _ratio(c, cr, top)
+    return out_sat, out_top
+
+
+def band_means(d, ref_L, valid):
+    """{band: mean of d over Camera Raw's L* band} for TONE_BANDS; None where a band is too small."""
+    nmin = max(64, MIN_SHARE * int(valid.sum()))
+    out = {}
+    for name, lo, hi in TONE_BANDS:
+        m = valid & (ref_L >= lo) & (ref_L < hi)
+        out[name] = float(d[m].astype(np.float64).mean()) if m.sum() >= nmin else None
+    return out
+
+
+def hi_detail(L, ref_L, valid):
+    """Highlight detail: mean |gradient| of our L* over Camera Raw's in Camera Raw's highlights (L* >= HI_DETAIL_L,
+    eroded 2 px off their border), both blurred 0.8 px; None with too few highlight pixels (BLIND2)."""
+    m = cv2.erode((valid & (ref_L >= HI_DETAIL_L)).astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+    if m.sum() < max(64, HI_DETAIL_SHARE * int(valid.sum())):
+        return None
+
+    def g(x):
+        x = cv2.GaussianBlur(x.astype(np.float32), (0, 0), 0.8)
+        return np.hypot(cv2.Sobel(x, cv2.CV_32F, 1, 0), cv2.Sobel(x, cv2.CV_32F, 0, 1))
+    return _ratio(g(L), g(ref_L), m)
+
+
+def flip_mean(ref_rgb, ours_w, valid):
+    """Mean LDR-FLIP error over the valid pixels (both sRGB 0..1 on the reference grid), or None without FLIP."""
+    if _flip is None or not valid.any():
+        return None
+    e = _flip.evaluate(np.ascontiguousarray(ref_rgb, np.float32), np.ascontiguousarray(np.clip(ours_w, 0, 1), np.float32),
+                       "LDR", inputsRGB=True, applyMagma=False, computeMeanError=False,
+                       parameters={"ppd": FLIP_PPD})[0]
+    return float(np.squeeze(e)[valid].astype(np.float64).mean())
+
+
+def black_edge(L):
+    """Percent of the frame that is black (L* <= BLACK_L after a 1.5 px blur, so sensor noise does not break it up)
+    and connected to the frame's border: black lens corners or stripes, not a dark subject inside the frame."""
+    black = (cv2.GaussianBlur(L.astype(np.float32), (0, 0), BLACK_BLUR) <= BLACK_L).astype(np.uint8)
+    n, lab = cv2.connectedComponents(black, connectivity=8)
+    if n <= 1:
+        return 0.0
+    border = np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))
+    border = border[border > 0]
+    return 100.0 * float(np.isin(lab, border).mean()) if border.size else 0.0
+
+
+def corner_minus_centre(L):
+    """Mean L* of the four corners (CORNER of each side) minus the centre (CENTRE of each side)."""
+    h, w = L.shape
+    cy, cx = max(1, int(h * CORNER)), max(1, int(w * CORNER))
+    corners = np.concatenate([L[:cy, :cx].ravel(), L[:cy, -cx:].ravel(), L[-cy:, :cx].ravel(), L[-cy:, -cx:].ravel()])
+    centre = L[int(h * CENTRE[0]):int(h * CENTRE[1]), int(w * CENTRE[0]):int(w * CENTRE[1])]
+    return float(corners.astype(np.float64).mean() - centre.astype(np.float64).mean())
+
+
+def frame(ours16, cr16, mx, my, valid):
+    """Framing of one photo's default render against Camera Raw's (MESSBAU1): the registration maps Camera Raw's
+    frame into ours and the valid mask keeps only the overlap, so a missing lens crop (ours wider, black corners)
+    or a tighter frame vanishes from every other measure (c043, h2_int242). frame_scale: Camera Raw's field of view
+    over ours along the frame's centre lines (< 1 ours shows more); frame_cover: percent of Camera Raw's frame our
+    render covers. black_edge and corner on each image's own, unregistered frame (what a viewer sees)."""
+    h, w = mx.shape
+    ho, wo = ours16.shape[:2]
+    sx = float(mx[h // 2, -1] - mx[h // 2, 0]) / max(1, wo - 1)
+    sy = float(my[-1, w // 2] - my[0, w // 2]) / max(1, ho - 1)
+    out = {"frame_scale": float(np.sqrt(abs(sx * sy))), "frame_cover": 100.0 * float(valid.mean())}
+    for suffix, im in (("", ours16), ("_cr", cr16)):
+        L = to_lab(f32(im))[..., 0]
+        out["black_edge" + suffix] = black_edge(L)
+        out["corner" + suffix] = corner_minus_centre(L)
+    return out
+
+
+def directed(lab, ref, valid, ours_w, ref_def=None, ours_def_lab=None):
+    """The directed columns of one registered render (MESSBAU1; module doc): chroma ratios, signed tone per band,
+    highlight detail, FLIP; for an edit also the change-measure chroma and the lift per band, ours and Camera Raw's."""
+    s = {}
+    s["chroma_sat"], s["chroma_top"] = chroma_ratios(lab, ref.lab, valid)
+    ref_L = ref.lab[..., 0]
+    for b, v in band_means(lab[..., 0] - ref_L, ref_L, valid).items():
+        s["tone_" + b] = v
+    s["hi_detail"] = hi_detail(lab[..., 0], ref_L, valid)
+    s["flip"] = flip_mean(f32(ref.rgb16), ours_w, valid)
+    if ref_def is not None and ours_def_lab is not None:
+        s["chg_chroma_sat"], s["chg_chroma_top"] = chroma_ratios(change_lab(lab, ours_def_lab, ref_def), ref.lab, valid)
+        base_L = ref_def.lab[..., 0]
+        ours_lift = band_means(lab[..., 0] - ours_def_lab[..., 0], base_L, valid)
+        cr_lift = band_means(ref_L - base_L, base_L, valid)
+        for b in ours_lift:
+            s["lift_" + b], s["lift_" + b + "_cr"] = ours_lift[b], cr_lift[b]
+    return s
+
+
 def _windows(de, valid, ref_clipped, ref_L):
     """Window arrays of a dE00 map: whole windows (mean over pixels that are not reference clipped, or over
     all valid pixels where at least REFCLIP_SHARE of them are, which marks the window), highlight and
@@ -444,7 +602,7 @@ def measure(ref, ours_w, valid, ref_def=None, ours_def_lab=None, halo_prof=None)
     With Camera Raw's and our default render (an edit), also the change measure: windows `chg_all`,
     `chg_hi`, `chg_sh`, `chg_refclip` and summary fields `chg_median`, `chg_p95`, `chg_worst_window`,
     `chg_mean_hi`, `chg_mean_sh`; with `halo_prof` (edge_profiles of Camera Raw's default) also Halo90 of both
-    edits (`halo`, `halo_cr`)."""
+    edits (`halo`, `halo_cr`). Every render also gets the directed columns (`directed`, MESSBAU1)."""
     lab = to_lab(ours_w)
     de = de2000(lab, ref.lab)
     s, out = _windows(de, valid, ref.ref_clipped, ref.lab[..., 0])
@@ -486,6 +644,7 @@ def measure(ref, ours_w, valid, ref_def=None, ours_def_lab=None, halo_prof=None)
             Ld = ref_def.lab[..., 0]
             s["halo"] = halo90(halo_prof, Ld, lab[..., 0] - ours_def_lab[..., 0])
             s["halo_cr"] = halo90(halo_prof, Ld, ref.lab[..., 0] - Ld)
+    s.update(directed(lab, ref, valid, ours_w, ref_def, ours_def_lab))
     return s, out, lab
 
 
