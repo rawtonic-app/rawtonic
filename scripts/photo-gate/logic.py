@@ -263,7 +263,7 @@ def decide(photos, ids, results, base, partial=False, compared=False):
         if cd is not None and cd > CHROMA_DROP and r["chroma_sat"] < 1 - CHROMA_SLACK:
             msg = (f"{k[0]}/{k[1]} saturated colours paler: chroma ratio to Camera Raw (C* > 30) {b['chroma_sat']:.3f} -> "
                    f"{r['chroma_sat']:.3f} (shortfall below Camera Raw grew {cd:.3f}"
-                   + (", the smaller fall of the change and absolute measures" if k[1] != "def" else "") + ")")
+                   + (", the smaller growth on the change and absolute measures" if k[1] != "def" else "") + ")")
             (warnings if r.get("unregistered") is not None else failures).append(msg + _unreg(r))
         if black_edge_worse(r, b):
             # framing is measured on each image's own frame, without the registration: an unregistered photo fails too

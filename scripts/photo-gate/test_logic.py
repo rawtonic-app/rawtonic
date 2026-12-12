@@ -410,7 +410,7 @@ class DirectedRules(unittest.TestCase):
         res[("p0", "vib")] = summ(chroma_sat=0.90, chg_chroma_sat=0.92)
         v, f, _, _ = self.gate(res, base)
         self.assertEqual(v, logic.FAIL)
-        self.assertIn("smaller fall", f[0])
+        self.assertIn("smaller growth", f[0])
 
     def test_a_small_fall_on_most_photos_fails_the_edit(self):
         base = self.full(chroma_sat=0.97)
