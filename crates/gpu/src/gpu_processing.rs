@@ -6222,6 +6222,14 @@ struct BlurCache {
     texture_field: Option<clarity_base::Field>,
     /// Lowered Clarity's fields of `input` (`clarity_lower`).
     clarity_lower_field: Option<clarity_lower::Field>,
+    /// The GPU bytes of the fields the last frame read (`render_window`):
+    /// what `tile_budget` is measured against. A field the recipe does not
+    /// read stays in the cache — dropping it would rebuild it for the next
+    /// frame that reads it, a before/after comparison on a 100 MP photo
+    /// (TEXMEM1, review r2) — and takes no room from the tiles (review r1:
+    /// a Texture reset left its 471 MiB field and every following frame
+    /// rebuilt its blur tiles).
+    field_bytes: usize,
     tiles: std::collections::VecDeque<BlurTile>,
     bytes: usize,
 }
@@ -6232,32 +6240,16 @@ struct BlurCache {
 const BLUR_CACHE_BYTES: usize = 256 * 1024 * 1024;
 
 impl BlurCache {
-    /// The GPU bytes of the fields kept with the blurs. They are made once
-    /// per input and read by every tile, so they take their room in
-    /// `BLUR_CACHE_BYTES` and the tiles only get what is left
-    /// (`tile_budget`): before, a level field was memory the budget never
-    /// saw, and a tile was kept beside it as if it were not there (TEXMEM1:
-    /// Structure version 4's field of the app's largest preview reached
-    /// 471 MiB, more than the whole budget, beside up to 177 MB of tiles).
-    fn field_bytes(&self) -> usize {
-        let block = |field: &Option<clarity_base::Field>| {
-            field.as_ref().map_or(0, clarity_base::Field::bytes)
-        };
-        block(&self.clarity_field)
-            + block(&self.shadows_field)
-            + block(&self.texture_field)
-            + self
-                .clarity_lower_field
-                .as_ref()
-                .map_or(0, clarity_lower::Field::bytes)
-            + self.edge_gate.as_ref().map_or(0, edge_gate::Field::bytes)
-    }
-
-    /// What the tiles may take beside the fields. A field larger than the
-    /// whole budget leaves none: the field is the frame's, the tiles can be
-    /// rebuilt (`render_window`).
+    /// What the tiles may take beside the fields the frame read. A field is
+    /// made once per input and read by every tile, so it takes its room in
+    /// `BLUR_CACHE_BYTES` and the tiles only get what is left: before, a level
+    /// field was memory the budget never saw, and a tile was kept beside it as
+    /// if it were not there (TEXMEM1: Structure version 4's field of the app's
+    /// largest preview reached 471 MiB, more than the whole budget, beside up
+    /// to 177 MB of tiles). A field larger than the whole budget leaves none:
+    /// it is the frame's working set, a tile can be rebuilt.
     fn tile_budget(&self) -> usize {
-        BLUR_CACHE_BYTES.saturating_sub(self.field_bytes())
+        BLUR_CACHE_BYTES.saturating_sub(self.field_bytes)
     }
 }
 
@@ -13966,30 +13958,26 @@ impl GpuProcessor {
         // The large blur's colour before the field joins it (version 4 with
         // Dehaze or Glow), as large as a tile's input region.
         let mut large_colour_target: Option<wgpu::TextureView> = None;
-        // The fields this recipe does not read go with it: a field kept from
-        // an earlier recipe would hold the tiles' room out of the cache while
-        // nothing reads it (TEXMEM1, review r1: Texture reset to 0 on a 100 MP
-        // photo left its 471 MiB field and every following frame rebuilt its
-        // blur tiles). It is made again when that recipe comes back, beside the
-        // one render of the other recipe it costs.
-        {
-            let mut cache = blur_cache.lock().unwrap_or_else(|e| e.into_inner());
-            if clarity_field.is_none() {
-                cache.clarity_field = None;
-            }
-            if edge_gate.is_none() {
-                cache.edge_gate = None;
-            }
-            if shadows_region.is_none() {
-                cache.shadows_field = None;
-            }
-            if texture_field.is_none() {
-                cache.texture_field = None;
-            }
-            if clarity_lower_field.is_none() {
-                cache.clarity_lower_field = None;
-            }
-        }
+        // Only the fields this recipe reads take the tiles' room: a field the
+        // frame does not read stays in the cache (a reset or a before/after
+        // comparison keeps it for the frame that reads it again, TEXMEM1
+        // review r2) and does not push the tiles out (review r1). See
+        // `BlurCache::field_bytes`.
+        let field_bytes = {
+            let block =
+                |field: Option<&clarity_base::Field>| field.map_or(0, clarity_base::Field::bytes);
+            block(clarity_field.as_ref())
+                + block(shadows_region.as_ref().map(|(_, field)| field))
+                + block(texture_field.as_ref())
+                + edge_gate.as_ref().map_or(0, edge_gate::Field::bytes)
+                + clarity_lower_field
+                    .as_ref()
+                    .map_or(0, clarity_lower::Field::bytes)
+        };
+        blur_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .field_bytes = field_bytes;
         // Display frames cache the detail stage with the blurs when every tile
         // of the frame fits the cache budget together, the fields' room taken
         // off first: a tile cached beside a field the budget never saw was

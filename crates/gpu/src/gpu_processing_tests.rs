@@ -34800,7 +34800,7 @@ fn texture_level_field_counts_toward_the_blur_cache_budget() {
                 "case": name,
                 "detail_scale": detail_scale,
                 "cache_bytes": cache.bytes,
-                "field_bytes": cache.field_bytes(),
+                "field_bytes": cache.field_bytes,
                 "tile_budget": cache.tile_budget(),
                 "tiles": cache.tiles.len(),
                 "tiles_with_detail": cache.tiles.iter().filter(|t| t.detail.is_some()).count(),
@@ -34811,7 +34811,7 @@ fn texture_level_field_counts_toward_the_blur_cache_budget() {
         );
         // The fields' room comes off the tiles' budget; the cache's total only
         // stays above it where one field alone is larger than all of it.
-        let (fields, tiles) = (cache.field_bytes(), cache.bytes);
+        let (fields, tiles) = (cache.field_bytes, cache.bytes);
         assert!(
             tiles <= cache.tile_budget(),
             "{name}: {tiles} tile bytes above the {}-byte budget",
@@ -34857,9 +34857,10 @@ fn texture_level_field_counts_toward_the_blur_cache_budget() {
         }
     }
 
-    // Texture reset to 0 on the same input: the field nothing reads any more
-    // goes, and the tiles get their room back instead of being rebuilt every
-    // frame (review r1).
+    // Texture reset to 0 on the same input: the field takes no room from the
+    // tiles any more (review r1) and stays for the frame that reads it again
+    // (a before/after comparison; rebuilding it would cost a 100 MP photo's
+    // field pass, review r2).
     let view = input(&context, width, height, 17);
     let mut recipe = json!({"structure": 100.0, "structureVersion": 4, "exposure": 0.0,
         "sharpness": 40, "colorNoiseReduction": 25, "lumaNoiseReduction": 15});
@@ -34871,20 +34872,30 @@ fn texture_level_field_counts_toward_the_blur_cache_budget() {
     recipe["structure"] = json!(0.0);
     let _ = display_frame_ms(&processor, &context, &view, &recipe, (width, height), 0.20);
     let cache = processor.blur_cache.lock().unwrap();
-    assert!(
-        cache.texture_field.is_none(),
-        "the field of the reset Texture stays in the cache"
-    );
     assert_eq!(
-        cache.field_bytes(),
-        0,
-        "the released field is still counted"
+        cache.field_bytes, 0,
+        "the field of the reset Texture still takes the tiles' room"
+    );
+    assert!(
+        cache.texture_field.is_some(),
+        "the reset dropped the field the next Texture frame reads"
     );
     assert!(
         cache.bytes > 0 && cache.bytes <= cache.tile_budget(),
         "the tiles keep no budget after a Texture reset ({} of {})",
         cache.bytes,
         cache.tile_budget()
+    );
+    drop(cache);
+    // The field comes back with the frame that reads it: the same input, the
+    // same window, so it is reused, not rebuilt.
+    recipe["structure"] = json!(100.0);
+    let _ = display_frame_ms(&processor, &context, &view, &recipe, (width, height), 0.20);
+    let cache = processor.blur_cache.lock().unwrap();
+    assert_eq!(
+        cache.field_bytes,
+        2304 * 1728 * 31 * 4,
+        "the Texture frame reads the field it kept"
     );
 }
 
