@@ -64,7 +64,9 @@ use crate::lens_correction::LensDistortionParams;
 /// 25: `lensfun_default` for the compacts Camera Raw corrects by default
 /// (Nikon COOLPIX, PowerShots by their lens-data layout) instead of a list
 /// of five PowerShots.
-pub const VERSION: u32 = 25;
+/// 26: the PowerShots' `lensfun_default` keeps the centre's scale, as their
+/// built-in correction frames (`LensDistortionParams::keeping_centre_scale`).
+pub const VERSION: u32 = 26;
 
 /// The facts version from which `camera_crop` knows a RAF's aspect ratio.
 pub const RAF_CROP_VERSION: u32 = 23;

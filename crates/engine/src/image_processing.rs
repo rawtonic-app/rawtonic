@@ -10769,6 +10769,44 @@ mod manual_distortion_tests {
         let edge = 1000.0 / 1500.0f64.hypot(1000.0);
         assert!(s > 1.0 && source(edge / s) <= edge + 1e-9, "zoom {s}");
     }
+
+    /// A compact's built-in correction stood in for by lensfun
+    /// (`LensDistortionParams::keeping_centre_scale`): a strong barrel
+    /// mapped corner to corner would frame at the widest fill, showing more
+    /// field than the uncorrected photo's centre scale; it keeps that scale
+    /// instead (the PowerShot G7 X's wide end as the default resolves it).
+    #[test]
+    fn a_built_in_framing_keeps_the_centre_scale_of_a_strong_barrel() {
+        let (w, h) = (5472.0f32, 3648.0f32);
+        let (a, b, c) = (0.25746152609592377, -0.578546185682173, 0.05287245978667535);
+        let d = 1.0 - a - b - c;
+        let filled = GeometryParams {
+            lens_distortion_enabled: true,
+            lens_distortion_amount: 1.0,
+            lens_model: 1,
+            lens_dist_k1: a as f32,
+            lens_dist_k2: b as f32,
+            lens_dist_k3: c as f32,
+            ..Default::default()
+        };
+        let widest = compute_lens_auto_crop_scale(&filled, w, h);
+        // The centre's scale against the uncorrected photo is zoom / d.
+        assert!(widest / d < 0.93, "widest fill {widest}, d {d}");
+        let params = crate::lens_correction::LensDistortionParams::ptlens(a, b, c, [0.0; 3])
+            .keeping_centre_scale();
+        let framed = GeometryParams {
+            lens_zoom: serde_json::to_value(&params).unwrap()["zoom"]
+                .as_f64()
+                .unwrap() as f32,
+            ..filled
+        };
+        let scale = compute_lens_auto_crop_scale(&framed, w, h);
+        assert!(
+            ((scale / d) - 1.0).abs() < 1e-6,
+            "centre scale {}",
+            scale / d
+        );
+    }
 }
 
 #[cfg(test)]
