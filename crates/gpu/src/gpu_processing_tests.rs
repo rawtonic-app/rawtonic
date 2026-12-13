@@ -27497,9 +27497,9 @@ fn luminance_noise_reduction_removes_lone_dots_and_keeps_scene_points() {
                 let kept = heights(&out);
                 [kept[0] / full[0], kept[1] / full[1]]
             };
-            // Clamps (asserted): no sampled pixel of the grey field (the
-            // quarter of the field outside every feature's row and column
-            // band) leaves at black or white. The outlier counts (more
+            // Clamps (asserted): none of the 99,225 sampled pixels of the
+            // grey field (19 % of the interior: outside every feature's
+            // row and column band) leaves at black or white. The outlier counts (more
             // than six linear input noise levels away from the clean
             // render, in encoded units) are printed only, a coarse look
             // and not a guard.
