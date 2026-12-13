@@ -16,6 +16,7 @@ use std::{
     time::Instant,
 };
 
+mod decode_measures;
 mod export_library;
 mod fingerprint;
 mod search_bench;
@@ -32,6 +33,9 @@ struct Args {
 }
 #[derive(Subcommand)]
 enum Command {
+    /// Photo gate only. Exchange full RAW measures and render swaps on fixed pixels.
+    #[command(hide = true, long_flag = "decode-measures")]
+    DecodeMeasures,
     /// Create a session (default) or catalog bundle without touching originals.
     Create {
         directory: PathBuf,
@@ -810,6 +814,7 @@ pub(crate) fn print(value: impl serde::Serialize) -> Result<()> {
 }
 fn run() -> Result<()> {
     match Args::parse().command {
+        Command::DecodeMeasures => decode_measures::run(),
         Command::Create {
             directory,
             name,

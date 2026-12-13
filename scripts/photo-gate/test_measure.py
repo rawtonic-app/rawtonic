@@ -49,6 +49,30 @@ def textured(noise_seed, dx=0.0):
 
 
 @unittest.skipIf(measure is None, "numpy / OpenCV not installed")
+class SeriesFrames(unittest.TestCase):
+    def test_round_trip_and_one_bright_tile(self):
+        import io
+        from types import SimpleNamespace
+        import series
+
+        dark = np.zeros((16, 24, 4), np.uint16)
+        bright = dark.copy()
+        bright[:2, :2, :3] = 65535
+        values = [{"noise_level": i} for i in range(11)]
+        header = json.dumps([24, 16, values]).encode() + b"\n"
+        frames = dark.tobytes()*2 + bright.tobytes() + dark.tobytes()*9
+        proc = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(header + frames*len(series.EDITS)))
+        group = list(map(Path, series.GROUPS[0]))
+        scores = series.score(proc, group, {})
+        self.assertEqual(scores["car2/def/left"], [0, 100])
+        self.assertEqual(scores["car2/exph/car1"], [0, 0])
+        self.assertEqual(json.loads(proc.stdin.getvalue().splitlines()[1])["measures"], values)
+        proc.stdout = io.BytesIO(header + dark.tobytes() + bright.tobytes())
+        with self.assertRaisesRegex(ValueError, "changed rendered bytes"):
+            series.score(proc, group, {})
+
+
+@unittest.skipIf(measure is None, "numpy / OpenCV not installed")
 class GeometryShift(unittest.TestCase):
     def test_moon_on_black_with_changed_noise_is_not_a_shift(self):
         a = moon(1)

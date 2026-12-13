@@ -18,6 +18,7 @@ from pathlib import Path
 
 import logic
 import portrait
+import series
 
 REPO = logic.HERE.parent.parent
 RAW_BASE = "https://raw.pixls.us/data/"
@@ -698,6 +699,7 @@ def main():
     ap.add_argument("--cli", help="use this rawtonic CLI instead of building the checkout's")
     ap.add_argument("--src", help="measure another checkout (its CLI, new-edit recipe and Lensfun data) "
                                   "against this checkout's set and baseline, e.g. a branch merged onto main")
+    ap.add_argument("--series", action="store_true", help="run just the series column, without Camera Raw")
     ap.add_argument("--photos", help="comma-separated photo ids (a partial run: never a pass)")
     ap.add_argument("--bless", action="store_true", help="make this clean checkout's renders the baseline")
     ap.add_argument("--rebuild-baseline", action="store_true", help="render the baseline commit on this host")
@@ -719,6 +721,24 @@ def main():
     if a.check_set:
         log(f"set OK: {len(photos)} photos, {len(edits)} photo x edits")
         return 0
+    src = Path(a.src).resolve() if a.src else REPO
+    commit = git("rev-parse", "HEAD", cwd=src)
+    dirty = bool(git("status", "--porcelain", "--untracked-files=no", cwd=src))
+    if a.series:
+        if not a.refs or a.photos or a.against or a.holdout or a.rebuild_baseline or a.split != "val":
+            ap.error("--series needs --refs and runs separately from other photo sets")
+        if a.bless and (dirty or a.src or a.cli):
+            ap.error("--series --bless needs a clean checkout and its own CLI build (no --src or --cli)")
+        refs = Path(a.refs).resolve()
+        cli = snapshot_cli(Path(a.cli), refs) if a.cli else build_cli(src, refs)
+        try:
+            failures, _ = series.run(refs, cli, src, commit, a.bless)
+        except (ValueError, OSError) as e:
+            sys.exit(f"photo-gate: FAIL: ser: {e}")
+        for failure in failures[:15]:
+            log(failure)
+        log("ser only: " + ("BLESSED" if a.bless else "FAIL" if failures else "PASS"))
+        return int(bool(failures) and not a.bless)
     if not a.refs or not (Path(a.refs) / "refs").is_dir():
         print("photo-gate: SKIP: no references (set RAWTONIC_PHOTO_GATE_REFS to the reference folder, "
               "docs/DEVELOPMENT.md \"Photo gate\"). This is not a pass.")
@@ -761,9 +781,6 @@ def main():
     baseline = json.loads(baseline_p.read_text()) if baseline_p.exists() and not a.holdout else None
     if a.holdout:
         baseline = json.loads(logic.BASELINE.read_text()) if logic.BASELINE.exists() else None
-    src = Path(a.src).resolve() if a.src else REPO
-    commit = git("rev-parse", "HEAD", cwd=src)
-    dirty = bool(git("status", "--porcelain", "--untracked-files=no", cwd=src))
     if a.rebuild_baseline:
         if not baseline:
             sys.exit(f"photo-gate: no {baseline_p.name} to rebuild")
@@ -863,6 +880,17 @@ def main():
         log(f"baseline {commit[:12]} rendered here; {len(mism)} of {len(results)} renders differ from the "
             "blessing host's (other GPU or driver rounding; windows compare against these renders)")
         return 0
+    ser_failures, ser_notes = [], []
+    if with_portrait:
+        since = json.loads(series.BASELINE.read_text())["commit"] if series.BASELINE.exists() else "origin/main"
+        if series.needed(src, since):
+            try:
+                ser_failures, summary = series.run(refs, cli, src, commit)
+                ser_notes.append(summary)
+            except (ValueError, OSError) as e:
+                ser_failures.append(f"ser: {e}")
+        else:
+            ser_notes.append("ser skipped: no change to per-photo rules")
     pres, pbase = {}, (baseline or {}).get("portrait")
     if with_portrait:
         pres, perr = portrait.run(refs, cli, src, rdir)
@@ -881,16 +909,20 @@ def main():
         if baseline is None or a.bless:
             verdict = logic.PARTIAL if not a.bless else verdict
             notes.append("no baseline compared: absolute numbers only" if not a.bless else "blessed as the new baseline")
+    notes += ser_notes
+    if ser_failures:
+        failures += ser_failures
+        verdict = logic.FAIL
     write_report(run / "report.md", head, verdict, failures, warnings, notes, results, base, photos, ids,
                  portrait.report_lines(pres, pbase) if pres else [])
     (run / "metrics.json").write_text(json.dumps({"head": head, "verdict": verdict,
                                                   "results": {f"{k[0]}/{k[1]}": v for k, v in results.items()}}))
-    if a.bless and not any(r.get("error") for r in results.values()):
+    if a.bless and not ser_failures and not any(r.get("error") for r in results.values()):
         bless(refs, rdir, commit, cli_sha, results, baseline_p, pres)
         log(f"against the previous baseline this run was {verdict}; say in the PR what moved (report below)")
         verdict, shown = logic.PASS, "BLESSED"
     elif a.bless:
-        log("not blessed: some renders or measurements failed")
+        log("not blessed: series, renders or measurements failed")
         verdict, shown = logic.FAIL, None
     else:
         shown = None

@@ -571,7 +571,7 @@ impl Default for BaseImageOptions {
 /// noise filter) measure differently, so they travel with the decode
 /// (decoded-image cache, the open source, export sources, preview proxies)
 /// instead of being looked up by path.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DecodeMeasures {
     pub noise_level: Option<f32>,
     /// The noise level from the flattest blocks (`noise_level::measure_blocks`)
