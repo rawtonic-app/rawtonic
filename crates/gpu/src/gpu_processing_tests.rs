@@ -27497,9 +27497,12 @@ fn luminance_noise_reduction_removes_lone_dots_and_keeps_scene_points() {
                 let kept = heights(&out);
                 [kept[0] / full[0], kept[1] / full[1]]
             };
-            // Clamps: no pixel of the grey field leaves at black or white,
-            // and none lies far below it (dark outliers: more than six
-            // noise levels of the input under the field's grey).
+            // Clamps (asserted): no sampled pixel of the grey field (the
+            // quarter of the field outside every feature's row and column
+            // band) leaves at black or white. The outlier counts (more
+            // than six linear input noise levels away from the clean
+            // render, in encoded units) are printed only, a coarse look
+            // and not a guard.
             let grey = f64::from(GREY);
             let outlier = 6.0 * f64::from(sigma);
             let at_black = background.iter().filter(|&&i| out[i] <= 0.0).count();
@@ -27535,8 +27538,11 @@ fn luminance_noise_reduction_removes_lone_dots_and_keeps_scene_points() {
             // that stay grow with the luminance contrast and detail, and
             // four cells miss the 0.21 bar (0.218 to 0.245). Until the step
             // is made to follow them, those cells only have to stay under
-            // the 0.271 the filter leaves without the step, and the test
-            // fails when one reaches the bar so the list gets shortened.
+            // 0.271, the value measured without the step at the default
+            // detail 50 and contrast 0 (not measured per cell: the filter's
+            // own residual differs there, so it is a loose guard against
+            // the step losing its effect, not a no-step baseline). The
+            // test fails when one reaches the bar so the list gets shorter.
             let known_gap =
                 [(0, 100), (50, 100), (100, 50), (100, 100)].contains(&(detail, contrast));
             if known_gap {
