@@ -27352,7 +27352,9 @@ fn luma_noise_version_2_removes_isolated_specks_and_keeps_point_lights() {
 /// without noise reduction: pairs of pixels six noise levels high (dots: one
 /// high neighbour, which the 3 x 3 step before the filter takes for a line)
 /// and 2 x 2 blocks of the same height (points of the scene: the neighbours
-/// share the rise).
+/// share the rise). Run for luminance detail {0, 50 (standard), 100} times
+/// contrast {0 (standard), 50, 100}; the grey field must not reach black or
+/// white anywhere.
 #[test]
 #[ignore = "requires a native GPU; lone dots after the luminance noise reduction"]
 fn luminance_noise_reduction_removes_lone_dots_and_keeps_scene_points() {
@@ -27436,50 +27438,139 @@ fn luminance_noise_reduction_removes_lone_dots_and_keeps_scene_points() {
         json!({"sharpness": 0, "lumaNoiseReduction": 0, "colorNoiseReduction": 0}),
         0.0,
     );
-    let out = render(
-        &noisy,
-        json!({"sharpness": 40, "lumaNoiseReduction": 15, "colorNoiseReduction": 25,
-               "lumaNoiseVersion": 2}),
-        level,
-    );
     // A feature's height: its pixels' mean above the mean of the border of
     // the 6 x 6 window around it.
-    let mut sums = [[0.0f64; 2]; 2];
-    for y in 2..SIZE - 3 {
-        for x in 2..SIZE - 3 {
-            let k = kind[y * SIZE + x];
-            if k == 0 || kind[y * SIZE + x - 1] != 0 || kind[(y - 1) * SIZE + x] != 0 {
-                continue;
-            }
-            let height = |image: &[f64]| {
+    let heights = |out: &[f64]| -> [f64; 2] {
+        let mut sums = [0.0f64; 2];
+        for y in 2..SIZE - 3 {
+            for x in 2..SIZE - 3 {
+                let k = kind[y * SIZE + x];
+                if k == 0 || kind[y * SIZE + x - 1] != 0 || kind[(y - 1) * SIZE + x] != 0 {
+                    continue;
+                }
                 let mut border = 0.0;
                 for dy in -2i32..=3 {
                     for dx in -2i32..=3 {
                         if dy == -2 || dy == 3 || dx == -2 || dx == 3 {
                             border +=
-                                image[(y as i32 + dy) as usize * SIZE + (x as i32 + dx) as usize];
+                                out[(y as i32 + dy) as usize * SIZE + (x as i32 + dx) as usize];
                         }
                     }
                 }
                 let (mut sum, mut n) = (0.0, 0.0);
                 for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                     if kind[(y + dy) * SIZE + x + dx] == k {
-                        sum += image[(y + dy) * SIZE + x + dx];
+                        sum += out[(y + dy) * SIZE + x + dx];
                         n += 1.0;
                     }
                 }
-                sum / n - border / 20.0
+                sums[k as usize - 1] += sum / n - border / 20.0;
+            }
+        }
+        sums
+    };
+    let full = heights(&truth);
+    // The grey field away from every feature (the 6 x 6 windows of the
+    // features sit at 5..=12 of each 16 pixels): what the filter may not
+    // push to black or white.
+    let background: Vec<usize> = (24..SIZE - 24)
+        .flat_map(|y| (24..SIZE - 24).map(move |x| (y, x)))
+        .filter(|&(y, x)| [y, x].iter().all(|v| matches!(v % 16, 13..=15 | 0..=3)))
+        .map(|(y, x)| y * SIZE + x)
+        .collect();
+    // The lone-dot step runs on top of every luminance detail and contrast,
+    // not only their defaults (detail 50, contrast 0). Every cell is
+    // measured before any is judged, so a failing run prints the whole
+    // table.
+    let mut table = Vec::new();
+    let mut failures = Vec::new();
+    for detail in [0, 50, 100] {
+        for contrast in [0, 50, 100] {
+            let out = render(
+                &noisy,
+                json!({"sharpness": 40, "lumaNoiseReduction": 15, "colorNoiseReduction": 25,
+                       "lumaNoiseVersion": 2, "lumaNoiseDetail": detail,
+                       "lumaNoiseContrast": contrast}),
+                level,
+            );
+            let [dots, points] = {
+                let kept = heights(&out);
+                [kept[0] / full[0], kept[1] / full[1]]
             };
-            sums[k as usize - 1][0] += height(&out);
-            sums[k as usize - 1][1] += height(&truth);
+            // Clamps (asserted): none of the 99,225 sampled pixels of the
+            // grey field (19 % of the interior: outside every feature's
+            // row and column band) leaves at black or white. The outlier counts (more
+            // than six linear input noise levels away from the clean
+            // render, in encoded units) are printed only, a coarse look
+            // and not a guard.
+            let grey = f64::from(GREY);
+            let outlier = 6.0 * f64::from(sigma);
+            let at_black = background.iter().filter(|&&i| out[i] <= 0.0).count();
+            let at_white = background.iter().filter(|&&i| out[i] >= 1.0).count();
+            let dark = background
+                .iter()
+                .filter(|&&i| out[i] < truth[i] - outlier)
+                .count();
+            let bright = background
+                .iter()
+                .filter(|&&i| out[i] > truth[i] + outlier)
+                .count();
+            let low = background.iter().map(|&i| out[i]).fold(f64::MAX, f64::min);
+            let high = background.iter().map(|&i| out[i]).fold(f64::MIN, f64::max);
+            println!(
+                "detail {detail:3} contrast {contrast:3}: dots {dots:.3} points {points:.3} \
+                 | grey {grey:.2} min {low:.3} max {high:.3} black {at_black} white {at_white} \
+                 dark outliers {dark} bright outliers {bright} of {}",
+                background.len()
+            );
+            table.push((detail, contrast, dots, points));
+            if at_black > 0 || at_white > 0 {
+                failures.push(format!(
+                    "detail {detail} contrast {contrast}: {at_black} grey pixels at black, \
+                     {at_white} at white"
+                ));
+            }
+            // Without the step (measured with it switched off) the filter
+            // leaves dots 0.271 and points 0.492 of their height. The
+            // scene's points are held to the bar where the filter keeps
+            // detail (50 and 100); at detail 0 the value is only printed.
+            // Known gap (NRDOT1U, first measured 2026-12-13): the lone dots
+            // that stay grow with the luminance contrast and detail, and
+            // four cells miss the 0.21 bar (0.218 to 0.245). Until the step
+            // is made to follow them, those cells only have to stay under
+            // 0.271, the value measured without the step at the default
+            // detail 50 and contrast 0 (not measured per cell: the filter's
+            // own residual differs there, so it is a loose guard against
+            // the step losing its effect, not a no-step baseline). The
+            // test fails when one reaches the bar so the list gets shorter.
+            let known_gap =
+                [(0, 100), (50, 100), (100, 50), (100, 100)].contains(&(detail, contrast));
+            if known_gap {
+                if dots >= 0.271 {
+                    failures.push(format!(
+                        "detail {detail} contrast {contrast}: lone dots stay: {dots:.3} \
+                         (known gap, bound 0.271)"
+                    ));
+                } else if dots < 0.21 {
+                    failures.push(format!(
+                        "detail {detail} contrast {contrast}: lone dots {dots:.3} meet the bar, \
+                         remove the cell from the known gaps"
+                    ));
+                }
+            } else if dots >= 0.21 {
+                failures.push(format!(
+                    "detail {detail} contrast {contrast}: lone dots stay: {dots:.3}"
+                ));
+            }
+            if detail > 0 && points <= 0.48 {
+                failures.push(format!(
+                    "detail {detail} contrast {contrast}: points of the scene dimmed: {points:.3}"
+                ));
+            }
         }
     }
-    let [dots, points] = sums.map(|[kept, full]| kept / full);
-    println!("noise level {level:.4}; kept of their height: dots {dots:.3}, points {points:.3}");
-    // Without the step (measured with it switched off) the filter leaves
-    // dots 0.271 and points 0.492 of their height.
-    assert!(dots < 0.21, "lone dots stay: {dots:.3}");
-    assert!(points > 0.48, "points of the scene dimmed: {points:.3}");
+    println!("noise level {level:.4}; {} cells measured", table.len());
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// A byte mask as the renderer takes it.
