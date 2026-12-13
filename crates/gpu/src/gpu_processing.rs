@@ -5286,6 +5286,7 @@ pub struct GpuProcessor {
     curve_table_loaded: Mutex<Option<Arc<Vec<[f32; 4]>>>>,
     detail_bgl: wgpu::BindGroupLayout,
     detail_layout: wgpu::PipelineLayout,
+    pilot_pipeline: std::sync::OnceLock<Result<wgpu::ComputePipeline, String>>,
     /// Compiled off the render worker on first use; `None` if it failed.
     /// By `detail_pipeline_slot` (`SHARPEN_V7`, `SHARPEN_V8`, and for the
     /// sharpening's mask view `SHARPEN_VIEW`).
@@ -10313,6 +10314,7 @@ impl GpuProcessor {
             curve_table_loaded: Mutex::new(None),
             detail_bgl,
             detail_layout,
+            pilot_pipeline: Default::default(),
             detail_pipeline: Default::default(),
             detail_compilation: Default::default(),
             detail_wanted: Default::default(),
@@ -14760,6 +14762,93 @@ impl GpuProcessor {
                 }
                 let crop_x_start = x_start - input_x_start;
                 let crop_y_start = y_start - input_y_start;
+
+                // The bilateral pass needs each neighbour's own Wiener estimate.
+                // Reuse the detail layout and carry it beside the unmodified
+                // fine blur, so inline detail and the detail cache read the
+                // same pilot even for locally varying amounts.
+                let detail_scale = adjustments.global.detail_scale;
+                let pilot;
+                if edge_noise_reduction(adjustments)
+                    && (detail_scale <= 0.0 || detail_scale > 0.5)
+                    && (build_detail || detail_view.is_none() || adjustments.mask_count > 0)
+                {
+                    let pipeline = self
+                        .pilot_pipeline
+                        .get_or_init(|| {
+                            create_compute_pipeline(
+                                device,
+                                &wgpu::ComputePipelineDescriptor {
+                                    label: Some("Luminance pilot"),
+                                    layout: Some(&self.detail_layout),
+                                    module: &self.preview_shader,
+                                    entry_point: Some("pilot_main"),
+                                    compilation_options: Default::default(),
+                                    cache: None,
+                                },
+                                CompileWeight::Small,
+                            )
+                        })
+                        .as_ref()
+                        .map_err(Clone::clone)?;
+                    pilot = device
+                        .create_texture(&wgpu::TextureDescriptor {
+                            label: Some("Fine blur and luminance pilot"),
+                            size: input_texture_size,
+                            mip_level_count: 1,
+                            sample_count: 1,
+                            dimension: wgpu::TextureDimension::D2,
+                            format: wgpu::TextureFormat::Rgba32Float,
+                            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                                | wgpu::TextureUsages::STORAGE_BINDING,
+                            view_formats: &[],
+                        })
+                        .create_view(&Default::default());
+                    let mut uniforms = boxed_uniforms(adjustments);
+                    uniforms.tile_offset_x = input_x_start;
+                    uniforms.tile_offset_y = input_y_start;
+                    uniforms.source_window = source_window;
+                    queue.write_buffer(&self.adjustments_buffer, 0, bytemuck::bytes_of(&*uniforms));
+                    let mut entries = bind_group_entries.clone();
+                    entries[1].resource =
+                        wgpu::BindingResource::TextureView(&self.tile_output_texture_view);
+                    entries.push(wgpu::BindGroupEntry {
+                        binding: 14,
+                        resource: wgpu::BindingResource::TextureView(&self.dummy_blur_view),
+                    });
+                    entries.push(wgpu::BindGroupEntry {
+                        binding: 15,
+                        resource: wgpu::BindingResource::TextureView(&pilot),
+                    });
+                    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("Luminance pilot"),
+                        layout: &self.detail_bgl,
+                        entries: &entries,
+                    });
+                    let mut encoder = device.create_command_encoder(&Default::default());
+                    {
+                        let mut pass = encoder.begin_compute_pass(&Default::default());
+                        pass.set_pipeline(pipeline);
+                        pass.set_bind_group(0, &group, &[]);
+                        pass.dispatch_workgroups(
+                            input_width.div_ceil(8),
+                            input_height.div_ceil(8),
+                            1,
+                        );
+                    }
+                    gpu_submit::submit(
+                        device,
+                        queue,
+                        "tile pilot",
+                        u64::from(input_width) * u64::from(input_height),
+                        Some(encoder.finish()),
+                    );
+                    bind_group_entries
+                        .iter_mut()
+                        .find(|e| e.binding == 17)
+                        .unwrap()
+                        .resource = wgpu::BindingResource::TextureView(&pilot);
+                }
 
                 if build_detail {
                     // The whole tile, so later partial frames find every pixel.

@@ -10269,6 +10269,221 @@ fn luma_dot_shift(
     return luma_dot(coords_i, max_idx, is_raw, own_out, around, keep, sig, strength * calm) - own_out;
 }
 
+// Shot noise in linear light has nearly constant variance after the
+// square root. Extend linearly into the read-noise floor.
+fn luma_vst(y: f32, low: f32) -> f32 {
+    let x = sqrt(max(y, low));
+    return x + min(y - low, 0.0) / (2.0 * x);
+}
+
+fn luma_joint(p: vec2<i32>, last: vec2<i32>, raw: u32, y: f32, sigma: f32,
+              low: f32, strength: f32, rho: f32) -> f32 {
+    let origin = vec2<i32>(i32(adjustments.tile_offset_x), i32(adjustments.tile_offset_y));
+    let limit = vec2<i32>(textureDimensions(nr_blur_texture)) - vec2<i32>(1);
+    let guide = textureLoad(nr_blur_texture, p - origin, 0).a;
+    let range = max(1.5 * LUMA_NR_BAND_NOISE_0 * sigma * strength, 1e-6);
+    let spatial = clamp(4.0 * strength, 1.2, 5.5);
+    var total = vec2<f32>(0.0);
+    var removed = vec2<f32>(0.0);
+    // Two-pixel sampling outside the central 5x5. Sample every parity
+    // near the centre to avoid splitting the grain into four subgrids.
+    for (var j = -6; j <= 6; j++) {
+        let dy = j * 2 - clamp(j, -2, 2);
+        for (var i = -6; i <= 6; i++) {
+            let dx = i * 2 - clamp(i, -2, 2);
+            let q = clamp(p + vec2<i32>(dx, dy), vec2<i32>(0), last);
+            let g = textureLoad(nr_blur_texture, clamp(q - origin, vec2<i32>(0), limit), 0).a;
+            var rgb = load_input(q).rgb;
+            if (raw == 0u) { rgb = srgb_to_linear(rgb); }
+            let v = luma_vst(get_luma(rgb), low);
+            let r2 = f32(dx * dx + dy * dy);
+            let area = clamp(f32(abs(i)) * 0.5 + 0.5, 1.0, 2.0)
+                     * clamp(f32(abs(j)) * 0.5 + 0.5, 1.0, 2.0);
+            let delta = (g - guide) / range;
+            let w = area * exp(-0.5 * (r2 / (spatial * spatial) + delta * delta));
+            total += vec2<f32>(v, 1.0) * w;
+            // Estimate the low frequencies of the removal with the pilot.
+            removed += vec2<f32>(v - g, 1.0) * (area * exp(-0.125 * r2));
+        }
+    }
+    let joint = total.x / total.y;
+    let out = joint + rho * (luma_vst(y, low) - joint - removed.x / removed.y);
+    let cut = sqrt(low);
+    return select(low + (out - cut) * (2.0 * cut), out * out, out > cut);
+}
+
+fn luma_reduce(center_luma: f32, coords_i: vec2<i32>, max_idx: vec2<i32>, is_raw: u32,
+               luma_a: f32, refine: vec2<f32>, pilot: bool) -> f32 {
+    var new_luma = center_luma;
+    // --- LUMA NOISE REDUCTION ---
+    // A local Wiener filter on two bands of the luminance: input minus its
+    // 1 px blur, and 1 px minus 2 px blur. Shot noise grows with the square
+    // root of the brightness, so the bands are measured in units of
+    // 2 sqrt(local brightness), the square-root encoding linearised around
+    // the smooth 2 px level (encoding single noisy pixels turned those near
+    // black into dark specks). Each band keeps the share of its local energy
+    // (5 x 5 grid spaced 2 px, 3 x 3 spaced 4 px) that exceeds the noise expected in it
+    // from the photo's measured noise level (noise_level.rs, scaled to the
+    // preview size), plus a uniform residual: texture and edges stay where
+    // they stand out of the noise, flat areas lose most of their grain.
+    // Denser grids decided too locally and left smooth patches next to
+    // grainy ones. A third band (2 - 4 px) added 0.45 s of blurring to a
+    // 100 MP export for little gain. Measured against Capture One's and
+    // Camera Raw's defaults: notes: benchmark-results/noise-reduction-2026-10-07.json.
+    if (luma_a > 0.001) {
+        let detail = select(1.0, adjustments.global.detail_scale, adjustments.global.detail_scale > 0.0);
+        let measured = luma_nr_measured();
+        let sigma_n = select(luma_nr_sigma(measured), max(measured * clamp(detail, 0.05, 1.0), 1e-4), LEGACY_DETAIL_SCALE);
+
+        // Factors only away from the defaults: exp2(0) is not exactly 1 on
+        // every GPU, and default edits must render as before.
+        var k = luma_nr_threshold(luma_a) * sigma_n;
+        if (refine.x != 0.5) {
+            k *= exp2((0.5 - refine.x) * LUMA_NR_DETAIL_RANGE);
+        }
+        let noise = vec2<f32>(
+            k * LUMA_NR_BAND_NOISE_0 * LUMA_NR_BAND_WEIGHT_0,
+            k * LUMA_NR_BAND_NOISE_1 * LUMA_NR_BAND_WEIGHT_1,
+        );
+        // Below this level read noise, not shot noise, dominates.
+        let floor = 4.0 * sigma_n * sigma_n;
+        let tile_origin = vec2<i32>(i32(adjustments.tile_offset_x), i32(adjustments.tile_offset_y));
+        let blur_max = vec2<i32>(textureDimensions(nr_blur_texture)) - vec2<i32>(1);
+        let qc = vec2<u32>(clamp(coords_i - tile_origin, vec2<i32>(0), blur_max));
+        var v_c = load_input(clamp(coords_i, vec2<i32>(0), max_idx)).rgb;
+        var g1_c = textureLoad(nr_blur_texture, qc, 0).rgb;
+        var g2_c = textureLoad(tonal_blur_texture, qc, 0).rgb;
+        if (is_raw == 0u) {
+            v_c = srgb_to_linear(v_c);
+            g1_c = srgb_to_linear(g1_c);
+            g2_c = srgb_to_linear(g2_c);
+        }
+        let l1_c = get_luma(g1_c);
+        let l2_c = get_luma(g2_c);
+        // The photo's luminance noise at this brightness (as the default
+        // path).
+        let prof = luma_noise_at(get_luma(nr_encode(g2_c)));
+        var speck_shift = 0.0;
+        if (adjustments.global.luma_speck > 0.0 && measured > LUMA_SPECK_NOISE.x) {
+            let l_old = get_luma(v_c);
+            let l_new = luma_speck(coords_i, max_idx, is_raw, l_old, sigma_n * prof * 2.0 * sqrt(max(l2_c, floor)), luma_a, measured);
+            if (l_old > 1e-10) { v_c = v_c * (l_new / l_old); }
+            speck_shift = l_new - l_old;
+        }
+        let c_bands = vec2<f32>(get_luma(v_c) - l1_c, l1_c - l2_c);
+        // One brightness unit for the whole neighbourhood.
+        let unit = 2.0 * sqrt(max(l2_c, floor));
+        var e0 = vec2<f32>(0.0);
+        // The finest band's energy in the grid's four quadrants (luma_dot_noise).
+        var e_quadrants = vec4<f32>(0.0);
+        for (var dy: i32 = -2; dy <= 2; dy = dy + 1) {
+            for (var dx: i32 = -2; dx <= 2; dx = dx + 1) {
+                let p = coords_i + vec2<i32>(dx, dy) * LUMA_NR_FINE_SPACING;
+                let q = vec2<u32>(clamp(p - tile_origin, vec2<i32>(0), blur_max));
+                var fine = load_input(clamp(p, vec2<i32>(0), max_idx)).rgb;
+                var coarse = textureLoad(nr_blur_texture, q, 0).rgb;
+                if (is_raw == 0u) {
+                    fine = srgb_to_linear(fine);
+                    coarse = srgb_to_linear(coarse);
+                }
+                let d = (get_luma(fine) - get_luma(coarse)) / unit;
+                e0.x += d * d;
+                e_quadrants += d * d * vec4<f32>(
+                    f32(dx <= 0 && dy <= 0), f32(dx >= 0 && dy <= 0), f32(dx <= 0 && dy >= 0), f32(dx >= 0 && dy >= 0));
+            }
+        }
+        for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
+            for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
+                let q = vec2<u32>(clamp(coords_i + vec2<i32>(dx, dy) * 4 - tile_origin, vec2<i32>(0), blur_max));
+                var fine = textureLoad(nr_blur_texture, q, 0).rgb;
+                var coarse = textureLoad(tonal_blur_texture, q, 0).rgb;
+                if (is_raw == 0u) {
+                    fine = srgb_to_linear(fine);
+                    coarse = srgb_to_linear(coarse);
+                }
+                let d = (get_luma(fine) - get_luma(coarse)) / unit;
+                e0.y += d * d;
+            }
+        }
+        let energy = e0 / vec2<f32>(25.0, 9.0);
+        var noise2 = noise * noise;
+        if (prof != 1.0) { noise2 = noise2 * (prof * prof); }
+        let signal = max(energy - noise2, vec2<f32>(0.0));
+        let keep_own = signal / (signal + noise2 + vec2<f32>(1e-12));
+        // Edges carry energy at every scale, noise mostly at the finest:
+        // the finest band also stays where the coarser one stood out.
+        var keep_edges = vec2<f32>(max(keep_own.x, keep_own.y * keep_own.y * LUMA_NR_CROSS_SCALE), keep_own.y);
+        if (!LEGACY_DETAIL_SCALE && detail < 1.0) {
+            keep_edges.y = luma_nr_reduced_coarse_keep(keep_own.y, detail);
+        }
+        // A uniform share of every band stays: switching between kept and
+        // removed grain left smooth patches next to grainy ones.
+        var residual = luma_nr_residual(luma_a);
+        if (refine.y > 0.0) {
+            residual += refine.y * LUMA_NR_CONTRAST_RESIDUAL;
+        }
+        let keep = residual + (vec2<f32>(1.0) - residual) * keep_edges;
+        // The bands describe the input; the centre passed in may already
+        // differ (no earlier stage changes it today).
+        let edge_share = (1.0 - residual.x) * keep_edges.x
+            * smoothstep(LUMA_NR_EDGE_NOISE.x, LUMA_NR_EDGE_NOISE.y, measured);
+        var edge_removed = 0.0;
+        if (EDGE_NR && edge_share > 0.0) {
+            let smoothed = luma_nr_edge_smooth(coords_i, max_idx, is_raw, select(k, k * prof, prof != 1.0) * LUMA_NR_EDGE_RANGE, floor);
+            edge_removed = edge_share * smoothstep(LUMA_NR_EDGE_FLAT.x, LUMA_NR_EDGE_FLAT.y, smoothed.y)
+                * (get_luma(v_c) - smoothed.x);
+        }
+        let removed = dot(c_bands, vec2<f32>(1.0) - keep);
+        new_luma = max(center_luma + speck_shift - removed - edge_removed, 0.0);
+        nr_active = true;
+        nr_input = v_c;
+        nr_edge_removed = edge_removed;
+        // Sharpening follows the detail decision, not the residual grain.
+        nr_fine_keep = keep_edges.x;
+        // Finish with the same shape clamp, using the two Wiener bands
+        // for the neighbouring pixels. Account for the joint filter in
+        // the clamp centre as well as the sharpening input.
+        var joint_delta = 0.0;
+        if (!pilot && EDGE_NR && measured > LUMA_NR_EDGE_NOISE.x && detail > 0.5) {
+            let share = smoothstep(LUMA_NR_EDGE_NOISE.x, LUMA_NR_EDGE_NOISE.y, measured)
+                * smoothstep(0.5, 1.0, detail) * min(luma_a / 0.15, 1.0);
+            let wiener = l2_c + dot(c_bands, keep) - edge_removed;
+            let joint = luma_joint(coords_i, max_idx, is_raw, get_luma(v_c), sigma_n * prof,
+                floor, k / (LUMA_NR_DEFAULT_THRESHOLD * sigma_n), residual.x);
+            joint_delta = share * (joint - wiener);
+            new_luma = max(0.0, new_luma + joint_delta);
+            nr_edge_removed -= joint_delta;
+        }
+        let dot_strength = clamp(luma_a / 0.15, 0.0, 1.0) * smoothstep(0.5, 1.0, detail);
+        if (dot_strength > 0.0) {
+            // The energies were summed over the input before the 3 x 3 step.
+            let own = vec2<f32>(get_luma(v_c) - speck_shift - l1_c, l1_c - l2_c) / unit;
+            let own_out = l2_c + dot(c_bands, keep) - edge_removed + joint_delta;
+            new_luma = max(new_luma + luma_dot_shift(coords_i, max_idx, is_raw, own_out, keep, own, e0, e_quadrants,
+                noise2, residual, sigma_n * prof, unit, detail, dot_strength), 0.0);
+        }
+    }
+
+    return new_luma;
+}
+
+// The default Wiener output (including isolated-pixel protection) at
+// Luminance 15 guides every amount. Only the alpha channel is new.
+@compute @workgroup_size(8, 8, 1)
+fn pilot_main(@builtin(global_invocation_id) invocation: vec3<u32>) {
+    let q = invocation.xy;
+    if (any(q >= textureDimensions(detail_output))) { return; }
+    let raw = adjustments.global.is_raw_image;
+    let p = vec2<i32>(q + vec2<u32>(adjustments.tile_offset_x, adjustments.tile_offset_y));
+    var rgb = load_input(p).rgb;
+    if (raw == 0u) { rgb = srgb_to_linear(rgb); }
+    let y = luma_reduce(get_luma(rgb), p, vec2<i32>(input_dims()) - vec2<i32>(1), raw,
+                        0.15, vec2<f32>(0.5, 0.0), true);
+    let noise = luma_nr_sigma(luma_nr_measured());
+    textureStore(detail_output, q, vec4<f32>(textureLoad(nr_blur_texture, q, 0).rgb,
+        luma_vst(y, 4.0 * noise * noise)));
+}
+
 // --- Multi-scale colour noise reduction (rawtonic_engine::color_noise) ---
 // The coarse levels of the chroma pyramid are thresholded on the CPU by the
 // colour noise measured in the source; here the finest level is, per pixel:
@@ -10724,134 +10939,8 @@ fn apply_noise_reduction_default(
 
     let res_factor = clamp(sqrt(scale), 0.5, 2.0);
 
-    var new_luma   = center_luma;
+    let new_luma = luma_reduce(center_luma, coords_i, max_idx, is_raw, luma_a, vec2<f32>(0.5, 0.0), false);
     var new_chroma = center_chroma;
-
-    // --- LUMA NOISE REDUCTION ---
-    // A local Wiener filter on two bands of the luminance: input minus its
-    // 1 px blur, and 1 px minus 2 px blur. Shot noise grows with the square
-    // root of the brightness, so the bands are measured in units of
-    // 2 sqrt(local brightness), the square-root encoding linearised around
-    // the smooth 2 px level (encoding single noisy pixels turned those near
-    // black into dark specks). Each band keeps the share of its local energy
-    // (5 x 5 grid spaced 2 px, 3 x 3 spaced 4 px) that exceeds the noise expected in it
-    // from the photo's measured noise level (noise_level.rs, scaled to the
-    // preview size), plus a uniform residual: texture and edges stay where
-    // they stand out of the noise, flat areas lose most of their grain.
-    // Denser grids decided too locally and left smooth patches next to
-    // grainy ones. A third band (2 - 4 px) added 0.45 s of blurring to a
-    // 100 MP export for little gain. Measured against Capture One's and
-    // Camera Raw's defaults: notes: benchmark-results/noise-reduction-2026-10-07.json.
-    if (luma_a > 0.001) {
-        let detail = select(1.0, adjustments.global.detail_scale, adjustments.global.detail_scale > 0.0);
-        let measured = luma_nr_measured();
-        let sigma_n = select(luma_nr_sigma(measured), max(measured * clamp(detail, 0.05, 1.0), 1e-4), LEGACY_DETAIL_SCALE);
-        let k = luma_nr_threshold(luma_a) * sigma_n;
-        let noise = vec2<f32>(
-            k * LUMA_NR_BAND_NOISE_0 * LUMA_NR_BAND_WEIGHT_0,
-            k * LUMA_NR_BAND_NOISE_1 * LUMA_NR_BAND_WEIGHT_1,
-        );
-        // Below this level read noise, not shot noise, dominates.
-        let floor = 4.0 * sigma_n * sigma_n;
-        let tile_origin = vec2<i32>(i32(adjustments.tile_offset_x), i32(adjustments.tile_offset_y));
-        let blur_max = vec2<i32>(textureDimensions(nr_blur_texture)) - vec2<i32>(1);
-        let qc = vec2<u32>(clamp(coords_i - tile_origin, vec2<i32>(0), blur_max));
-        var v_c = load_input(clamp(coords_i, vec2<i32>(0), max_idx)).rgb;
-        var g1_c = textureLoad(nr_blur_texture, qc, 0).rgb;
-        var g2_c = textureLoad(tonal_blur_texture, qc, 0).rgb;
-        if (is_raw == 0u) {
-            v_c = srgb_to_linear(v_c);
-            g1_c = srgb_to_linear(g1_c);
-            g2_c = srgb_to_linear(g2_c);
-        }
-        let l1_c = get_luma(g1_c);
-        let l2_c = get_luma(g2_c);
-        // The photo's luminance noise at this brightness (shadows carry
-        // read noise beyond the shot-noise model the units assume).
-        let prof = luma_noise_at(get_luma(nr_encode(g2_c)));
-        var speck_shift = 0.0;
-        if (adjustments.global.luma_speck > 0.0 && measured > LUMA_SPECK_NOISE.x) {
-            let l_old = get_luma(v_c);
-            let l_new = luma_speck(coords_i, max_idx, is_raw, l_old, sigma_n * prof * 2.0 * sqrt(max(l2_c, floor)), luma_a, measured);
-            if (l_old > 1e-10) { v_c = v_c * (l_new / l_old); }
-            speck_shift = l_new - l_old;
-        }
-        let c_bands = vec2<f32>(get_luma(v_c) - l1_c, l1_c - l2_c);
-        // One brightness unit for the whole neighbourhood.
-        let unit = 2.0 * sqrt(max(l2_c, floor));
-        var e0 = vec2<f32>(0.0);
-        // The finest band's energy in the grid's four quadrants (luma_dot_noise).
-        var e_quadrants = vec4<f32>(0.0);
-        for (var dy: i32 = -2; dy <= 2; dy = dy + 1) {
-            for (var dx: i32 = -2; dx <= 2; dx = dx + 1) {
-                let p = coords_i + vec2<i32>(dx, dy) * LUMA_NR_FINE_SPACING;
-                let q = vec2<u32>(clamp(p - tile_origin, vec2<i32>(0), blur_max));
-                var fine = load_input(clamp(p, vec2<i32>(0), max_idx)).rgb;
-                var coarse = textureLoad(nr_blur_texture, q, 0).rgb;
-                if (is_raw == 0u) {
-                    fine = srgb_to_linear(fine);
-                    coarse = srgb_to_linear(coarse);
-                }
-                let d = (get_luma(fine) - get_luma(coarse)) / unit;
-                e0.x += d * d;
-                e_quadrants += d * d * vec4<f32>(
-                    f32(dx <= 0 && dy <= 0), f32(dx >= 0 && dy <= 0), f32(dx <= 0 && dy >= 0), f32(dx >= 0 && dy >= 0));
-            }
-        }
-        for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
-            for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
-                let q = vec2<u32>(clamp(coords_i + vec2<i32>(dx, dy) * 4 - tile_origin, vec2<i32>(0), blur_max));
-                var fine = textureLoad(nr_blur_texture, q, 0).rgb;
-                var coarse = textureLoad(tonal_blur_texture, q, 0).rgb;
-                if (is_raw == 0u) {
-                    fine = srgb_to_linear(fine);
-                    coarse = srgb_to_linear(coarse);
-                }
-                let d = (get_luma(fine) - get_luma(coarse)) / unit;
-                e0.y += d * d;
-            }
-        }
-        let energy = e0 / vec2<f32>(25.0, 9.0);
-        var noise2 = noise * noise;
-        if (prof != 1.0) { noise2 = noise2 * (prof * prof); }
-        let signal = max(energy - noise2, vec2<f32>(0.0));
-        let keep_own = signal / (signal + noise2 + vec2<f32>(1e-12));
-        // Edges carry energy at every scale, noise mostly at the finest:
-        // the finest band also stays where the coarser one stood out.
-        var keep_edges = vec2<f32>(max(keep_own.x, keep_own.y * keep_own.y * LUMA_NR_CROSS_SCALE), keep_own.y);
-        if (!LEGACY_DETAIL_SCALE && detail < 1.0) {
-            keep_edges.y = luma_nr_reduced_coarse_keep(keep_own.y, detail);
-        }
-        // A uniform share of every band stays: switching between kept and
-        // removed grain left smooth patches next to grainy ones.
-        let residual = luma_nr_residual(luma_a);
-        let keep = residual + (vec2<f32>(1.0) - residual) * keep_edges;
-        // The bands describe the input; the centre passed in may already
-        // differ (no earlier stage changes it today).
-        let edge_share = (1.0 - residual.x) * keep_edges.x
-            * smoothstep(LUMA_NR_EDGE_NOISE.x, LUMA_NR_EDGE_NOISE.y, measured);
-        var edge_removed = 0.0;
-        if (EDGE_NR && edge_share > 0.0) {
-            let smoothed = luma_nr_edge_smooth(coords_i, max_idx, is_raw, select(k, k * prof, prof != 1.0) * LUMA_NR_EDGE_RANGE, floor);
-            edge_removed = edge_share * smoothstep(LUMA_NR_EDGE_FLAT.x, LUMA_NR_EDGE_FLAT.y, smoothed.y)
-                * (get_luma(v_c) - smoothed.x);
-        }
-        let removed = dot(c_bands, vec2<f32>(1.0) - keep);
-        new_luma = max(center_luma + speck_shift - removed - edge_removed, 0.0);
-        nr_active = true;
-        nr_input = v_c;
-        nr_edge_removed = edge_removed;
-        // Sharpening follows the detail decision, not the residual grain.
-        nr_fine_keep = keep_edges.x;
-        let dot_strength = clamp(luma_a / 0.15, 0.0, 1.0) * smoothstep(0.5, 1.0, detail);
-        if (dot_strength > 0.0) {
-            // The energies were summed over the input before the 3 x 3 step.
-            let own = vec2<f32>(get_luma(v_c) - speck_shift - l1_c, l1_c - l2_c) / unit;
-            let own_out = l2_c + dot(c_bands, keep) - edge_removed;
-            new_luma = max(new_luma + luma_dot_shift(coords_i, max_idx, is_raw, own_out, keep, own, e0, e_quadrants,
-                noise2, residual, sigma_n * prof, unit, detail, dot_strength), 0.0);
-        }
-    }
 
     if (color_a > 0.001) {
         if (adjustments.global.color_noise.x > 0.5) {
@@ -10982,143 +11071,8 @@ fn apply_noise_reduction_refined(
 
     let res_factor = clamp(sqrt(scale), 0.5, 2.0);
 
-    var new_luma   = center_luma;
+    let new_luma = luma_reduce(center_luma, coords_i, max_idx, is_raw, luma_a, adjustments.global.noise_detail.xy, false);
     var new_chroma = center_chroma;
-
-    // --- LUMA NOISE REDUCTION ---
-    // A local Wiener filter on two bands of the luminance: input minus its
-    // 1 px blur, and 1 px minus 2 px blur. Shot noise grows with the square
-    // root of the brightness, so the bands are measured in units of
-    // 2 sqrt(local brightness), the square-root encoding linearised around
-    // the smooth 2 px level (encoding single noisy pixels turned those near
-    // black into dark specks). Each band keeps the share of its local energy
-    // (5 x 5 grid spaced 2 px, 3 x 3 spaced 4 px) that exceeds the noise expected in it
-    // from the photo's measured noise level (noise_level.rs, scaled to the
-    // preview size), plus a uniform residual: texture and edges stay where
-    // they stand out of the noise, flat areas lose most of their grain.
-    // Denser grids decided too locally and left smooth patches next to
-    // grainy ones. A third band (2 - 4 px) added 0.45 s of blurring to a
-    // 100 MP export for little gain. Measured against Capture One's and
-    // Camera Raw's defaults: notes: benchmark-results/noise-reduction-2026-10-07.json.
-    if (luma_a > 0.001) {
-        let detail = select(1.0, adjustments.global.detail_scale, adjustments.global.detail_scale > 0.0);
-        let measured = luma_nr_measured();
-        let sigma_n = select(luma_nr_sigma(measured), max(measured * clamp(detail, 0.05, 1.0), 1e-4), LEGACY_DETAIL_SCALE);
-        let refine = adjustments.global.noise_detail;
-        // Factors only away from the defaults: exp2(0) is not exactly 1 on
-        // every GPU, and default edits must render as before.
-        var k = luma_nr_threshold(luma_a) * sigma_n;
-        if (refine.x != 0.5) {
-            k *= exp2((0.5 - refine.x) * LUMA_NR_DETAIL_RANGE);
-        }
-        let noise = vec2<f32>(
-            k * LUMA_NR_BAND_NOISE_0 * LUMA_NR_BAND_WEIGHT_0,
-            k * LUMA_NR_BAND_NOISE_1 * LUMA_NR_BAND_WEIGHT_1,
-        );
-        // Below this level read noise, not shot noise, dominates.
-        let floor = 4.0 * sigma_n * sigma_n;
-        let tile_origin = vec2<i32>(i32(adjustments.tile_offset_x), i32(adjustments.tile_offset_y));
-        let blur_max = vec2<i32>(textureDimensions(nr_blur_texture)) - vec2<i32>(1);
-        let qc = vec2<u32>(clamp(coords_i - tile_origin, vec2<i32>(0), blur_max));
-        var v_c = load_input(clamp(coords_i, vec2<i32>(0), max_idx)).rgb;
-        var g1_c = textureLoad(nr_blur_texture, qc, 0).rgb;
-        var g2_c = textureLoad(tonal_blur_texture, qc, 0).rgb;
-        if (is_raw == 0u) {
-            v_c = srgb_to_linear(v_c);
-            g1_c = srgb_to_linear(g1_c);
-            g2_c = srgb_to_linear(g2_c);
-        }
-        let l1_c = get_luma(g1_c);
-        let l2_c = get_luma(g2_c);
-        // The photo's luminance noise at this brightness (as the default
-        // path).
-        let prof = luma_noise_at(get_luma(nr_encode(g2_c)));
-        var speck_shift = 0.0;
-        if (adjustments.global.luma_speck > 0.0 && measured > LUMA_SPECK_NOISE.x) {
-            let l_old = get_luma(v_c);
-            let l_new = luma_speck(coords_i, max_idx, is_raw, l_old, sigma_n * prof * 2.0 * sqrt(max(l2_c, floor)), luma_a, measured);
-            if (l_old > 1e-10) { v_c = v_c * (l_new / l_old); }
-            speck_shift = l_new - l_old;
-        }
-        let c_bands = vec2<f32>(get_luma(v_c) - l1_c, l1_c - l2_c);
-        // One brightness unit for the whole neighbourhood.
-        let unit = 2.0 * sqrt(max(l2_c, floor));
-        var e0 = vec2<f32>(0.0);
-        // The finest band's energy in the grid's four quadrants (luma_dot_noise).
-        var e_quadrants = vec4<f32>(0.0);
-        for (var dy: i32 = -2; dy <= 2; dy = dy + 1) {
-            for (var dx: i32 = -2; dx <= 2; dx = dx + 1) {
-                let p = coords_i + vec2<i32>(dx, dy) * LUMA_NR_FINE_SPACING;
-                let q = vec2<u32>(clamp(p - tile_origin, vec2<i32>(0), blur_max));
-                var fine = load_input(clamp(p, vec2<i32>(0), max_idx)).rgb;
-                var coarse = textureLoad(nr_blur_texture, q, 0).rgb;
-                if (is_raw == 0u) {
-                    fine = srgb_to_linear(fine);
-                    coarse = srgb_to_linear(coarse);
-                }
-                let d = (get_luma(fine) - get_luma(coarse)) / unit;
-                e0.x += d * d;
-                e_quadrants += d * d * vec4<f32>(
-                    f32(dx <= 0 && dy <= 0), f32(dx >= 0 && dy <= 0), f32(dx <= 0 && dy >= 0), f32(dx >= 0 && dy >= 0));
-            }
-        }
-        for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
-            for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
-                let q = vec2<u32>(clamp(coords_i + vec2<i32>(dx, dy) * 4 - tile_origin, vec2<i32>(0), blur_max));
-                var fine = textureLoad(nr_blur_texture, q, 0).rgb;
-                var coarse = textureLoad(tonal_blur_texture, q, 0).rgb;
-                if (is_raw == 0u) {
-                    fine = srgb_to_linear(fine);
-                    coarse = srgb_to_linear(coarse);
-                }
-                let d = (get_luma(fine) - get_luma(coarse)) / unit;
-                e0.y += d * d;
-            }
-        }
-        let energy = e0 / vec2<f32>(25.0, 9.0);
-        var noise2 = noise * noise;
-        if (prof != 1.0) { noise2 = noise2 * (prof * prof); }
-        let signal = max(energy - noise2, vec2<f32>(0.0));
-        let keep_own = signal / (signal + noise2 + vec2<f32>(1e-12));
-        // Edges carry energy at every scale, noise mostly at the finest:
-        // the finest band also stays where the coarser one stood out.
-        var keep_edges = vec2<f32>(max(keep_own.x, keep_own.y * keep_own.y * LUMA_NR_CROSS_SCALE), keep_own.y);
-        if (!LEGACY_DETAIL_SCALE && detail < 1.0) {
-            keep_edges.y = luma_nr_reduced_coarse_keep(keep_own.y, detail);
-        }
-        // A uniform share of every band stays: switching between kept and
-        // removed grain left smooth patches next to grainy ones.
-        var residual = luma_nr_residual(luma_a);
-        if (refine.y > 0.0) {
-            residual += refine.y * LUMA_NR_CONTRAST_RESIDUAL;
-        }
-        let keep = residual + (vec2<f32>(1.0) - residual) * keep_edges;
-        // The bands describe the input; the centre passed in may already
-        // differ (no earlier stage changes it today).
-        let edge_share = (1.0 - residual.x) * keep_edges.x
-            * smoothstep(LUMA_NR_EDGE_NOISE.x, LUMA_NR_EDGE_NOISE.y, measured);
-        var edge_removed = 0.0;
-        if (EDGE_NR && edge_share > 0.0) {
-            let smoothed = luma_nr_edge_smooth(coords_i, max_idx, is_raw, select(k, k * prof, prof != 1.0) * LUMA_NR_EDGE_RANGE, floor);
-            edge_removed = edge_share * smoothstep(LUMA_NR_EDGE_FLAT.x, LUMA_NR_EDGE_FLAT.y, smoothed.y)
-                * (get_luma(v_c) - smoothed.x);
-        }
-        let removed = dot(c_bands, vec2<f32>(1.0) - keep);
-        new_luma = max(center_luma + speck_shift - removed - edge_removed, 0.0);
-        nr_active = true;
-        nr_input = v_c;
-        nr_edge_removed = edge_removed;
-        // Sharpening follows the detail decision, not the residual grain.
-        nr_fine_keep = keep_edges.x;
-        let dot_strength = clamp(luma_a / 0.15, 0.0, 1.0) * smoothstep(0.5, 1.0, detail);
-        if (dot_strength > 0.0) {
-            // The energies were summed over the input before the 3 x 3 step.
-            let own = vec2<f32>(get_luma(v_c) - speck_shift - l1_c, l1_c - l2_c) / unit;
-            let own_out = l2_c + dot(c_bands, keep) - edge_removed;
-            new_luma = max(new_luma + luma_dot_shift(coords_i, max_idx, is_raw, own_out, keep, own, e0, e_quadrants,
-                noise2, residual, sigma_n * prof, unit, detail, dot_strength), 0.0);
-        }
-    }
 
     if (color_a > 0.001) {
         if (adjustments.global.color_noise.x > 0.5) {
