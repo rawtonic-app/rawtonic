@@ -302,6 +302,7 @@ fn file_name(info: &wgpu::AdapterInfo, build: &str) -> Option<String> {
     let adapter = wgpu::util::pipeline_cache_key(info)?;
     let adapter = adapter.trim_start_matches("wgpu_pipeline_cache_");
     let mut hash = Fnv::default();
+    let satout1n_env = std::env::var("RAWTONIC_SATOUT1N").unwrap_or_default();
     for part in [
         info.name.as_str(),
         info.driver.as_str(),
@@ -309,6 +310,7 @@ fn file_name(info: &wgpu::AdapterInfo, build: &str) -> Option<String> {
         env!("CARGO_PKG_VERSION"),
         build,
         include_str!("shaders/shader.wgsl"),
+        satout1n_env.as_str(),
     ] {
         hash.write(part.as_bytes());
         hash.write(&[0]);

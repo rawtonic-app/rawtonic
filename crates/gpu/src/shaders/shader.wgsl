@@ -1070,6 +1070,107 @@ fn ease_into_gamut(colour: vec3<f32>, to_space: mat3x3<f32>) -> vec3<f32> {
     return cam_to_linear_srgb(vec3<f32>(base.x, direction * (base.y * kept)));
 }
 
+// SATOUT1N measurement only (not for merging): closed-form C1 sRGB output
+// rules in CAM16 controlled via RAWTONIC_SATOUT1N="<alpha_j> <w_h> <knee>".
+// When SATOUT1N_ACTIVE == 0.0, encode_output takes the untouched default path.
+const SATOUT1N_ACTIVE: f32 = 0.0;
+const SATOUT1N_ALPHA_J: f32 = 0.0;
+const SATOUT1N_W_H: f32 = 0.0;
+const SATOUT1N_KNEE: f32 = 0.95;
+
+fn satout1n_boundary_c(j_val: f32, direction: vec2<f32>, c_cap: f32, to_space: mat3x3<f32>) -> f32 {
+    let full_excess = knee_excess(j_val, 0.0, direction, c_cap, to_space);
+    if (full_excess <= 0.0) {
+        return c_cap;
+    }
+    let grey_excess = knee_excess(j_val, 0.0, direction, 0.0, to_space);
+    if (grey_excess > 0.0) {
+        return 0.0;
+    }
+    return knee_crossing(j_val, 0.0, direction, 0.0, c_cap, grey_excess, full_excess, 5, to_space);
+}
+
+fn satout1n_ease(colour: vec3<f32>, to_space: mat3x3<f32>) -> vec3<f32> {
+    let cam = linear_srgb_to_cam(colour);
+    let chroma = length(cam.yz);
+    if (chroma < 1e-6) {
+        return colour;
+    }
+    let direction = cam.yz / chroma;
+    let in_space = to_space * colour;
+    let k_val = SATOUT1N_KNEE;
+
+    if (!outside_unit_cube(in_space)) {
+        if (k_val >= 0.9999) {
+            return colour;
+        }
+        let focal = clamp(cam.x, KNEE_DARK_FOCAL_J, KNEE_FOCAL_J);
+        let slope = (cam.x - focal) / chroma;
+        let reach = chroma / k_val;
+        let reach_excess = knee_excess(focal, slope, direction, reach, to_space);
+        if (reach_excess <= 0.0) {
+            return colour;
+        }
+        let edge = knee_crossing(focal, slope, direction, chroma, reach, unit_cube_excess(in_space), reach_excess, 4, to_space);
+        let u_in = min(chroma / max(edge, 1e-9), 1.0);
+        if (u_in <= k_val) {
+            return colour;
+        }
+        let past_in = u_in - k_val;
+        let squeezed_in = k_val + past_in / (1.0 + past_in / (1.0 - k_val));
+        let strength_in = smoothstep(0.0, KNEE_FULL_CHROMA, chroma);
+        let kept_in = mix(1.0, squeezed_in / u_in, strength_in);
+        return cam_to_linear_srgb(vec3<f32>(cam.x, direction * (chroma * kept_in)));
+    }
+
+    let clipped = clamp(in_space, vec3<f32>(0.0), vec3<f32>(1.0));
+    let cam_clip = linear_srgb_to_cam(mat3_inverse(to_space) * clipped);
+    var j_goal = cam_clip.x;
+    if (SATOUT1N_ALPHA_J > 0.0) {
+        let hi_val = max(max(in_space.x, in_space.y), max(in_space.z, 1.0));
+        let scaled = clamp(in_space / hi_val, vec3<f32>(0.0), vec3<f32>(1.0));
+        let cam_sc = linear_srgb_to_cam(mat3_inverse(to_space) * scaled);
+        j_goal = mix(cam_clip.x, cam_sc.x, SATOUT1N_ALPHA_J);
+    }
+    j_goal = clamp(j_goal, 1e-5, 1.0 - 1e-5);
+
+    let c_rh = satout1n_boundary_c(j_goal, direction, chroma, to_space);
+    var dir_fin = direction;
+    var c_base = c_rh;
+
+    if (SATOUT1N_W_H > 0.0) {
+        let c_cl = length(cam_clip.yz);
+        if (c_cl > 1e-5) {
+            let h0 = atan2(cam.z, cam.y);
+            let h_cl = atan2(cam_clip.z, cam_clip.y);
+            let pi_val = 3.14159265;
+            var dh = h_cl - h0;
+            if (dh > pi_val) { dh -= 2.0 * pi_val; }
+            if (dh < -pi_val) { dh += 2.0 * pi_val; }
+            let dir_cl = cam_clip.yz / c_cl;
+            let c_hcl = satout1n_boundary_c(j_goal, dir_cl, chroma, to_space);
+            let gain = max(c_hcl - c_rh, 0.0);
+            let dc = max(chroma - c_rh, 0.0);
+            let h_pen = chroma * dh;
+            let t_hue = clamp((gain * dc) / (gain * gain + SATOUT1N_W_H * h_pen * h_pen + 1e-12), 0.0, 1.0);
+            let h_fin = h0 + t_hue * dh;
+            dir_fin = vec2<f32>(cos(h_fin), sin(h_fin));
+            c_base = satout1n_boundary_c(j_goal, dir_fin, chroma, to_space);
+        }
+    }
+
+    var c_final = c_base;
+    if (k_val < 0.9999) {
+        let u_out = max(chroma / max(c_base, 1e-9), 1.0);
+        let past_out = u_out - k_val;
+        let squeezed_out = k_val + past_out / (1.0 + past_out / (1.0 - k_val));
+        let strength_out = smoothstep(0.0, KNEE_FULL_CHROMA, chroma);
+        let kept_out = mix(1.0, squeezed_out, strength_out);
+        c_final = c_base * kept_out;
+    }
+    return cam_to_linear_srgb(vec3<f32>(j_goal, dir_fin * c_final));
+}
+
 // The last step: display values → the output space's primaries and curve
 // (output_color_space.rs; sRGB for the display), clipped to its gamut
 // (with `gamut_mapping`, at the colour's own hue; with 2 eased towards it
@@ -1096,6 +1197,13 @@ fn encode_output(d: vec3<f32>) -> vec3<f32> {
                 warned = any(abs(proofed - clamp(proofed, vec3<f32>(0.0), vec3<f32>(1.0))) > vec3<f32>(1.0 / 255.0));
             }
             if (!warned) {
+                if (SATOUT1N_ACTIVE > 0.5 && proof == 0u && space == 0u) {
+                    let eased = satout1n_ease(colour, to_space);
+                    if (any(eased != colour)) {
+                        return encode_output_v4(encode_signed(eased));
+                    }
+                    return encode_output_v4(d);
+                }
                 let eased = ease_into_gamut(colour, to_space);
                 // Colours the knee leaves keep their exact display values.
                 if (any(eased != colour)) {

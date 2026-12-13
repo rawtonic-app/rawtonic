@@ -9364,6 +9364,36 @@ impl GpuProcessor {
         let device = &context.device;
         const MAX_MASK_BINDINGS: u32 = 1;
 
+        // SATOUT1N measurement only: RAWTONIC_SATOUT1N="<alpha_j> <w_h> <knee>".
+        let satout1n_source;
+        let shader_source = match std::env::var("RAWTONIC_SATOUT1N") {
+            Ok(v) if !v.trim().is_empty() => {
+                let mut it = v.split_whitespace();
+                let alpha = it.next().unwrap_or("0.0");
+                let wh = it.next().unwrap_or("0.0");
+                let knee = it.next().unwrap_or("0.95");
+                satout1n_source = shader_source
+                    .replace(
+                        "const SATOUT1N_ACTIVE: f32 = 0.0;",
+                        "const SATOUT1N_ACTIVE: f32 = 1.0;",
+                    )
+                    .replace(
+                        "const SATOUT1N_ALPHA_J: f32 = 0.0;",
+                        &format!("const SATOUT1N_ALPHA_J: f32 = {alpha};"),
+                    )
+                    .replace(
+                        "const SATOUT1N_W_H: f32 = 0.0;",
+                        &format!("const SATOUT1N_W_H: f32 = {wh};"),
+                    )
+                    .replace(
+                        "const SATOUT1N_KNEE: f32 = 0.95;",
+                        &format!("const SATOUT1N_KNEE: f32 = {knee};"),
+                    );
+                satout1n_source.as_str()
+            }
+            _ => shader_source,
+        };
+
         let shader_module = create_shader(device, "Image Processing Shader", shader_source)?;
         // Under a compile limit glow and halation render through a terms
         // pass (`effect_passes`); fixed for the processor, whose layouts
