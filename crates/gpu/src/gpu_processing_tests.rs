@@ -5506,11 +5506,18 @@ pub(super) fn context() -> GpuContext {
 
 /// The default adapter of `descriptor`'s backends.
 fn context_with(descriptor: wgpu::InstanceDescriptor) -> GpuContext {
+    context_with_limits(descriptor, |limits| limits)
+}
+
+fn context_with_limits(
+    descriptor: wgpu::InstanceDescriptor,
+    limit: impl FnOnce(wgpu::Limits) -> wgpu::Limits,
+) -> GpuContext {
     let instance = wgpu::Instance::new(descriptor);
     let adapter =
         pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
             .unwrap();
-    let limits = adapter.limits();
+    let limits = limit(adapter.limits());
     let features = adapter.features() & wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         required_features: features,
@@ -10484,6 +10491,92 @@ fn browser_preview_readback_retains_intermediates_and_matches_uncached_pixels() 
         actual, expected,
         "source switch must invalidate cached intermediates"
     );
+}
+
+/// Fit renders a smaller input during a drag. After release it can switch
+/// to a prefiltered input with colour NR turned off. Compare each stage to
+/// an export of the *same* input. Cap the actual device request, not just
+/// our copy of the limits. This does not simulate physical memory pressure.
+#[test]
+#[ignore = "requires a native GPU; exposure preview under reduced buffer limits"]
+fn exposure_preview_with_reduced_buffer_limits_matches_export() {
+    use rawtonic_engine::image_processing::{
+        RENDER_VERSION, RENDER_VERSION_KEY, new_edit_responses,
+    };
+    let context = context_with_limits(
+        wgpu::InstanceDescriptor::new_without_display_handle_from_env(),
+        |mut limits| {
+            let defaults = wgpu::Limits::default();
+            limits.max_buffer_size = limits.max_buffer_size.min(defaults.max_buffer_size);
+            limits.max_storage_buffer_binding_size = limits
+                .max_storage_buffer_binding_size
+                .min(defaults.max_storage_buffer_binding_size);
+            limits.max_uniform_buffer_binding_size = limits
+                .max_uniform_buffer_binding_size
+                .min(defaults.max_uniform_buffer_binding_size);
+            limits
+        },
+    );
+    let processor = GpuProcessor::new(context.clone(), 480, 720).unwrap();
+    let mut recipe = serde_json::Value::Object(new_edit_responses(true));
+    recipe[RENDER_VERSION_KEY] = json!(RENDER_VERSION);
+    for (width, height, color) in [(320, 480, 25), (480, 720, 25), (480, 720, 0)] {
+        let view = input(&context, width, height, 23);
+        recipe["colorNoiseReduction"] = json!(color);
+        for exposure in [0.0, -1.0, 2.5] {
+            recipe["exposure"] = json!(exposure);
+            let mut adjustments =
+                crate::image_processing::get_all_adjustments_from_json(&recipe, true, Some(3));
+            adjustments.global.profile_curve[15][3] = 2.0;
+            prepare_preview_pipeline(&processor, preview_features(&adjustments));
+            let render = |display| {
+                processor
+                    .run(
+                        &view,
+                        width,
+                        height,
+                        RenderRequest {
+                            adjustments: adjustments.clone(),
+                            mask_bitmaps: &[],
+                            lut: None,
+                            roi: None,
+                        },
+                        display,
+                        RenderOutputPrecision::EightBit,
+                    )
+                    .unwrap()
+            };
+            let (_, w, h, x, y) = render(true);
+            assert_eq!((w, h), (width, height));
+            let display = read_texture_data_roi(
+                &context.device,
+                &context.queue,
+                &processor.test_working_texture(),
+                wgpu::Origin3d { x, y, z: 0 },
+                wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                4,
+            )
+            .unwrap();
+            let (RenderedPixels::U8(export), ..) = render(false) else {
+                unreachable!()
+            };
+            assert_eq!(display.len(), export.len());
+            let delta = display
+                .iter()
+                .zip(&export)
+                .map(|(a, b)| a.abs_diff(*b))
+                .max()
+                .unwrap();
+            assert!(
+                delta <= 1,
+                "{width}x{height}, Color {color}, Exposure {exposure}: delta {delta}"
+            );
+        }
+    }
 }
 
 #[test]

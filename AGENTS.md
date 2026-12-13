@@ -70,6 +70,7 @@ cargo test -p rawtonic-catalog --test session <name>   # single core test
 cargo test -p rawtonic-app <name>                     # single native/adapter test
 cargo test -p rawtonic-engine <name>                  # develop model, masks, looks (also -p rawtonic-rawdecode / rawtonic-gpu)
 cargo test -p rawtonic-gpu -- --ignored gpu_processing::preview_tests   # GPU equivalence tests (needs a GPU)
+cargo test -p rawtonic-gpu --lib -- --ignored exposure_preview_with_reduced_buffer_limits   # Fit exposure vs export on the host GPU
 scripts/check_layering.sh       # engine/core crates must not reach Tauri
 APP_FIXTURES=/path/to/private-fixtures cargo test -p rawtonic-app --test fixture_render --locked
 cargo deny check licenses bans sources
@@ -78,6 +79,8 @@ scripts/models/install_models.sh [--runtime] cc.rawtonic.qa   # AI models from t
 ```
 
 Gotcha: workspace `default-members` excludes `src-tauri`, `rawtonic-denoise`, `rawtonic-faces`, `rawtonic-segment`, `rawtonic-superres`, `rawtonic-onnx` and `third_party/rawler`, so plain `cargo test`/`cargo build` only cover the other core and engine crates (incl. `rawtonic-gpu`) and the CLI. Use `--workspace` or `-p rawtonic-app` for the desktop crate. Native SDK prerequisites (Xcode CLT / Ubuntu webkit2gtk etc.) are listed in README. The `fixture_render` harness prints SKIP without `APP_FIXTURES`; that is not a pass. `check.sh` runs Rust tests with cargo-nextest when installed (fixture_render excluded in `.config/nextest.toml`, run by cargo test with doc tests); always build with `--workspace`, since `-p` subsets resolve other features and rebuild dependencies. Advisories: merges fail on vulnerabilities/unsound crates, unmaintained ones are kept out by `[patch.crates-io]` copies in `vendor/` (remove each when upstream fixes it; never an ignore entry) — details in `docs/DEVELOPMENT.md` and ADR 0005. CLI (`cargo build -p rawtonic-cli`, `./target/debug/rawtonic …`, export byte-identical to the app): `docs/DEVELOPMENT.md`.
+
+The full ignored GPU suite includes the manual `relight_real_photo_and_timing` probe. Set `RELIGHT_PHOTO` to a test image and `RELIGHT_OUT` to a fresh scratch folder containing its `depth16.png`. The probe writes images there. The exposure test above needs no fixtures. It caps wgpu buffer limits only, so repeat it on the affected GPU to check driver behaviour.
 
 ## Architecture
 
