@@ -60,7 +60,9 @@ class Series(unittest.TestCase):
         import gate
         with tempfile.TemporaryDirectory() as d:
             argv = ["photo-gate", "--series", "--bless", "--cli", "/bin/true", "--refs", d]
-            with mock.patch.object(sys, "argv", argv), mock.patch("sys.stderr"):
+            clean = mock.patch.object(gate, "git", side_effect=lambda *a, **k: "" if a[0] == "status" else "0" * 40)
+            built = mock.patch.object(gate, "snapshot_cli", side_effect=AssertionError("CLI used"))
+            with mock.patch.object(sys, "argv", argv), mock.patch("sys.stderr"), clean, built:
                 with self.assertRaises(SystemExit) as e:
                     gate.main()
         self.assertEqual(e.exception.code, 2)
