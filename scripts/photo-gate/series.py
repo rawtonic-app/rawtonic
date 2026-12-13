@@ -25,12 +25,12 @@ PROBES = ["left", "right", "top", "bottom", "-1", "-0.3", "+0.3", "+1"]
 def needed(src, base):
     # Compare the working tree (including uncommitted edits) with the last
     # series bless, not just HEAD's parent. Unknown history must not skip it.
-    files = ["crates/gpu/src/shaders", "crates/gpu/src/gpu_processing.rs",
-             "crates/engine/src/baseline_exposure.rs", "crates/engine/src/image_loader.rs",
-             "crates/engine/src/image_processing.rs", "crates/engine/src/source_facts.rs",
-             "crates/engine/src/recipe_versions.rs", "crates/rawdecode/src/image_key.rs",
-             "crates/rawdecode/src/airlight.rs", "crates/rawdecode/src/noise_level.rs",
-             "crates/cli/src/decode_measures.rs", "scripts/photo-gate/series.py", logic.NEW_EDIT_RECIPE]
+    # Whole crates on the decode and render path (a decoder change such as
+    # highlight reconstruction moves both the anchor pixels and the measures),
+    # and the gate's own scoring code.
+    files = ["crates/runtime", "crates/rawdecode", "crates/engine", "crates/gpu", "third_party/rawler",
+             "crates/cli/src/decode_measures.rs", "Cargo.lock", "scripts/photo-gate/series.py",
+             "scripts/photo-gate/measure.py", "scripts/photo-gate/logic.py", logic.NEW_EDIT_RECIPE]
     return subprocess.run(["git", "diff", "--quiet", base, "--", *files], cwd=src).returncode != 0
 
 
@@ -152,5 +152,7 @@ def run(refs, cli, src, commit, bless=False):
     summary = "\n".join(lines)
     print(summary, flush=True)
     if bless:
-        BASELINE.write_text(payload)
+        tmp = BASELINE.with_name(BASELINE.name + ".tmp")
+        tmp.write_text(payload)
+        tmp.replace(BASELINE)
     return failures, summary

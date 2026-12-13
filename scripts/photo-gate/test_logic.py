@@ -36,6 +36,35 @@ class Series(unittest.TestCase):
         self.assertEqual(len(failures), 1)
         self.assertIn("+0.3/step", failures[0])
 
+    def test_a_decoder_change_needs_the_series_run(self):
+        # SERGATE1 review: highlight reconstruction runs before the gate measures.
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            def git(*a):
+                subprocess.run(["git", *a], cwd=d, check=True, capture_output=True)
+            git("init", "-q")
+            f = Path(d) / "crates/rawdecode/src/highlight_reconstruction.rs"
+            f.parent.mkdir(parents=True)
+            f.write_text("a")
+            git("add", ".")
+            git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "base")
+            self.assertFalse(series.needed(d, "HEAD"))
+            f.write_text("b")
+            self.assertTrue(series.needed(d, "HEAD"))
+
+    def test_a_series_bless_refuses_another_cli(self):
+        # SERGATE1 review: a bless records HEAD as the source of the scores.
+        import tempfile
+        from unittest import mock
+        import gate
+        with tempfile.TemporaryDirectory() as d:
+            argv = ["photo-gate", "--series", "--bless", "--cli", "/bin/true", "--refs", d]
+            with mock.patch.object(sys, "argv", argv), mock.patch("sys.stderr"):
+                with self.assertRaises(SystemExit) as e:
+                    gate.main()
+        self.assertEqual(e.exception.code, 2)
+
 
 def photo(pid, key="mid", tags=(), split="val", camera=None):
     return {"id": pid, "split": split, "key": key, "tags": list(tags), "camera": camera or f"m/{pid}",

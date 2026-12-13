@@ -727,8 +727,8 @@ def main():
     if a.series:
         if not a.refs or a.photos or a.against or a.holdout or a.rebuild_baseline or a.split != "val":
             ap.error("--series needs --refs and runs separately from other photo sets")
-        if a.bless and (dirty or a.src):
-            ap.error("--series --bless needs a clean checkout")
+        if a.bless and (dirty or a.src or a.cli):
+            ap.error("--series --bless needs a clean checkout and its own CLI build (no --src or --cli)")
         refs = Path(a.refs).resolve()
         cli = snapshot_cli(Path(a.cli), refs) if a.cli else build_cli(src, refs)
         try:
