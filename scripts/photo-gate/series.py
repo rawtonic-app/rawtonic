@@ -28,7 +28,7 @@ def needed(src, base):
     # Whole crates on the decode and render path (a decoder change such as
     # highlight reconstruction moves both the anchor pixels and the measures),
     # and the gate's own scoring code.
-    files = ["crates/runtime", "crates/rawdecode", "crates/engine", "crates/gpu", "third_party/rawler",
+    files = ["crates/runtime", "crates/recipe", "crates/rawdecode", "crates/engine", "crates/gpu", "third_party/rawler",
              "crates/cli/src/decode_measures.rs", "Cargo.lock", "scripts/photo-gate/series.py",
              "scripts/photo-gate/measure.py", "scripts/photo-gate/logic.py", logic.NEW_EDIT_RECIPE]
     return subprocess.run(["git", "diff", "--quiet", base, "--", *files], cwd=src).returncode != 0
