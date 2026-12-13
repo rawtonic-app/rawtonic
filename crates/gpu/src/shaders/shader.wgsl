@@ -7392,7 +7392,14 @@ fn clarity_lower_gain(rgb: vec3<f32>, p: vec2<i32>, amount: f32, is_raw: u32) ->
     let glow = fields[1].x * smoothstep(4.0, 20.0, l);
     // Slider / 100 (the renderer value is slider / 125); a layer on top of
     // the photo's own may go beyond −100, up to −150.
-    let u = clamp(-amount * 1.25, 0.0, 1.5);
+    let strength = clamp(-amount * 1.25, 0.0, 1.5);
+    // Ease in one extra slider unit at −25. Squaring the parabola
+    // preserves both value and slope at 0 and −50. On 28 held-out
+    // photos this raises the median effect ratio from 0.779 to 0.808
+    // at a cost of 0.008 dE00 (notes: benchmark-results/cld25-2026-12-13).
+    let t = min(2.0 * strength, 1.0);
+    let bump = 4.0 * t * (1.0 - t);
+    let u = strength + 0.01 * bump * bump;
     let k = (4.0 * CLARITY_LOWER_K50 - CLARITY_LOWER_K100) * u
         + (2.0 * CLARITY_LOWER_K100 - 4.0 * CLARITY_LOWER_K50) * (u * u);
     return k.x * fine + k.y * coarse + k.z * glow;

@@ -1191,7 +1191,7 @@ fn lowered_clarity_flattens_the_medium_scale_and_keeps_flat_areas() {
         .unwrap()
         .into_rgb16()
     };
-    let (neutral, half, full) = (render(0), render(-50), render(-100));
+    let (neutral, gentle, half, full) = (render(0), render(-25), render(-50), render(-100));
     let level = |img: &image::ImageBuffer<image::Rgb<u16>, Vec<u16>>, x: u32, y: u32| {
         img.get_pixel(x, y)[1] as f64
     };
@@ -1202,7 +1202,12 @@ fn lowered_clarity_flattens_the_medium_scale_and_keeps_flat_areas() {
         (row.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / row.len() as f64).sqrt()
     };
     let (a0, a50, a100) = (amplitude(&neutral), amplitude(&half), amplitude(&full));
-    println!("sine amplitude neutral {a0:.0}, -50 {a50:.0}, -100 {a100:.0}");
+    let a25 = amplitude(&gentle);
+    println!("sine amplitude neutral {a0:.0}, -25 {a25:.0}, -50 {a50:.0}, -100 {a100:.0}");
+    assert!(
+        a50 < a25 && a25 < (a0 + a50) / 2.0,
+        "Clarity -25 should deliver over half the flattening of -50: {a0}, {a25}, {a50}"
+    );
     assert!(
         a50 < 0.92 * a0,
         "Clarity -50 lowers the medium scale: {a50} vs {a0}"
@@ -1214,7 +1219,7 @@ fn lowered_clarity_flattens_the_medium_scale_and_keeps_flat_areas() {
     // The flat grey, more than the coarser filter's and the glow's reach
     // from the sine, keeps its code.
     for (x, y) in [(40, 40), (200, 400), (250, 700)] {
-        for img in [&half, &full] {
+        for img in [&gentle, &half, &full] {
             let d = (level(img, x, y) - level(&neutral, x, y)).abs();
             assert!(d <= 2.0, "flat grey at ({x},{y}) moved {d} codes");
         }
