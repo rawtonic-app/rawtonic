@@ -96,12 +96,24 @@ jobs:
       # The tether helper with camera support (links libgphoto2, ADR 0012).
       - run: cargo clippy -p rawtonic-tether --all-targets --locked --features gphoto2 -- -D warnings
       - run: scripts/check_layering.sh
-      - run: cargo test --workspace --locked
+      - name: Run workspace tests
         env:
-          # The heavy software-GPU tests (editor_preview, GPU suites) fill the
-          # runner's memory and make it signal a shutdown mid-suite when they
-          # run 4-threaded; bound the threads to stay within its budget (CIRUN1).
-          RUST_TEST_THREADS: "2"
+          # Avoid running multiple heavy software-GPU tests at once on this host.
+          RUST_TEST_THREADS: "1"
+        run: |
+          # Record resource pressure while the tests run in case the runner stops
+          # before the final diagnostic step.
+          (
+            while true; do
+              date -u
+              free -m
+              df -h /
+              sleep 30
+            done
+          ) &
+          sampler=$!
+          trap 'kill "$sampler" 2>/dev/null || true; wait "$sampler" 2>/dev/null || true' EXIT
+          cargo test --workspace --locked
       - name: Render artefact charts (software Vulkan)
         env:
           WGPU_BACKEND: vulkan
