@@ -27518,7 +27518,7 @@ fn luminance_noise_reduction_removes_lone_dots_and_keeps_scene_points() {
             let low = background.iter().map(|&i| out[i]).fold(f64::MAX, f64::min);
             let high = background.iter().map(|&i| out[i]).fold(f64::MIN, f64::max);
             println!(
-                "detail {detail:3} contrast {contrast:3}: dots {dots:.3} points {points:.3} \
+                "detail {detail:3} contrast {contrast:3}: dots {dots:.5} points {points:.5} \
                  | grey {grey:.2} min {low:.3} max {high:.3} black {at_black} white {at_white} \
                  dark outliers {dark} bright outliers {bright} of {}",
                 background.len()
@@ -27530,34 +27530,10 @@ fn luminance_noise_reduction_removes_lone_dots_and_keeps_scene_points() {
                      {at_white} at white"
                 ));
             }
-            // Without the step (measured with it switched off) the filter
-            // leaves dots 0.271 and points 0.492 of their height. The
-            // scene's points are held to the bar where the filter keeps
-            // detail (50 and 100); at detail 0 the value is only printed.
-            // Known gap (NRDOT1U, first measured 2026-12-13): the lone dots
-            // that stay grow with the luminance contrast and detail, and
-            // four cells miss the 0.21 bar (0.218 to 0.245). Until the step
-            // is made to follow them, those cells only have to stay under
-            // 0.271, the value measured without the step at the default
-            // detail 50 and contrast 0 (not measured per cell: the filter's
-            // own residual differs there, so it is a loose guard against
-            // the step losing its effect, not a no-step baseline). The
-            // test fails when one reaches the bar so the list gets shorter.
-            let known_gap =
-                [(0, 100), (50, 100), (100, 50), (100, 100)].contains(&(detail, contrast));
-            if known_gap {
-                if dots >= 0.271 {
-                    failures.push(format!(
-                        "detail {detail} contrast {contrast}: lone dots stay: {dots:.3} \
-                         (known gap, bound 0.271)"
-                    ));
-                } else if dots < 0.21 {
-                    failures.push(format!(
-                        "detail {detail} contrast {contrast}: lone dots {dots:.3} meet the bar, \
-                         remove the cell from the known gaps"
-                    ));
-                }
-            } else if dots >= 0.21 {
+            // Hold dots to the same bound at every setting. The scene's
+            // points are held to the bar where the filter keeps detail
+            // (50 and 100); at detail 0 the value is only printed.
+            if dots >= 0.21 {
                 failures.push(format!(
                     "detail {detail} contrast {contrast}: lone dots stay: {dots:.3}"
                 ));
