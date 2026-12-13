@@ -167,8 +167,14 @@ pub fn demosaic_unless(
     cancelled: Cancel,
 ) -> Result<Vec<[f32; 3]>, Cancelled> {
     assert_eq!(mosaic.len(), width * height);
+    // BASEN1A measurement branch only. Never ship these ablations.
+    let probe = std::env::var("BASEN1A").unwrap_or_default();
     if cfa.is_bayer() {
-        run_tiled(mosaic, width, height, cfa, cancelled, bayer_tile)
+        let mut out = run_tiled(mosaic, width, height, cfa, cancelled, bayer_tile)?;
+        if probe == "smooth" {
+            smooth_fine_grain(&mut out, width, height, cancelled)?;
+        }
+        Ok(out)
     } else {
         let tables = DirectionalTables::new(cfa);
         let mut out =
@@ -178,7 +184,9 @@ pub fn demosaic_unless(
                     directional_tile(tile, &tables)
                 })?,
             };
-        smooth_fine_grain(&mut out, width, height, cancelled)?;
+        if probe != "unsmooth" {
+            smooth_fine_grain(&mut out, width, height, cancelled)?;
+        }
         Ok(out)
     }
 }
@@ -515,6 +523,15 @@ fn decided(central: f32, around: f32) -> f32 {
 /// loops vectorise. In a Bayer pattern no pass reads a value it writes
 /// itself, so the order of positions does not matter.
 fn bayer_tile(tile: &Tile) -> Vec<[f32; 3]> {
+    let probe = std::env::var("BASEN1A").unwrap_or_default();
+    let correction = if probe == "green" { 0.0 } else { 0.5 };
+    let blend = |center, around| {
+        if probe == "axes" {
+            0.5
+        } else {
+            decided(center, around)
+        }
+    };
     let w = tile.w;
     let h = tile.h;
     let cfa = &tile.data[..];
@@ -613,14 +630,14 @@ fn bayer_tile(tile: &Tile) -> Vec<[f32; 3]> {
                     + (ci - r2[k]).abs()
                     + (r1[k] - r3[k]).abs()
                     + (r2[k] - r4[k]).abs();
-                let n_est = n1[k] + 0.5 * (ci - n2[k]);
-                let s_est = s1[k] + 0.5 * (ci - s2[k]);
-                let w_est = l1[k] + 0.5 * (ci - l2[k]);
-                let e_est = r1[k] + 0.5 * (ci - r2[k]);
+                let n_est = n1[k] + correction * (ci - n2[k]);
+                let s_est = s1[k] + correction * (ci - s2[k]);
+                let w_est = l1[k] + correction * (ci - l2[k]);
+                let e_est = r1[k] + correction * (ci - r2[k]);
                 let v_est = (s_grad * n_est + n_grad * s_est) / (n_grad + s_grad);
                 let h_est = (w_grad * e_est + e_grad * w_est) / (e_grad + w_grad);
                 let around = 0.25 * (dnw[k] + dne[k] + dsw[k] + dse[k]);
-                let disc = decided(dc[k], around);
+                let disc = blend(dc[k], around);
                 let value = (h_est * disc + v_est * (1.0 - disc)).max(0.0);
                 out[k] = if colors[k] == 1 { out[k] } else { value };
             }
@@ -723,7 +740,7 @@ fn bayer_tile(tile: &Tile) -> Vec<[f32; 3]> {
                 let q_est = (ne_grad * (vsw[k] - gsw[k]) + sw_grad * (vne[k] - gne[k]))
                     / (ne_grad + sw_grad);
                 let around = 0.25 * (dnw[k] + dne[k] + dsw[k] + dse[k]);
-                let disc = decided(dc[k], around);
+                let disc = blend(dc[k], around);
                 out[k] = (g0[k] + (1.0 - disc) * p_est + disc * q_est).max(0.0);
             }
         }
@@ -753,7 +770,7 @@ fn bayer_tile(tile: &Tile) -> Vec<[f32; 3]> {
                 let out = &mut fill[..len];
                 for k in 0..len {
                     let around = 0.25 * (dnw[k] + dne[k] + dsw[k] + dse[k]);
-                    let disc = decided(dc[k], around);
+                    let disc = blend(dc[k], around);
                     let gi = g0[k];
                     let n_grad = EPS
                         + (gi - gn2[k]).abs()
