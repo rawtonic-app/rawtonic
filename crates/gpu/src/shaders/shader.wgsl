@@ -10229,7 +10229,12 @@ fn luma_dot(coords_i: vec2<i32>, max_idx: vec2<i32>, is_raw: u32, out: f32, keep
             }
         }
     }
-    let margin = LUMA_DOT_MARGIN * sig * sqrt(keep.x * keep.x * LUMA_NR_BAND_NOISE_0 * LUMA_NR_BAND_NOISE_0
+    // The extra coarse contrast lifts isolated peaks even before sharpening.
+    // Tighten the noise allowance in proportion to that extra share, relative
+    // to the standard coarse residual. At zero contrast the ratio is one.
+    let extra = adjustments.global.noise_detail.y * LUMA_NR_CONTRAST_RESIDUAL.y;
+    let allowance = LUMA_NR_RESIDUAL.y / (LUMA_NR_RESIDUAL.y + extra);
+    let margin = allowance * LUMA_DOT_MARGIN * sig * sqrt(keep.x * keep.x * LUMA_NR_BAND_NOISE_0 * LUMA_NR_BAND_NOISE_0
         + keep.y * keep.y * LUMA_NR_BAND_NOISE_1 * LUMA_NR_BAND_NOISE_1
         + LUMA_NR_BASE_NOISE * LUMA_NR_BASE_NOISE);
     let beyond = max(out - hi, lo - out);
@@ -11088,7 +11093,11 @@ fn apply_noise_reduction_refined(
         }
         // A uniform share of every band stays: switching between kept and
         // removed grain left smooth patches next to grainy ones.
-        var residual = luma_nr_residual(luma_a);
+        // Estimate the outer ring before adding contrast. Otherwise the
+        // same contrast that raises a dot also widens its allowed range.
+        // The centre and its nearest neighbours still share the full keep.
+        let ring_residual = luma_nr_residual(luma_a);
+        var residual = ring_residual;
         if (refine.y > 0.0) {
             residual += refine.y * LUMA_NR_CONTRAST_RESIDUAL;
         }
@@ -11116,7 +11125,7 @@ fn apply_noise_reduction_refined(
             let own = vec2<f32>(get_luma(v_c) - speck_shift - l1_c, l1_c - l2_c) / unit;
             let own_out = l2_c + dot(c_bands, keep) - edge_removed;
             new_luma = max(new_luma + luma_dot_shift(coords_i, max_idx, is_raw, own_out, keep, own, e0, e_quadrants,
-                noise2, residual, sigma_n * prof, unit, detail, dot_strength), 0.0);
+                noise2, ring_residual, sigma_n * prof, unit, detail, dot_strength), 0.0);
         }
     }
 
