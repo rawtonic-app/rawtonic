@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0-beta.2 — 2026-12-13
+
 The second beta. New since beta.1: lowering Clarity now softens the photo like Camera Raw instead of barely changing it, raised Shadows lifts deep shadows more like Camera Raw with a much weaker dark band along the edges of dark subjects, Texture works at a fixed pixel scale, and luminance noise reduction leaves far fewer lone bright pixels in calm areas. Develop has its own Dynamic range section and lets you arrange its sections and sliders, more compact cameras get their lens corrected by default, and Sony raws in the M and S sizes open with the camera's white balance. Until version 1.0, edits saved with an earlier version may look slightly different (see Changes to existing edits).
 
 ### Highlights
