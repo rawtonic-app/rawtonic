@@ -170,6 +170,21 @@ pub fn demosaic_unless(
     if cfa.is_bayer() {
         run_tiled(mosaic, width, height, cfa, cancelled, bayer_tile)
     } else {
+        let probe = xtdot::probe();
+        let artificial;
+        let mosaic = if is_xtrans_like(cfa) && std::env::var_os("XTDOT_SKY").is_some() {
+            artificial = xtdot::sky(width, height);
+            &artificial[..]
+        } else {
+            mosaic
+        };
+        let filtered;
+        let mosaic = if is_xtrans_like(cfa) && probe == "c" && width >= 8 && height >= 8 {
+            filtered = xtdot::green(mosaic, width, height, cfa);
+            &filtered[..]
+        } else {
+            mosaic
+        };
         let tables = DirectionalTables::new(cfa);
         let mut out =
             match crate::gpu_demosaic::xtrans(mosaic, width, height, cfa, &tables, cancelled) {
@@ -178,10 +193,15 @@ pub fn demosaic_unless(
                     directional_tile(tile, &tables)
                 })?,
             };
-        smooth_fine_grain(&mut out, width, height, cancelled)?;
+        if probe != "a" || !is_xtrans_like(cfa) {
+            smooth_fine_grain(&mut out, width, height, cancelled)?;
+        }
         Ok(out)
     }
 }
+
+#[path = "demosaic_xtdot.rs"]
+mod xtdot;
 
 /// The X-Trans kernel on the CPU, before the fine-grain smoothing.
 pub fn xtrans_cpu(
@@ -241,6 +261,8 @@ fn smooth_fine_grain(
     if !sigma.is_finite() || sigma <= 1e-5 {
         return Ok(());
     }
+    let probe = xtdot::probe();
+    let adjust = matches!(probe.as_str(), "b" | "d");
     let range = RANGE_NOISE * sigma;
     let inv_range = -0.5 / (range * range);
     let w_edge = (-1.0 / (2.0 * SPATIAL_SIGMA * SPATIAL_SIGMA)).exp();
@@ -327,6 +349,11 @@ fn smooth_fine_grain(
                         weights += w;
                     }
                     let smoothed = sum / weights;
+                    let smoothed = if adjust {
+                        xtdot::filter(&probe, &y, width, r * width + c, sigma, smoothed, &spatial)
+                    } else {
+                        smoothed
+                    };
                     if center > 1e-4 {
                         let ratio = decode(smoothed) / decode(center);
                         for channel in pixel.iter_mut() {
