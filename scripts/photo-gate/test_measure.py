@@ -73,6 +73,40 @@ class SeriesFrames(unittest.TestCase):
 
 
 @unittest.skipIf(measure is None, "numpy / OpenCV not installed")
+class SeriesTiles(unittest.TestCase):
+    """SERTILE1: the series tiles must let the whole frame contribute. The old grid dropped the bottom rows and
+    right columns that did not fill a whole tile, so a change confined to those still moved nothing."""
+
+    W, H = 125, 84   # rows=8, cols=12: a fixed-size grid kept only lab[:80, :120] and dropped 4 rows and 5 cols
+
+    def _frame(self, y):
+        rgb = np.repeat(y[..., None], 3, -1).astype(np.uint16)
+        a4 = np.zeros((self.H, self.W, 4), np.uint16)
+        a4[..., :3] = rgb
+        return a4.tobytes()
+
+    def test_change_only_in_the_last_row_moves_a_tile(self):
+        import series
+        y = np.full((self.H, self.W), 0.4 * 65535, np.float32)
+        y2 = y.copy()
+        y2[-1, :] = 0.9 * 65535
+        moved = np.abs(series.tiles(self._frame(y2), self.W, self.H)[..., 0]
+                       - series.tiles(self._frame(y), self.W, self.H)[..., 0]) > 0
+        self.assertTrue(moved.any())                              # a tile moved
+        self.assertTrue(np.all(np.any(moved, axis=1)[:-1] == 0))  # only the bottom row of tiles
+
+    def test_change_only_in_the_last_column_moves_a_tile(self):
+        import series
+        y = np.full((self.H, self.W), 0.4 * 65535, np.float32)
+        y2 = y.copy()
+        y2[:, -1] = 0.9 * 65535
+        moved = np.abs(series.tiles(self._frame(y2), self.W, self.H)[..., 0]
+                       - series.tiles(self._frame(y), self.W, self.H)[..., 0]) > 0
+        self.assertTrue(moved.any())                              # a tile moved
+        self.assertTrue(np.all(np.any(moved, axis=0)[:-1] == 0))  # only the right column of tiles
+
+
+@unittest.skipIf(measure is None, "numpy / OpenCV not installed")
 class GeometryShift(unittest.TestCase):
     def test_moon_on_black_with_changed_noise_is_not_a_shift(self):
         a = moon(1)

@@ -55,8 +55,13 @@ def tiles(frame, w, h):
     rgb = np.frombuffer(frame, np.uint16).reshape(h, w, 4)[..., :3]
     lab = measure.to_lab(measure.f32(rgb))
     rows, cols = (8, 12) if w >= h else (12, 8)
-    y, x = h // rows, w // cols
-    return lab[:rows*y, :cols*x].reshape(rows, y, cols, x, 3).mean(axis=(1, 3))
+    # Tile boundaries at round(i*h/rows) and round(i*w/cols), not fixed tile
+    # sizes: the whole frame contributes, so a change confined to the bottom or
+    # right edge still moves a tile (SERTILE1). Each tile is its own rectangle.
+    yb = np.rint(np.linspace(0, h, rows + 1)).astype(int)
+    xb = np.rint(np.linspace(0, w, cols + 1)).astype(int)
+    return np.array([[lab[yb[i]:yb[i + 1], xb[j]:xb[j + 1]].mean(axis=(0, 1))
+                      for j in range(cols)] for i in range(rows)])
 
 
 def score(proc, group, recipe):
