@@ -9364,6 +9364,22 @@ impl GpuProcessor {
         let device = &context.device;
         const MAX_MASK_BINDINGS: u32 = 1;
 
+        // SATOUT1A measurement CLI only. Unset keeps the original WGSL verbatim.
+        let study;
+        let gain = std::env::var("RAWTONIC_SATOUT1A")
+            .ok()
+            .and_then(|s| s.parse::<f32>().ok())
+            .filter(|s| (0.0..=0.5).contains(s));
+        let shader_source = match gain {
+            Some(strength) => {
+                study = shader_source.replace("fn encode_output(", "fn encode_before_satout(")
+                    + &include_str!("shaders/satout.wgsl")
+                        .replace("SATOUT_GAIN", &format!("{strength:?}"));
+                study.as_str()
+            }
+            None => shader_source,
+        };
+
         let shader_module = create_shader(device, "Image Processing Shader", shader_source)?;
         // Under a compile limit glow and halation render through a terms
         // pass (`effect_passes`); fixed for the processor, whose layouts
