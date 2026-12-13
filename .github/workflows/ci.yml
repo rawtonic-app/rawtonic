@@ -97,9 +97,6 @@ jobs:
       - run: cargo clippy -p rawtonic-tether --all-targets --locked --features gphoto2 -- -D warnings
       - run: scripts/check_layering.sh
       - name: Run workspace tests
-        env:
-          # Avoid running multiple heavy software-GPU tests at once on this host.
-          RUST_TEST_THREADS: "1"
         run: |
           # Record resource pressure while the tests run in case the runner stops
           # before the final diagnostic step.
@@ -113,7 +110,9 @@ jobs:
           ) &
           sampler=$!
           trap 'kill "$sampler" 2>/dev/null || true; wait "$sampler" 2>/dev/null || true' EXIT
-          cargo test --workspace --locked
+          # Serialize heavy software-GPU tests. A flag keeps the limit out of
+          # child test processes, where it can change the libtest output format.
+          cargo test --workspace --locked -- --test-threads 1
       - name: Render artefact charts (software Vulkan)
         env:
           WGPU_BACKEND: vulkan
