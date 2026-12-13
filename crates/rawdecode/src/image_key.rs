@@ -30,11 +30,24 @@ const SAMPLES_LONG_EDGE: usize = 1024;
 /// The percentiles of luminance kept: [10th, 90th, 50th].
 const PERCENTILES: [f32; 3] = [0.1, 0.9, 0.5];
 
+/// The percentiles `measure_with_spread` adds: [5th, 85th, 95th].
+const SPREAD_PERCENTILES: [f32; 3] = [0.05, 0.85, 0.95];
+
 /// [10th, 90th, 50th] percentile of linear luminance.
 pub type ImageKey = [f32; 3];
 
+/// [5th, 85th, 95th] percentile of linear luminance: how far the frame's
+/// dark and bright ends lie apart, for lowered Highlights under raised
+/// Exposure (engine exposure_highlights.rs).
+pub type ImageSpread = [f32; 3];
+
 fn cache() -> &'static Mutex<HashMap<String, ImageKey>> {
     static CACHE: OnceLock<Mutex<HashMap<String, ImageKey>>> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+fn spread_cache() -> &'static Mutex<HashMap<String, ImageSpread>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, ImageSpread>>> = OnceLock::new();
     CACHE.get_or_init(Default::default)
 }
 
@@ -56,9 +69,32 @@ pub fn record(path: &str, key: ImageKey) {
     cache.insert(path.to_string(), key);
 }
 
+/// The spread measured for `path`'s last full decode, if any.
+pub fn spread_for_path(path: &str) -> Option<ImageSpread> {
+    spread_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(path)
+        .copied()
+}
+
+/// Records `spread`, measured on a full decode of `path`, as its last.
+pub fn record_spread(path: &str, spread: ImageSpread) {
+    let mut cache = spread_cache().lock().unwrap_or_else(|e| e.into_inner());
+    if cache.len() > 8192 {
+        cache.clear();
+    }
+    cache.insert(path.to_string(), spread);
+}
+
 /// The 10th, 90th and 50th percentile of linear luminance, sampled on a
 /// grid; None for tiny or black frames.
 pub fn measure(image: &DynamicImage) -> Option<ImageKey> {
+    measure_with_spread(image).map(|(key, _)| key)
+}
+
+/// `measure` and, from the same samples, the 5th, 85th and 95th percentile.
+pub fn measure_with_spread(image: &DynamicImage) -> Option<(ImageKey, ImageSpread)> {
     let rgb = match image {
         DynamicImage::ImageRgb32F(buffer) => std::borrow::Cow::Borrowed(buffer),
         other => std::borrow::Cow::Owned(other.to_rgb32f()),
@@ -85,12 +121,14 @@ pub fn measure(image: &DynamicImage) -> Option<ImageKey> {
     if lumas.len() < 256 {
         return None;
     }
-    let mut key = [0.0; 3];
-    for (value, p) in key.iter_mut().zip(PERCENTILES) {
-        let index = ((lumas.len() - 1) as f32 * p) as usize;
-        *value = crate::order_statistic::nth(&[&lumas], index);
-    }
-    (key[1] > 0.0).then_some(key)
+    let percentiles = |percentiles: [f32; 3]| {
+        percentiles.map(|p| {
+            let index = ((lumas.len() - 1) as f32 * p) as usize;
+            crate::order_statistic::nth(&[&lumas], index)
+        })
+    };
+    let key = percentiles(PERCENTILES);
+    (key[1] > 0.0).then(|| (key, percentiles(SPREAD_PERCENTILES)))
 }
 
 #[cfg(test)]
@@ -112,6 +150,20 @@ mod tests {
                 && (key[2] - 0.5).abs() < 0.01,
             "key {key:?}"
         );
+    }
+
+    #[test]
+    fn the_spread_is_the_fifth_85th_and_95th_percentile_of_the_same_samples() {
+        let image = Rgb32FImage::from_fn(2000, 100, |x, _| {
+            let v = x as f32 / 1999.0;
+            image::Rgb([v, v, v])
+        });
+        let image = DynamicImage::ImageRgb32F(image);
+        let (key, spread) = super::measure_with_spread(&image).unwrap();
+        assert_eq!(Some(key), measure(&image));
+        for (value, expected) in spread.into_iter().zip([0.05, 0.85, 0.95]) {
+            assert!((value - expected).abs() < 0.01, "spread {spread:?}");
+        }
     }
 
     #[test]

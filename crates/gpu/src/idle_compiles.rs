@@ -285,6 +285,11 @@ pub(super) fn basic_features(features: usize, adjustments: &AllAdjustments) -> u
             ClarityVersion::from_uniform(g.clarity_version).level_field(),
             CLARITY_LOWER_FEATURE,
         )
+        // For every edit of a photo the rule changes, so the first drag of
+        // one slider across the other finds the variant compiled. An export
+        // under a compile limit takes the bit by its recipe instead
+        // (`gpu_processing::export_display_features`).
+        | bit(exposure_highlights_photo(g), EXPOSURE_HIGHLIGHTS_FEATURE)
         | bit(dehaze.airlight(), DEHAZE_V3_FEATURE)
         | bit(dehaze.veil() && !dehaze.airlight(), DEHAZE_V2_FEATURE)
         | bit(
@@ -320,6 +325,7 @@ pub(super) const BASIC_FEATURES: usize = TONE_PREVIEW_FEATURE
     | PRESENCE_V3_FEATURE
     | STRUCTURE_V4_FEATURE
     | CLARITY_LOWER_FEATURE
+    | EXPOSURE_HIGHLIGHTS_FEATURE
     | DEHAZE_V3_FEATURE
     | DEHAZE_V2_FEATURE
     | VIBRANCE_V2_FEATURE

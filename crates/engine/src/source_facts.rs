@@ -66,7 +66,8 @@ use crate::lens_correction::LensDistortionParams;
 /// of five PowerShots.
 /// 26: the PowerShots' `lensfun_default` keeps the centre's scale, as their
 /// built-in correction frames (`LensDistortionParams::keeping_centre_scale`).
-pub const VERSION: u32 = 26;
+/// 27: `image_spread` (lowered Highlights under raised Exposure).
+pub const VERSION: u32 = 27;
 
 /// The facts version from which `camera_crop` knows a RAF's aspect ratio.
 pub const RAF_CROP_VERSION: u32 = 23;
@@ -101,6 +102,9 @@ pub struct SourceFacts {
     /// Its median (version 6 on; kept apart so older headers still parse).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_key_median: Option<f32>,
+    /// `image_key::spread_for_path` (measured on the decode; version 27 on).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_spread: Option<crate::image_key::ImageSpread>,
     /// `airlight::for_path` (measured on the decode; version 22 on).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub airlight: Option<f32>,
@@ -343,6 +347,7 @@ pub fn collect(path: &str) -> SourceFacts {
         if let Some(key) = crate::image_key::for_path(path) {
             found.set_image_key(Some(key));
         }
+        found.image_spread = crate::image_key::spread_for_path(path).or(found.image_spread);
         found.airlight = crate::airlight::for_path(path).or(found.airlight);
         return found;
     }
@@ -384,6 +389,7 @@ pub fn collect(path: &str) -> SourceFacts {
         block_noise_level: crate::noise_level::blocks_for_path(path),
         image_key: None,
         image_key_median: None,
+        image_spread: crate::image_key::spread_for_path(path),
         airlight: crate::airlight::for_path(path),
         diffraction_sigma: diffraction.current,
         diffraction_v2_differs: diffraction.v2 != diffraction.current,
@@ -555,6 +561,7 @@ mod tests {
             block_noise_level: Some(0.009),
             image_key: Some([0.01, 0.21]),
             image_key_median: Some(0.05),
+            image_spread: Some([0.005, 0.18, 0.4]),
             airlight: Some(0.3),
             diffraction_sigma: None,
             diffraction_v1_differs: false,

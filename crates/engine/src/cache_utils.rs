@@ -527,6 +527,7 @@ mod decoded_cache_tests {
             block_noise_level: Some(level),
             image_key: Some([0.1, level, 0.05]),
             airlight: Some(level),
+            image_spread: Some([0.05, level, 0.9]),
         };
         // Two decodes of one file for two recipes.
         cache.insert(

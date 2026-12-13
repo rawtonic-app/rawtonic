@@ -5056,7 +5056,10 @@ pub struct GlobalAdjustments {
     /// at their sub-pixel position (`manualCaVersion` 2,
     /// `ManualCaVersion::subpixel`); 0 rounds it to a whole pixel.
     pub ca_subpixel: u32,
-    _pad_luma_nr: u32,
+    /// The share of lowered Highlights' pull kept under raised Exposure
+    /// (exposure_highlights.rs `strength`, from the decode's image key and
+    /// spread); 0 = unknown, and 1 = all of it: neither changes anything.
+    pub highlights_under_exposure: f32,
     /// B&W Toning as Oklab (dL, da, db) shifts by the grey's Oklab L at
     /// i / (BW_TONING_LUT_SIZE − 1), added after the curves.
     pub bw_toning_lut: [[f32; 4]; crate::bw_toning::BW_TONING_LUT_SIZE],
@@ -6234,7 +6237,7 @@ fn get_global_adjustments_resolved(
         luma_nr_noise: 0.0,
         luma_noise_blocks: u32::from(versions.luma_noise.block_level()),
         ca_subpixel: u32::from(versions.manual_ca.subpixel()),
-        _pad_luma_nr: 0,
+        highlights_under_exposure: 0.0,
         bw_toning_lut: [[0.0; 4]; crate::bw_toning::BW_TONING_LUT_SIZE],
         relight_surface: [
             (js_adjustments["relightDepthAmount"]
