@@ -438,9 +438,23 @@ def usable(ids, results):
     return out
 
 
+WINDOW_MAXIMA = ("worst_window", "chg_worst_window")
+
+
+def missing_window_maxima(results, source):
+    """Report unavailable maxima, which per-edit medians omit."""
+    warnings = []
+    for (pid, edit), summary in sorted(results.items()):
+        missing = [field for field in WINDOW_MAXIMA if field in summary and summary[field] is None]
+        if missing:
+            warnings.append(f"{pid}/{edit} ({source}): missing {', '.join(missing)} (no valid unclipped windows)")
+    return warnings
+
+
 def parity(summary):
     """RAWmakase's parity bar for one photo x edit (report only)."""
-    return (summary["median"] <= PARITY_MEDIAN and summary["worst_window"] <= PARITY_REGION
+    worst = summary.get("worst_window")
+    return (worst is not None and worst <= PARITY_REGION and summary["median"] <= PARITY_MEDIAN
             and summary["clip_pp"] <= PARITY_CLIP_PCT)
 
 

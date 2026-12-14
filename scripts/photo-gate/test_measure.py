@@ -161,6 +161,20 @@ class ChangeMeasure(unittest.TestCase):
         s, w, _ = measure.measure(ref, measure.f32(_grey(ours_edit)), valid, ref_def, def_lab)
         return s, w
 
+    def test_no_unclipped_windows_produce_missing_maxima(self):
+        rgb = _grey(0.5)
+        rgb[..., 0] = 65535  # one clipped channel in every reference pixel
+        ref = measure.Reference(rgb)
+        ref_def = measure.Reference(_grey(0.4))
+        s, w, _ = measure.measure(ref, measure.f32(rgb), np.ones(rgb.shape[:2], bool),
+                                  ref_def, ref_def.lab)
+        self.assertGreater(s["windows"], 0)
+        self.assertTrue(w["refclip"].all())
+        self.assertTrue(w["chg_refclip"].all())
+        self.assertIsNone(s["worst_window"])
+        self.assertIsNone(s["chg_worst_window"])
+        json.dumps(s, allow_nan=False)
+
     def test_a_base_offset_does_not_count_against_a_right_edit(self):
         # our default 0.08 darker than Camera Raw's, the edit lifts both by the same Lab change
         cr_def, cr_edit = 0.40, 0.60
