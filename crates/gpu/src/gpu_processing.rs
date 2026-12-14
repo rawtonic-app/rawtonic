@@ -5357,7 +5357,6 @@ pub struct GpuProcessor {
     /// GPU that needs short submissions (`short_submissions`).
     small_export_tiles: bool,
     adjustments_buffer: wgpu::Buffer,
-    tile_detail_adjustments: std::sync::OnceLock<wgpu::Buffer>,
     /// Count, then the tile-local regions of the current dispatch.
     render_regions_buffer: wgpu::Buffer,
     prepared_layers_buffer: wgpu::Buffer,
@@ -10409,7 +10408,6 @@ impl GpuProcessor {
             // tiles too.
             small_export_tiles: small_export_tiles || short_submissions(),
             adjustments_buffer,
-            tile_detail_adjustments: Default::default(),
             render_regions_buffer,
             prepared_layers_buffer,
             curve_luts_buffer,
