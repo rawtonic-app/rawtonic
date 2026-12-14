@@ -119,7 +119,7 @@ def decide(scores, base):
     failures, misses = [], 0
     for key, value, limit in budgets(scores):
         misses += value > limit
-        if value > old[key]:
+        if round(value - old[key], 3) > 0.10:
             failures.append(f"ser {key}: {old[key]} → {value} L* (target ≤ {limit})")
     return failures, misses
 

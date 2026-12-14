@@ -16,6 +16,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+import detail
 import logic
 import portrait
 import series
@@ -501,8 +502,7 @@ def write_report(path, head, verdict, failures, warnings, notes, results, base, 
     lines += [f"- {k}: {v}" for k, v in head.items()]
     lines += ["", f"## Failures ({len(failures)})", ""] + [f"- {f}" for f in failures[:80]] + \
              (["- …"] if len(failures) > 80 else [])
-    lines += ["", f"## Warnings ({len(warnings)})", ""] + [f"- {w}" for w in warnings[:40]] + \
-             (["- …"] if len(warnings) > 40 else [])
+    lines += ["", f"## Warnings ({len(warnings)})", ""] + [f"- {w}" for w in warnings]
     if notes:
         lines += ["", "## Notes", ""] + [f"- {n}" for n in notes]
     rows = []
@@ -699,6 +699,8 @@ def main():
     ap.add_argument("--cli", help="use this rawtonic CLI instead of building the checkout's")
     ap.add_argument("--src", help="measure another checkout (its CLI, new-edit recipe and Lensfun data) "
                                   "against this checkout's set and baseline, e.g. a branch merged onto main")
+    ap.add_argument("--strict", action="store_true", help="also enforce legacy per-photo dE00 budgets")
+    ap.add_argument("--detail", action="store_true", help="run just the full-resolution detail suite")
     ap.add_argument("--series", action="store_true", help="run just the series column, without Camera Raw")
     ap.add_argument("--photos", help="comma-separated photo ids (a partial run: never a pass)")
     ap.add_argument("--bless", action="store_true", help="make this clean checkout's renders the baseline")
@@ -724,20 +726,23 @@ def main():
     src = Path(a.src).resolve() if a.src else REPO
     commit = git("rev-parse", "HEAD", cwd=src)
     dirty = bool(git("status", "--porcelain", "--untracked-files=no", cwd=src))
-    if a.series:
+    if a.series and a.detail:
+        ap.error("choose one standalone suite")
+    if a.series or a.detail:
+        name, suite = ("detail", detail) if a.detail else ("series", series)
         if not a.refs or a.photos or a.against or a.holdout or a.rebuild_baseline or a.split != "val":
-            ap.error("--series needs --refs and runs separately from other photo sets")
+            ap.error(f"--{name} needs --refs and runs separately from other photo sets")
         if a.bless and (dirty or a.src or a.cli):
-            ap.error("--series --bless needs a clean checkout and its own CLI build (no --src or --cli)")
+            ap.error(f"--{name} --bless needs a clean checkout and its own CLI build (no --src or --cli)")
         refs = Path(a.refs).resolve()
         cli = snapshot_cli(Path(a.cli), refs) if a.cli else build_cli(src, refs)
         try:
-            failures, _ = series.run(refs, cli, src, commit, a.bless)
-        except (ValueError, OSError) as e:
-            sys.exit(f"photo-gate: FAIL: ser: {e}")
+            failures, _ = suite.run(refs, cli, src, commit, a.bless)
+        except (ValueError, OSError, subprocess.CalledProcessError) as e:
+            sys.exit(f"photo-gate: FAIL: {name}: {e}")
         for failure in failures[:15]:
             log(failure)
-        log("ser only: " + ("BLESSED" if a.bless else "FAIL" if failures else "PASS"))
+        log(f"{name} only: " + ("BLESSED" if a.bless else "FAIL" if failures else "PASS"))
         return int(bool(failures) and not a.bless)
     if not a.refs or not (Path(a.refs) / "refs").is_dir():
         print("photo-gate: SKIP: no references (set RAWTONIC_PHOTO_GATE_REFS to the reference folder, "
@@ -863,7 +868,7 @@ def main():
         for e, s in o["base"].items():
             base[(pid, e)] = s
     elapsed = time.time() - t0
-    head = {"split": split, "commit": commit + (" (uncommitted changes)" if dirty else ""), "CLI SHA-256": cli_sha,
+    head = {"mode": "strict" if a.strict else "directed", "split": split, "commit": commit + (" (uncommitted changes)" if dirty else ""), "CLI SHA-256": cli_sha,
             "baseline": baseline["commit"] if baseline else "none", "hardware": hardware(),
             "date": dt.datetime.now().isoformat(timespec="seconds"), "photos": len(ids),
             "photo x edits": len(results), "time": f"{elapsed / 60:.1f} min",
@@ -880,17 +885,23 @@ def main():
         log(f"baseline {commit[:12]} rendered here; {len(mism)} of {len(results)} renders differ from the "
             "blessing host's (other GPU or driver rounding; windows compare against these renders)")
         return 0
-    ser_failures, ser_notes = [], []
+    suite_failures, suite_notes = [], []
     if with_portrait:
         since = json.loads(series.BASELINE.read_text())["commit"] if series.BASELINE.exists() else "origin/main"
         if series.needed(src, since):
             try:
-                ser_failures, summary = series.run(refs, cli, src, commit)
-                ser_notes.append(summary)
+                suite_failures, summary = series.run(refs, cli, src, commit)
+                suite_notes.append(summary)
             except (ValueError, OSError) as e:
-                ser_failures.append(f"ser: {e}")
+                suite_failures.append(f"ser: {e}")
         else:
-            ser_notes.append("ser skipped: no change to per-photo rules")
+            suite_notes.append("ser skipped: no change to per-photo rules")
+        try:
+            failed, summary = detail.run(refs, cli, src, commit)
+            suite_failures.extend(failed)
+            suite_notes.append(summary)
+        except (ValueError, OSError, subprocess.CalledProcessError) as e:
+            suite_failures.append(f"detail: {e}")
     pres, pbase = {}, (baseline or {}).get("portrait")
     if with_portrait:
         pres, perr = portrait.run(refs, cli, src, rdir)
@@ -900,7 +911,7 @@ def main():
         verdict, failures, warnings, notes = holdout_verdict(photos, ids, results, baseline, a.release, split, commit)
     else:
         verdict, failures, warnings, notes = logic.decide(photos, ids, results, base, partial=partial,
-                                                          compared=base_dir is not None and not own)
+                                                          compared=base_dir is not None and not own, strict=a.strict)
         pf, pn = portrait.decide(pres, pbase if with_portrait else None)   # a partial run skips the portrait
         failures += pf
         notes += pn
@@ -909,20 +920,20 @@ def main():
         if baseline is None or a.bless:
             verdict = logic.PARTIAL if not a.bless else verdict
             notes.append("no baseline compared: absolute numbers only" if not a.bless else "blessed as the new baseline")
-    notes += ser_notes
-    if ser_failures:
-        failures += ser_failures
+    notes += suite_notes
+    if suite_failures:
+        failures += suite_failures
         verdict = logic.FAIL
     write_report(run / "report.md", head, verdict, failures, warnings, notes, results, base, photos, ids,
                  portrait.report_lines(pres, pbase) if pres else [])
     (run / "metrics.json").write_text(json.dumps({"head": head, "verdict": verdict,
                                                   "results": {f"{k[0]}/{k[1]}": v for k, v in results.items()}}))
-    if a.bless and not ser_failures and not any(r.get("error") for r in results.values()):
+    if a.bless and not suite_failures and not any(r.get("error") for r in results.values()):
         bless(refs, rdir, commit, cli_sha, results, baseline_p, pres)
         log(f"against the previous baseline this run was {verdict}; say in the PR what moved (report below)")
         verdict, shown = logic.PASS, "BLESSED"
     elif a.bless:
-        log("not blessed: series, renders or measurements failed")
+        log("not blessed: series, detail, renders or measurements failed")
         verdict, shown = logic.FAIL, None
     else:
         shown = None
