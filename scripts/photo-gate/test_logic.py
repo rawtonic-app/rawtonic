@@ -49,6 +49,13 @@ class Series(unittest.TestCase):
         with self.assertRaises(ValueError):
             series.decide({"a/top": [1, 2]}, base)
 
+    def test_windef4g_rounding_and_policy_boundary(self):
+        key = "p580/nr/-0.3"
+        base = {key: [0, 0], "p580/nr/-1": [0, 0]}
+        for peak in (0.01, 0.10, 0.11):
+            failures, _ = series.decide(base | {key: [0, peak]}, base)
+            self.assertEqual(bool(failures), peak > 0.10)
+
     def test_step_per_direction(self):
         base = {"a/+1": [2, 2], "a/+0.3": [1.2, 1.2],
                 "a/-1": [0.5, 0.5], "a/-0.3": [0.5, 0.5]}
@@ -208,6 +215,19 @@ class Decide(unittest.TestCase):
         res = base | {(self.ids[-1], "def"): summ(median=4)}
         self.assertEqual(self.run_gate(res, base)[0], logic.PASS)
         self.assertTrue(self.run_gate(res, base)[2])
+
+    def test_default_column_fault_on_both_frozen_sets(self):
+        photos, _ = logic.load_set()
+        for split in logic.GATED_SPLITS:
+            ids = [i for i, p in photos.items() if p["split"] == split]
+            rows = json.loads(logic.baseline_path(split).read_text())["renders"]
+            base = {(i, "def"): summ(median=rows[i + "/def"]["median"]) for i in ids}
+            worse = {k: summ(median=v["median"] + .1) for k, v in base.items()}
+            one = next(iter(worse))
+            verdict, _, warnings, _ = logic.decide(photos, ids, base | {one: worse[one]}, base)
+            self.assertEqual(verdict, logic.PASS)
+            self.assertTrue(warnings)
+            self.assertEqual(logic.decide(photos, ids, worse, base)[0], logic.FAIL)
 
     def test_default_render_one_photo_warns(self):
         res = self.full()

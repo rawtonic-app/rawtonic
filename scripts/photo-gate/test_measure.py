@@ -192,6 +192,19 @@ class ChangeMeasure(unittest.TestCase):
         return measure.spots(ref, measure.f32(_grey(new_edit)), measure.f32(_grey(base_edit)), valid,
                              (ref_def, def_lab, def_lab))
 
+    def test_blotch_but_not_a_uniform_offset_has_excess_contrast(self):
+        ref = measure.Reference(_grey(.4))
+        base = measure.f32(ref.rgb16)
+        valid = np.ones(base.shape[:2], bool)
+        for uniform in (False, True):
+            new = base.copy()
+            patch = new if uniform else new[32:64, 32:64]
+            patch += .16
+            spots = measure.spots(ref, new, base, valid)
+            self.assertEqual(len(spots), 1)
+            self.assertGreaterEqual(spots[0]["area"], 100)
+            self.assertEqual(spots[0]["excess"] >= 5, not uniform)
+
     def test_an_edit_spot_needs_both_measures_to_agree(self):
         # review r1: absolute better (0.50 -> 0.60 = Camera Raw's edit) but change worse (dark default): no spot
         s = self.spots(0.25, 0.50, 0.60, 0.40, 0.60)
