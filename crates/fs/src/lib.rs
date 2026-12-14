@@ -292,8 +292,8 @@ pub fn atomic_write(path: &Path, bytes: impl AsRef<[u8]>) -> Result<()> {
 }
 
 /// [`atomic_write`] fed piece by piece (a download streamed to disk): the
-/// bytes go to a temporary file beside `path` ([`temp::file_for`]); only
-/// [`AtomicWriter::commit`] replaces `path`. Dropped without a commit (an
+/// bytes go to a temporary file beside `path` ([`temp::file_for`]) until
+/// a commit replaces `path`. Dropped without a commit (an
 /// error, a cut connection, a wrong checksum), the temporary file is
 /// removed and `path` is left as it was.
 pub struct AtomicWriter {
@@ -339,18 +339,29 @@ impl AtomicWriter {
     /// Syncs the temporary file, keeps a replaced file's permissions and
     /// renames it over `path`, then syncs the folder.
     pub fn commit(self) -> Result<()> {
+        self.file.as_file().sync_all()?;
+        let path = self.publish()?;
+        sync_dir(path.parent().context("File needs a parent directory")?)?;
+        Ok(())
+    }
+
+    /// Atomic visibility without crash durability. Only for disposable cache
+    /// entries that can be regenerated from other, durable data.
+    pub fn commit_regenerable_cache(self) -> Result<()> {
+        self.publish().map(drop)
+    }
+
+    fn publish(self) -> Result<std::path::PathBuf> {
         let Self {
             file,
             path,
             replaced,
         } = self;
-        file.as_file().sync_all()?;
         if let Some(meta) = &replaced {
             file.as_file().set_permissions(meta.permissions())?;
         }
         replace(file, &path)?;
-        sync_dir(path.parent().context("File needs a parent directory")?)?;
-        Ok(())
+        Ok(path)
     }
 }
 
