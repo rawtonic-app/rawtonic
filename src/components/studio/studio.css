@@ -3872,6 +3872,28 @@
   margin-left: -9px;
   padding: 3px;
 }
+/* Match the space used by the 24 px eye, including its negative margin.
+   The flex gap is shared with headers that have the real button. */
+.studio-develop[data-adjust] .studio-tool-group > summary:not(:has(> .studio-tool-eye))::before {
+  content: '';
+  flex: 0 0 15px;
+}
+.studio-develop[data-adjust] .studio-tool-group > summary > svg {
+  flex-shrink: 0;
+}
+.studio-develop[data-adjust] .studio-tool-group > summary > .studio-tool-eye {
+  width: 24px;
+}
+.studio-develop[data-adjust] .studio-tool-body {
+  padding-bottom: 6px;
+}
+.studio-develop[data-adjust] .adjustment-control {
+  min-height: 28px;
+}
+.studio-develop[data-adjust] .adjustment-control input.adjustment-value {
+  background: var(--studio-shade-inset);
+  color: var(--studio-shade-text);
+}
 .studio-tool-group.is-off > .studio-tool-body {
   opacity: 0.45;
 }

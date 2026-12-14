@@ -38,7 +38,7 @@ export default function StudioToolPresets({
       <button
         type="button"
         className="studio-tool-presets-button"
-        title={t('studio.tools.presets.buttonTitle', { tool: label })}
+        data-tooltip={t('studio.tools.presets.buttonTitle', { tool: label })}
         aria-label={t('studio.tools.presets.aria', { tool: label })}
         aria-haspopup="dialog"
         disabled={!panelsReady}
