@@ -1225,7 +1225,8 @@ export function useImageProcessing(
 
 /** The recipe as rendered: view states the renderer shows but the recipe never stores. */
 export function withViewStates(adjustments: Adjustments): Adjustments {
-  const payload = structuredClone(adjustments);
+  // The recipe's nested data is shared until a payload field is rewritten.
+  const payload = { ...adjustments };
   const view = useEditorStore.getState();
   // Which clipping warnings the renderer marks (0 = none).
   payload.showClipping = showClippingValue(view.clipHighlights, view.clipShadows);
@@ -1257,26 +1258,31 @@ export function withViewStates(adjustments: Adjustments): Adjustments {
  */
 function stripSentBitmaps(payload: Adjustments, sent: Set<string>): Set<string> {
   const newlySent = new Set<string>();
-  const processSubMasks = (subMasks: SubMask[]) =>
-    referToSentMaskBitmaps(subMasks, sent).forEach((id) => newlySent.add(id));
+  const processSubMasks = (subMasks: SubMask[]) => {
+    if (!Array.isArray(subMasks)) return subMasks;
+    const copy = subMasks.slice();
+    referToSentMaskBitmaps(copy, sent).forEach((id) => newlySent.add(id));
+    return copy;
+  };
 
-  if (payload.aiPatches && Array.isArray(payload.aiPatches)) {
-    payload.aiPatches.forEach((p: AiPatch) => {
+  if (Array.isArray(payload.aiPatches)) {
+    payload.aiPatches = payload.aiPatches.map((p: AiPatch) => {
+      let patch = p;
       if (p.id && p.patchData && !p.isLoading) {
         if (sent.has(p.id)) {
-          p.patchData = null;
+          patch = { ...p, patchData: null };
         } else {
           newlySent.add(p.id);
         }
       }
-      if (p.subMasks) processSubMasks(p.subMasks);
+      return p.subMasks ? { ...patch, subMasks: processSubMasks(p.subMasks) } : patch;
     });
   }
 
-  if (payload.masks && Array.isArray(payload.masks)) {
-    payload.masks.forEach((container: MaskContainer) => {
-      if (container.subMasks) processSubMasks(container.subMasks);
-    });
+  if (Array.isArray(payload.masks)) {
+    payload.masks = payload.masks.map((container: MaskContainer) =>
+      container.subMasks ? { ...container, subMasks: processSubMasks(container.subMasks) } : container
+    );
   }
   stripSentRelightData(payload, sent).forEach((name) => newlySent.add(name));
   return newlySent;

@@ -20,6 +20,8 @@ import { flushSliderDraft, renderDraft } from '../utils/sliderDraft';
 import { forgetLiveStroke } from '../utils/liveMaskRender';
 import { markLoadedRecipe } from '../utils/shownNotEdited';
 import { placementSignature } from '../utils/beforeAfter';
+import { cachedBitmapRef } from '../utils/bitmapIds';
+import type { SubMask } from '../components/panel/right/Masks';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 vi.mock('@tauri-apps/plugin-os', () => ({ platform: () => useSettingsStore.getState().osPlatform }));
@@ -147,6 +149,27 @@ it('renders a layer solo without changing or saving the recipe', async () => {
   expect(useEditorStore.getState().adjustments).toBe(recipe);
   expect(recipe.masks.every((m) => m.visible)).toBe(true);
   expect(debouncedSave).not.toHaveBeenCalled();
+});
+
+it('sends a cached mask bitmap reference without changing the editor recipe', () => {
+  const bitmap = 'data:image/png;base64,mask';
+  const sub = {
+    id: 'preview-subject',
+    type: 'ai-subject',
+    visible: true,
+    mode: 'additive',
+    parameters: { maskDataBase64: bitmap }
+  } as SubMask;
+  const layer = { ...INITIAL_MASK_CONTAINER, id: 'layer', subMasks: [sub] };
+  const recipe = { ...INITIAL_ADJUSTMENTS, masks: [layer] };
+  useEditorStore.setState({ adjustments: recipe, patchesSentToBackend: new Set([sub.id]) });
+
+  mount();
+
+  expect(calls()[0][1]).toMatchObject({
+    jsAdjustments: { masks: [{ subMasks: [{ parameters: { maskDataBase64: cachedBitmapRef(bitmap) } }] }] }
+  });
+  expect(recipe.masks[0].subMasks[0].parameters.maskDataBase64).toBe(bitmap);
 });
 
 it('does not reencode a browser preview for native-only mask overlay changes', async () => {
