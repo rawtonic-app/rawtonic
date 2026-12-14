@@ -76,37 +76,38 @@ export async function settingsSavesSettled(): Promise<void> {
 
 /** A settings change held back for a pause (`deferSettingsSave`): sent at
  * the latest when quitting or relaunching drains the saves. */
-let deferred: { timer: ReturnType<typeof setTimeout>; send: () => void } | null = null;
+const deferred = new Map<string, { timer: ReturnType<typeof setTimeout>; send: () => void }>();
 
 /**
  * Sends `send` (a settings change) once `delayMs` pass without another
- * deferred change, which replaces it; quitting and relaunching send it at
+ * deferred change for the same key, which replaces it; quitting and relaunching send it at
  * once. For changes made in quick succession (filter clicks) whose save
  * should not compete with what the click shows.
  */
-export function deferSettingsSave(send: () => void, delayMs: number) {
-  if (deferred) clearTimeout(deferred.timer);
-  const mine = {
+export function deferSettingsSave(send: () => void, delayMs: number, key = 'filterCriteria') {
+  const held = deferred.get(key);
+  if (held) clearTimeout(held.timer);
+  deferred.set(key, {
     send,
     timer: setTimeout(() => {
-      if (deferred === mine) deferred = null;
+      deferred.delete(key);
       send();
     }, delayMs)
-  };
-  deferred = mine;
+  });
 }
 
-/** Sends a held-back settings change now. */
-function sendDeferredSave() {
-  const held = deferred;
-  if (!held) return;
-  deferred = null;
-  clearTimeout(held.timer);
-  held.send();
+/** Sends all held-back settings changes now. */
+function sendDeferredSaves() {
+  const held = [...deferred.values()];
+  deferred.clear();
+  for (const { timer, send } of held) {
+    clearTimeout(timer);
+    send();
+  }
 }
 
 async function drainSettingsSaves(): Promise<string[]> {
-  sendDeferredSave();
+  sendDeferredSaves();
   while (inFlight) await inFlight;
   // The last save failed: write its snapshot once more.
   if (unsaved) await saveSettings(unsaved).catch(() => undefined);

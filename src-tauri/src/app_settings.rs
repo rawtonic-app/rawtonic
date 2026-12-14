@@ -652,6 +652,12 @@ pub struct IngestDialogSize {
     pub maximized: bool,
 }
 
+fn deserialize_grid_thumbnail_size<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<f64>, D::Error> {
+    Ok(Value::deserialize(deserializer)?.as_f64())
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -802,6 +808,8 @@ pub struct AppSettings {
     #[serde(default)]
     pub ai_tag_count: Option<u32>,
     pub thumbnail_size: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_grid_thumbnail_size")]
+    pub grid_thumbnail_size: Option<f64>,
     pub thumbnail_aspect_ratio: Option<String>,
     #[serde(default = "default_open_tree_sections")]
     pub open_tree_sections: Vec<String>,
@@ -1042,6 +1050,7 @@ impl Default for AppSettings {
             custom_ai_tags: Some(Vec::new()),
             ai_tag_count: Some(10),
             thumbnail_size: Some("medium".to_string()),
+            grid_thumbnail_size: None,
             thumbnail_aspect_ratio: Some("contain".to_string()),
             open_tree_sections: default_open_tree_sections(),
             copy_paste_settings: CopyPasteSettings::default(),
@@ -2028,6 +2037,24 @@ mod tests {
             assert_eq!(saved["interfaceShade"], shade);
             assert_eq!(saved["viewerBackground"], "medium");
         }
+    }
+
+    #[test]
+    fn library_grid_thumbnail_size_round_trips_and_ignores_invalid_values() {
+        let settings: AppSettings =
+            serde_json::from_value(serde_json::json!({ "gridThumbnailSize": 250.6 })).unwrap();
+        assert_eq!(
+            serde_json::to_value(settings).unwrap()["gridThumbnailSize"],
+            250.6
+        );
+
+        let settings: AppSettings = serde_json::from_value(serde_json::json!({
+            "gridThumbnailSize": "invalid",
+            "viewerBackground": "veryDark"
+        }))
+        .unwrap();
+        assert_eq!(settings.grid_thumbnail_size, None);
+        assert_eq!(settings.viewer_background.as_deref(), Some("veryDark"));
     }
 
     #[test]
