@@ -351,6 +351,20 @@ UNBLESSED_EDITS: set[str] = set()
 
 
 class Fresh(unittest.TestCase):
+    def test_fresh_baselines_cover_disjoint_photos_and_all_edits(self):
+        public, edits = logic.load_set()
+        expected = {e["edit"] for e in edits if public[e["id"]]["split"] == "val"}
+        seen = set(public)
+        for split, count in logic.FRESH_SPLITS.items():
+            baseline = json.loads(logic.baseline_path(split).read_text())
+            self.assertEqual((baseline["set_sha256"], baseline["edits_sha256"]), logic.FRESH_HASHES)
+            keys = set(baseline["renders"])
+            ids = {key.split("/")[0] for key in keys}
+            self.assertEqual(len(ids), count)
+            self.assertFalse(ids & seen)
+            self.assertEqual(keys, {f"{pid}/{edit}" for pid in ids for edit in expected})
+            seen.update(ids)
+
     def test_two_in_small_band_both_must_register(self):
         photos = {i: photo(i, split="fresh-check") for i in ("a", "b")}
         results = {(i, "def"): summ() for i in photos}
