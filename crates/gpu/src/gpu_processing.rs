@@ -46,6 +46,8 @@ pub mod color_noise_view;
 mod edge_gate;
 #[path = "effect_passes.rs"]
 mod effect_passes;
+#[path = "fit_lanczos.rs"]
+mod fit_lanczos;
 #[path = "tone_split.rs"]
 mod tone_split;
 pub(crate) use tone_split::ToneSplitParts;
@@ -163,9 +165,9 @@ pub fn processing_device_descriptor(adapter: &wgpu::Adapter) -> wgpu::DeviceDesc
     }
     // Used only once the app opens a cache file (`pipeline_cache::open`).
     required_features |= crate::pipeline_cache::device_features(adapter);
-    // Each render submission's own GPU time, for the watchdog's log
-    // (`gpu_submit::time_on_gpu`).
-    required_features |= adapter.features() & rawtonic_rawdecode::gpu_submit::TIMING_FEATURES;
+    if rawtonic_rawdecode::gpu_submit::qa_log_requested() {
+        required_features |= adapter.features() & rawtonic_rawdecode::gpu_submit::TIMING_FEATURES;
+    }
     wgpu::DeviceDescriptor {
         label: Some("Processing Device"),
         required_features,
@@ -763,13 +765,15 @@ impl GpuPyramid {
             sizes[0],
             8,
         );
-        submit_and_wait(
-            context,
-            "colour noise pyramid level 1",
-            u64::from(width) * u64::from(height),
-            encoder,
-        )?;
-        let mut encoder = device.create_command_encoder(&Default::default());
+        if short_submissions() {
+            submit_and_wait(
+                context,
+                "colour noise pyramid level 1",
+                u64::from(width) * u64::from(height),
+                encoder,
+            )?;
+            encoder = device.create_command_encoder(&Default::default());
+        }
         for l in 1..color_noise::LEVELS {
             params.fine_size = sizes[l - 1];
             params.out_size = sizes[l];
@@ -909,9 +913,8 @@ impl GpuPyramid {
         let mut levels = Vec::new();
         let mut follow = Vec::new();
         let mut rebuilt = Vec::new();
-        // One level at a time, each its own submission.
+        let mut encoder = context.device.create_command_encoder(&Default::default());
         for l in 1..color_noise::LEVELS {
-            let mut encoder = context.device.create_command_encoder(&Default::default());
             let size = self.sizes[l - 1];
             let gradient = self.coherent_gradient(context, pipelines, &mut encoder, l);
             let prepared = empty_view(context, "Chroma prepared level", size, rgba);
@@ -928,8 +931,12 @@ impl GpuPyramid {
             levels.push(prepared);
             follow.push(following);
             rebuilt.push(empty_view(context, "Chroma rebuilt level", size, rgba));
-            submit_and_wait(context, "colour noise level preparation", 0, encoder)?;
+            if short_submissions() && l + 1 < color_noise::LEVELS {
+                submit_and_wait(context, "colour noise level preparation", 0, encoder)?;
+                encoder = context.device.create_command_encoder(&Default::default());
+            }
         }
+        submit_and_wait(context, "colour noise level preparation", 0, encoder)?;
         Ok(ChromaReconstruction {
             levels,
             follow,
@@ -1577,9 +1584,9 @@ impl ChromaGpu {
         let mut coarser = pyramid
             .coarsest(context, pipelines, base_sigma, tuning)
             .unwrap_or_else(|| levels[color_noise::LEVELS - 1].clone());
+        let mut encoder = context.device.create_command_encoder(&Default::default());
         for l in (2..color_noise::LEVELS).rev() {
             let size = pyramid.sizes[l - 1];
-            let mut encoder = context.device.create_command_encoder(&Default::default());
             let gradient = pyramid.coherent_gradient(context, pipelines, &mut encoder, l);
             let prepared = empty_view(context, "Chroma prepared level", size, rgba);
             let following = empty_view(context, "Chroma luminance-following detail", size, rgba);
@@ -1608,7 +1615,10 @@ impl ChromaGpu {
                 },
                 size,
             );
-            submit_and_wait(context, "colour noise export preparation", 0, encoder)?;
+            if short_submissions() {
+                submit_and_wait(context, "colour noise export preparation", 0, encoder)?;
+                encoder = context.device.create_command_encoder(&Default::default());
+            }
             coarser = rebuilt;
         }
         let [width, height] = pyramid.sizes[0];
@@ -1617,7 +1627,6 @@ impl ChromaGpu {
         let prepared = empty_view(context, "Chroma prepared level 1 (band)", band, rgba);
         let following = empty_view(context, "Chroma following level 1 (band)", band, rgba);
         let rebuilt = empty_view(context, "Chroma rebuilt level 1 (band)", band, rgba);
-        let mut encoder = context.device.create_command_encoder(&Default::default());
         let gradient = pyramid.coherent_gradient(context, pipelines, &mut encoder, 1);
         let mut first_row = 0;
         while first_row < height {
@@ -5348,6 +5357,7 @@ pub struct GpuProcessor {
     /// GPU that needs short submissions (`short_submissions`).
     small_export_tiles: bool,
     adjustments_buffer: wgpu::Buffer,
+    tile_detail_adjustments: std::sync::OnceLock<wgpu::Buffer>,
     /// Count, then the tile-local regions of the current dispatch.
     render_regions_buffer: wgpu::Buffer,
     prepared_layers_buffer: wgpu::Buffer,
@@ -5426,6 +5436,7 @@ pub struct GpuProcessor {
     unprepared_layer_pipelines: VariantTable<std::sync::OnceLock<wgpu::ComputePipeline>>,
     #[cfg(test)]
     legacy_curve_pipelines: VariantTable<std::sync::OnceLock<wgpu::ComputePipeline>>,
+    cached_lut: Mutex<Option<(std::sync::Weak<Lut>, wgpu::TextureView)>>,
     dummy_lut_view: wgpu::TextureView,
     dummy_lut_sampler: wgpu::Sampler,
     /// The shaper stage's buffer for LUTs without one (no curve).
@@ -8175,7 +8186,7 @@ fn env_compile_limit() -> Option<Option<usize>> {
 /// 2048-pixel tile's passes run about 0.5 s on a Radeon 680M with large
 /// recipes, several times that beside the next photo's decode; a
 /// [`EXPORT_TILE_SIZE`] tile runs a quarter of it. Set at device start
-/// for integrated GPUs (`device_start`); processors made afterwards render
+/// for integrated GPUs on Windows (`device_start`); processors made afterwards render
 /// in small tiles where the bytes do not change (`render_tile_size`).
 /// `RAWTONIC_SHORT_GPU_SUBMISSIONS=0|1` overrides it.
 static SHORT_SUBMISSIONS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -9297,6 +9308,52 @@ const EXPORT_TILE_SIZE: u32 = 1024;
 const TILE_OVERLAP: u32 = 128;
 
 impl GpuProcessor {
+    fn lut_view(&self, lut: &Arc<Lut>) -> wgpu::TextureView {
+        let key = Arc::downgrade(lut);
+        let mut cache = self
+            .cached_lut
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        if let Some((previous, view)) = cache.as_ref()
+            && previous.ptr_eq(&key)
+        {
+            return view.clone();
+        }
+        let device = &self.context.device;
+        let queue = &self.context.queue;
+        let lut_data = &lut.data;
+        let size = lut.size;
+        let mut rgba_lut_data_f16 = Vec::with_capacity(lut_data.len() / 3 * 4);
+        for chunk in lut_data.as_chunks::<3>().0 {
+            rgba_lut_data_f16.push(f16::from_f32(chunk[0]));
+            rgba_lut_data_f16.push(f16::from_f32(chunk[1]));
+            rgba_lut_data_f16.push(f16::from_f32(chunk[2]));
+            rgba_lut_data_f16.push(f16::ONE);
+        }
+        let lut_texture = device.create_texture_with_data(
+            queue,
+            &wgpu::TextureDescriptor {
+                label: Some("LUT 3D Texture"),
+                size: wgpu::Extent3d {
+                    width: size,
+                    height: size,
+                    depth_or_array_layers: size,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D3,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            },
+            TextureDataOrder::MipMajor,
+            bytemuck::cast_slice(&rgba_lut_data_f16),
+        );
+        let view = lut_texture.create_view(&Default::default());
+        *cache = Some((key, view.clone()));
+        view
+    }
+
     /// Whether this processor was made on `context`'s device.
     pub fn uses(&self, context: &GpuContext) -> bool {
         Arc::ptr_eq(&self.context.device, &context.device)
@@ -10352,6 +10409,7 @@ impl GpuProcessor {
             // tiles too.
             small_export_tiles: small_export_tiles || short_submissions(),
             adjustments_buffer,
+            tile_detail_adjustments: Default::default(),
             render_regions_buffer,
             prepared_layers_buffer,
             curve_luts_buffer,
@@ -10410,6 +10468,7 @@ impl GpuProcessor {
             unprepared_layer_pipelines: variant_table(),
             #[cfg(test)]
             legacy_curve_pipelines: variant_table(),
+            cached_lut: Mutex::new(None),
             dummy_lut_view,
             dummy_lut_sampler,
             no_lut_shaper,
@@ -13220,47 +13279,9 @@ impl GpuProcessor {
             );
         }
 
-        let (lut_texture_view, lut_sampler) = if let Some(lut_arc) = &request.lut {
-            let lut_data = &lut_arc.data;
-            let size = lut_arc.size;
-            let mut rgba_lut_data_f16 = Vec::with_capacity(lut_data.len() / 3 * 4);
-            for chunk in lut_data.as_chunks::<3>().0 {
-                rgba_lut_data_f16.push(f16::from_f32(chunk[0]));
-                rgba_lut_data_f16.push(f16::from_f32(chunk[1]));
-                rgba_lut_data_f16.push(f16::from_f32(chunk[2]));
-                rgba_lut_data_f16.push(f16::ONE);
-            }
-            let lut_texture = device.create_texture_with_data(
-                queue,
-                &wgpu::TextureDescriptor {
-                    label: Some("LUT 3D Texture"),
-                    size: wgpu::Extent3d {
-                        width: size,
-                        height: size,
-                        depth_or_array_layers: size,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D3,
-                    format: wgpu::TextureFormat::Rgba16Float,
-                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                    view_formats: &[],
-                },
-                TextureDataOrder::MipMajor,
-                bytemuck::cast_slice(&rgba_lut_data_f16),
-            );
-            let view = lut_texture.create_view(&Default::default());
-            let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-                address_mode_u: wgpu::AddressMode::ClampToEdge,
-                address_mode_v: wgpu::AddressMode::ClampToEdge,
-                address_mode_w: wgpu::AddressMode::ClampToEdge,
-                mag_filter: wgpu::FilterMode::Nearest,
-                min_filter: wgpu::FilterMode::Nearest,
-                ..Default::default()
-            });
-            (view, sampler)
-        } else {
-            (self.dummy_lut_view.clone(), self.dummy_lut_sampler.clone())
+        let lut_texture_view = match &request.lut {
+            Some(lut) => self.lut_view(lut),
+            None => self.dummy_lut_view.clone(),
         };
         let lut_shaper = request
             .lut
@@ -14485,7 +14506,7 @@ impl GpuProcessor {
                 });
                 bind_group_entries.push(wgpu::BindGroupEntry {
                     binding: 4 + MAX_MASK_BINDINGS,
-                    resource: wgpu::BindingResource::Sampler(&lut_sampler),
+                    resource: wgpu::BindingResource::Sampler(&self.dummy_lut_sampler),
                 });
 
                 bind_group_entries.push(wgpu::BindGroupEntry {
@@ -14761,6 +14782,7 @@ impl GpuProcessor {
                 let crop_x_start = x_start - input_x_start;
                 let crop_y_start = y_start - input_y_start;
 
+                let mut main_encoder = device.create_command_encoder(&Default::default());
                 if build_detail {
                     // The whole tile, so later partial frames find every pixel.
                     let mut detail_adjustments = boxed_uniforms(adjustments);
@@ -14770,12 +14792,18 @@ impl GpuProcessor {
                         [crop_x_start, crop_y_start, tile_width, tile_height];
                     detail_adjustments.detail_cache = [0; 4];
                     detail_adjustments.source_window = source_window;
-                    queue.write_buffer(
-                        &self.adjustments_buffer,
-                        0,
-                        bytemuck::bytes_of(&*detail_adjustments),
-                    );
+                    // The main pass reads different uniforms in this same submission.
+                    let detail_buffer = self.tile_detail_adjustments.get_or_init(|| {
+                        device.create_buffer(&wgpu::BufferDescriptor {
+                            label: Some("Tile detail adjustments"),
+                            size: self.adjustments_buffer.size(),
+                            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                            mapped_at_creation: false,
+                        })
+                    });
+                    queue.write_buffer(detail_buffer, 0, bytemuck::bytes_of(&*detail_adjustments));
                     let mut detail_entries = bind_group_entries.clone();
+                    detail_entries[2].resource = detail_buffer.as_entire_binding();
                     // The detail layout's (unwritten) output is the 8-bit
                     // tile; an export's main pass writes the float one.
                     detail_entries[1].resource =
@@ -14793,9 +14821,9 @@ impl GpuProcessor {
                         layout: &self.detail_bgl,
                         entries: &detail_entries,
                     });
-                    let mut encoder = device.create_command_encoder(&Default::default());
+
                     {
-                        let mut pass = encoder.begin_compute_pass(&Default::default());
+                        let mut pass = main_encoder.begin_compute_pass(&Default::default());
                         pass.set_pipeline(detail_pipeline.unwrap());
                         pass.set_bind_group(0, &detail_bind_group, &[]);
                         pass.dispatch_workgroups(
@@ -14804,13 +14832,16 @@ impl GpuProcessor {
                             1,
                         );
                     }
-                    gpu_submit::submit(
-                        device,
-                        queue,
-                        "tile detail",
-                        u64::from(tile_width) * u64::from(tile_height),
-                        Some(encoder.finish()),
-                    );
+                    if short_submissions() {
+                        gpu_submit::submit(
+                            device,
+                            queue,
+                            "tile detail",
+                            u64::from(tile_width) * u64::from(tile_height),
+                            Some(main_encoder.finish()),
+                        );
+                        main_encoder = device.create_command_encoder(&Default::default());
+                    }
                 }
                 bind_group_entries.push(wgpu::BindGroupEntry {
                     binding: 14,
@@ -14982,7 +15013,6 @@ impl GpuProcessor {
                     0,
                     bytemuck::bytes_of(&*tile_adjustments),
                 );
-                let mut main_encoder = device.create_command_encoder(&Default::default());
                 let tile_pixels = u64::from(tile_width) * u64::from(tile_height);
                 if let Some((pipeline, bind_group, _)) = &terms {
                     let mut pass = main_encoder.begin_compute_pass(&Default::default());

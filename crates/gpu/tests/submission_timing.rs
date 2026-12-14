@@ -1,5 +1,5 @@
 //! DVL2/WDVL1: render submissions are timed on the GPU with timestamps
-//! where the device has them (`gpu_submit::time_on_gpu`), so the watchdog's
+//! in profiling builds with RAWTONIC_QA_GPU_LOG, so the QA
 //! log names a submission's own GPU time, not its time in the queue.
 
 use std::time::{Duration, Instant};
@@ -11,11 +11,14 @@ use rawtonic_rawdecode::gpu_submit;
 fn a_submission_is_timed_on_the_gpu() {
     let context = rawtonic_gpu::gpu_processing::GpuContext::headless().expect("a GPU");
     let device = &context.device;
+    if !gpu_submit::qa_log_requested() {
+        assert!(!device.features().intersects(gpu_submit::TIMING_FEATURES));
+        return;
+    }
     if !device.features().contains(gpu_submit::TIMING_FEATURES) {
         eprintln!("SKIP: no timestamp queries on this device");
         return;
     }
-    gpu_submit::time_on_gpu(device);
     let size = 256u64 << 20;
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("timing test"),
