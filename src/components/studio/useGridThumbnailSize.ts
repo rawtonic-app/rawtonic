@@ -19,13 +19,17 @@ export function useGridThumbnailSize(): [number, (value: number) => void] {
     if (!useSettingsStore.getState().appSettings) return;
     const size = normalizeSize(value);
     setPendingSize(size);
-    deferSettingsSave(() => {
-      const { appSettings, handleSettingsChange } = useSettingsStore.getState();
-      if (appSettings && normalizeSize(appSettings.gridThumbnailSize) !== size) {
-        void handleSettingsChange({ ...appSettings, gridThumbnailSize: size });
-      }
-      setPendingSize(undefined);
-    }, SAVE_DELAY_MS, 'gridThumbnailSize');
+    deferSettingsSave(
+      () => {
+        const { appSettings, handleSettingsChange } = useSettingsStore.getState();
+        if (appSettings && normalizeSize(appSettings.gridThumbnailSize) !== size) {
+          void handleSettingsChange({ ...appSettings, gridThumbnailSize: size });
+        }
+        setPendingSize(undefined);
+      },
+      SAVE_DELAY_MS,
+      'gridThumbnailSize'
+    );
   }
 
   return [pendingSize ?? normalizeSize(storedSize), setSizeFromUser];
