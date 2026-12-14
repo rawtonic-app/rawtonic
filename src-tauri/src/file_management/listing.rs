@@ -103,7 +103,8 @@ pub(crate) fn listing_metadata_snapshot(
             return;
         }
         let metadata = state
-            .and_then(|value| serde_json::from_value(value).ok())
+            .filter(|value| value.is_object())
+            .map(|value| rawtonic_export::sidecars::deserialize_editor_state(&value))
             .unwrap_or_else(|| {
                 rawtonic_export::sidecars::with_sidecars_read_fresh(|| {
                     crate::exif_processing::load_sidecar_file(sidecar)
@@ -403,42 +404,62 @@ pub async fn read_exif_for_paths(
 ) -> Result<HashMap<String, HashMap<String, String>>, String> {
     let is_hdd = thumbnails.manager.rotational_disk.load(Ordering::Relaxed);
 
-    tauri::async_runtime::spawn_blocking(move || {
-        let process_path = |virtual_path: &String| {
-            let (source_path, _) = parse_virtual_path(virtual_path);
-            let source_path_str = source_path.to_string_lossy().to_string();
+    tauri::async_runtime::spawn_blocking(move || read_exif_batch(&paths, is_hdd))
+        .await
+        .map_err(|e| format!("Task failed: {e}"))
+}
 
-            let map = if let Some(sidecar_exif) =
-                crate::exif_processing::read_rrexif_sidecar(&source_path)
-            {
-                sidecar_exif
-            } else if is_cloud_placeholder(&source_path) {
-                HashMap::new()
-            } else if let Ok(mmap) = read_file_mapped(&source_path) {
-                crate::exif_processing::read_exif_data_mapped(&source_path_str, mmap)
-            } else if let Ok(bytes) = fs::read(&source_path) {
-                crate::exif_processing::read_exif_data(&source_path_str, &bytes)
-            } else {
-                HashMap::new()
-            };
-
-            if map.is_empty() {
-                None
-            } else {
-                Some((virtual_path.clone(), map))
-            }
-        };
-
-        let exif_data: HashMap<String, HashMap<String, String>> = if is_hdd {
-            paths.iter().filter_map(process_path).collect()
-        } else {
-            paths.par_iter().filter_map(process_path).collect()
-        };
-
-        Ok(exif_data)
-    })
-    .await
-    .unwrap_or_else(|e| Err(format!("Task failed: {}", e)))
+fn read_exif_batch(paths: &[String], is_hdd: bool) -> HashMap<String, HashMap<String, String>> {
+    // Use the catalog's primary recipes and capture corrections. Camera
+    // facts alone lose EXIF edits, deletions and the original tag spellings.
+    let sources: Vec<_> = paths
+        .iter()
+        .map(|path| parse_virtual_path(path).0)
+        .filter(|source| {
+            source
+                .with_file_name(photo_ref::sidecar_name(source, None))
+                .exists()
+        })
+        .collect();
+    let mut catalog = HashMap::new();
+    crate::session_bridge::visit_editor_sidecars(&sources, |source, _, state| {
+        let metadata = state.filter(|v| v.is_object()).map(|value| {
+            let mut meta = rawtonic_export::sidecars::deserialize_editor_state(&value);
+            meta.adjustments = serde_json::Value::Null;
+            meta
+        });
+        catalog.insert(source.to_owned(), metadata);
+    });
+    let process_path = |virtual_path: &String| {
+        let (source, _) = parse_virtual_path(virtual_path);
+        let map = crate::exif_processing::read_listing_exif(&source, catalog.get(&source))
+            .unwrap_or_else(|| {
+                if is_cloud_placeholder(&source) {
+                    return HashMap::new();
+                }
+                let name = source.to_string_lossy();
+                let map = if let Ok(file) = read_file_mapped(&source) {
+                    crate::exif_processing::read_exif_data_from_shared(
+                        &name,
+                        std::sync::Arc::new(file),
+                    )
+                } else if let Ok(bytes) = fs::read(&source) {
+                    crate::exif_processing::read_exif_data_from_bytes(&name, &bytes)
+                } else {
+                    return HashMap::new();
+                };
+                if !map.is_empty() {
+                    crate::exif_processing::save_exif_to_rrcache(&source, map.clone());
+                }
+                map
+            });
+        (!map.is_empty()).then(|| (virtual_path.clone(), map))
+    };
+    if is_hdd {
+        paths.iter().filter_map(process_path).collect()
+    } else {
+        paths.par_iter().filter_map(process_path).collect()
+    }
 }
 
 /// The size in bytes of a photograph's file (a virtual copy's is its
@@ -961,6 +982,57 @@ mod listing_metadata_tests {
         )
         .unwrap();
         assert_eq!(lib.assets(None).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn exif_batch_matches_individual_reads_including_time_corrections() {
+        use rawtonic_catalog::capture_time::{CaptureChange, CaptureTime};
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = Library::create(tmp.path(), "Time", Mode::Session).unwrap();
+        let mut paths = vec![];
+        for (name, day) in [("first", "03"), ("second", "02"), ("third", "01")] {
+            let path = lib.directory.join(format!("Capture/{name}.arw"));
+            rawtonic_fs::atomic_write(&path, b"synthetic").unwrap();
+            let asset = lib.add_asset(&path).unwrap();
+            write_sidecar(&path, 2);
+            lib.save_editor_state(&asset.id, &serde_json::json!({
+                "version":1,"rating":3,"adjustments":{"mask":"x".repeat(65536)},
+                "exif":{"DateTimeOriginal":format!("2026-01-{day} 12:00:00"), "SubSecTimeOriginal":"20"}
+            })).unwrap();
+            if name == "first" {
+                lib.set_capture_times(&[CaptureChange {
+                    asset_id: asset.id,
+                    expected: None,
+                    new: Some(CaptureTime::new("2026-01-01 12:00:00", Some("10"), None).unwrap()),
+                }])
+                .unwrap();
+            }
+            paths.push(path.to_string_lossy().into_owned());
+        }
+        let individual: HashMap<_, _> = paths
+            .iter()
+            .map(|path| {
+                (
+                    path.clone(),
+                    crate::exif_processing::read_rrexif_sidecar(Path::new(path)).unwrap(),
+                )
+            })
+            .collect();
+        for hdd in [true, false] {
+            let batch = read_exif_batch(&paths, hdd);
+            assert_eq!(batch, individual);
+            let mut order = paths.clone();
+            order.sort_by_key(|p| {
+                (
+                    &batch[p]["DateTimeOriginal"],
+                    &batch[p]["SubSecTimeOriginal"],
+                )
+            });
+            assert_eq!(
+                order,
+                [paths[0].clone(), paths[2].clone(), paths[1].clone()]
+            );
+        }
     }
 
     #[test]

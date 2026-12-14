@@ -254,3 +254,47 @@ fn library_metadata_of_an_unedited_photo_is_in_its_editor_state() {
     assert_eq!(seen[&assets[0].path].as_ref(), Some(&state));
     assert!(seen[&assets[1].path].is_none());
 }
+
+#[test]
+fn listing_uses_scoped_external_paths_and_skips_adjustment_blobs() {
+    let temp = tempfile::tempdir().unwrap();
+    let lib = Library::create(&temp.path().join("Main.catalog"), "Main", Mode::Catalog).unwrap();
+    let mask = "p".repeat(128 * 1024);
+    let mut assets = Vec::new();
+    for folder in ["first", "second"] {
+        let dir = temp.path().join(folder);
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("same.arw");
+        rawtonic_fs::atomic_write(&path, folder).unwrap();
+        let asset = lib.add_asset(&path).unwrap();
+        lib.save_editor_state(
+            &asset.id,
+            &json!({
+                "version":1, "rating":4, "tags":[folder],
+                "adjustments":{"aiPatches":[{"data":mask}]}
+            }),
+        )
+        .unwrap();
+        assets.push(asset);
+    }
+    let wanted = &assets[1];
+    let mut seen = Vec::new();
+    lib.visit_editor_states(&[wanted.path.clone()].into(), |path, state| {
+        seen.push(path.to_owned());
+        let state = state.unwrap();
+        assert_eq!(state["rating"], 4);
+        assert!(
+            state["adjustments"]["aiPatches"][0]["data"]
+                .as_str()
+                .unwrap()
+                .len()
+                < 128
+        );
+    })
+    .unwrap();
+    assert_eq!(seen, [wanted.path.clone()]);
+    assert_eq!(
+        lib.editor_state(&wanted.id).unwrap().unwrap()["adjustments"]["aiPatches"][0]["data"],
+        mask
+    );
+}
