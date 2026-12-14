@@ -170,6 +170,14 @@ pub fn demosaic_unless(
     if cfa.is_bayer() {
         run_tiled(mosaic, width, height, cfa, cancelled, bayer_tile)
     } else {
+        let blend = noise_blend(mosaic, width, height, cfa);
+        let cleaned;
+        let mosaic = if blend > 0.0 {
+            cleaned = clamp_mosaic(mosaic, width, height, cfa, blend, cancelled)?;
+            &cleaned[..]
+        } else {
+            mosaic
+        };
         let tables = DirectionalTables::new(cfa);
         let mut out =
             match crate::gpu_demosaic::xtrans(mosaic, width, height, cfa, &tables, cancelled) {
@@ -178,7 +186,13 @@ pub fn demosaic_unless(
                     directional_tile(tile, &tables)
                 })?,
             };
-        smooth_fine_grain(&mut out, width, height, cancelled)?;
+        if width >= 8 && height >= 8 {
+            let mut y: Vec<f32> = out.par_iter().map(luma).collect();
+            if blend > 0.0 {
+                clamp_luma(&mut out, &mut y, width, height, blend, cancelled)?;
+            }
+            smooth_fine_grain(&mut out, &y, width, height, cancelled)?;
+        }
         Ok(out)
     }
 }
@@ -197,6 +211,350 @@ pub fn xtrans_cpu(
     .expect("never cancelled")
 }
 
+fn smoothstep(low: f32, high: f32, x: f32) -> f32 {
+    let t = ((x - low) / (high - low)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn median(values: &mut [f32]) -> f32 {
+    let mid = values.len() / 2;
+    if values.is_empty() {
+        return 0.0;
+    }
+    *values.select_nth_unstable_by(mid, f32::total_cmp).1
+}
+
+// Before demosaicing there is no luma yet. Sample adjacent green pairs
+// (no colour contrast) on a sparse grid coprime to the CFA period.
+// MAD of differences -> sigma of one sensel: 1.4826 / sqrt(2).
+fn noise_blend(mosaic: &[f32], w: usize, h: usize, cfa: &CfaPattern) -> f32 {
+    if !is_xtrans_like(cfa) || w < 10 || h < 10 {
+        return 0.0;
+    }
+    let mut diffs = Vec::new();
+    for r in (2..h - 2).step_by(17) {
+        for c in (2..w - 2).step_by(17) {
+            let i = r * w + c;
+            if cfa.color(r as isize, c as isize) == 1 && cfa.color(r as isize, c as isize + 1) == 1
+            {
+                diffs.push((encode(mosaic[i]) - encode(mosaic[i + 1])).abs());
+            }
+        }
+    }
+    let sigma_global = 1.0484 * median(&mut diffs);
+    // Texture alone can take the green-pair estimate up to 0.009
+    // even at low ISO (notes: benchmark-results/xtdot2-2026-12-14).
+    smoothstep(0.009, 0.012, sigma_global)
+}
+
+type NoiseBins = [Vec<f32>; 16];
+
+fn level_bin(level: f32) -> usize {
+    ((level / 1.2).clamp(0.0, 0.9999) * 16.0) as usize
+}
+
+// Sparse or clipped bins borrow the nearest reliable estimate, preferring
+// the darker neighbour on ties.
+fn noise_profile(mut bins: NoiseBins, min_samples: usize, scale: f32) -> [f32; 16] {
+    let mut raw = [0.0; 16];
+    for (sigma, values) in raw.iter_mut().zip(&mut bins) {
+        if values.len() >= min_samples {
+            let estimate = scale * median(values);
+            if estimate.is_finite() && estimate > 1e-5 {
+                *sigma = estimate;
+            }
+        }
+    }
+    if raw.iter().all(|&s| s == 0.0) {
+        return [scale * median(&mut bins.concat()); 16];
+    }
+    std::array::from_fn(|i| {
+        (0..16)
+            .filter(|&j| raw[j] > 0.0)
+            .min_by_key(|&j| i.abs_diff(j))
+            .map_or(0.0, |j| raw[j])
+    })
+}
+
+fn ring(i: usize, w: usize) -> [usize; 16] {
+    let t = i - 2 * w;
+    let b = i + 2 * w;
+    [
+        t - 2,
+        t - 1,
+        t,
+        t + 1,
+        t + 2,
+        i - w - 2,
+        i - w + 2,
+        i - 2,
+        i + 2,
+        i + w - 2,
+        i + w + 2,
+        b - 2,
+        b - 1,
+        b,
+        b + 1,
+        b + 2,
+    ]
+}
+
+// Test isolation against the second strongest inner neighbour. A single
+// supporting neighbour is common even for noise after interpolation.
+// Taper back to zero beyond 3..5 sigma outside the envelope so bright
+// stars survive. See notes: benchmark-results/xtdot1n-2026-12-14.
+fn isolated_value(
+    center: f32,
+    base: f32,
+    bounds: [f32; 2],
+    sigma: f32,
+    blend: f32,
+    inner: impl Iterator<Item = f32>,
+) -> f32 {
+    let [lo, hi] = bounds;
+    let sign = if center > hi { 1.0 } else { -1.0 };
+    let mut first = f32::NEG_INFINITY;
+    let mut second = first;
+    for v in inner {
+        let x = v * sign;
+        second = second.max(first.min(x));
+        first = first.max(x);
+    }
+    let rise = sign * (center - base);
+    let other = second - sign * base;
+    let lone = smoothstep(1.5, 2.5, rise / other.max(1e-6 * rise.max(1e-6)));
+    let beyond = (center - hi).max(lo - center);
+    let share = blend * lone * (1.0 - smoothstep(3.0, 5.0, beyond / sigma));
+    center + share * (center.clamp(lo - sigma, hi + sigma) - center)
+}
+
+fn inner(i: usize, w: usize) -> [usize; 8] {
+    [
+        i - w - 1,
+        i - w,
+        i - w + 1,
+        i - 1,
+        i + 1,
+        i + w - 1,
+        i + w,
+        i + w + 1,
+    ]
+}
+
+// Clamp a sensel only if it is exceptional in its own plane AND
+// isolated across colours on the white-balanced mosaic.
+fn clamp_mosaic(
+    mosaic: &[f32],
+    w: usize,
+    h: usize,
+    cfa: &CfaPattern,
+    blend: f32,
+    cancelled: Cancel,
+) -> Result<Vec<f32>, Cancelled> {
+    let phases: Vec<_> = (0..36)
+        .map(|phase| {
+            let r = phase / 6;
+            let c = phase % 6;
+            let color = cfa.color(r, c);
+            let mut same = Vec::new();
+            let mut nearest = None;
+            for dy in -2..=2 {
+                for dx in -2..=2 {
+                    let d = dy * dy + dx * dx;
+                    if d != 0 && cfa.color(r + dy, c + dx) == color {
+                        let offset = dy * w as isize + dx;
+                        same.push(offset);
+                        if nearest.is_none_or(|(best, _)| d < best) {
+                            nearest = Some((d, offset));
+                        }
+                    }
+                }
+            }
+            (color, same, nearest.map_or(0, |(_, offset)| offset))
+        })
+        .collect();
+    let mut bins: [NoiseBins; 3] = Default::default();
+    for r in (2..h - 2).step_by(5) {
+        if cancelled() {
+            return Err(Cancelled);
+        }
+        for c in (2..w - 2).step_by(5) {
+            let (color, _, nearest) = phases[(r % 6) * 6 + c % 6];
+            let i = r * w + c;
+            let a = encode(mosaic[i]);
+            let b = encode(mosaic[i.wrapping_add_signed(nearest)]);
+            bins[color][level_bin(0.5 * (a + b))].push((a - b).abs());
+        }
+    }
+    let profiles = bins.map(|b| noise_profile(b, 96, 1.0484));
+    let mut out = mosaic.to_vec();
+    out.par_chunks_mut(w).enumerate().try_for_each(|(r, row)| {
+        if cancelled() {
+            return Err(Cancelled);
+        }
+        if r < 2 || r + 2 >= h {
+            return Ok(());
+        }
+        for (c, p) in row.iter_mut().enumerate().take(w - 2).skip(2) {
+            if *p >= 0.95 {
+                continue;
+            }
+            let (color, ref same, _) = phases[(r % 6) * 6 + c % 6];
+            let i = r * w + c;
+            let mut lo = f32::INFINITY;
+            let mut hi = f32::NEG_INFINITY;
+            for &offset in same {
+                let v = mosaic[i.wrapping_add_signed(offset)];
+                lo = lo.min(v);
+                hi = hi.max(v);
+            }
+            if lo > hi || (*p >= lo && *p <= hi) {
+                continue;
+            }
+            let (lo, hi, center) = (encode(lo), encode(hi), encode(*p));
+            let sigma = profiles[color][level_bin((lo + hi) * 0.5)];
+            let beyond = (center - hi).max(lo - center);
+            if sigma <= 1e-5 || beyond <= sigma || beyond >= 5.0 * sigma {
+                continue;
+            }
+            let base = ring(i, w)
+                .into_iter()
+                .map(|j| encode(mosaic[j]))
+                .sum::<f32>()
+                / 16.0;
+            let new = isolated_value(
+                center,
+                base,
+                [lo, hi],
+                sigma,
+                blend,
+                inner(i, w).into_iter().map(|j| encode(mosaic[j])),
+            );
+            if new != center {
+                *p = decode(new);
+            }
+        }
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+// Raise the noise floor on textured edges using the quietest of four
+// overlapping 3x3 quadrants, each without the centre. The minimum of
+// four sample deviations underestimates noise by about 1/1.35.
+fn local_noise(y: &[f32], i: usize, w: usize) -> f32 {
+    let mut min_var = f32::INFINITY;
+    for start in [i - 2 * w - 2, i - 2 * w, i - 2, i] {
+        let mut sum = 0.0;
+        let mut sq = 0.0;
+        for r in 0..3 {
+            for c in 0..3 {
+                let j = start + r * w + c;
+                if j != i {
+                    let v = y[j];
+                    sum += v;
+                    sq += v * v;
+                }
+            }
+        }
+        let mean = sum / 8.0;
+        min_var = min_var.min(sq / 8.0 - mean * mean);
+    }
+    1.35 * min_var.max(0.0).sqrt()
+}
+
+// Work on the same sqrt-luma buffer as fine-grain smoothing. Record
+// only changes so all windows see the original samples without a second
+// full-resolution luma plane.
+fn clamp_luma(
+    rgb: &mut [[f32; 3]],
+    y: &mut [f32],
+    w: usize,
+    h: usize,
+    blend: f32,
+    cancelled: Cancel,
+) -> Result<(), Cancelled> {
+    let mut bins: NoiseBins = Default::default();
+    for r in (1..h - 1).step_by(5) {
+        if cancelled() {
+            return Err(Cancelled);
+        }
+        for c in (1..w - 1).step_by(5) {
+            let i = r * w + c;
+            let mean = mean3(y, i, w);
+            bins[level_bin(mean)].push((y[i] - mean).abs());
+        }
+    }
+    let profile = noise_profile(bins, 128, 1.4826);
+    let updates: Vec<_> = (2..h - 2)
+        .into_par_iter()
+        .map(|r| {
+            if cancelled() {
+                return Err(Cancelled);
+            }
+            let mut changes = Vec::new();
+            for i in r * w + 2..(r + 1) * w - 2 {
+                let center = y[i];
+                let mut lo = f32::INFINITY;
+                let mut hi = f32::NEG_INFINITY;
+                let mut sum = 0.0;
+                for j in ring(i, w) {
+                    lo = lo.min(y[j]);
+                    hi = hi.max(y[j]);
+                    sum += y[j];
+                }
+                let beyond = (center - hi).max(lo - center);
+                if beyond <= 0.0 || center <= 1e-4 {
+                    continue;
+                }
+                let base = sum / 16.0;
+                let mut sigma = profile[level_bin(base)];
+                if beyond <= sigma {
+                    continue;
+                }
+                sigma = sigma.max(local_noise(y, i, w));
+                if sigma <= 1e-5 || beyond <= sigma || beyond >= 5.0 * sigma {
+                    continue;
+                }
+                let new = isolated_value(
+                    center,
+                    base,
+                    [lo, hi],
+                    sigma,
+                    blend,
+                    inner(i, w).into_iter().map(|j| y[j]),
+                );
+                if new != center {
+                    changes.push((i, new));
+                }
+            }
+            Ok(changes)
+        })
+        .collect::<Result<_, _>>()?;
+    for (i, new) in updates.into_iter().flatten() {
+        let ratio = decode(new) / decode(y[i]);
+        for channel in &mut rgb[i] {
+            *channel *= ratio;
+        }
+        y[i] = new;
+    }
+    Ok(())
+}
+
+fn mean3(y: &[f32], i: usize, w: usize) -> f32 {
+    let mut sum = 0.0;
+    for r in [i - w, i, i + w] {
+        for v in &y[r - 1..=r + 1] {
+            sum += *v;
+        }
+    }
+    sum / 9.
+}
+
+fn luma(p: &[f32; 3]) -> f32 {
+    encode((p[0] + 2.0 * p[1] + p[2]) * 0.25)
+}
+
 /// Edge-aware smoothing of the finest luminance grain after X-Trans
 /// demosaicing. Its noise sits at the pixel scale (finest band 2-2.7x
 /// Camera Raw's at ISO 640-6400 while coarser bands were below it); a 3 x 3
@@ -206,6 +564,7 @@ pub fn xtrans_cpu(
 /// xtrans-fine-grain.json). Colour ratios are kept.
 fn smooth_fine_grain(
     rgb: &mut [[f32; 3]],
+    y: &[f32],
     width: usize,
     height: usize,
     cancelled: Cancel,
@@ -215,29 +574,17 @@ fn smooth_fine_grain(
     if width < 8 || height < 8 {
         return Ok(());
     }
-    let luma = |p: &[f32; 3]| encode((p[0] + 2.0 * p[1] + p[2]) * 0.25);
-    let y: Vec<f32> = rgb.par_iter().map(luma).collect();
     // Robust pixel-scale noise: median absolute deviation from the 3 x 3
     // mean on a sparse grid (texture is a minority of samples).
     let mut deviations: Vec<f32> = (1..height - 1)
         .step_by(7)
         .flat_map(|r| (1..width - 1).step_by(7).map(move |c| (r, c)))
         .map(|(r, c)| {
-            let mut sum = 0.0;
-            for dr in 0..3 {
-                for dc in 0..3 {
-                    sum += y[(r + dr - 1) * width + c + dc - 1];
-                }
-            }
-            (y[r * width + c] - sum / 9.0).abs()
+            let i = r * width + c;
+            (y[i] - mean3(y, i, width)).abs()
         })
         .collect();
-    if deviations.is_empty() {
-        return Ok(());
-    }
-    let mid = deviations.len() / 2;
-    let (_, median, _) = deviations.select_nth_unstable_by(mid, f32::total_cmp);
-    let sigma = 1.4826 * *median;
+    let sigma = 1.4826 * median(&mut deviations);
     if !sigma.is_finite() || sigma <= 1e-5 {
         return Ok(());
     }
@@ -1250,7 +1597,8 @@ mod tests {
             (vals.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / vals.len() as f32).sqrt()
         };
         let before = spread(&rgb);
-        super::smooth_fine_grain(&mut rgb, w, h, &|| false).unwrap();
+        let y: Vec<_> = rgb.iter().map(luma).collect();
+        smooth_fine_grain(&mut rgb, &y, w, h, &|| false).unwrap();
         assert!(spread(&rgb) < 0.8 * before, "{} vs {before}", spread(&rgb));
         // The edge between the halves stays sharp.
         let left = rgb[32 * w + w / 2 - 1][1];
@@ -1259,6 +1607,69 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn bayer_points_reach_the_bayer_kernel_unchanged() {
+        let (w, h) = (149, 157);
+        for pattern in [bayer(), CfaPattern::new(2, 2, vec![1, 2, 0, 1]).unwrap()] {
+            let mosaic: Vec<_> = (0..w * h)
+                .map(|i| {
+                    if i % 541 == 0 {
+                        0.35
+                    } else {
+                        0.15 + (i * 7919 % 103) as f32 * 0.001
+                    }
+                })
+                .collect();
+            let reference = run_tiled(&mosaic, w, h, &pattern, &|| false, bayer_tile).unwrap();
+            let actual = demosaic(&mosaic, w, h, &pattern);
+            assert!(
+                actual
+                    .iter()
+                    .zip(reference)
+                    .all(|(a, b)| a.map(f32::to_bits) == b.map(f32::to_bits))
+            );
+        }
+    }
+
+    #[test]
+    fn isolated_points_fade_in_with_noise_and_keep_strong_peaks() {
+        let (w, h) = (384, 384);
+        let cfa = xtrans();
+        let mut state = 31415u32;
+        let noisy: Vec<_> = (0..w * h)
+            .map(|_| {
+                state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+                decode(0.4 + ((state >> 8) as f32 / 16777216.0 - 0.5) * 0.12)
+            })
+            .collect();
+        let quiet: Vec<_> = noisy.iter().map(|v| 0.16 + (*v - 0.16) * 0.01).collect();
+        assert_eq!(noise_blend(&quiet, w, h, &cfa), 0.0);
+        assert_eq!(noise_blend(&noisy, w, h, &cfa), 1.0);
+        let mut mosaic = noisy;
+        let i = 190 * w + 190;
+        for r in 188..=192 {
+            mosaic[r * w + 188..=r * w + 192].fill(0.16);
+        }
+        mosaic[i] = decode(0.48);
+        let full = clamp_mosaic(&mosaic, w, h, &cfa, 1.0, &|| false).unwrap();
+        let half = clamp_mosaic(&mosaic, w, h, &cfa, 0.5, &|| false).unwrap();
+        assert!(full[i] < half[i] && half[i] < mosaic[i]);
+        for v in [0.8, 1.0] {
+            mosaic[i] = v;
+            assert_eq!(
+                clamp_mosaic(&mosaic, w, h, &cfa, 1.0, &|| false).unwrap()[i],
+                v
+            );
+        }
+        let mut y: Vec<_> = mosaic.iter().copied().map(encode).collect();
+        y[i] = 0.48;
+        let mut rgb: Vec<_> = y.iter().map(|&v| [decode(v); 3]).collect();
+        clamp_luma(&mut rgb, &mut y, w, h, 1.0, &|| false).unwrap();
+        assert!(y[i] < 0.48 && y[i] > 0.4);
+        assert!((luma(&rgb[i]) - y[i]).abs() < 1e-6);
+        assert_eq!(rgb[i][0], rgb[i][2]);
+    }
 
     fn bayer() -> CfaPattern {
         CfaPattern::new(2, 2, vec![0, 1, 1, 2]).unwrap()
@@ -1502,7 +1913,11 @@ mod tests {
         let mut rgb: Vec<[f32; 3]> = (0..w * h)
             .map(|i| [0.2, 0.3 + (i * 7919 % 101) as f32 * 1e-3, 0.4])
             .collect();
-        assert_eq!(smooth_fine_grain(&mut rgb, w, h, &|| true), Err(Cancelled));
+        let y: Vec<_> = rgb.iter().map(luma).collect();
+        assert_eq!(
+            smooth_fine_grain(&mut rgb, &y, w, h, &|| true),
+            Err(Cancelled)
+        );
     }
 
     #[test]
