@@ -175,6 +175,15 @@ class ChangeMeasure(unittest.TestCase):
         self.assertIsNone(s["chg_worst_window"])
         json.dumps(s, allow_nan=False)
 
+    def test_no_valid_pixels_produce_missing_distances(self):
+        rgb = _grey(0.5)
+        ref, ref_def = measure.Reference(rgb), measure.Reference(_grey(0.4))
+        valid = np.zeros(rgb.shape[:2], bool)
+        s, _, _ = measure.measure(ref, measure.f32(rgb), valid, ref_def, ref_def.lab)
+        for field in ("median", "p95", "chg_median", "chg_p95"):
+            self.assertIsNone(s[field], field)
+        json.dumps(s, allow_nan=False)
+
     def test_a_base_offset_does_not_count_against_a_right_edit(self):
         # our default 0.08 darker than Camera Raw's, the edit lifts both by the same Lab change
         cr_def, cr_edit = 0.40, 0.60

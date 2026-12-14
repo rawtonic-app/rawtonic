@@ -571,8 +571,8 @@ def _windows(de, valid, ref_clipped, ref_L):
     dv = de[valid]
     unclipped = np.where(refclip, np.nan, w_all)
     s = {
-        "median": float(np.median(dv)) if dv.size else float("nan"),
-        "p95": float(np.percentile(dv, 95)) if dv.size else float("nan"),
+        "median": float(np.median(dv)) if dv.size else None,
+        "p95": float(np.percentile(dv, 95)) if dv.size else None,
         "mean_hi": _mean(de, valid & (ref_L >= HI_L)),
         "mean_sh": _mean(de, valid & (ref_L <= SH_L)),
         "worst_window": float(np.nanmax(unclipped)) if np.isfinite(unclipped).any() else None,

@@ -438,23 +438,41 @@ def usable(ids, results):
     return out
 
 
+PIXEL_DISTANCES = ("median", "p95", "chg_median", "chg_p95")
 WINDOW_MAXIMA = ("worst_window", "chg_worst_window")
 
 
-def missing_window_maxima(results, source):
-    """Report unavailable maxima, which per-edit medians omit."""
+def normalize_distances(summary):
+    """Read older caches and baselines that stored missing distances as NaN."""
+    for field in PIXEL_DISTANCES + WINDOW_MAXIMA:
+        value = summary.get(field)
+        if value != value:
+            summary[field] = None
+
+
+def missing_distance_warnings(results, base):
+    """Report missing distances once per photo and edit, with the affected sources."""
     warnings = []
-    for (pid, edit), summary in sorted(results.items()):
-        missing = [field for field in WINDOW_MAXIMA if field in summary and summary[field] is None]
-        if missing:
-            warnings.append(f"{pid}/{edit} ({source}): missing {', '.join(missing)} (no valid unclipped windows)")
+    for pid, edit in sorted(results.keys() | base.keys()):
+        key = (pid, edit)
+        current, baseline = results.get(key, {}), base.get(key, {})
+        for fields, reason in ((PIXEL_DISTANCES, "no valid pixels"),
+                               (WINDOW_MAXIMA, "no valid unclipped windows")):
+            groups = {}
+            for field in fields:
+                sources = [name for name, row in (("current", current), ("baseline", baseline))
+                           if field in row and row[field] is None]
+                if sources:
+                    groups.setdefault(" and ".join(sources), []).append(field)
+            for sources, missing in groups.items():
+                warnings.append(f"{pid}/{edit} ({sources}): missing {', '.join(missing)} ({reason})")
     return warnings
 
 
 def parity(summary):
     """RAWmakase's parity bar for one photo x edit (report only)."""
-    worst = summary.get("worst_window")
-    return (worst is not None and worst <= PARITY_REGION and summary["median"] <= PARITY_MEDIAN
+    worst, med = summary.get("worst_window"), summary.get("median")
+    return (worst is not None and worst <= PARITY_REGION and med is not None and med <= PARITY_MEDIAN
             and summary["clip_pp"] <= PARITY_CLIP_PCT)
 
 
