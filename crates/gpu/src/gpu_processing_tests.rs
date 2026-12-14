@@ -24682,10 +24682,22 @@ fn regions_filter_colour_noise_as_the_whole_photograph() {
                 "{profile} region {x},{y} {w}x{h}: max {max} p99 {p99} mean {mean:.3} beyond 1 code {share:.2e}; measured on its own max {own_max}"
             );
             assert!(max <= dither_bound, "{profile} region {x},{y}: max {max}");
+            if profile["colorNoiseVersion"] == 12 {
+                assert!(
+                    own_max > dither_bound,
+                    "local noise measurement no longer differs"
+                );
+            }
             assert!(
                 share <= STORE_SLACK_SHARE,
                 "{profile} region {x},{y}: {share:.2e} beyond 1 code"
             );
+        }
+        // Versions 10 and 11 also depend on the phase of the fine pyramid.
+        // The undecimated fine filter has no such phase. Its negative
+        // control above changes the measurement, leaving the grid alone.
+        if profile["colorNoiseVersion"] == 12 {
+            continue;
         }
         // Off the grid, the coarse levels sample other pixels (8–9 codes).
         let (x, y, w, h) = (530, 333, 1408, 1088);
@@ -35322,4 +35334,51 @@ fn colour_noise_v12_keeps_a_slanted_colour_boundary() {
             );
         }
     }
+}
+
+/// Compare an isolated colour speck with an equally coloured thin line
+/// and a bright point. Report the retained colour against Color 0.
+#[test]
+#[ignore = "requires a native GPU; colour detail probe"]
+fn colour_noise_point_and_line_probe() {
+    let context = context();
+    let mut state = 23u32;
+    let image = DynamicImage::ImageRgb32F(ImageBuffer::from_fn(512, 512, |x, y| {
+        let mut base = [0.18f32; 3];
+        if x == 256 || (x == 128 && y == 256) {
+            base = [0.32, 0.18 - 0.14 * 0.2126 / 0.7152, 0.18];
+        } else if x == 384 && y == 256 {
+            base = [0.80, 0.64, 0.44];
+        }
+        image::Rgb(base.map(|v| {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            let noise = (state >> 8) as f32 / (1u32 << 24) as f32 - 0.5;
+            v + noise * 0.015
+        }))
+    }));
+    let sample = |color| {
+        let out = render_source(
+            &context,
+            &image,
+            json!({"colorNoiseReduction":color, "colorNoiseVersion":12}),
+            RenderOutputPrecision::SixteenBit,
+        )
+        .to_rgb32f();
+        let colour = |x, y| {
+            let [r, g, _] = out.get_pixel(x, y).0;
+            r - g
+        };
+        [
+            colour(128, 256),
+            (64..448).map(|y| colour(256, y)).sum::<f32>() / 384.0,
+            colour(384, 256),
+        ]
+    };
+    let reference = sample(0);
+    let filtered = sample(25);
+    let retained: [f32; 3] = std::array::from_fn(|i| filtered[i] / reference[i]);
+    println!(
+        "red minus green, speck / line / star: {reference:?} -> {filtered:?}, fraction {retained:?}"
+    );
+    assert!(retained.into_iter().all(f32::is_finite));
 }
