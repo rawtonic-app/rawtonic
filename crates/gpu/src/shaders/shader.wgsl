@@ -7630,10 +7630,10 @@ fn sharpen_kernel_variance(sigma: f32, reach: i32) -> f32 {
 }
 
 // The reach (taps each side) of the sharpening kernels at σ `sigma`.
-fn sharpen_reach(radius: f32, tilt: f32, sigma: f32) -> i32 {
+fn sharpen_reach(radius: f32, tilt_active: bool, sigma: f32) -> i32 {
     return select(
-        select(2, 3, tilt != 0.0),
-        min(i32(ceil(select(2.5, 5.0, tilt != 0.0) * sigma)), 6),
+        select(2, 3, tilt_active),
+        min(i32(ceil(select(2.5, 5.0, tilt_active) * sigma)), 6),
         radius > 1.0,
     );
 }
@@ -7936,7 +7936,7 @@ fn apply_sharpen_extended(
             * pow(amount / 0.8, SHARPEN_DETAIL_TILT_AMOUNT),
         detail > 0.0,
     );
-    let full_reach = sharpen_reach(radius, tilt, max(SHARPEN_RADIUS * radius_shape, 0.25));
+    let full_reach = sharpen_reach(radius, tilt != 0.0, max(SHARPEN_RADIUS * radius_shape, 0.25));
     let sigma = select(
         sharpen_sigma(SHARPEN_RADIUS * radius_shape, detail_scale, full_reach),
         max(SHARPEN_RADIUS * detail_scale * radius_shape, 0.25),
@@ -8049,6 +8049,8 @@ fn apply_sharpen_extended(
 // - edge damping grows with r instead of r².
 // At Amount 40, Detail 25, Radius 1, Masking 0 every factor is 1 and the
 // maths is the default path's; `apply_sharpen` keeps that path there.
+// Subtract the default amount before dividing so approximate GPU division
+// cannot enable the wider kernel at Amount 40 and neutral Detail.
 const SHARPEN_V2_GAIN_PROGRESSION: f32 = 1.75;
 const SHARPEN_V2_GAIN_PROGRESSION_LOW: f32 = 0.85;
 const SHARPEN_V2_HALO_AMOUNT: f32 = 0.05;
@@ -8098,6 +8100,7 @@ fn apply_sharpen_v2(
     let radius_shape = select(sqrt(radius), radius, radius >= 1.0);
     let radius_gain = select(pow(radius, -0.75), pow(radius, -0.85), radius >= 1.0);
     let r = amount / 0.8;
+    let r_above = max(amount - 0.8, 0.0) / 0.8;
     let detail_up = clamp(detail / 3.0, 0.0, 1.0);
     // Below Radius 1 the σ blur is nearly the pixel itself and the band
     // outweighs the signal: the tilts towards the fine band fall to half by
@@ -8108,8 +8111,9 @@ fn apply_sharpen_v2(
         SHARPEN_DETAIL_TILT * pow(max(detail, 1e-6), SHARPEN_DETAIL_TILT_EXPONENT)
             * pow(min(r, SHARPEN_V2_TILT_AMOUNT_CAP), SHARPEN_DETAIL_TILT_AMOUNT) * tilt_radius,
         detail > 0.0,
-    ) + select(0.0, SHARPEN_V2_TILT_FROM_AMOUNT * max(r - 1.0, 0.0) * (1.0 - detail_up) * tilt_radius, detail >= 0.0);
-    let full_reach = sharpen_reach(radius, tilt, max(SHARPEN_RADIUS * radius_shape, 0.25));
+    ) + select(0.0, SHARPEN_V2_TILT_FROM_AMOUNT * r_above * (1.0 - detail_up) * tilt_radius, detail >= 0.0);
+    let tilt_active = abs(tilt) > 1e-5;
+    let full_reach = sharpen_reach(radius, tilt_active, max(SHARPEN_RADIUS * radius_shape, 0.25));
     let sigma = select(
         sharpen_sigma(SHARPEN_RADIUS * radius_shape, detail_scale, full_reach),
         max(SHARPEN_RADIUS * detail_scale * radius_shape, 0.25),
@@ -8118,11 +8122,7 @@ fn apply_sharpen_v2(
     let wide_den = sharpen_wide_den(SHARPEN_RADIUS * radius_shape, sigma, detail_scale, full_reach);
     let narrow_fir = sharpen_fir(SHARPEN_RADIUS * radius_shape, full_reach, detail_scale);
     let wide_fir = sharpen_fir(2.0 * SHARPEN_RADIUS * radius_shape, full_reach, detail_scale);
-    let scaled_reach = select(
-        select(2, 3, tilt != 0.0),
-        min(i32(ceil(select(2.5, 5.0, tilt != 0.0) * sigma)), 6),
-        radius > 1.0,
-    );
+    let scaled_reach = sharpen_reach(radius, tilt_active, sigma);
     let reach = select(max(scaled_reach, select(0, 3, narrow_fir.x > 0.5 || wide_fir.x > 0.5)), scaled_reach, LEGACY_DETAIL_SCALE);
 
     let dims_s = vec2<i32>(input_dims()) - vec2<i32>(1);
@@ -8143,7 +8143,7 @@ fn apply_sharpen_v2(
             blur_sum += p * w;
             blur_sq += p * p * w;
             blur_w += w;
-            if (tilt != 0.0) {
+            if (tilt_active) {
                 let w2 = select(
                     sharpen_weight(wide_fir, exp(-f32(sx * sx + sy * sy) / wide_den), sx, sy),
                     exp(-f32(sx * sx + sy * sy) / (8.0 * sigma * sigma)),
@@ -8156,7 +8156,7 @@ fn apply_sharpen_v2(
     }
     let mean = blur_sum / blur_w;
     var d = sharpen_detail(l, mean, is_raw);
-    if (tilt != 0.0) {
+    if (tilt_active) {
         let band = (mean - wide_sum / wide_w) * select(1.0, nr_fine_keep, nr_active);
         d -= tilt * band;
     }
@@ -8250,6 +8250,7 @@ fn apply_sharpen_v4(
     let radius_shape = select(sqrt(radius), radius, radius >= 1.0);
     let radius_gain = select(pow(radius, -0.75), pow(radius, -0.85), radius >= 1.0);
     let r = amount / 0.8;
+    let r_above = max(amount - 0.8, 0.0) / 0.8;
     let detail_up = clamp(detail / 3.0, 0.0, 1.0);
     // Below Radius 1 the σ blur is nearly the pixel itself and the band
     // outweighs the signal: the tilts towards the fine band fall to half by
@@ -8260,8 +8261,9 @@ fn apply_sharpen_v4(
         SHARPEN_DETAIL_TILT * pow(max(detail, 1e-6), SHARPEN_DETAIL_TILT_EXPONENT)
             * pow(min(r, SHARPEN_V2_TILT_AMOUNT_CAP), SHARPEN_DETAIL_TILT_AMOUNT) * tilt_radius,
         detail > 0.0,
-    ) + select(0.0, SHARPEN_V2_TILT_FROM_AMOUNT * max(r - 1.0, 0.0) * (1.0 - detail_up) * tilt_radius, detail >= 0.0);
-    let full_reach = sharpen_reach(radius, tilt, max(SHARPEN_RADIUS * radius_shape, 0.25));
+    ) + select(0.0, SHARPEN_V2_TILT_FROM_AMOUNT * r_above * (1.0 - detail_up) * tilt_radius, detail >= 0.0);
+    let tilt_active = abs(tilt) > 1e-5;
+    let full_reach = sharpen_reach(radius, tilt_active, max(SHARPEN_RADIUS * radius_shape, 0.25));
     let sigma = select(
         sharpen_sigma(SHARPEN_RADIUS * radius_shape, detail_scale, full_reach),
         max(SHARPEN_RADIUS * detail_scale * radius_shape, 0.25),
@@ -8270,11 +8272,7 @@ fn apply_sharpen_v4(
     let wide_den = sharpen_wide_den(SHARPEN_RADIUS * radius_shape, sigma, detail_scale, full_reach);
     let narrow_fir = sharpen_fir(SHARPEN_RADIUS * radius_shape, full_reach, detail_scale);
     let wide_fir = sharpen_fir(2.0 * SHARPEN_RADIUS * radius_shape, full_reach, detail_scale);
-    let scaled_reach = select(
-        select(2, 3, tilt != 0.0),
-        min(i32(ceil(select(2.5, 5.0, tilt != 0.0) * sigma)), 6),
-        radius > 1.0,
-    );
+    let scaled_reach = sharpen_reach(radius, tilt_active, sigma);
     let reach = select(max(scaled_reach, select(0, 3, narrow_fir.x > 0.5 || wide_fir.x > 0.5)), scaled_reach, LEGACY_DETAIL_SCALE);
 
     let dims_s = vec2<i32>(input_dims()) - vec2<i32>(1);
@@ -8301,7 +8299,7 @@ fn apply_sharpen_v4(
             blur_sum += p * w;
             blur_sq += p * p * w;
             blur_w += w;
-            if (tilt != 0.0) {
+            if (tilt_active) {
                 let w2 = select(
                     sharpen_weight(wide_fir, exp(-f32(sx * sx + sy * sy) / wide_den), sx, sy),
                     exp(-f32(sx * sx + sy * sy) / (8.0 * sigma * sigma)),
@@ -8320,7 +8318,7 @@ fn apply_sharpen_v4(
     }
     let mean = blur_sum / blur_w;
     var d = sharpen_detail(l, mean, is_raw);
-    if (tilt != 0.0) {
+    if (tilt_active) {
         let band = (mean - wide_sum / wide_w) * select(1.0, nr_fine_keep, nr_active);
         d -= tilt * band;
     }
@@ -8443,6 +8441,7 @@ fn apply_sharpen_v5(
     let radius_shape = select(sqrt(radius), radius, radius >= 1.0);
     let radius_gain = select(pow(radius, -0.75), pow(radius, -0.85), radius >= 1.0);
     let r = amount / 0.8;
+    let r_above = max(amount - 0.8, 0.0) / 0.8;
     let detail_up = clamp(detail / 3.0, 0.0, 1.0);
     // Below Radius 1 the σ blur is nearly the pixel itself and the band
     // outweighs the signal: the tilts towards the fine band fall to half by
@@ -8453,8 +8452,9 @@ fn apply_sharpen_v5(
         SHARPEN_DETAIL_TILT * pow(max(detail, 1e-6), SHARPEN_DETAIL_TILT_EXPONENT)
             * pow(min(r, SHARPEN_V2_TILT_AMOUNT_CAP), SHARPEN_DETAIL_TILT_AMOUNT) * tilt_radius,
         detail > 0.0,
-    ) + select(0.0, SHARPEN_V2_TILT_FROM_AMOUNT * max(r - 1.0, 0.0) * (1.0 - detail_up) * tilt_radius, detail >= 0.0);
-    let full_reach = sharpen_reach(radius, tilt, max(SHARPEN_RADIUS * radius_shape, 0.25));
+    ) + select(0.0, SHARPEN_V2_TILT_FROM_AMOUNT * r_above * (1.0 - detail_up) * tilt_radius, detail >= 0.0);
+    let tilt_active = abs(tilt) > 1e-5;
+    let full_reach = sharpen_reach(radius, tilt_active, max(SHARPEN_RADIUS * radius_shape, 0.25));
     let sigma = select(
         sharpen_sigma(SHARPEN_RADIUS * radius_shape, detail_scale, full_reach),
         max(SHARPEN_RADIUS * detail_scale * radius_shape, 0.25),
@@ -8463,11 +8463,7 @@ fn apply_sharpen_v5(
     let wide_den = sharpen_wide_den(SHARPEN_RADIUS * radius_shape, sigma, detail_scale, full_reach);
     let narrow_fir = sharpen_fir(SHARPEN_RADIUS * radius_shape, full_reach, detail_scale);
     let wide_fir = sharpen_fir(2.0 * SHARPEN_RADIUS * radius_shape, full_reach, detail_scale);
-    let scaled_reach = select(
-        select(2, 3, tilt != 0.0),
-        min(i32(ceil(select(2.5, 5.0, tilt != 0.0) * sigma)), 6),
-        radius > 1.0,
-    );
+    let scaled_reach = sharpen_reach(radius, tilt_active, sigma);
     let reach = select(max(scaled_reach, select(0, 3, narrow_fir.x > 0.5 || wide_fir.x > 0.5)), scaled_reach, LEGACY_DETAIL_SCALE);
 
     let dims_s = vec2<i32>(input_dims()) - vec2<i32>(1);
@@ -8494,7 +8490,7 @@ fn apply_sharpen_v5(
             blur_sum += p * w;
             blur_sq += p * p * w;
             blur_w += w;
-            if (tilt != 0.0) {
+            if (tilt_active) {
                 let w2 = select(
                     sharpen_weight(wide_fir, exp(-f32(sx * sx + sy * sy) / wide_den), sx, sy),
                     exp(-f32(sx * sx + sy * sy) / (8.0 * sigma * sigma)),
@@ -8513,7 +8509,7 @@ fn apply_sharpen_v5(
     }
     let mean = blur_sum / blur_w;
     var d = sharpen_detail(l, mean, is_raw);
-    if (tilt != 0.0) {
+    if (tilt_active) {
         let band = (mean - wide_sum / wide_w) * select(1.0, nr_fine_keep, nr_active);
         d -= tilt * band;
     }
@@ -8666,6 +8662,7 @@ fn apply_sharpen_v7(
     let radius_shape = select(sqrt(radius), radius, radius >= 1.0);
     let radius_gain = select(pow(radius, -0.75), pow(radius, -0.85), radius >= 1.0);
     let r = amount / 0.8;
+    let r_above = max(amount - 0.8, 0.0) / 0.8;
     let detail_up = clamp(detail / 3.0, 0.0, 1.0);
     // Below Radius 1 the σ blur is nearly the pixel itself and the band
     // outweighs the signal: the tilts towards the fine band fall to half by
@@ -8676,8 +8673,9 @@ fn apply_sharpen_v7(
         SHARPEN_DETAIL_TILT * pow(max(detail, 1e-6), SHARPEN_DETAIL_TILT_EXPONENT)
             * pow(min(r, SHARPEN_V2_TILT_AMOUNT_CAP), SHARPEN_DETAIL_TILT_AMOUNT) * tilt_radius,
         detail > 0.0,
-    ) + select(0.0, SHARPEN_V2_TILT_FROM_AMOUNT * max(r - 1.0, 0.0) * (1.0 - detail_up) * tilt_radius, detail >= 0.0);
-    let full_reach = sharpen_reach(radius, tilt, max(SHARPEN_RADIUS * radius_shape, 0.25));
+    ) + select(0.0, SHARPEN_V2_TILT_FROM_AMOUNT * r_above * (1.0 - detail_up) * tilt_radius, detail >= 0.0);
+    let tilt_active = abs(tilt) > 1e-5;
+    let full_reach = sharpen_reach(radius, tilt_active, max(SHARPEN_RADIUS * radius_shape, 0.25));
     let sigma = select(
         sharpen_sigma(SHARPEN_RADIUS * radius_shape, detail_scale, full_reach),
         max(SHARPEN_RADIUS * detail_scale * radius_shape, 0.25),
@@ -8686,11 +8684,7 @@ fn apply_sharpen_v7(
     let wide_den = sharpen_wide_den(SHARPEN_RADIUS * radius_shape, sigma, detail_scale, full_reach);
     let narrow_fir = sharpen_fir(SHARPEN_RADIUS * radius_shape, full_reach, detail_scale);
     let wide_fir = sharpen_fir(2.0 * SHARPEN_RADIUS * radius_shape, full_reach, detail_scale);
-    let scaled_reach = select(
-        select(2, 3, tilt != 0.0),
-        min(i32(ceil(select(2.5, 5.0, tilt != 0.0) * sigma)), 6),
-        radius > 1.0,
-    );
+    let scaled_reach = sharpen_reach(radius, tilt_active, sigma);
     let reach = select(max(scaled_reach, select(0, 3, narrow_fir.x > 0.5 || wide_fir.x > 0.5)), scaled_reach, LEGACY_DETAIL_SCALE);
 
     let dims_s = vec2<i32>(input_dims()) - vec2<i32>(1);
@@ -8717,7 +8711,7 @@ fn apply_sharpen_v7(
             blur_sum += p * w;
             blur_sq += p * p * w;
             blur_w += w;
-            if (tilt != 0.0) {
+            if (tilt_active) {
                 let w2 = select(
                     sharpen_weight(wide_fir, exp(-f32(sx * sx + sy * sy) / wide_den), sx, sy),
                     exp(-f32(sx * sx + sy * sy) / (8.0 * sigma * sigma)),
@@ -8736,7 +8730,7 @@ fn apply_sharpen_v7(
     }
     let mean = blur_sum / blur_w;
     var d = sharpen_detail(l, mean, is_raw);
-    if (tilt != 0.0) {
+    if (tilt_active) {
         let band = (mean - wide_sum / wide_w) * select(1.0, nr_fine_keep, nr_active);
         d -= tilt * band;
     }
@@ -8875,6 +8869,7 @@ fn apply_sharpen_v8(
     let radius_shape = select(sqrt(radius), radius, radius >= 1.0);
     let radius_gain = select(pow(radius, -0.75), pow(radius, -0.85), radius >= 1.0);
     let r = amount / 0.8;
+    let r_above = max(amount - 0.8, 0.0) / 0.8;
     let detail_up = clamp(detail / 3.0, 0.0, 1.0);
     // Below Radius 1 the σ blur is nearly the pixel itself and the band
     // outweighs the signal: the tilts towards the fine band fall to half by
@@ -8885,8 +8880,9 @@ fn apply_sharpen_v8(
         SHARPEN_DETAIL_TILT * pow(max(detail, 1e-6), SHARPEN_DETAIL_TILT_EXPONENT)
             * pow(min(r, SHARPEN_V2_TILT_AMOUNT_CAP), SHARPEN_DETAIL_TILT_AMOUNT) * tilt_radius,
         detail > 0.0,
-    ) + select(0.0, SHARPEN_V2_TILT_FROM_AMOUNT * max(r - 1.0, 0.0) * (1.0 - detail_up) * tilt_radius, detail >= 0.0);
-    let full_reach = sharpen_reach(radius, tilt, max(SHARPEN_RADIUS * radius_shape, 0.25));
+    ) + select(0.0, SHARPEN_V2_TILT_FROM_AMOUNT * r_above * (1.0 - detail_up) * tilt_radius, detail >= 0.0);
+    let tilt_active = abs(tilt) > 1e-5;
+    let full_reach = sharpen_reach(radius, tilt_active, max(SHARPEN_RADIUS * radius_shape, 0.25));
     let sigma = select(
         sharpen_sigma(SHARPEN_RADIUS * radius_shape, detail_scale, full_reach),
         max(SHARPEN_RADIUS * detail_scale * radius_shape, 0.25),
@@ -8895,11 +8891,7 @@ fn apply_sharpen_v8(
     let wide_den = sharpen_wide_den(SHARPEN_RADIUS * radius_shape, sigma, detail_scale, full_reach);
     let narrow_fir = sharpen_fir(SHARPEN_RADIUS * radius_shape, full_reach, detail_scale);
     let wide_fir = sharpen_fir(2.0 * SHARPEN_RADIUS * radius_shape, full_reach, detail_scale);
-    let scaled_reach = select(
-        select(2, 3, tilt != 0.0),
-        min(i32(ceil(select(2.5, 5.0, tilt != 0.0) * sigma)), 6),
-        radius > 1.0,
-    );
+    let scaled_reach = sharpen_reach(radius, tilt_active, sigma);
     let reach = select(max(scaled_reach, select(0, 3, narrow_fir.x > 0.5 || wide_fir.x > 0.5)), scaled_reach, LEGACY_DETAIL_SCALE);
 
     let dims_s = vec2<i32>(input_dims()) - vec2<i32>(1);
@@ -8935,7 +8927,7 @@ fn apply_sharpen_v8(
             dev_sq += (p - centre) * (p - centre) * w;
             blur_w += w;
             blur_w2 += w * w;
-            if (tilt != 0.0) {
+            if (tilt_active) {
                 let w2 = select(
                     sharpen_weight(wide_fir, exp(-f32(sx * sx + sy * sy) / wide_den), sx, sy),
                     exp(-f32(sx * sx + sy * sy) / (8.0 * sigma * sigma)),
@@ -8956,7 +8948,7 @@ fn apply_sharpen_v8(
     let dev_mean = dev_sum / blur_w;
     let kernel_var = max(dev_sq / blur_w - dev_mean * dev_mean, 0.0);
     var d = sharpen_detail(l, mean, is_raw);
-    if (tilt != 0.0) {
+    if (tilt_active) {
         let band = (mean - wide_sum / wide_w) * select(1.0, nr_fine_keep, nr_active);
         d -= tilt * band;
     }
@@ -9125,6 +9117,7 @@ fn apply_sharpen_v9(
     let radius_shape = select(sqrt(radius), radius, radius >= 1.0);
     let radius_gain = select(pow(radius, -0.75), pow(radius, -0.85), radius >= 1.0);
     let r = amount / 0.8;
+    let r_above = max(amount - 0.8, 0.0) / 0.8;
     let detail_up = clamp(detail / 3.0, 0.0, 1.0);
     // Below Radius 1 the σ blur is nearly the pixel itself and the band
     // outweighs the signal: the tilts towards the fine band fall to half by
@@ -9135,8 +9128,9 @@ fn apply_sharpen_v9(
         SHARPEN_DETAIL_TILT * pow(max(detail, 1e-6), SHARPEN_DETAIL_TILT_EXPONENT)
             * pow(min(r, SHARPEN_V2_TILT_AMOUNT_CAP), SHARPEN_DETAIL_TILT_AMOUNT) * tilt_radius,
         detail > 0.0,
-    ) + select(0.0, SHARPEN_V2_TILT_FROM_AMOUNT * max(r - 1.0, 0.0) * (1.0 - detail_up) * tilt_radius, detail >= 0.0);
-    let full_reach = sharpen_reach(radius, tilt, max(SHARPEN_RADIUS * radius_shape, 0.25));
+    ) + select(0.0, SHARPEN_V2_TILT_FROM_AMOUNT * r_above * (1.0 - detail_up) * tilt_radius, detail >= 0.0);
+    let tilt_active = abs(tilt) > 1e-5;
+    let full_reach = sharpen_reach(radius, tilt_active, max(SHARPEN_RADIUS * radius_shape, 0.25));
     let sigma = select(
         sharpen_sigma(SHARPEN_RADIUS * radius_shape, detail_scale, full_reach),
         max(SHARPEN_RADIUS * detail_scale * radius_shape, 0.25),
@@ -9145,11 +9139,7 @@ fn apply_sharpen_v9(
     let wide_den = sharpen_wide_den(SHARPEN_RADIUS * radius_shape, sigma, detail_scale, full_reach);
     let narrow_fir = sharpen_fir(SHARPEN_RADIUS * radius_shape, full_reach, detail_scale);
     let wide_fir = sharpen_fir(2.0 * SHARPEN_RADIUS * radius_shape, full_reach, detail_scale);
-    let scaled_reach = select(
-        select(2, 3, tilt != 0.0),
-        min(i32(ceil(select(2.5, 5.0, tilt != 0.0) * sigma)), 6),
-        radius > 1.0,
-    );
+    let scaled_reach = sharpen_reach(radius, tilt_active, sigma);
     let reach = select(max(scaled_reach, select(0, 3, narrow_fir.x > 0.5 || wide_fir.x > 0.5)), scaled_reach, LEGACY_DETAIL_SCALE);
 
     let dims_s = vec2<i32>(input_dims()) - vec2<i32>(1);
@@ -9188,7 +9178,7 @@ fn apply_sharpen_v9(
             blur_w += w;
             blur_w2 += w * w;
             brightest = max(brightest, p);
-            if (tilt != 0.0) {
+            if (tilt_active) {
                 let w2 = select(
                     sharpen_weight(wide_fir, exp(-f32(sx * sx + sy * sy) / wide_den), sx, sy),
                     exp(-f32(sx * sx + sy * sy) / (8.0 * sigma * sigma)),
@@ -9209,7 +9199,7 @@ fn apply_sharpen_v9(
     let dev_mean = dev_sum / blur_w;
     let kernel_var = max(dev_sq / blur_w - dev_mean * dev_mean, 0.0);
     var d = sharpen_detail(l, mean, is_raw);
-    if (tilt != 0.0) {
+    if (tilt_active) {
         let band = (mean - wide_sum / wide_w) * select(1.0, nr_fine_keep, nr_active);
         d -= tilt * band;
     }
