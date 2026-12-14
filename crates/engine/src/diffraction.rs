@@ -161,15 +161,21 @@ pub(crate) fn sigmas_for_path(path: &str) -> Sigmas {
         let sigma = |pitch_um: Option<f32>| airy_sigma(f_number, pitch_um?);
         Some(Sigmas {
             current: sigma(from_focal_plane.or_else(|| from_database(&[]))),
-            v2: sigma(
-                from_focal_plane
-                    .or_else(|| from_database(crate::lens_correction::CAMERAS_ADDED_2026_11_11)),
-            ),
+            v2: sigma(from_focal_plane.or_else(|| {
+                from_database(
+                    &[
+                        crate::lens_correction::CAMERAS_ADDED_2026_11_11,
+                        crate::lens_correction::CAMERAS_ADDED_2026_12_07,
+                    ]
+                    .concat(),
+                )
+            })),
             v1: sigma(from_focal_plane.or_else(|| {
                 from_database(
                     &[
                         crate::lens_correction::CAMERAS_ADDED_2026_10_18,
                         crate::lens_correction::CAMERAS_ADDED_2026_11_11,
+                        crate::lens_correction::CAMERAS_ADDED_2026_12_07,
                     ]
                     .concat(),
                 )

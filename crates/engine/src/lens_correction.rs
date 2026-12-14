@@ -1455,6 +1455,14 @@ pub const CAMERAS_ADDED_2026_10_18: &[(&str, &str)] = &[
 pub const CAMERAS_ADDED_2026_11_11: &[(&str, &str)] =
     &[("Sigma", "Sigma FP2"), ("Sony", "DSC-HX200V")];
 
+/// Bodies added by Lensfun f6becae1 (2026-12-07); diffraction versions 1
+/// and 2 retain their earlier camera tables.
+pub(crate) const CAMERAS_ADDED_2026_12_07: &[(&str, &str)] = &[
+    ("Fujifilm", "X-T6"),
+    ("Leica Camera AG", "Leica Q3 43 Mono"),
+    ("Nikon Corporation", "Nikon Z70"),
+];
+
 fn is_excluded(camera: &Camera, excluded: &[(&str, &str)]) -> bool {
     excluded.iter().any(|(maker, model)| {
         camera.maker.iter().any(|name| name.value == *maker)
@@ -1723,9 +1731,9 @@ mod tests {
     /// Diffraction correction reads a body's crop factor from the bundled
     /// database at render time (bodies without FocalPlaneXResolution), so a
     /// database update that adds a body or changes a crop factor changes
-    /// saved edits' exports. Such an update needs a new
-    /// `diffraction::VERSION` that keeps older recipes on the earlier table
-    /// (as `CAMERAS_ADDED_2026_10_18`); then record the new fingerprint.
+    /// saved edits' exports. Before 1.0, additions can extend the current
+    /// version's table. Keep the earlier version tables pinned and verify the
+    /// previous current table without the additions before updating the hash.
     /// notes: benchmark-results/lens-pinning-2026-10-31/REPORT.md.
     fn camera_table_fingerprint(db: &LensDatabase) -> (usize, u64) {
         let mut rows: Vec<_> = db
@@ -1761,14 +1769,29 @@ mod tests {
     fn the_camera_crop_factors_diffraction_reads_are_those_its_versions_know() {
         assert_eq!(
             camera_table_fingerprint(&embedded_lens_db()),
-            (1059, 0x7e1de23d6a6d09ee),
-            "the bundled database's camera table changed: give diffraction a new version first"
+            (1062, 0x48f282dd69e44a04),
+            "the bundled database's camera table changed: verify the diffraction tables"
         );
     }
 
     #[test]
     fn earlier_diffraction_versions_keep_their_camera_table() {
         let mut db = embedded_lens_db();
+        for (maker, model) in CAMERAS_ADDED_2026_12_07 {
+            assert!(camera_crop_factor(&db, maker, model).is_some());
+            assert_eq!(
+                camera_crop_factor_without(&db, maker, model, CAMERAS_ADDED_2026_12_07),
+                None
+            );
+            assert_eq!(
+                camera_crop_factor_loose_without(&db, model, CAMERAS_ADDED_2026_12_07),
+                None
+            );
+        }
+        db.cameras
+            .retain(|camera| !is_excluded(camera, CAMERAS_ADDED_2026_12_07));
+        assert_eq!(camera_table_fingerprint(&db), (1059, 0x7e1de23d6a6d09ee));
+
         for (maker, model) in CAMERAS_ADDED_2026_11_11 {
             assert!(camera_crop_factor(&db, maker, model).is_some());
             assert_eq!(
