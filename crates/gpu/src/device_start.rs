@@ -154,11 +154,11 @@ pub fn compile_limit(info: &wgpu::AdapterInfo, windows: bool) -> Option<usize> {
 }
 
 /// Whether renders on the adapter go in short submissions
-/// (`gpu_processing::set_short_submissions`): integrated GPUs on Windows, where the
+/// (`gpu_processing::set_short_submissions`): integrated GPUs, where the
 /// 2 s watchdog took the device away mid-session (DVL1: Radeon 680M, a
 /// single submission of 2.15 s lost it, 1.67 s did not).
 pub fn short_submissions(info: &wgpu::AdapterInfo) -> bool {
-    cfg!(target_os = "windows") && info.device_type == wgpu::DeviceType::IntegratedGpu
+    info.device_type == wgpu::DeviceType::IntegratedGpu
 }
 
 /// Why the adapter cannot run the processing pipeline, if it cannot: WARP,
@@ -313,6 +313,16 @@ pub fn start_device(
         cfg!(target_os = "windows"),
     ));
     crate::gpu_processing::set_short_submissions(short_submissions(&adapter.get_info()));
+    // There each submission's own GPU time is logged when it passes the
+    // watchdog budget (`gpu_submit`); elsewhere the time from queuing it.
+    // QA builds can ask for the timing everywhere (`qa_log_requested`).
+    if crate::gpu_processing::short_submissions()
+        || rawtonic_rawdecode::gpu_submit::qa_log_requested()
+    {
+        rawtonic_rawdecode::gpu_submit::time_on_gpu(&device);
+    } else {
+        rawtonic_rawdecode::gpu_submit::stop_timing();
+    }
     // A lost device otherwise shows only as the next resource's validation
     // error (WGT5: "Buffer … is invalid").
     let generation = mark_started();
@@ -666,15 +676,6 @@ mod tests {
             compile_limit(&adapter(Backend::Vulkan, 0x10de, 0x2206), true),
             None
         );
-    }
-
-    #[test]
-    fn only_windows_integrated_adapters_default_to_short_submissions() {
-        let mut info = adapter(Backend::Vulkan, 0x1002, 0);
-        info.device_type = wgpu::DeviceType::IntegratedGpu;
-        assert_eq!(short_submissions(&info), cfg!(target_os = "windows"));
-        info.device_type = wgpu::DeviceType::DiscreteGpu;
-        assert!(!short_submissions(&info));
     }
 
     #[test]

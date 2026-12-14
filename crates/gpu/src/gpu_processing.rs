@@ -165,9 +165,9 @@ pub fn processing_device_descriptor(adapter: &wgpu::Adapter) -> wgpu::DeviceDesc
     }
     // Used only once the app opens a cache file (`pipeline_cache::open`).
     required_features |= crate::pipeline_cache::device_features(adapter);
-    if rawtonic_rawdecode::gpu_submit::qa_log_requested() {
-        required_features |= adapter.features() & rawtonic_rawdecode::gpu_submit::TIMING_FEATURES;
-    }
+    // Each render submission's own GPU time, for the watchdog's log
+    // (`gpu_submit::time_on_gpu`).
+    required_features |= adapter.features() & rawtonic_rawdecode::gpu_submit::TIMING_FEATURES;
     wgpu::DeviceDescriptor {
         label: Some("Processing Device"),
         required_features,
@@ -8186,7 +8186,7 @@ fn env_compile_limit() -> Option<Option<usize>> {
 /// 2048-pixel tile's passes run about 0.5 s on a Radeon 680M with large
 /// recipes, several times that beside the next photo's decode; a
 /// [`EXPORT_TILE_SIZE`] tile runs a quarter of it. Set at device start
-/// for integrated GPUs on Windows (`device_start`); processors made afterwards render
+/// for integrated GPUs (`device_start`); processors made afterwards render
 /// in small tiles where the bytes do not change (`render_tile_size`).
 /// `RAWTONIC_SHORT_GPU_SUBMISSIONS=0|1` overrides it.
 static SHORT_SUBMISSIONS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -14782,7 +14782,6 @@ impl GpuProcessor {
                 let crop_x_start = x_start - input_x_start;
                 let crop_y_start = y_start - input_y_start;
 
-                let mut main_encoder = device.create_command_encoder(&Default::default());
                 if build_detail {
                     // The whole tile, so later partial frames find every pixel.
                     let mut detail_adjustments = boxed_uniforms(adjustments);
@@ -14792,18 +14791,12 @@ impl GpuProcessor {
                         [crop_x_start, crop_y_start, tile_width, tile_height];
                     detail_adjustments.detail_cache = [0; 4];
                     detail_adjustments.source_window = source_window;
-                    // The main pass reads different uniforms in this same submission.
-                    let detail_buffer = self.tile_detail_adjustments.get_or_init(|| {
-                        device.create_buffer(&wgpu::BufferDescriptor {
-                            label: Some("Tile detail adjustments"),
-                            size: self.adjustments_buffer.size(),
-                            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                            mapped_at_creation: false,
-                        })
-                    });
-                    queue.write_buffer(detail_buffer, 0, bytemuck::bytes_of(&*detail_adjustments));
+                    queue.write_buffer(
+                        &self.adjustments_buffer,
+                        0,
+                        bytemuck::bytes_of(&*detail_adjustments),
+                    );
                     let mut detail_entries = bind_group_entries.clone();
-                    detail_entries[2].resource = detail_buffer.as_entire_binding();
                     // The detail layout's (unwritten) output is the 8-bit
                     // tile; an export's main pass writes the float one.
                     detail_entries[1].resource =
@@ -14821,9 +14814,9 @@ impl GpuProcessor {
                         layout: &self.detail_bgl,
                         entries: &detail_entries,
                     });
-
+                    let mut encoder = device.create_command_encoder(&Default::default());
                     {
-                        let mut pass = main_encoder.begin_compute_pass(&Default::default());
+                        let mut pass = encoder.begin_compute_pass(&Default::default());
                         pass.set_pipeline(detail_pipeline.unwrap());
                         pass.set_bind_group(0, &detail_bind_group, &[]);
                         pass.dispatch_workgroups(
@@ -14832,16 +14825,13 @@ impl GpuProcessor {
                             1,
                         );
                     }
-                    if short_submissions() {
-                        gpu_submit::submit(
-                            device,
-                            queue,
-                            "tile detail",
-                            u64::from(tile_width) * u64::from(tile_height),
-                            Some(main_encoder.finish()),
-                        );
-                        main_encoder = device.create_command_encoder(&Default::default());
-                    }
+                    gpu_submit::submit(
+                        device,
+                        queue,
+                        "tile detail",
+                        u64::from(tile_width) * u64::from(tile_height),
+                        Some(encoder.finish()),
+                    );
                 }
                 bind_group_entries.push(wgpu::BindGroupEntry {
                     binding: 14,
@@ -15013,6 +15003,7 @@ impl GpuProcessor {
                     0,
                     bytemuck::bytes_of(&*tile_adjustments),
                 );
+                let mut main_encoder = device.create_command_encoder(&Default::default());
                 let tile_pixels = u64::from(tile_width) * u64::from(tile_height);
                 if let Some((pipeline, bind_group, _)) = &terms {
                     let mut pass = main_encoder.begin_compute_pass(&Default::default());

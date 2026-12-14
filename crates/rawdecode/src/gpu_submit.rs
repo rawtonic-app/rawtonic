@@ -7,13 +7,13 @@
 //! runs longer than its watchdog (`TdrDelay`, 2 s): on a Radeon 680M one
 //! submission of 1.67–1.86 s was kept and one of 2.15–2.41 s lost the
 //! device, however its work was split into workgroups or dispatches inside
-//! it. Integrated GPUs on Windows render in short submissions
+//! it. Integrated GPUs render in short submissions
 //! (`rawtonic_gpu::gpu_processing::set_short_submissions`); this log points
 //! at what may still run long.
 //!
 //! What it measures: on a device that can time its work
-//! (timestamp queries requested by a QA build with `RAWTONIC_QA_GPU_LOG`),
-//! the submission's own GPU time,
+//! ([`time_on_gpu`]: timestamp queries, which the app's processing device
+//! asks for where the adapter has them), the submission's own GPU time,
 //! from a timestamp written before its first command buffer to one after
 //! its last (WDVL1: the queuing time below named a display draw at 2.6 s,
 //! a single full-window quad, queued behind other work or seen late).
@@ -37,9 +37,20 @@ pub fn last_gpu_time() -> Duration {
     Duration::from_nanos(LAST_GPU_NS.load(std::sync::atomic::Ordering::Acquire))
 }
 
-/// Device features needed for GPU timestamp measurements.
+/// The features a device needs for [`time_on_gpu`].
 pub const TIMING_FEATURES: wgpu::Features =
     wgpu::Features::TIMESTAMP_QUERY.union(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS);
+
+/// Whether submissions are timed on the GPU ([`time_on_gpu`]).
+static TIMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Times submissions on the GPU from now on, on devices with
+/// [`TIMING_FEATURES`] (others log the queuing time instead).
+pub fn time_on_gpu(device: &wgpu::Device) {
+    let on = device.features().contains(TIMING_FEATURES);
+    log::info!("GPU submissions timed on the GPU: {on}");
+    TIMED.store(on, std::sync::atomic::Ordering::Release);
+}
 
 /// QA builds (`performance-profiling`) with `RAWTONIC_QA_GPU_LOG` set: every
 /// timed submission's GPU time is logged (`[gpu-time] submission ...`), and
@@ -57,6 +68,12 @@ pub fn qa_log_requested() -> bool {
     false
 }
 
+/// Times no submission on the GPU (a device started without short
+/// submissions).
+pub fn stop_timing() {
+    TIMED.store(false, std::sync::atomic::Ordering::Release);
+}
+
 /// Submits `buffers` to `queue` (of `device`) like `wgpu::Queue::submit`,
 /// and logs the submission as "`label`, `pixels` px" when it took longer
 /// than [`SLOW_SUBMISSION`] (see the module docs).
@@ -70,7 +87,9 @@ pub fn submit<I>(
 where
     I: IntoIterator<Item = wgpu::CommandBuffer>,
 {
-    if qa_log_requested() && device.features().contains(TIMING_FEATURES) {
+    if TIMED.load(std::sync::atomic::Ordering::Acquire)
+        && device.features().contains(TIMING_FEATURES)
+    {
         let period = queue.get_timestamp_period();
         return submit_timed(device, queue, period, label, pixels, buffers);
     }
@@ -150,10 +169,12 @@ where
                 (ticks[1].saturating_sub(ticks[0]) as f64 * f64::from(period)) as u64,
             );
             LAST_GPU_NS.store(took.as_nanos() as u64, std::sync::atomic::Ordering::Release);
-            log::info!(
-                "[gpu-time] submission {label} {pixels} px {:.3} ms",
-                took.as_secs_f64() * 1000.0
-            );
+            if qa_log_requested() {
+                log::info!(
+                    "[gpu-time] submission {label} {pixels} px {:.3} ms",
+                    took.as_secs_f64() * 1000.0
+                );
+            }
             if let Some(took) = slow(took) {
                 log::warn!(
                     "Slow GPU submission: {label}, {pixels} px, {:.0} ms on the GPU (budget {} ms)",

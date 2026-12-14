@@ -660,9 +660,6 @@ fn run(
             .flat_map(|(&(gx0, gx1, c0, c1), band)| {
                 (gx0..gx1).step_by(tile_w).map(move |x0| (x0, c0, c1, band))
             });
-        // Queue writes stage a source band for the next submit. Finish its
-        // texture tiles together before uploading the following band.
-        let mut band_encoder = None;
         for (x0, c0, c1, band_buffer) in tiles {
             let x1 = (x0 + tile_w).min(w);
             // The pixels of the tile that are kept: its own, within the
@@ -725,9 +722,7 @@ fn run(
                 })
             };
             let groups = [bind_group(0), bind_group(1)];
-            let mut encoder = band_encoder
-                .take()
-                .unwrap_or_else(|| device.create_command_encoder(&Default::default()));
+            let mut encoder = device.create_command_encoder(&Default::default());
             let mut input = 0;
             {
                 let mut pass = encoder.begin_compute_pass(&Default::default());
@@ -790,10 +785,6 @@ fn run(
                         depth_or_array_layers: 1,
                     },
                 );
-                if !cfg!(target_os = "windows") {
-                    band_encoder = Some(encoder);
-                    continue;
-                }
                 rawtonic_rawdecode::gpu_submit::submit(
                     device,
                     queue,
@@ -830,22 +821,6 @@ fn run(
                 && let Target::Data(data) = &mut target
             {
                 read_back(device, &readbacks, previous, data, w, stride)?;
-            }
-        }
-        if let Some(encoder) = band_encoder {
-            rawtonic_rawdecode::gpu_submit::submit(
-                device,
-                queue,
-                "edge fringe band",
-                0,
-                Some(encoder.finish()),
-            );
-            let (sender, done) = std::sync::mpsc::channel();
-            queue.on_submitted_work_done(move || {
-                let _ = sender.send(());
-            });
-            if let Some(previous) = in_flight.replace(done) {
-                wait_for(device, &previous)?;
             }
         }
     }
