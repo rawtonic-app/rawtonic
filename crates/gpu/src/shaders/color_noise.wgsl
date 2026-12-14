@@ -217,7 +217,9 @@ fn reconstruct_level(@builtin(global_invocation_id) id: vec3<u32>) {
         // Far from every sample: taken for noise (color_noise.rs
         // `Tuning::aware_far`); the plain expansion too where the weights
         // would be within 0.1 % of each other (`AWARE_FLAT`).
-        let use_plain = nearest * inv2 > params.aware_far || (farthest - nearest) * inv2 < 1e-3;
+        // Mirror ms_expand_aware and color_noise.rs::noise_transition.
+        let fade = smoothstep(0.95 * params.aware_far, 1.05 * params.aware_far, nearest * inv2);
+        let use_plain = fade >= 1.0 || (farthest - nearest) * inv2 < 1e-3;
         var ra = vec2<f32>(0.0);
         var ca = vec2<f32>(0.0);
         var sw = 0.0;
@@ -234,8 +236,8 @@ fn reconstruct_level(@builtin(global_invocation_id) id: vec3<u32>) {
             }
         }
         if (!use_plain) {
-            r = ra / sw;
-            detail = f - ca / sw;
+            r = mix(ra / sw, r, fade);
+            detail = mix(f - ca / sw, detail, fade);
         }
     }
     textureStore(output_f32, t, vec4<f32>(r + k * detail + (1.0 - k) * follow, 0.0, 0.0));

@@ -223,9 +223,9 @@ pub fn apply(
     if let Some(axial) = plan.axial {
         axial::apply(data, w, h, stride, axial.noise(), axial.scale());
     }
-    suppress(data, w, h, stride, plan.radius, plan.keep_luminance);
+    let fades = suppress_with_fades(data, w, h, stride, plan.radius, plan.keep_luminance);
     if plan.colour_lines {
-        colour_lines(data, w, h, stride, plan.radius, plan.keep_luminance);
+        colour_lines(data, w, h, stride, plan.radius, plan.keep_luminance, &fades);
     }
     Ok(())
 }
@@ -699,13 +699,44 @@ fn keep_luminance(before: [f32; 3], after: [f32; 3], keep: bool) -> [f32; 3] {
     after.map(|c| c * k)
 }
 
+// Mirror edge_fringe.wgsl. Near zero, roundoff in the preceding lens
+// passes can change a channel's sign. Fade both corrections over a narrow
+// band of negative linear RGB, leaving wider excursions untouched.
+const FRINGE_FADE: f32 = 0.0005;
+
+fn fringe_weight(before: [f32; 3]) -> f32 {
+    let negative = (-before[0].min(before[1]).min(before[2])).max(0.0);
+    let t = (negative / FRINGE_FADE).min(1.0);
+    1.0 - t * t * (3.0 - 2.0 * t)
+}
+
+fn fringe_result(before: [f32; 3], after: [f32; 3], keep: bool, weight: f32) -> [f32; 3] {
+    let target = keep_luminance(before.map(|v| v.max(0.0)), after, keep);
+    std::array::from_fn(|c| before[c] + weight * (target[c] - before[c]))
+}
+
 /// Removes edge fringes in place. `data` holds `w × h` pixels of `stride`
 /// floats (RGB first). Each band of rows reads the unmodified image around
 /// it and returns its changes, which are written once all bands are done;
-/// with `keep`, each changed pixel keeps its luminance ([`keep_luminance`]).
+/// with `keep`, the correction preserves the luminance of the nonnegative
+/// input before blending back into the signed pixel.
 pub fn suppress(data: &mut [f32], w: usize, h: usize, stride: usize, r: usize, keep: bool) {
+    suppress_with_fades(data, w, h, stride, r, keep);
+}
+
+// Reuse the input weight in both stages. Recomputing it from a partially
+// corrected channel can turn a 2e-6 input difference into 0.05 after the
+// second fade. Only changed pixels inside the band need an entry.
+fn suppress_with_fades(
+    data: &mut [f32],
+    w: usize,
+    h: usize,
+    stride: usize,
+    r: usize,
+    keep: bool,
+) -> Vec<Vec<(usize, f32)>> {
     if w == 0 || h == 0 {
-        return;
+        return Vec::new();
     }
     let source: &[f32] = data;
     let across = w.div_ceil(TILE);
@@ -721,14 +752,27 @@ pub fn suppress(data: &mut [f32], w: usize, h: usize, stride: usize, r: usize, k
     data.par_chunks_mut(BAND * w * stride)
         .zip(changes.par_chunks(across))
         .enumerate()
-        .for_each(|(band, (rows, tiles))| {
+        .map(|(band, (rows, tiles))| {
+            let mut fades = Vec::new();
             let first = band * BAND * w;
             for &(i, red, blue) in tiles.iter().flatten() {
                 let px = &mut rows[(i - first) * stride..][..3];
                 let before = [px[0], px[1], px[2]];
-                px.copy_from_slice(&keep_luminance(before, [red, px[1], blue], keep));
+                let weight = fringe_weight(before);
+                if weight < 1.0 {
+                    fades.push((i, weight));
+                }
+                px.copy_from_slice(&fringe_result(
+                    before,
+                    [red, px[1].max(0.0), blue],
+                    keep,
+                    weight,
+                ));
             }
-        });
+            fades.sort_unstable_by_key(|&(i, _)| i);
+            fades
+        })
+        .collect()
 }
 
 /// The changes to the pixels of `rows` × `columns` of the `width × h`
@@ -843,7 +887,7 @@ fn suppress_tile(
             }
             let i = y * width + x_first + x;
             let px = &data[i * stride..][..3];
-            if px.iter().any(|&c| c < 0.0 || !c.is_finite()) {
+            if px.iter().any(|&c| c <= -FRINGE_FADE || !c.is_finite()) {
                 continue;
             }
             let (l, u0, v0) = (lum[e * w + x], du[e * w + x], dv[e * w + x]);
@@ -871,7 +915,15 @@ fn suppress_tile(
 /// windows that hold it (as a guided filter averages its models). Bands of
 /// rows read the unmodified image around them, as [`suppress`]; with
 /// `keep`, each changed pixel keeps its luminance ([`keep_luminance`]).
-fn colour_lines(data: &mut [f32], w: usize, h: usize, stride: usize, r: usize, keep: bool) {
+fn colour_lines(
+    data: &mut [f32],
+    w: usize,
+    h: usize,
+    stride: usize,
+    r: usize,
+    keep: bool,
+    fades: &[Vec<(usize, f32)>],
+) {
     if w == 0 || h == 0 {
         return;
     }
@@ -894,7 +946,12 @@ fn colour_lines(data: &mut [f32], w: usize, h: usize, stride: usize, r: usize, k
             for &(i, after) in tiles.iter().flatten() {
                 let px = &mut rows[(i - first) * stride..][..3];
                 let before = [px[0], px[1], px[2]];
-                px.copy_from_slice(&keep_luminance(before, after, keep));
+                let band = &fades[i / (BAND * w)];
+                let weight = match band.binary_search_by_key(&i, |&(index, _)| index) {
+                    Ok(j) => band[j].1,
+                    Err(_) => fringe_weight(before),
+                };
+                px.copy_from_slice(&fringe_result(before, after, keep, weight));
             }
         });
 }
@@ -1317,7 +1374,7 @@ fn colour_line_tile(
             }
             let i = y * width + x_first + x;
             let px = &data[i * stride..][..3];
-            if px.iter().any(|&c| c < 0.0 || !c.is_finite()) {
+            if px.iter().any(|&c| c <= -FRINGE_FADE || !c.is_finite()) {
                 continue;
             }
             let p = [
@@ -1523,6 +1580,16 @@ mod tests {
                 image::Rgb([0.8, 0.8, 0.8])
             }
         })
+    }
+
+    #[test]
+    fn fringe_correction_fades_below_zero() {
+        let after = [0.4, 0.5, 0.25];
+        for (blue, weight) in [(0.0, 1.0), (-0.00025, 0.5), (-0.0005, 0.0)] {
+            let before = [0.5, 0.5, blue];
+            let out = fringe_result(before, after, false, fringe_weight(before));
+            assert!((out[2] - (blue + weight * (after[2] - blue))).abs() < 1e-7);
+        }
     }
 
     #[test]
@@ -2001,19 +2068,37 @@ mod tests {
                     continue;
                 }
                 darker += usize::from(luma(a) < 0.97 * luma(p));
-                let (y0, y7) = (luma(p), luma(b));
-                assert!((y7 - y0).abs() <= 1e-5 * y0.max(1e-3), "{p:?} -> {b:?}");
+                // Compare the corrections after removing the signed input
+                // left in both results by the fade below zero.
+                let t = (-p[0].min(p[1]).min(p[2]) / FRINGE_FADE).clamp(0.0, 1.0);
+                let retained = t * t * (3.0 - 2.0 * t);
+                let correction =
+                    |v: &[f32; 3]| -> [f32; 3] { std::array::from_fn(|c| v[c] - retained * p[c]) };
+                let (a, b) = (correction(a), correction(b));
+                let y0 = luma(&p.map(|v| v.max(0.0)));
+                let y7 = luma(&b);
+                assert!(
+                    (y7 - (1.0 - retained) * y0).abs() <= 1e-5 * y0.max(1e-3),
+                    "{p:?} -> {b:?}"
+                );
                 // The same chromaticity as without `keep`.
-                let k = y7 / luma(a);
+                let k = y7 / luma(&a);
                 for c in 0..3 {
-                    assert!((b[c] - k * a[c]).abs() <= 1e-5 * b[c].abs().max(1e-3));
+                    // Subtracting the retained input loses precision when
+                    // the correction is small compared with that input.
+                    let roundoff = 4.0 * f32::EPSILON * (retained * p[c]).abs();
+                    assert!(
+                        (b[c] - k * a[c]).abs() <= 1e-5 * b[c].abs().max(1e-3) + roundoff,
+                        "{p:?} {a:?} {b:?} k={k}"
+                    );
                 }
             }
         }
         assert!(darker > 0, "the scenes show the stage darkening pixels");
         // The luminance and colour-line stages together on the processor
         // (the chromatic-aberration stage keeps its own rule): every pixel
-        // keeps its luminance. (Seed 2's scene holds infinite and NaN
+        // keeps its luminance up to the contribution of negative channels
+        // faded towards zero. (Seed 2's scene holds infinite and NaN
         // pixels; pixels without a positive luminance keep the stage's
         // values.)
         for (scene, noise) in [(branch(2), 0.0), (misregistered_patches(67, 50, 1), 0.01)] {
@@ -2046,9 +2131,15 @@ mod tests {
                 .iter()
                 .zip(after.as_chunks::<3>().0)
             {
+                if p.iter().any(|&v| v <= -FRINGE_FADE) {
+                    assert_eq!(p, q, "outside the fade band");
+                    continue;
+                }
                 let (y0, y1) = (luma(p), luma(q));
                 if y0 > 0.0 {
-                    assert!((y1 - y0).abs() <= 3e-5 * y0.max(1e-3), "{p:?} -> {q:?}");
+                    let tol = 3e-5 * y0.max(1e-3);
+                    let ceiling = luma(&p.map(|v| v.max(0.0)));
+                    assert!((y0 - tol..=ceiling + tol).contains(&y1), "{p:?} -> {q:?}");
                 }
             }
         }

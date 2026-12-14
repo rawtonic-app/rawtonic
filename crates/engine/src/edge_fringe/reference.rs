@@ -1,9 +1,9 @@
-//! The luminance stage and the colour-line stage as version 3 first
-//! shipped them (PR #189: whole rows per band, one window at a time): the
+//! The version 3 luminance and colour-line stages with the current input
+//! cutoff (PR #189, whole rows per band, one window at a time) are the
 //! oracles the tiled, vectorised stages must match bit for bit
 //! (`the_stages_match_the_reference_bit_for_bit`).
 
-use super::{EDGE_HIGH, EDGE_LOW, EPS, enc, near_some};
+use super::{EDGE_HIGH, EDGE_LOW, EPS, FRINGE_FADE, enc, near_some};
 use super::{LINE_EPS, MIX_FULL, MIX_NONE, PAIRS, TWO_COLOUR_FULL, TWO_COLOUR_NONE};
 
 /// `out[x]` = sum of `row` over `x - r ..= x + r` (edges repeated), using
@@ -137,7 +137,7 @@ pub(super) fn suppress_band(
             }
             let i = y * w + x;
             let px = &data[i * stride..][..3];
-            if px.iter().any(|&c| c < 0.0 || !c.is_finite()) {
+            if px.iter().any(|&c| c <= -FRINGE_FADE || !c.is_finite()) {
                 continue;
             }
             let (l, u0, v0) = (lum[e * w + x], du[e * w + x], dv[e * w + x]);
@@ -419,7 +419,7 @@ pub(super) fn colour_line_band(
             }
             let i = y * w + x;
             let px = &data[i * stride..][..3];
-            if px.iter().any(|&c| c < 0.0 || !c.is_finite()) {
+            if px.iter().any(|&c| c <= -FRINGE_FADE || !c.is_finite()) {
                 continue;
             }
             let p = [

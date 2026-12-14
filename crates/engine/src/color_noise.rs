@@ -926,7 +926,8 @@ fn expand_aware(
     // A sample far from every coarser one is taken for noise; where the
     // weights would differ by less than AWARE_FLAT (flat areas) the plain
     // expansion is the same.
-    if nearest * inv2 > far || (farthest - nearest) * inv2 < AWARE_FLAT {
+    let fade = noise_transition(nearest * inv2, far);
+    if fade >= 1.0 || (farthest - nearest) * inv2 < AWARE_FLAT {
         return (plain_r, plain_c);
     }
     let mut r = [0.0f32; CH];
@@ -940,7 +941,13 @@ fn expand_aware(
         }
         sw += w;
     }
-    (r.map(|v| v / sw), c.map(|v| v / sw))
+    let mix = |sum: Px, plain: Px| {
+        std::array::from_fn(|i| {
+            let aware = sum[i] / sw;
+            aware + fade * (plain[i] - aware)
+        })
+    };
+    (mix(r, plain_r), mix(c, plain_c))
 }
 
 /// e^−x for x ≥ 0 (relative error below 3e-5; at least e^−87, where the
@@ -1154,10 +1161,15 @@ fn aware_pass<const NX: usize, const NY: usize>(
             // A sample far from every coarser one is taken for noise;
             // where the weights would differ by less than AWARE_FLAT (flat
             // areas) the plain expansion is the same.
-            let plain =
-                nearest[b] * inv2s[b] > far || (farthest[b] - nearest[b]) * inv2s[b] < AWARE_FLAT;
+            let fade = noise_transition(nearest[b] * inv2s[b], far);
+            let plain = fade >= 1.0 || (farthest[b] - nearest[b]) * inv2s[b] < AWARE_FLAT;
             for c in 0..4 {
-                o[c][b] = if plain { p[c][b] } else { q[c][b] / sw[b] };
+                o[c][b] = if plain {
+                    p[c][b]
+                } else {
+                    let aware = q[c][b] / sw[b];
+                    aware + fade * (p[c][b] - aware)
+                };
             }
         }
         for (dst, src) in out.iter_mut().zip(&o) {
@@ -1169,6 +1181,17 @@ fn aware_pass<const NX: usize, const NY: usize>(
 /// Below this spread of the aware exponents (weights within 0.1 % of
 /// each other) the aware expansion is taken as the plain one.
 pub const AWARE_FLAT: f32 = 1e-3;
+
+// Same ±5% smoothstep as both colour noise shaders. Small rounding
+// differences must not switch an entire neighbourhood to another colour.
+fn noise_transition(value: f32, limit: f32) -> f32 {
+    let (lo, hi) = (0.95 * limit, 1.05 * limit);
+    if hi <= lo {
+        return f32::from(value > limit);
+    }
+    let t = ((value - lo) / (hi - lo)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
 
 /// Default of [`Tuning::aware_far`]: a sample 5 aware ranges from every
 /// coarser one (chosen on the reference files between 14 and 40: lower
@@ -2287,11 +2310,8 @@ pub fn guide_of(n: &[[f32; 2]; 9], guide: Guide, noise2: f32) -> [f32; 2] {
             match guide {
                 Guide::Switch(k) => {
                     let (da, db) = (n[4][0] - median[0], n[4][1] - median[1]);
-                    if da * da + db * db > k * k * noise2 {
-                        median
-                    } else {
-                        n[4]
-                    }
+                    let fade = noise_transition(da * da + db * db, k * k * noise2);
+                    std::array::from_fn(|c| (1.0 - fade) * n[4][c] + fade * median[c])
                 }
                 _ => median,
             }
@@ -2360,7 +2380,8 @@ pub fn speck_plane(
             // chroma outliers between two colours on a tiny luminance change.
             let swap =
                 strength * (SPECK_LUMA + 0.5 - (c0[2] - median[2]).abs() / sigma).clamp(0.0, 1.0);
-            if dc > limit && swap > 0.0 {
+            let swap = swap * noise_transition(dc, limit);
+            if swap > 0.0 {
                 [
                     c0[0] + swap * (median[0] - c0[0]),
                     c0[1] + swap * (median[1] - c0[1]),
@@ -3855,6 +3876,20 @@ mod tests {
             let mut sorted = p;
             sorted.sort_by(f32::total_cmp);
             assert_eq!(median9(p), sorted[4]);
+        }
+    }
+
+    #[test]
+    fn chroma_transitions_blend_at_the_threshold() {
+        assert_eq!(noise_transition(23.75, AWARE_FAR), 0.0);
+        assert!((noise_transition(25.0, AWARE_FAR) - 0.5).abs() < 1e-5);
+        assert_eq!(noise_transition(26.25, AWARE_FAR), 1.0);
+        let mut n = [[0.0; 2]; 9];
+        n[4][0] = 1.0;
+        let guide = guide_of(&n, Guide::Switch(1.0), 1.0);
+        let speck = speck_plane(3, 3, |x, y| [n[3 * y + x][0], 0.0, 0.0], 1.0, 1.0, 1.0);
+        for sample in [guide, speck[4]] {
+            assert!((sample[0] - 0.5).abs() < 1e-5);
         }
     }
 

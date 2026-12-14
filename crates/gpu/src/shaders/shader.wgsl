@@ -10320,6 +10320,13 @@ fn ms_expand(p: vec2<i32>) -> vec4<f32> {
 // `Tuning::range_plain`).
 var<private> ms_plain: vec4<f32> = vec4<f32>(0.0);
 
+// Mirror color_noise.rs::noise_transition. Blend over ±5% to keep
+// small rounding differences from switching the entire correction.
+fn ms_transition(value: f32, limit: f32) -> f32 {
+    if (limit <= 0.0) { return select(0.0, 1.0, value > limit); }
+    return smoothstep(0.95 * limit, 1.05 * limit, value);
+}
+
 // ms_expand with level 1 (xy) plain and its reconstruction (zw) aware: each
 // level-1 sample's weight also scaled by exp(-d^2 / aware2), d the distance
 // of its rebuilt chroma from `guide` (the pixel's chroma), so the
@@ -10368,7 +10375,8 @@ fn ms_expand_aware(p: vec2<i32>, guide: vec2<f32>, aware2: f32, both_aware: bool
     // A pixel far from every sample is taken for noise (color_noise.rs
     // `Tuning::aware_far`); where the weights would be within 0.1 % of each
     // other (`AWARE_FLAT`) the plain expansion is the same.
-    if (nearest * inv2 > adjustments.global.color_noise_aware_far || (farthest - nearest) * inv2 < 1e-3) { return plain; }
+    let fade = ms_transition(nearest * inv2, adjustments.global.color_noise_aware_far);
+    if (fade >= 1.0 || (farthest - nearest) * inv2 < 1e-3) { return plain; }
     var out = vec4<f32>(0.0);
     var sw = 0.0;
     for (var j: i32 = 0; j < 3; j = j + 1) {
@@ -10382,11 +10390,12 @@ fn ms_expand_aware(p: vec2<i32>, guide: vec2<f32>, aware2: f32, both_aware: bool
             sw += w;
         }
     }
+    let blended = mix(out / sw, plain, fade);
     if (both_aware) {
-        return out / sw;
+        return blended;
     }
     // Level 1 (xy) plainly, its reconstruction (zw) aware.
-    return vec4<f32>(plain.xy, out.zw / sw);
+    return vec4<f32>(plain.xy, blended.zw);
 }
 
 // The squared chroma gradient of the rebuilt level 1 (zw; central
@@ -10472,10 +10481,8 @@ fn ms_guide(coords_i: vec2<i32>, c0: vec2<f32>, mode: f32, is_raw: u32) -> vec2<
         return median;
     }
     let d = c0 - median;
-    if (dot(d, d) > adjustments.global.color_noise_guide_k2 * adjustments.global.color_noise_aware2) {
-        return median;
-    }
-    return c0;
+    let limit = adjustments.global.color_noise_guide_k2 * adjustments.global.color_noise_aware2;
+    return mix(c0, median, ms_transition(dot(d, d), limit));
 }
 
 // Version 9's range (color_noise.rs `rebuilt_range`): per component the
@@ -10522,8 +10529,8 @@ fn ms_speck_chroma(coords_i: vec2<i32>, c0: vec2<f32>, lp0: f32, limit: f32, lum
     let ml = ms_median9(l[0], l[1], l[2], l[3], l[4], l[5], l[6], l[7], l[8]);
     let dc = length(c0 - mc);
     let swap = strength * clamp(1.5 - abs(lp0 - ml.x) / luma_limit, 0.0, 1.0);
-    if (dc > limit && swap > 0.0) {
-        return mix(c0, mc, swap);
+    if (swap > 0.0) {
+        return mix(c0, mc, swap * ms_transition(dc, limit));
     }
     return c0;
 }
