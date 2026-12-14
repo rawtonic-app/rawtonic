@@ -1639,11 +1639,11 @@ pub fn apply_gps_from_kamadak(metadata: &mut Metadata, original_path: &Path) {
 }
 
 pub fn apply_gps_from_rawler(metadata: &mut Metadata, original_path_str: &str) {
-    let loader = rawler::RawLoader::new();
-    let Ok(raw_source) = rawler::rawsource::RawSource::new(Path::new(original_path_str)) else {
+    let Ok(raw_source) = rawler::rawsource::RawSource::new_lazy(Path::new(original_path_str))
+    else {
         return;
     };
-    let Ok(decoder) = loader.get_decoder(&raw_source) else {
+    let Ok(decoder) = rawler::get_decoder(&raw_source) else {
         return;
     };
     let Ok(meta) = decoder.raw_metadata(&raw_source, &Default::default()) else {
