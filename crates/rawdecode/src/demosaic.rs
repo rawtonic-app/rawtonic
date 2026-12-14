@@ -242,8 +242,8 @@ fn noise_blend(mosaic: &[f32], w: usize, h: usize, cfa: &CfaPattern) -> f32 {
         }
     }
     let sigma_global = 1.0484 * median(&mut diffs);
-    // Texture alone can take the green-pair estimate up to 0.009
-    // even at low ISO (notes: benchmark-results/xtdot2-2026-12-14).
+    // Keep the clamp off for the low-ISO point-light control (0.008845).
+    // See docs/testing/xtdot2.md for the controls and the pre-1.0 pixel policy.
     smoothstep(0.009, 0.012, sigma_global)
 }
 
@@ -302,7 +302,7 @@ fn ring(i: usize, w: usize) -> [usize; 16] {
 // Test isolation against the second strongest inner neighbour. A single
 // supporting neighbour is common even for noise after interpolation.
 // Taper back to zero beyond 3..5 sigma outside the envelope so bright
-// stars survive. See notes: benchmark-results/xtdot1n-2026-12-14.
+// strong peaks receive progressively less correction. See docs/testing/xtdot2.md.
 fn isolated_value(
     center: f32,
     base: f32,
@@ -440,8 +440,8 @@ fn clamp_mosaic(
 }
 
 // Raise the noise floor on textured edges using the quietest of four
-// overlapping 3x3 quadrants, each without the centre. The minimum of
-// four sample deviations underestimates noise by about 1/1.35.
+// overlapping 3x3 quadrants, each without the centre. Scale up the minimum
+// to compensate for the downward bias of choosing the quietest quadrant.
 fn local_noise(y: &[f32], i: usize, w: usize) -> f32 {
     let mut min_var = f32::INFINITY;
     for start in [i - 2 * w - 2, i - 2 * w, i - 2, i] {
