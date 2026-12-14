@@ -18,6 +18,13 @@ CHECK_LOG = HERE / "check-log.tsv"
 # Splits a gate run scores with its own blessed baseline: `val` (every run) and the check split `chk` (MESS1 fit
 # guard: photos no study fits on, scored with `--split chk` once for a final candidate, logged in check-log.tsv).
 GATED_SPLITS = ("val", "chk")
+# Independent private manifests and caches. Never publish sources or fetch these RAWs by name.
+FRESH_SPLITS = {"fresh": 16, "fresh-check": 8}
+FRESH_HASHES = (
+    "892c70a7782cfbedae31c77f4ea18b93ba900cc2770bd5bd708ae40c041fb118",
+    "aa0d8b1f0a6dfafe72eb0359a5becd8f9c07fc750da06960a8e6228458001aa1",
+)
+FRESH_LOG = HERE / "fresh-check-log.tsv"
 
 
 def baseline_path(split):
@@ -89,14 +96,14 @@ def read_tsv(path):
     return list(csv.DictReader(rows, delimiter="\t"))
 
 
-def load_set():
+def load_set(set_path=SET_TSV, edits_path=EDITS_TSV):
     """Photos (dict by id) and their edits (list of dicts with parsed recipe overrides)."""
-    photos = {r["id"]: r for r in read_tsv(SET_TSV)}
+    photos = {r["id"]: r for r in read_tsv(set_path)}
     for p in photos.values():
         p["tags"] = [] if p["tags"] == "-" else p["tags"].split(",")
         p["ref_w"], p["ref_h"] = int(p["ref_w"]), int(p["ref_h"])
     edits = []
-    for r in read_tsv(EDITS_TSV):
+    for r in read_tsv(edits_path):
         r["recipe"] = json.loads(r.pop("recipe_overrides"))
         # the Camera Raw default the edit's change is measured from: `def`, or a default render of the edit's own
         # reference batch (bases.tsv), so an edit is never measured against another Camera Raw version's default
@@ -114,10 +121,21 @@ def check_set(photos, edits, bases=None):
     """Integrity rules of the frozen set; a list of problems (empty = fine)."""
     problems = []
     cams = {}
+    fresh_cams = {}
+    hashes = set()
     for p in photos.values():
-        if p["camera"] in cams:
+        if p["raw_sha256"] in hashes:
+            problems.append(f"{p['id']}: duplicate RAW")
+        hashes.add(p["raw_sha256"])
+        if p["split"] in FRESH_SPLITS:
+            group = fresh_cams.setdefault(p["camera"], [])
+            if len(group) >= 2 or (group and group[0] != p["split"]):
+                problems.append(f"{p['camera']}: at most two fresh photos, both in the same split")
+            group.append(p["split"])
+        elif p["camera"] in cams:
             problems.append(f"camera {p['camera']} twice ({cams[p['camera']]}, {p['id']}): one photo per camera model")
-        cams[p["camera"]] = p["id"]
+        else:
+            cams[p["camera"]] = p["id"]
         if len(p["raw_sha256"]) != 64:
             problems.append(f"{p['id']}: raw SHA-256 malformed")
     keys = set()
@@ -143,9 +161,16 @@ def check_set(photos, edits, bases=None):
     for split in sorted({p["split"] for p in photos.values()}):
         ids = [i for i, p in photos.items() if p["split"] == split]
         for name, members in strata(photos, ids).items():
-            if len(members) < MIN_STRATUM:
-                problems.append(f"{split}: stratum {name} has {len(members)} photos (< {MIN_STRATUM})")
+            if len(members) < minimum(photos, members):
+                problems.append(f"{split}: stratum {name} has {len(members)} photos (< {minimum(photos, members)})")
     return problems
+
+
+def minimum(photos, members):
+    # Eight check photos cannot fill three bands of three. Require both in the band of two.
+    if photos[members[0]]["split"] == "fresh-check" and len(members) == 2:
+        return 2
+    return MIN_STRATUM
 
 
 def strata(photos, ids):
@@ -192,8 +217,8 @@ def decide(photos, ids, results, base, partial=False, compared=False, strict=Fal
         failures.append(f"{len(missing)} photo x edits have no baseline (bless the set first): {sorted(missing)[:5]}")
     for name, members in sorted(strata(photos, ids).items()) if not partial else []:
         n = sum(1 for m in members if m in scored)
-        if n < MIN_STRATUM:
-            failures.append(f"inconclusive: stratum {name} has {n} usable photos (< {MIN_STRATUM})")
+        if n < minimum(photos, members):
+            failures.append(f"inconclusive: stratum {name} has {n} usable photos (< {minimum(photos, members)})")
     for k, r in sorted(results.items()):
         if r.get("error") or k not in base:
             continue
