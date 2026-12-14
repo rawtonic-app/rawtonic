@@ -217,15 +217,58 @@ pub fn apply(
     stride: usize,
     plan: Plan,
 ) -> Result<(), String> {
-    if plan.gpu {
-        return gpu::apply(data, w, h, stride, plan);
+    let probe = std::env::var("RAWTONIC_WINDEF2N").unwrap_or_default();
+    let dump = |tag: &str, buf: &[f32]| {
+        if !probe.contains("dump") {
+            return;
+        }
+        const PTS: &[(usize, usize)] = &[
+            (4954, 3743),
+            (6768, 4060),
+            (7852, 3580),
+            (7403, 3199),
+            (5475, 3826),
+            (2834, 1404),
+            (2674, 767),
+            (2358, 350),
+            (7470, 972),
+            (3226, 3747),
+            (5847, 4076),
+            (7434, 3967),
+            (6466, 3858),
+        ];
+        eprintln!("WINDEF2N_DUMP {tag} ({w}x{h} stride={stride}):");
+        for &(x, y) in PTS {
+            if x < w && y < h {
+                let idx = (y * w + x) * stride;
+                eprintln!(
+                    "  ({x:4},{y:4}) R={:+.9e} G={:+.9e} B={:+.9e}",
+                    buf[idx],
+                    buf[idx + 1],
+                    buf[idx + 2]
+                );
+            }
+        }
+    };
+    dump("before_fringe", data);
+    if probe.contains("no_fringe") {
+        return Ok(());
+    }
+    let use_gpu = plan.gpu && !probe.contains("cpu_fringe");
+    if use_gpu {
+        let r = gpu::apply(data, w, h, stride, plan);
+        dump("after_fringe_gpu", data);
+        return r;
     }
     if let Some(axial) = plan.axial {
         axial::apply(data, w, h, stride, axial.noise(), axial.scale());
+        dump("after_axial_cpu", data);
     }
     suppress(data, w, h, stride, plan.radius, plan.keep_luminance);
+    dump("after_suppress_cpu", data);
     if plan.colour_lines {
         colour_lines(data, w, h, stride, plan.radius, plan.keep_luminance);
+        dump("after_lines_cpu", data);
     }
     Ok(())
 }
@@ -383,6 +426,11 @@ fn recipe_plan_with_noise(
 /// Whether [`apply_for_recipe_into_texture`] runs the recipe's pass on
 /// `image` at full resolution: version 5's GPU pass on RGB floats.
 pub fn runs_into_texture(image: &DynamicImage, adjustments: &serde_json::Value) -> bool {
+    if std::env::var("RAWTONIC_WINDEF2N").is_ok_and(|v| {
+        v.contains("cpu_fringe") || v.contains("no_tex_fringe") || v.contains("no_fringe")
+    }) {
+        return false;
+    }
     plan_for(FringeVersion::of(adjustments), 0.0, 1.0).gpu
         && image.width() > 0
         && image.height() > 0
@@ -723,10 +771,29 @@ pub fn suppress(data: &mut [f32], w: usize, h: usize, stride: usize, r: usize, k
         .enumerate()
         .for_each(|(band, (rows, tiles))| {
             let first = band * BAND * w;
+            let fix_fringe = std::env::var("RAWTONIC_WINDEF2N_FIX")
+                .ok()
+                .and_then(|v| v.parse::<u32>().ok())
+                .is_some_and(|b| b & 2 != 0);
+            let fringe_w: f32 = std::env::var("RAWTONIC_WINDEF2N_FRINGE_W")
+                .ok()
+                .and_then(|v| v.parse::<f32>().ok())
+                .unwrap_or(0.005);
             for &(i, red, blue) in tiles.iter().flatten() {
                 let px = &mut rows[(i - first) * stride..][..3];
                 let before = [px[0], px[1], px[2]];
-                px.copy_from_slice(&keep_luminance(before, [red, px[1], blue], keep));
+                if fix_fringe {
+                    let neg = (-before[0].min(before[1]).min(before[2])).max(0.0);
+                    let t = (neg / fringe_w).clamp(0.0, 1.0);
+                    let gamut_keep = 1.0 - t * t * (3.0 - 2.0 * t);
+                    let b_nn = [before[0].max(0.0), before[1].max(0.0), before[2].max(0.0)];
+                    let target = keep_luminance(b_nn, [red, b_nn[1], blue], keep);
+                    for c in 0..3 {
+                        px[c] = before[c] + gamut_keep * (target[c] - before[c]);
+                    }
+                } else {
+                    px.copy_from_slice(&keep_luminance(before, [red, px[1], blue], keep));
+                }
             }
         });
 }
@@ -843,7 +910,19 @@ fn suppress_tile(
             }
             let i = y * width + x_first + x;
             let px = &data[i * stride..][..3];
-            if px.iter().any(|&c| c < 0.0 || !c.is_finite()) {
+            let fix_fringe = std::env::var("RAWTONIC_WINDEF2N_FIX")
+                .ok()
+                .and_then(|v| v.parse::<u32>().ok())
+                .is_some_and(|b| b & 2 != 0);
+            let fringe_w: f32 = std::env::var("RAWTONIC_WINDEF2N_FRINGE_W")
+                .ok()
+                .and_then(|v| v.parse::<f32>().ok())
+                .unwrap_or(0.005);
+            if fix_fringe {
+                if px.iter().any(|&c| !c.is_finite()) || px[0].min(px[1]).min(px[2]) <= -fringe_w {
+                    continue;
+                }
+            } else if px.iter().any(|&c| c < 0.0 || !c.is_finite()) {
                 continue;
             }
             let (l, u0, v0) = (lum[e * w + x], du[e * w + x], dv[e * w + x]);
@@ -891,10 +970,29 @@ fn colour_lines(data: &mut [f32], w: usize, h: usize, stride: usize, r: usize, k
         .enumerate()
         .for_each(|(band, (rows, tiles))| {
             let first = band * LINE_BAND * w;
+            let fix_fringe = std::env::var("RAWTONIC_WINDEF2N_FIX")
+                .ok()
+                .and_then(|v| v.parse::<u32>().ok())
+                .is_some_and(|b| b & 2 != 0);
+            let fringe_w: f32 = std::env::var("RAWTONIC_WINDEF2N_FRINGE_W")
+                .ok()
+                .and_then(|v| v.parse::<f32>().ok())
+                .unwrap_or(0.005);
             for &(i, after) in tiles.iter().flatten() {
                 let px = &mut rows[(i - first) * stride..][..3];
                 let before = [px[0], px[1], px[2]];
-                px.copy_from_slice(&keep_luminance(before, after, keep));
+                if fix_fringe {
+                    let neg = (-before[0].min(before[1]).min(before[2])).max(0.0);
+                    let t = (neg / fringe_w).clamp(0.0, 1.0);
+                    let gamut_keep = 1.0 - t * t * (3.0 - 2.0 * t);
+                    let b_nn = [before[0].max(0.0), before[1].max(0.0), before[2].max(0.0)];
+                    let target = keep_luminance(b_nn, after, keep);
+                    for c in 0..3 {
+                        px[c] = before[c] + gamut_keep * (target[c] - before[c]);
+                    }
+                } else {
+                    px.copy_from_slice(&keep_luminance(before, after, keep));
+                }
             }
         });
 }
@@ -1317,7 +1415,19 @@ fn colour_line_tile(
             }
             let i = y * width + x_first + x;
             let px = &data[i * stride..][..3];
-            if px.iter().any(|&c| c < 0.0 || !c.is_finite()) {
+            let fix_fringe = std::env::var("RAWTONIC_WINDEF2N_FIX")
+                .ok()
+                .and_then(|v| v.parse::<u32>().ok())
+                .is_some_and(|b| b & 2 != 0);
+            let fringe_w: f32 = std::env::var("RAWTONIC_WINDEF2N_FRINGE_W")
+                .ok()
+                .and_then(|v| v.parse::<f32>().ok())
+                .unwrap_or(0.005);
+            if fix_fringe {
+                if px.iter().any(|&c| !c.is_finite()) || px[0].min(px[1]).min(px[2]) <= -fringe_w {
+                    continue;
+                }
+            } else if px.iter().any(|&c| c < 0.0 || !c.is_finite()) {
                 continue;
             }
             let p = [

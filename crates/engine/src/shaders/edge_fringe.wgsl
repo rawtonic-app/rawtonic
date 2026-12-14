@@ -23,6 +23,9 @@
 // and colour-line stages away from windows of some weight. The skipped
 // work would not change a pixel (as version 4's skips on the CPU).
 
+override WINDEF2N_FIX: u32 = 0u;
+override WINDEF2N_FRINGE_W: f32 = 0.005;
+
 struct Params {
     width: u32,
     rows: u32,
@@ -877,8 +880,20 @@ fn suppress_apply(
         return;
     }
     let p = px.xyz;
-    if !all_finite(p) || p.x < 0.0 || p.y < 0.0 || p.z < 0.0 {
-        return;
+    var gamut_keep = 1.0;
+    if (WINDEF2N_FIX & 2u) != 0u {
+        if !all_finite(p) {
+            return;
+        }
+        let neg = max(-min(p.x, min(p.y, p.z)), 0.0);
+        if neg >= WINDEF2N_FRINGE_W {
+            return;
+        }
+        gamut_keep = 1.0 - ramp(neg, 0.0, WINDEF2N_FRINGE_W);
+    } else {
+        if !all_finite(p) || p.x < 0.0 || p.y < 0.0 || p.z < 0.0 {
+            return;
+        }
     }
     var m0 = vec4<f32>(0.0);
     for (var j = 0; j <= 2 * r; j++) {
@@ -907,7 +922,12 @@ fn suppress_apply(
     }
     let red = nonneg(g + u0 + weight * (u1 - u0));
     let blue = nonneg(g + v0 + weight * (v1 - v0));
-    dst[i] = vec4<f32>(kept(p, vec3<f32>(red * red, p.y, blue * blue)), px.w);
+    if (WINDEF2N_FIX & 2u) != 0u {
+        let moved_kept = kept(nonneg3(p), vec3<f32>(red * red, nonneg(p.y), blue * blue));
+        dst[i] = vec4<f32>(p + gamut_keep * (moved_kept - p), px.w);
+    } else {
+        dst[i] = vec4<f32>(kept(p, vec3<f32>(red * red, p.y, blue * blue)), px.w);
+    }
 }
 
 // ---- Colour-line stage (`colour_lines`) ----
@@ -1169,9 +1189,22 @@ fn line_apply(
         return;
     }
     let p = px.xyz;
-    if !all_finite(p) || p.x < 0.0 || p.y < 0.0 || p.z < 0.0 {
-        return;
+    var gamut_keep = 1.0;
+    if (WINDEF2N_FIX & 2u) != 0u {
+        if !all_finite(p) {
+            return;
+        }
+        let neg = max(-min(p.x, min(p.y, p.z)), 0.0);
+        if neg >= WINDEF2N_FRINGE_W {
+            return;
+        }
+        gamut_keep = 1.0 - ramp(neg, 0.0, WINDEF2N_FRINGE_W);
+    } else {
+        if !all_finite(p) || p.x < 0.0 || p.y < 0.0 || p.z < 0.0 {
+            return;
+        }
     }
+    let p_nn = nonneg3(p);
     var m0 = vec4<f32>(0.0);
     var m1 = vec4<f32>(0.0);
     var m2 = 0.0;
@@ -1214,7 +1247,7 @@ fn line_apply(
         for (var c = 0u; c < 3u; c++) {
             let a = mean[c] + low * axis[c];
             let b = mean[c] + high * axis[c];
-            beyond = max(beyond, nonneg(max(min(a, b) - p[c], p[c] - max(a, b))));
+            beyond = max(beyond, nonneg(max(min(a, b) - p_nn[c], p_nn[c] - max(a, b))));
         }
         beyond = beyond / extent;
         share = clamp((MIX_NONE - beyond) / (MIX_NONE - MIX_FULL), 0.0, 1.0);
@@ -1231,14 +1264,19 @@ fn line_apply(
     let s12 = m1.w;
     let s22 = m2;
     let projected = vec3<f32>(
-        (m0.x + s00 * p.x + s01 * p.y + s02 * p.z) * ia,
-        (m0.y + s01 * p.x + s11 * p.y + s12 * p.z) * ia,
-        (m0.z + s02 * p.x + s12 * p.y + s22 * p.z) * ia,
+        (m0.x + s00 * p_nn.x + s01 * p_nn.y + s02 * p_nn.z) * ia,
+        (m0.y + s01 * p_nn.x + s11 * p_nn.y + s12 * p_nn.z) * ia,
+        (m0.z + s02 * p_nn.x + s12 * p_nn.y + s22 * p_nn.z) * ia,
     );
     let moved = vec3<f32>(
-        nonneg(p.x + weight * (projected.x - p.x)),
-        nonneg(p.y + weight * (projected.y - p.y)),
-        nonneg(p.z + weight * (projected.z - p.z)),
+        nonneg(p_nn.x + weight * (projected.x - p_nn.x)),
+        nonneg(p_nn.y + weight * (projected.y - p_nn.y)),
+        nonneg(p_nn.z + weight * (projected.z - p_nn.z)),
     );
-    dst[i] = vec4<f32>(kept(p, moved), px.w);
+    if (WINDEF2N_FIX & 2u) != 0u {
+        let moved_kept = kept(p_nn, moved);
+        dst[i] = vec4<f32>(p + gamut_keep * (moved_kept - p), px.w);
+    } else {
+        dst[i] = vec4<f32>(kept(p, moved), px.w);
+    }
 }

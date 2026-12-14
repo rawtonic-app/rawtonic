@@ -476,7 +476,8 @@ impl Tuning {
                     ..t
                 }),
                 (11, |t| Self {
-                    gpu_pyramid: true,
+                    gpu_pyramid: !std::env::var("RAWTONIC_WINDEF2N")
+                        .is_ok_and(|v| v.contains("cpu_cnr")),
                     ..t
                 }),
                 (12, |t| Self {
@@ -1149,15 +1150,40 @@ fn aware_pass<const NX: usize, const NY: usize>(
                 }
             }
         }
+        let fix_aware = std::env::var("RAWTONIC_WINDEF2N_FIX")
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok())
+            .is_some_and(|b| b & 4 != 0);
+        let aware_w: f32 = std::env::var("RAWTONIC_WINDEF2N_AWARE_W")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+            .unwrap_or(0.25);
         let mut o = [[0.0f32; B]; 4];
         for b in 0..B {
             // A sample far from every coarser one is taken for noise;
             // where the weights would differ by less than AWARE_FLAT (flat
             // areas) the plain expansion is the same.
-            let plain =
-                nearest[b] * inv2s[b] > far || (farthest[b] - nearest[b]) * inv2s[b] < AWARE_FLAT;
-            for c in 0..4 {
-                o[c][b] = if plain { p[c][b] } else { q[c][b] / sw[b] };
+            if fix_aware {
+                let ratio = nearest[b] * inv2s[b];
+                let lo = far * (1.0 - aware_w);
+                let span = (far * 2.0 * aware_w).max(1e-6);
+                let t = ((ratio - lo) / span).clamp(0.0, 1.0);
+                let far_t = t * t * (3.0 - 2.0 * t);
+                let flat = (farthest[b] - nearest[b]) * inv2s[b] < AWARE_FLAT;
+                for c in 0..4 {
+                    o[c][b] = if flat || far_t >= 1.0 {
+                        p[c][b]
+                    } else {
+                        let a = q[c][b] / sw[b];
+                        a + far_t * (p[c][b] - a)
+                    };
+                }
+            } else {
+                let plain = nearest[b] * inv2s[b] > far
+                    || (farthest[b] - nearest[b]) * inv2s[b] < AWARE_FLAT;
+                for c in 0..4 {
+                    o[c][b] = if plain { p[c][b] } else { q[c][b] / sw[b] };
+                }
             }
         }
         for (dst, src) in out.iter_mut().zip(&o) {

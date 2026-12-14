@@ -10,6 +10,9 @@
 //   threshold set while a slider moves (display frames), or prepared on the
 //   GPU (color_noise_pyramid.wgsl; version 11, display frames and exports).
 
+override WINDEF2N_FIX: u32 = 0u;
+override WINDEF2N_AWARE_W: f32 = 0.25;
+
 struct ColorNoiseParams {
     // Photo window the input texture holds (origin) and the photo's size.
     source_x: u32,
@@ -217,7 +220,12 @@ fn reconstruct_level(@builtin(global_invocation_id) id: vec3<u32>) {
         // Far from every sample: taken for noise (color_noise.rs
         // `Tuning::aware_far`); the plain expansion too where the weights
         // would be within 0.1 % of each other (`AWARE_FLAT`).
-        let use_plain = nearest * inv2 > params.aware_far || (farthest - nearest) * inv2 < 1e-3;
+        let far_t = select(
+            select(0.0, 1.0, nearest * inv2 > params.aware_far),
+            smoothstep(params.aware_far * (1.0 - WINDEF2N_AWARE_W), params.aware_far * (1.0 + WINDEF2N_AWARE_W), nearest * inv2),
+            (WINDEF2N_FIX & 4u) != 0u,
+        );
+        let use_plain = far_t >= 1.0 || (farthest - nearest) * inv2 < 1e-3;
         var ra = vec2<f32>(0.0);
         var ca = vec2<f32>(0.0);
         var sw = 0.0;
@@ -234,8 +242,10 @@ fn reconstruct_level(@builtin(global_invocation_id) id: vec3<u32>) {
             }
         }
         if (!use_plain) {
-            r = ra / sw;
-            detail = f - ca / sw;
+            let r_aware = ra / sw;
+            let d_aware = f - ca / sw;
+            r = mix(r_aware, r, far_t);
+            detail = mix(d_aware, detail, far_t);
         }
     }
     textureStore(output_f32, t, vec4<f32>(r + k * detail + (1.0 - k) * follow, 0.0, 0.0));

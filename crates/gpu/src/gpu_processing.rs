@@ -367,7 +367,20 @@ impl ChromaPipelines {
         // The workgroup tiles are filled whole before they are read; naga's
         // zero fill of them (one invocation writes every element while the
         // others wait at a barrier) only cost time.
-        let pipeline_of = |module: &wgpu::ShaderModule, entry: &str| {
+        let fix_bits: f64 = std::env::var("RAWTONIC_WINDEF2N_FIX")
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(0) as f64;
+        let aware_w: f64 = std::env::var("RAWTONIC_WINDEF2N_AWARE_W")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(0.25);
+        let pipeline_of = |module: &wgpu::ShaderModule, entry: &str, with_fix: bool| {
+            let constants: &[(&str, f64)] = if with_fix {
+                &[("WINDEF2N_FIX", fix_bits), ("WINDEF2N_AWARE_W", aware_w)]
+            } else {
+                &[]
+            };
             create_compute_pipeline(
                 device,
                 &wgpu::ComputePipelineDescriptor {
@@ -376,16 +389,16 @@ impl ChromaPipelines {
                     module,
                     entry_point: Some(entry),
                     compilation_options: wgpu::PipelineCompilationOptions {
+                        constants,
                         zero_initialize_workgroup_memory: false,
-                        ..Default::default()
                     },
                     cache: None,
                 },
                 CompileWeight::Tiny,
             )
         };
-        let pipeline = |entry: &str| pipeline_of(&module, entry);
-        let pyramid_pipeline = |entry: &str| pipeline_of(&pyramid, entry);
+        let pipeline = |entry: &str| pipeline_of(&module, entry, entry == "reconstruct_level");
+        let pyramid_pipeline = |entry: &str| pipeline_of(&pyramid, entry, false);
         Ok(Self {
             energy: pipeline("finest_energy")?,
             reconstruct: pipeline("reconstruct_level")?,
@@ -469,7 +482,7 @@ fn float_texture(
         usage: wgpu::TextureUsages::TEXTURE_BINDING
             | wgpu::TextureUsages::STORAGE_BINDING
             | wgpu::TextureUsages::COPY_DST
-            | if cfg!(test) {
+            | if cfg!(test) || std::env::var_os("RAWTONIC_WINDEF2N_PATCH").is_some() {
                 wgpu::TextureUsages::COPY_SRC
             } else {
                 wgpu::TextureUsages::empty()
@@ -2167,6 +2180,23 @@ fn prepare_color_noise(
         }
         chroma.key = Some(key);
     }
+    if let Ok(path) = std::env::var("RAWTONIC_WINDEF2N_PATCH") {
+        dump_windef2n_patches(
+            context,
+            &path,
+            "cpu_pyramid",
+            &cache.texture,
+            cache.width,
+            cache.height,
+            &chroma.packed,
+            chroma.window,
+            &pyramid.noise,
+            &pyramid.profile,
+            &thresholds,
+            base_sigma,
+            global,
+        );
+    }
     Ok(Some((
         chroma.packed_view.clone(),
         chroma.energy_view.clone(),
@@ -2288,6 +2318,23 @@ fn prepare_color_noise_on_gpu(
         }
         chroma.key = Some(key);
     }
+    if let Ok(path) = std::env::var("RAWTONIC_WINDEF2N_PATCH") {
+        dump_windef2n_patches(
+            context,
+            &path,
+            "gpu_pyramid",
+            &cache.texture,
+            cache.width,
+            cache.height,
+            &chroma.packed,
+            chroma.window,
+            &pyramid.measured.noise,
+            &pyramid.measured.profile,
+            &thresholds,
+            base_sigma,
+            global,
+        );
+    }
     let views = (chroma.packed_view.clone(), chroma.energy_view.clone());
     if !interactive {
         // An export renders once: the levels (about 1.3 times the input
@@ -2298,6 +2345,154 @@ fn prepare_color_noise_on_gpu(
         free_dropped_resources(&context.device);
     }
     Ok(Some(views))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dump_windef2n_patches(
+    context: &GpuContext,
+    path: &str,
+    mode: &str,
+    input_tex: &wgpu::Texture,
+    width: u32,
+    height: u32,
+    packed_tex: &wgpu::Texture,
+    window: [u32; 4],
+    noise: &[f32; color_noise::LEVELS],
+    profile: &[f32; color_noise::PROFILE_BINS],
+    thresholds: &[f32; color_noise::LEVELS],
+    base_sigma: f32,
+    global: &crate::image_processing::GlobalAdjustments,
+) {
+    const PTS: &[(u32, u32)] = &[
+        (4954, 3743),
+        (6768, 4060),
+        (7852, 3580),
+        (7403, 3199),
+        (5475, 3826),
+        (2834, 1404),
+        (2674, 767),
+        (2358, 350),
+        (7470, 972),
+        (3226, 3747),
+        (5847, 4076),
+        (7434, 3967),
+        (6466, 3858),
+    ];
+    let read_rgba16 = |tex: &wgpu::Texture, x0: u32, y0: u32, rw: u32, rh: u32| -> Vec<[f32; 4]> {
+        let bpp = 8u32;
+        let bpr = (rw * bpp).div_ceil(256) * 256;
+        let buf = context.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("windef2n_patch"),
+            size: u64::from(bpr * rh),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut enc = context.device.create_command_encoder(&Default::default());
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x: x0, y: y0, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buf,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(bpr),
+                    rows_per_image: Some(rh),
+                },
+            },
+            wgpu::Extent3d {
+                width: rw,
+                height: rh,
+                depth_or_array_layers: 1,
+            },
+        );
+        context.queue.submit(Some(enc.finish()));
+        let slice = buf.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        let _ = context.device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_secs(5)),
+        });
+        rx.recv().unwrap().unwrap();
+        let mapped = slice.get_mapped_range().unwrap();
+        let mut out = Vec::with_capacity((rw * rh) as usize);
+        for row in 0..rh {
+            let off = (row * bpr) as usize;
+            let row_u16: &[u16] = bytemuck::cast_slice(&mapped[off..off + (rw * bpp) as usize]);
+            for col in 0..rw as usize {
+                let c = col * 4;
+                out.push([
+                    half::f16::from_bits(row_u16[c]).to_f32(),
+                    half::f16::from_bits(row_u16[c + 1]).to_f32(),
+                    half::f16::from_bits(row_u16[c + 2]).to_f32(),
+                    half::f16::from_bits(row_u16[c + 3]).to_f32(),
+                ]);
+            }
+        }
+        drop(mapped);
+        buf.unmap();
+        out
+    };
+    let mut points = Vec::new();
+    for &(cx, cy) in PTS {
+        if cx >= width || cy >= height {
+            continue;
+        }
+        let ix0 = cx.saturating_sub(8);
+        let iy0 = cy.saturating_sub(8);
+        let irw = 17.min(width - ix0);
+        let irh = 17.min(height - iy0);
+        let inp = read_rgba16(input_tex, ix0, iy0, irw, irh);
+        let kx = cx / 2;
+        let ky = cy / 2;
+        let px0 = kx.saturating_sub(4);
+        let py0 = ky.saturating_sub(4);
+        let prw = 9.min(window[2] - px0);
+        let prh = 9.min(window[3] - py0);
+        let pck = read_rgba16(packed_tex, px0, py0, prw, prh);
+        points.push(serde_json::json!({
+            "x": cx, "y": cy,
+            "in_origin": [ix0, iy0], "in_size": [irw, irh], "input": inp,
+            "pk_origin": [px0, py0], "pk_size": [prw, prh], "packed": pck,
+        }));
+    }
+    let payload = serde_json::json!({
+        "mode": mode,
+        "width": width, "height": height,
+        "window": window,
+        "noise": noise,
+        "profile": profile,
+        "thresholds": thresholds,
+        "base_sigma": base_sigma,
+        "global": {
+            "color_noise": global.color_noise,
+            "color_noise_aware2": global.color_noise_aware2,
+            "color_noise_aware_far": global.color_noise_aware_far,
+            "color_noise_guide": global.color_noise_guide,
+            "color_noise_guide_k2": global.color_noise_guide_k2,
+            "color_noise_speck": global.color_noise_speck,
+            "color_noise_reduction": global.color_noise_reduction,
+            "luma_noise_reduction": global.luma_noise_reduction,
+            "sharpness": global.sharpness,
+            "sharpness_threshold": global.sharpness_threshold,
+            "sharpen_falloff": global.sharpen_falloff,
+            "noise_level": global.noise_level,
+            "baseline_exposure": global.baseline_exposure,
+            "tonemapper_mode": global.tonemapper_mode,
+            "base_curve": global.base_curve,
+            "gamut_mapping": global.gamut_mapping,
+            "profile_curve": global.profile_curve,
+            "camera_profile": global.camera_profile,
+        },
+        "points": points,
+    });
+    let _ = std::fs::write(path, serde_json::to_string_pretty(&payload).unwrap());
 }
 
 pub struct GpuProcessorState {
@@ -4554,7 +4749,7 @@ fn input_texture(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Textur
         // Tests read the texels back.
         usage: wgpu::TextureUsages::TEXTURE_BINDING
             | wgpu::TextureUsages::COPY_DST
-            | if cfg!(test) {
+            | if cfg!(test) || std::env::var_os("RAWTONIC_WINDEF2N_PATCH").is_some() {
                 wgpu::TextureUsages::COPY_SRC
             } else {
                 wgpu::TextureUsages::empty()
@@ -8727,6 +8922,20 @@ fn compile_detail_pipeline(
                     ("SHARPEN_VIEW", if mask_view { 1.0 } else { 0.0 }),
                     ("COLOR_NR_V12", if v12 { 1.0 } else { 0.0 }),
                     ("CA_SUBPIXEL", if ca { 1.0 } else { 0.0 }),
+                    (
+                        "WINDEF2N_FIX",
+                        std::env::var("RAWTONIC_WINDEF2N_FIX")
+                            .ok()
+                            .and_then(|v| v.parse::<u32>().ok())
+                            .unwrap_or(0) as f64,
+                    ),
+                    (
+                        "WINDEF2N_AWARE_W",
+                        std::env::var("RAWTONIC_WINDEF2N_AWARE_W")
+                            .ok()
+                            .and_then(|v| v.parse::<f64>().ok())
+                            .unwrap_or(0.25),
+                    ),
                 ],
                 ..Default::default()
             },
@@ -9142,6 +9351,18 @@ fn variant_constants(
     // pipelines compile without them and keep their bits.
     if prepared_layers {
         constants.push(("MIXER_PROBES", 1.0));
+    }
+    let fix_bits: f64 = std::env::var("RAWTONIC_WINDEF2N_FIX")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(0) as f64;
+    if fix_bits != 0.0 {
+        constants.push(("WINDEF2N_FIX", fix_bits));
+        let aware_w: f64 = std::env::var("RAWTONIC_WINDEF2N_AWARE_W")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(0.25);
+        constants.push(("WINDEF2N_AWARE_W", aware_w));
     }
     constants
 }

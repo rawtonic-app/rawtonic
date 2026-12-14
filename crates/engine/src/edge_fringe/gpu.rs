@@ -108,16 +108,29 @@ impl Pipelines {
         // sums of the rows its windows span, the group flags), so naga's
         // zero fill of them (one invocation writes all 1008 row sums while
         // the group waits) is left out: 16 % of the pass's GPU time.
+        let fix_bits: f64 = std::env::var("RAWTONIC_WINDEF2N_FIX")
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(0) as f64;
+        let fringe_w: f64 = std::env::var("RAWTONIC_WINDEF2N_FRINGE_W")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(0.005);
         let pipeline = |entry: &str| {
             let _compile = rawtonic_runtime::driver_compile::running();
+            let constants: &[(&str, f64)] = if entry == "suppress_apply" || entry == "line_apply" {
+                &[("WINDEF2N_FIX", fix_bits), ("WINDEF2N_FRINGE_W", fringe_w)]
+            } else {
+                &[]
+            };
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(entry),
                 layout: Some(&pipeline_layout),
                 module: &module,
                 entry_point: Some(entry),
                 compilation_options: wgpu::PipelineCompilationOptions {
+                    constants,
                     zero_initialize_workgroup_memory: false,
-                    ..Default::default()
                 },
                 cache: None,
             })

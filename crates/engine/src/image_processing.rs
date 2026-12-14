@@ -423,8 +423,11 @@ pub fn get_geometry_params_from_json(adjustments: &serde_json::Value) -> Geometr
         auto_ca_version: AutoCaVersion::of(adjustments).get(),
         auto_ca_versus_own: false,
         keep_negative: render.keeps_negative(),
-        f32_warp: render.f32_warp(),
-        gpu_warp: render.gpu_warp(),
+        f32_warp: render.f32_warp()
+            && !std::env::var("RAWTONIC_WINDEF2N").is_ok_and(|v| v.contains("f64_warp")),
+        gpu_warp: render.gpu_warp()
+            && !std::env::var("RAWTONIC_WINDEF2N")
+                .is_ok_and(|v| v.contains("cpu_warp") || v.contains("f64_warp")),
         srgb_base: false,
         manual_vignette_amount: lens.manual_vignette_amount.get() as f32,
         manual_vignette_midpoint: lens.manual_vignette_midpoint.get() as f32,
