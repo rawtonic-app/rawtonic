@@ -575,7 +575,7 @@ def _windows(de, valid, ref_clipped, ref_L):
         "p95": float(np.percentile(dv, 95)) if dv.size else float("nan"),
         "mean_hi": _mean(de, valid & (ref_L >= HI_L)),
         "mean_sh": _mean(de, valid & (ref_L <= SH_L)),
-        "worst_window": float(np.nanmax(unclipped)) if np.isfinite(unclipped).any() else float("nan"),
+        "worst_window": float(np.nanmax(unclipped)) if np.isfinite(unclipped).any() else None,
         "windows": int(ok.sum()), "window_px": int(win),
     }
     return s, out

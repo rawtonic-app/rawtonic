@@ -13,6 +13,16 @@ import gate
 import series  # noqa: E402
 
 
+class MissingWindowMaxima(unittest.TestCase):
+    def test_missing_maxima_warn_and_cannot_count_as_parity(self):
+        summary = {"median": 0.1, "clip_pp": 0.0, "worst_window": None, "chg_worst_window": None}
+        results = {("a", "wbc"): summary, ("a", "def"): {"worst_window": 0.1}}
+        self.assertFalse(logic.parity(summary))
+        self.assertEqual(logic.missing_window_maxima(results, "current"), [
+            "a/wbc (current): missing worst_window, chg_worst_window (no valid unclipped windows)",
+        ])
+
+
 class Detail(unittest.TestCase):
     def test_detail_baseline_covers_the_set(self):
         scores = json.loads(detail.BASELINE.read_text())["scores"]
