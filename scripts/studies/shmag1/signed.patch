@@ -1,0 +1,86 @@
+diff --git a/crates/gpu/src/shaders/shader.wgsl b/crates/gpu/src/shaders/shader.wgsl
+index 99c0f97a3..215a553ef 100644
+--- a/crates/gpu/src/shaders/shader.wgsl
++++ b/crates/gpu/src/shaders/shader.wgsl
+@@ -13549,0 +13550,3 @@ fn detail_stage(
++    if (is_raw == 1u) {
++        rgb = gamut_floor(rgb);
++    }
+diff --git a/crates/rawdecode/src/demosaic.rs b/crates/rawdecode/src/demosaic.rs
+index 95be2b21b..ce371c9b0 100644
+--- a/crates/rawdecode/src/demosaic.rs
++++ b/crates/rawdecode/src/demosaic.rs
+@@ -98 +98 @@ fn encode(v: f32) -> f32 {
+-    v.max(0.0).sqrt()
++    v.abs().sqrt().copysign(v)
+@@ -103,2 +103 @@ fn decode(v: f32) -> f32 {
+-    let v = v.max(0.0);
+-    v * v
++    v * v.abs()
+@@ -1133 +1132 @@ fn bayer_planes(tile: &Tile, buffers: &mut BayerBuffers) {
+-                let value = (h_est * disc + v_est * (1.0 - disc)).max(0.0);
++                let value = h_est * disc + v_est * (1.0 - disc);
+@@ -1236 +1235 @@ fn bayer_planes(tile: &Tile, buffers: &mut BayerBuffers) {
+-                out[k] = (g0[k] + (1.0 - disc) * p_est + disc * q_est).max(0.0);
++                out[k] = g0[k] + (1.0 - disc) * p_est + disc * q_est;
+@@ -1289 +1288 @@ fn bayer_planes(tile: &Tile, buffers: &mut BayerBuffers) {
+-                    out[k] = (gi + (1.0 - disc) * v_est + disc * h_est).max(0.0);
++                    out[k] = gi + (1.0 - disc) * v_est + disc * h_est;
+@@ -1484 +1483 @@ fn directional_tile(tile: &Tile, tables: &DirectionalTables) -> Vec<[f32; 3]> {
+-                            g.max(0.0)
++                            g
+@@ -1595 +1594 @@ fn directional_tile(tile: &Tile, tables: &DirectionalTables) -> Vec<[f32; 3]> {
+-                            o[x] = if wt > 0.0 { (g + s / wt).max(0.0) } else { g };
++                            o[x] = if wt > 0.0 { g + s / wt } else { g };
+@@ -1637 +1636 @@ fn directional_tile(tile: &Tile, tables: &DirectionalTables) -> Vec<[f32; 3]> {
+-                    greens[d][i] = (data[i] + (b * da + a * db) / (a + b)).max(0.0);
++                    greens[d][i] = data[i] + (b * da + a * db) / (a + b);
+diff --git a/crates/rawdecode/src/raw_processing.rs b/crates/rawdecode/src/raw_processing.rs
+index 659390a95..dcdb17888 100644
+--- a/crates/rawdecode/src/raw_processing.rs
++++ b/crates/rawdecode/src/raw_processing.rs
+@@ -491 +491 @@ fn develop_internal(
+-    let shadow_means = (black.unbiased()
++    let shadow_means = (false && black.unbiased()
+@@ -732,0 +733,2 @@ fn develop_internal(
++                        } else if is_rgb_mosaic && !fast_demosaic {
++                            [p[0], p[1], p[2]].map(|v| v * rescale_factor)
+diff --git a/crates/rawdecode/src/shaders/xtrans_demosaic.wgsl b/crates/rawdecode/src/shaders/xtrans_demosaic.wgsl
+index db2dab246..729bc53c6 100644
+--- a/crates/rawdecode/src/shaders/xtrans_demosaic.wgsl
++++ b/crates/rawdecode/src/shaders/xtrans_demosaic.wgsl
+@@ -144 +144 @@ fn green_pass(@builtin(global_invocation_id) id: vec3<u32>) {
+-            value = select(max(g, 0.0), clamp(g, lo, hi), lo <= hi);
++            value = select(g, clamp(g, lo, hi), lo <= hi);
+@@ -195 +195 @@ fn colour_pass(@builtin(global_invocation_id) id: vec3<u32>) {
+-            cand[(d * n + i) * 3u + x] = select(gi, max(gi + s / wt, 0.0), wt > 0.0);
++            cand[(d * n + i) * 3u + x] = select(gi, gi + s / wt, wt > 0.0);
+@@ -232 +232 @@ fn refine_pass(@builtin(global_invocation_id) id: vec3<u32>) {
+-        greens[d * n + i] = max(v + (b * da + a * db) / (a + b), 0.0);
++        greens[d * n + i] = v + (b * da + a * db) / (a + b);
+@@ -313 +313 @@ fn select_pass(@builtin(global_invocation_id) id: vec3<u32>) {
+-    let decoded = max(rgb, vec3<f32>(0.0));
++    let decoded = abs(rgb);
+@@ -315,3 +315,3 @@ fn select_pass(@builtin(global_invocation_id) id: vec3<u32>) {
+-    out_rgb[o] = decoded.x * decoded.x;
+-    out_rgb[o + 1u] = decoded.y * decoded.y;
+-    out_rgb[o + 2u] = decoded.z * decoded.z;
++    out_rgb[o] = rgb.x * decoded.x;
++    out_rgb[o + 1u] = rgb.y * decoded.y;
++    out_rgb[o + 2u] = rgb.z * decoded.z;
+diff --git a/crates/rawdecode/src/shaders/xtrans_pad.wgsl b/crates/rawdecode/src/shaders/xtrans_pad.wgsl
+index 5521b0305..aff1993ec 100644
+--- a/crates/rawdecode/src/shaders/xtrans_pad.wgsl
++++ b/crates/rawdecode/src/shaders/xtrans_pad.wgsl
+@@ -63 +63 @@ fn pad_pass(@builtin(global_invocation_id) id: vec3<u32>) {
+-    padded[id.y * pad_params.padded_width + id.x] = sqrt(max(value, 0.0));
++    padded[id.y * pad_params.padded_width + id.x] = sign(value) * sqrt(abs(value));
+diff --git a/third_party/rawler/src/imgop/raw.rs b/third_party/rawler/src/imgop/raw.rs
+index 0352ae794..8a86eb204 100644
+--- a/third_party/rawler/src/imgop/raw.rs
++++ b/third_party/rawler/src/imgop/raw.rs
+@@ -162,3 +162 @@ pub fn correct_blacklevel_cfa(raw: &mut [f32], width: usize, _height: usize, bla
+-  let clip = |v: f32| {
+-    if v.is_sign_negative() { 0.0 } else { v }
+-  };
++  let clip = |v: f32| v; // SHMAG1: retain signed CFA samples.
