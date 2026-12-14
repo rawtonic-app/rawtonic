@@ -1355,7 +1355,7 @@ fn decode(path: &std::path::Path, repeats: u32, fast: bool) -> Result<()> {
         "noise_level": measures.and_then(|m| m.noise_level),
         "image_key": measures.and_then(|m| m.image_key),
         "airlight": measures.and_then(|m| m.airlight),
-        "measures": "rawdecode only: file bytes in memory to oriented linear RGB (CPU demosaic, system allocator); excludes file read, GPU develop, encoding and the app's mimalloc tuning",
+        "measures": "rawdecode only: file bytes in memory to oriented linear RGB (CPU demosaic); excludes file read, GPU develop and encoding",
     }))
 }
 fn export(args: ExportArgs) -> Result<()> {
