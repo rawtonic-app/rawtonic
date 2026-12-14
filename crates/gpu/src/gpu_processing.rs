@@ -310,7 +310,7 @@ pub struct ChromaGpu {
     /// Level 1 (xy) and its reconstruction (zw), Rgba16Float.
     packed: wgpu::Texture,
     packed_view: wgpu::TextureView,
-    /// The finest level's local energy per input pixel, R32Float.
+    /// Finest energy (R32Float) or guided chroma and structure (RGBA16Float).
     energy_view: wgpu::TextureView,
     /// Display frames: the coarse levels, rebuilt on the GPU.
     reconstruction: Option<ChromaReconstruction>,
@@ -349,6 +349,7 @@ pub struct ChromaPipelines {
     coherent_gradient: wgpu::ComputePipeline,
     prepare_level: wgpu::ComputePipeline,
     finest_energy: wgpu::ComputePipeline,
+    guided_chroma: wgpu::ComputePipeline,
     smooth_coarsest: wgpu::ComputePipeline,
 }
 
@@ -397,6 +398,7 @@ impl ChromaPipelines {
             coherent_gradient: pyramid_pipeline("coherent_gradient")?,
             prepare_level: pyramid_pipeline("prepare_level")?,
             finest_energy: pyramid_pipeline("finest_energy")?,
+            guided_chroma: pyramid_pipeline("guided_chroma")?,
             smooth_coarsest: pyramid_pipeline("smooth_coarsest")?,
         })
     }
@@ -422,7 +424,7 @@ struct ColorNoiseParams {
     /// (`PreparedLevel::guide`, in the luminance-following texture's zw),
     /// 0 for the finer sample's own chroma.
     guide: f32,
-    _pad: f32,
+    expand_only: u32,
     /// The colour noise profile by brightness (`ChromaPyramid::profile`),
     /// for the finest level's energy and the aware expansion.
     profile: [f32; color_noise::PROFILE_BINS],
@@ -1166,7 +1168,11 @@ fn color_noise_thresholds(
     }
     key[color_noise::LEVELS] = tuning.steepness.to_bits();
     key[color_noise::LEVELS + 1] = *version as u32;
-    global.color_noise[1] = thresholds[0];
+    global.color_noise[1] = if tuning.exact_luma_base {
+        thresholds[0] / (noise[0] * tuning.multiple(0, noise[0])).max(1e-10)
+    } else {
+        thresholds[0]
+    };
     global.color_noise[2] = tuning.steepness;
     global.color_noise[3] = tuning.finest_edge2(&thresholds, &noise);
     global.color_noise_aware2 = tuning.finest_aware2(&thresholds, &noise);
@@ -1177,6 +1183,66 @@ fn color_noise_thresholds(
 }
 
 impl ChromaGpu {
+    /// Filter the full-resolution detail without decimation. Both range
+    /// widths follow the source measurement, so exposure changes scale the
+    /// guide and its tolerance together. The result is independent of the
+    /// sliders and can stay with the source across interactive edits.
+    fn guided_chroma(
+        context: &GpuContext,
+        pipelines: &ChromaPipelines,
+        input: &wgpu::TextureView,
+        size: [u32; 2],
+        is_raw: bool,
+        measured: &color_noise::NoiseMeasurement,
+    ) -> wgpu::TextureView {
+        let plane = || {
+            empty_view(
+                context,
+                "Guided chroma",
+                size,
+                wgpu::TextureFormat::Rgba16Float,
+            )
+        };
+        let (result, scratch) = (plane(), plane());
+        let mut encoder = context.device.create_command_encoder(&Default::default());
+        // Include the second band: demosaicing correlates adjacent pixels.
+        let sigma_l = 1.1 * measured.luma_noise[0].hypot(measured.luma_noise[1]);
+        let sigma_c = 2.6 * measured.noise[0].max(2.5 * measured.noise[1]);
+        let inverse = |s: f32| 0.5 / s.max(1e-5).powi(2);
+        for (stride, src, dst) in [
+            (1, input, &scratch),
+            (2, &scratch, &result),
+            (4, &result, &scratch),
+            (8, &scratch, &result),
+        ] {
+            let params = PyramidParams {
+                fine_size: size,
+                is_raw: u32::from(is_raw),
+                stride,
+                inv_s: inverse(sigma_l),
+                inv_r: inverse(sigma_c / (stride as f32).powf(0.35)),
+                ..Default::default()
+            };
+            pyramid_pass(
+                context,
+                &mut encoder,
+                &pipelines.guided_chroma,
+                Some(&params),
+                &[(0, texture_view(src)), (8, texture_view(dst))],
+                size,
+                16,
+            );
+        }
+        gpu_submit::submit(
+            &context.device,
+            &context.queue,
+            "guided chroma",
+            0,
+            Some(encoder.finish()),
+        );
+        result
+    }
+
     /// Textures for an input texture holding `source` of a `width` x
     /// `height` photo, with level 1 and `rebuilt` (or level 1 again) for
     /// the level-1 `window`; computes the finest level's energy.
@@ -1190,6 +1256,7 @@ impl ChromaGpu {
         height: u32,
         is_raw: bool,
         pyramid: &ChromaPyramid,
+        guided: bool,
         rebuilt: Option<&color_noise::Plane>,
         window: [u32; 4],
     ) -> Self {
@@ -1209,25 +1276,38 @@ impl ChromaGpu {
             window,
             packed,
             packed_view,
-            energy_view: empty_view(
-                context,
-                "Chroma finest energy",
-                [source.width, source.height],
-                wgpu::TextureFormat::R32Float,
-            ),
+            energy_view: if guided {
+                Self::guided_chroma(
+                    context,
+                    pipelines,
+                    input,
+                    [source.width, source.height],
+                    is_raw,
+                    &pyramid.measurement(),
+                )
+            } else {
+                empty_view(
+                    context,
+                    "Chroma finest energy",
+                    [source.width, source.height],
+                    wgpu::TextureFormat::R32Float,
+                )
+            },
             reconstruction: None,
             gpu: false,
         };
-        chroma.compute_energy(
-            context,
-            pipelines,
-            input,
-            source,
-            [width, height],
-            is_raw,
-            [level1.width as u32, level1.height as u32],
-            pyramid.profile,
-        );
+        if !guided {
+            chroma.compute_energy(
+                context,
+                pipelines,
+                input,
+                source,
+                [width, height],
+                is_raw,
+                [level1.width as u32, level1.height as u32],
+                pyramid.profile,
+            );
+        }
         chroma
     }
 
@@ -1238,20 +1318,25 @@ impl ChromaGpu {
         context: &GpuContext,
         pipelines: &ChromaPipelines,
         input: &wgpu::TextureView,
-        width: u32,
-        height: u32,
+        size: [u32; 2],
+        guided: bool,
         is_raw: bool,
         pyramid: &GpuPyramid,
     ) -> Result<Self, String> {
         let mut chroma = Self::packed_from_gpu_pyramid(context, pipelines, pyramid);
-        chroma.compute_finest_energy(
-            context,
-            pipelines,
-            input,
-            [width, height],
-            is_raw,
-            pyramid.measured.profile,
-        )?;
+        if guided {
+            chroma.energy_view =
+                Self::guided_chroma(context, pipelines, input, size, is_raw, &pyramid.measured);
+        } else {
+            chroma.compute_finest_energy(
+                context,
+                pipelines,
+                input,
+                size,
+                is_raw,
+                pyramid.measured.profile,
+            )?;
+        }
         Ok(chroma)
     }
 
@@ -1386,7 +1471,7 @@ impl ChromaGpu {
             aware_inv2: 0.0,
             aware_far: 0.0,
             guide: 0.0,
-            _pad: 0.0,
+            expand_only: 0,
             profile,
         };
         let packed_view = &self.packed_view;
@@ -1878,7 +1963,7 @@ fn reconstruct_params(
         aware_inv2: tuning.aware_inv2(l, thresholds, noise),
         aware_far: tuning.aware_far,
         guide: 0.0,
-        _pad: 0.0,
+        expand_only: u32::from(tuning.exact_luma_base && l < 3),
         profile,
     }
 }
@@ -2140,6 +2225,7 @@ fn prepare_color_noise(
             cache.height,
             global.is_raw_image != 0,
             &pyramid,
+            false,
             None,
             window,
         ))
@@ -2191,7 +2277,13 @@ fn prepare_color_noise_on_gpu(
     let given = adjustments.color_noise_measurement.as_deref().copied();
     let global = &mut adjustments.uniforms.global;
     let is_raw = global.is_raw_image != 0;
-    if cache.chroma_gpu.as_ref().is_some_and(|chroma| !chroma.gpu) {
+    // The finest texture changes meaning between the two GPU filters.
+    if cache.chroma_gpu.as_ref().is_some_and(|chroma| {
+        !chroma.gpu
+            || chroma
+                .key
+                .is_none_or(|key| key[color_noise::LEVELS + 1] != versioned.0 as u32)
+    }) {
         cache.chroma_gpu = None;
     }
     let pipelines = processor.chroma_pipelines.as_ref();
@@ -2255,8 +2347,8 @@ fn prepare_color_noise_on_gpu(
             context,
             pipelines,
             &cache.texture_view,
-            cache.width,
-            cache.height,
+            [cache.width, cache.height],
+            versioned.1.exact_luma_base,
             is_raw,
             pyramid,
         )?));
@@ -15833,7 +15925,12 @@ fn render_in_windows(
             &pyramid.noise,
             &versioned,
         );
-        let rebuilt = pyramid.reconstruct(&thresholds, base_sigma, &tuning);
+        let rebuilt = pyramid.reconstruct_bands(
+            &thresholds,
+            base_sigma,
+            &tuning,
+            if tuning.exact_luma_base { 3 } else { 1 },
+        );
         let level1 = &pyramid.levels[0];
         request.adjustments.uniforms.global.color_noise_window =
             [0, 0, level1.width as u32, level1.height as u32];
@@ -15893,6 +15990,7 @@ fn render_in_windows(
                 height,
                 is_raw,
                 pyramid,
+                tuning.exact_luma_base,
                 Some(rebuilt),
                 level_window,
             )

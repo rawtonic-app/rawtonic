@@ -1953,6 +1953,18 @@ impl ChromaPyramid {
         base_sigma: f32,
         tuning: &Tuning,
     ) -> Plane {
+        self.reconstruct_bands(thresholds, base_sigma, tuning, 1)
+    }
+
+    /// Rebuild through level one, expanding only below `first_detail`.
+    /// Windowed GPU renders can then supply the fine bands at full resolution.
+    pub fn reconstruct_bands(
+        &self,
+        thresholds: &[f32; LEVELS],
+        base_sigma: f32,
+        tuning: &Tuning,
+        first_detail: usize,
+    ) -> Plane {
         if thresholds[1..].iter().all(|t| *t <= 0.0) {
             return self.levels[0].clone();
         }
@@ -1967,7 +1979,11 @@ impl ChromaPyramid {
             let level = &prepared.levels[l - 1];
             let t2 = thresholds[l] * thresholds[l];
             let edge2 = tuning.edge_scale2(l, thresholds[l], &noise);
-            let aware_inv2 = tuning.aware_inv2(l, thresholds, &noise);
+            let aware_inv2 = if l < first_detail {
+                0.0
+            } else {
+                tuning.aware_inv2(l, thresholds, &noise)
+            };
             let mut data = vec![[0.0f32; CH]; fine.width * fine.height];
             data.par_chunks_mut(fine.width).enumerate().for_each_init(
                 AwareRow::default,
@@ -1996,6 +2012,12 @@ impl ChromaPyramid {
                     }
                     for (x, v) in row.iter_mut().enumerate() {
                         let i = y * fine.width + x;
+                        // Match the GPU's expand_only on windowed renders:
+                        // the undecimated passes supply these fine bands.
+                        if l < first_detail {
+                            *v = expand_at(&rebuilt, x, y);
+                            continue;
+                        }
                         let k = level_keep(level.size2[i], t2, level.edge[i], edge2, steepness);
                         *v = if aware_inv2 > 0.0 {
                             let (r, c, f) = (scratch.rebuilt[x], scratch.coarse[x], line[x]);

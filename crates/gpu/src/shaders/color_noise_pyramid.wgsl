@@ -515,3 +515,60 @@ fn smooth_coarsest(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     textureStore(out_level, id.xy, vec4<f32>(sum / sw, c.z, c.w));
 }
+
+// Undecimated fine chroma. Keep the same square-root luminance guide
+// through all four scales. Intermediate texels hold chroma, guide and
+// the confidence that luminance structure rises above the noise.
+@group(0) @binding(8) var out_guided: texture_storage_2d<rgba16float, write>;
+
+fn guided_sample(q: vec2<i32>) -> vec3<f32> {
+    let p = clamp(q, vec2<i32>(0), vec2<i32>(params.fine_size) - vec2<i32>(1));
+    if (params.stride == 1u) {
+        let rgb = source_rgb(p);
+        return vec3<f32>(chroma(rgb), sqrt(max(dot(rgb, LUMA), 0.0)));
+    }
+    return textureLoad(fine, p, 0).xyz;
+}
+
+@compute @workgroup_size(16, 16, 1)
+fn guided_chroma(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (any(id.xy >= params.fine_size)) { return; }
+    let p = vec2<i32>(id.xy);
+    let centre = guided_sample(p);
+    var guide = centre.xy;
+    // Avoid anchoring the first pass on an isolated colour speck.
+    if (params.stride == 1u) {
+        var sum = vec3<f32>(0.0);
+        for (var j = -1; j <= 1; j++) {
+            for (var i = -1; i <= 1; i++) {
+                let v = guided_sample(p + vec2<i32>(i, j));
+                let d = v.z - centre.z;
+                sum += vec3<f32>(v.xy, 1.0) * exp(-d * d * params.inv_s);
+            }
+        }
+        guide = sum.xy / sum.z;
+    }
+    var value = vec3<f32>(0.0);
+    var energy = 0.0;
+    var mean_delta = 0.0;
+    for (var j = -1; j <= 1; j++) {
+        for (var i = -1; i <= 1; i++) {
+            let q = p + vec2<i32>(i, j) * i32(params.stride);
+            let v = guided_sample(q);
+            let dl = v.z - centre.z;
+            let dc = v.xy - guide;
+            let w = select(0.5, 1.0, i == 0) * select(0.5, 1.0, j == 0);
+            value += vec3<f32>(v.xy, 1.0) * w * exp(-dl * dl * params.inv_s - dot(dc, dc) * params.inv_r);
+            energy += w * dl * dl;
+            mean_delta += w * dl;
+        }
+    }
+    // Use the coarse reconstruction in smooth areas. The 1-2-1 weights
+    // sum to four and inv_s is half the inverse luminance variance.
+    // Centre the variance on the neighbourhood mean. An isolated noisy
+    // centre must not decide that the whole stencil contains an edge.
+    let variance = max(energy - 0.25 * mean_delta * mean_delta, 0.0);
+    let structure = smoothstep(1.5, 3.5, sqrt(variance * 0.5 * params.inv_s));
+    let ab = select(guide, value.xy / max(value.z, 1e-10), value.z > 1e-10);
+    textureStore(out_guided, p, vec4<f32>(ab, centre.z, structure));
+}

@@ -39,7 +39,7 @@ struct ColorNoiseParams {
     // (color_noise.rs `PreparedLevel::guide`, third_texture zw), 0: the
     // finer sample's own chroma.
     guide: f32,
-    _pad2: f32,
+    expand_only: u32,
     // Colour noise by brightness relative to the photo's (8 bins of
     // square-root luminance, color_noise.rs `profile_at`).
     profile: array<vec4<f32>, 2>,
@@ -174,6 +174,12 @@ fn reconstruct_level(@builtin(global_invocation_id) id: vec3<u32>) {
     let n = vec2<i32>(textureDimensions(second_texture)) - vec2<i32>(1);
     let k = max(gain(level.z, params.threshold2, params.steepness), gain(level.w, params.edge2, params.steepness));
     var r = expand(second_texture, p, n, vec2<i32>(0)).xy;
+    // Levels 1 and 2 only carry the coarse reconstruction to full
+    // resolution when the undecimated passes provide the fine detail.
+    if (params.expand_only != 0u) {
+        textureStore(output_f32, t, vec4<f32>(r, 0.0, 0.0));
+        return;
+    }
     var detail = level.xy;
     if (params.aware_inv2 > 0.0) {
         // The finer sample's own chroma guides the weights; the detail is

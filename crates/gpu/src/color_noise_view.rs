@@ -440,20 +440,31 @@ pub fn reduced_render_input(
                 base_sigma,
                 &versioned.1,
             )?;
-            let profile = pyramid.measured.profile;
+            let measured = pyramid.measured;
             drop(pyramid);
             free_dropped_resources(&context.device);
             if !wait_for_compiles(stop) {
                 return Ok(None);
             }
-            chroma.compute_finest_energy(
-                context,
-                &pipelines.chroma,
-                input,
-                [source_width, source_height],
-                is_raw,
-                profile,
-            )?;
+            if versioned.1.exact_luma_base {
+                chroma.energy_view = ChromaGpu::guided_chroma(
+                    context,
+                    &pipelines.chroma,
+                    input,
+                    [source_width, source_height],
+                    is_raw,
+                    &measured,
+                );
+            } else {
+                chroma.compute_finest_energy(
+                    context,
+                    &pipelines.chroma,
+                    input,
+                    [source_width, source_height],
+                    is_raw,
+                    measured.profile,
+                )?;
+            }
             Some(chroma)
         }
         None => None,

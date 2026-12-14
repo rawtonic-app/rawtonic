@@ -24659,6 +24659,7 @@ fn regions_filter_colour_noise_as_the_whole_photograph() {
     // Inside, and reaching the photograph's right and bottom edges.
     let crops = [(512, 352, 1408, 1088), (1344, 960, 1056, 840)];
     for profile in [
+        json!({ "colorNoiseReduction": 25, "colorNoiseVersion": 12 }),
         json!({ "colorNoiseReduction": 25, "colorNoiseVersion": 11 }),
         json!({ "colorNoiseReduction": 100, "colorNoiseVersion": 11 }),
         json!({ "colorNoiseReduction": 50, "colorNoiseVersion": 10 }),
@@ -26775,16 +26776,16 @@ fn multiscale_color_noise_version_11_renders_as_version_10() {
 
 #[test]
 #[ignore = "requires a native GPU"]
-fn multiscale_color_noise_version_11_display_frames_and_exports_agree() {
-    // Display frames and exports of version 11 take the same GPU path: the
+fn multiscale_color_noise_gpu_display_frames_and_exports_agree() {
+    // Display frames and exports of versions 11 and 12 take the same GPU path: the
     // same pixels from the same source, render after render, also after the
     // export freed the pyramid's levels and on a source kept across versions.
     let context = context();
     let (width, height) = (1500, 1000);
     let image = chroma_noise_frame(width, height);
     let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
-    for color in [25, 60] {
-        let profile = json!({"colorNoiseReduction": color, "colorNoiseVersion": 11});
+    for (version, color) in [(11, 25), (11, 60), (12, 25), (12, 60)] {
+        let profile = json!({"colorNoiseReduction": color, "colorNoiseVersion": version});
         let mut export_source = chroma_test_source(&context, &image);
         let export = render_chroma_source(
             &context,
@@ -26801,7 +26802,7 @@ fn multiscale_color_noise_version_11_display_frames_and_exports_agree() {
             &processor,
             &mut export_source,
             None,
-            &json!({"colorNoiseReduction": color + 5, "colorNoiseVersion": 11}),
+            &json!({"colorNoiseReduction": color + 5, "colorNoiseVersion": version}),
             false,
         );
         assert_ne!(export, again);
@@ -26828,16 +26829,16 @@ fn multiscale_color_noise_version_11_display_frames_and_exports_agree() {
         assert!(display_source.chroma_levels.is_some());
         // Switching versions on a kept source renders each as from a fresh
         // one.
-        let v10_profile = json!({"colorNoiseReduction": color, "colorNoiseVersion": 10});
-        let fresh10 = render_chroma_source(
+        let other_profile = json!({"colorNoiseReduction": color, "colorNoiseVersion": if version == 12 {11} else {10}});
+        let other_fresh = render_chroma_source(
             &context,
             &processor,
             &mut chroma_test_source(&context, &image),
             Some(&image),
-            &v10_profile,
+            &other_profile,
             true,
         );
-        assert_ne!(fresh10, display);
+        assert_ne!(other_fresh, display);
         for _ in 0..2 {
             assert!(
                 render_chroma_source(
@@ -26845,9 +26846,9 @@ fn multiscale_color_noise_version_11_display_frames_and_exports_agree() {
                     &processor,
                     &mut display_source,
                     Some(&image),
-                    &v10_profile,
+                    &other_profile,
                     true
-                ) == fresh10
+                ) == other_fresh
             );
             assert!(
                 render_chroma_source(
@@ -29037,8 +29038,16 @@ fn an_export_rebuilds_colour_noise_level_1_in_bands_bit_exactly() {
         let thresholds = tuning.thresholds(settings, &noise);
         let base_sigma = tuning.base_sigma(settings);
         let chroma = || {
-            ChromaGpu::from_gpu_pyramid(&context, &pipelines, &view, width, height, true, &pyramid)
-                .unwrap()
+            ChromaGpu::from_gpu_pyramid(
+                &context,
+                &pipelines,
+                &view,
+                [width, height],
+                false,
+                true,
+                &pyramid,
+            )
+            .unwrap()
         };
         let mut kept = chroma();
         kept.rebuild_on_gpu(
@@ -29107,7 +29116,13 @@ fn multiscale_color_noise_gpu_pyramid_stage_probe() {
             let prepare = t.elapsed().as_secs_f64() * 1000.0;
             let t = Instant::now();
             let mut chroma = ChromaGpu::from_gpu_pyramid(
-                &context, &pipelines, &view, width, height, true, &pyramid,
+                &context,
+                &pipelines,
+                &view,
+                [width, height],
+                false,
+                true,
+                &pyramid,
             )
             .unwrap();
             wait();
@@ -35227,4 +35242,84 @@ fn display_frame_ms(
         .poll(wgpu::PollType::wait_indefinitely())
         .unwrap();
     start.elapsed().as_secs_f64() * 1000.0
+}
+
+/// Full size, fresh source for each sample. Includes the main pass and
+/// 16-bit readback so a transfer of work between passes stays visible.
+#[test]
+#[ignore = "requires a native GPU; timing probe"]
+fn colour_noise_v12_export_timing() {
+    let context = context();
+    let (width, height) = (6000, 4000);
+    let image = chroma_noise_frame(width, height);
+    let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
+    for sample in 0..12 {
+        let mut source = chroma_test_source(&context, &image);
+        context
+            .device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        let profile = json!({"colorNoiseReduction": 25, "colorNoiseVersion": 12});
+        let start = Instant::now();
+        let pixels = render_chroma_source(&context, &processor, &mut source, None, &profile, false);
+        println!(
+            "colour 24 MP {sample}: {:.2} ms",
+            start.elapsed().as_secs_f64() * 1000.0
+        );
+        assert_eq!(pixels.len(), (width * height * 4) as usize);
+    }
+}
+
+/// Square-root noise on each side of a slanted step. Check for systematic
+/// colour bleeding in the first four pixels on either side, averaging along
+/// the edge to separate it from random residual noise.
+#[test]
+#[ignore = "requires a native GPU"]
+fn colour_noise_v12_keeps_a_slanted_colour_boundary() {
+    let context = context();
+    let (w, h) = (769, 513);
+    let edge = |y: u32| w / 2 + y / 8;
+    let mut state = 13u32;
+    let image = DynamicImage::ImageRgb32F(ImageBuffer::from_fn(w, h, |x, y| {
+        let rgb: [f32; 3] = if x < edge(y) {
+            [0.14, 0.14, 0.14]
+        } else {
+            [0.41, 0.22, 0.12]
+        };
+        image::Rgb(rgb.map(|c| {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            let noise = (state >> 8) as f32 / (1u32 << 24) as f32 - 0.5;
+            (c.sqrt() + 0.04 * noise).powi(2)
+        }))
+    }));
+    let out = render_source(
+        &context,
+        &image,
+        json!({"colorNoiseReduction":25, "colorNoiseVersion":12}),
+        RenderOutputPrecision::SixteenBit,
+    )
+    .to_rgb32f();
+    let colour = |offset: i32| {
+        let mut sum = [0.0; 2];
+        for y in 16..h - 16 {
+            let [r, g, b] = out
+                .get_pixel(edge(y).checked_add_signed(offset).unwrap(), y)
+                .0;
+            sum[0] += r - g;
+            sum[1] += b - g;
+        }
+        sum.map(|v| v / (h - 32) as f32)
+    };
+    let (left, right) = (colour(-64), colour(64));
+    assert!((left[0] - right[0]).abs() > 0.05);
+    for offset in -4..4 {
+        let reference = if offset < 0 { left } else { right };
+        let near = colour(offset);
+        for i in 0..2 {
+            assert!(
+                (near[i] - reference[i]).abs() < 0.01,
+                "offset {offset}: {near:?} vs {reference:?}"
+            );
+        }
+    }
 }

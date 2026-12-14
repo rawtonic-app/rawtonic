@@ -10575,6 +10575,19 @@ fn apply_color_noise_multiscale(
     // Version 5 decides the side by a guide from the 3 x 3 chroma
     // (color_noise.rs `Tuning::guide`).
     let guide_code = u32(round(adjustments.global.color_noise_guide));
+    // In structured areas use the undecimated fine levels. In smooth
+    // areas keep the pyramid's coarse blotch removal. The fine response
+    // is relative to the default threshold, one at Color 25 / Detail 50.
+    if (COLOR_NR_V12 && (guide_code & 131072u) != 0u) {
+        let fine = textureLoad(chroma_energy_texture, coords_i - vec2<i32>(adjustments.source_window.xy), 0);
+        let coarse = ms_expand(coords_i).zw;
+        let response = adjustments.global.color_noise.y;
+        let weight = fine.w / max(1.0, response);
+        let filtered = mix(coarse, fine.xy, weight);
+        let ab = mix(c0, filtered, min(1.0, response));
+        let chroma = vec3<f32>(ab.x, 0.0, ab.y) - vec3<f32>(LUMA_COEFF.r * ab.x + LUMA_COEFF.b * ab.y);
+        return nr_decode(vec3<f32>(nr_base_for_luma(chroma, new_luma)) + chroma);
+    }
     let edge2 = adjustments.global.color_noise.w;
     // Version 7 (code bit 64): an isolated off-colour pixel's detail is its
     // 3 x 3 median chroma, K = ((code >> 7) & 15) / 4 noise
@@ -10693,13 +10706,6 @@ fn apply_color_noise_multiscale(
     let l_new = get_luma(rgb_new);
     if (l_new > 1e-6) {
         rgb_new *= new_luma / l_new;
-    }
-    // Version 12 (code bit 131072, color_noise.rs `Tuning::exact_luma_base`):
-    // built on the (noise-reduced) luminance exactly, in place of the above
-    // (left as it was, after it, so older versions compile as they did).
-    if (COLOR_NR_V12 && (guide_code & 131072u) != 0u) {
-        let chroma = vec3<f32>(ab.x, 0.0, ab.y) - vec3<f32>(LUMA_COEFF.r * ab.x + LUMA_COEFF.b * ab.y);
-        return nr_decode(vec3<f32>(nr_base_for_luma(chroma, new_luma)) + chroma);
     }
     return rgb_new;
 }
