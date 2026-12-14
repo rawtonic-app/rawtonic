@@ -78,6 +78,13 @@ impl CfaPattern {
 
 const TILE: usize = 512;
 
+/// Tile size of the Bayer demosaic. The result does not depend on it (the
+/// kernel reads at most 11 pixels away, within `BORDER`). One thread runs
+/// a 512 px tile fastest per pixel (less border), but the whole decode on
+/// all cores was fastest with 128-192 px tiles (24-50 MP, M5 Pro: 192 px
+/// 6 % faster than 512 px; notes: benchmark-results/perf1-2026-12-14).
+const BAYER_TILE: usize = 192;
+
 /// Asked between tiles and bands whether the demosaic is still wanted
 /// (a prefetch gives way to the user's edits within a tile's time).
 pub type Cancel<'a> = &'a (dyn Fn() -> bool + Sync);
@@ -168,7 +175,7 @@ pub fn demosaic_unless(
 ) -> Result<Vec<[f32; 3]>, Cancelled> {
     assert_eq!(mosaic.len(), width * height);
     if cfa.is_bayer() {
-        run_tiled(mosaic, width, height, cfa, cancelled, bayer_tile)
+        run_bayer(mosaic, width, height, cfa, cancelled)
     } else {
         let blend = noise_blend(mosaic, width, height, cfa);
         let cleaned;
@@ -692,6 +699,7 @@ fn smooth_fine_grain(
 
 /// One tile with its border, in buffer coordinates. Buffer pixel (0, 0) is
 /// at absolute position (`top`, `left`), which may be negative.
+#[derive(Default)]
 struct Tile {
     data: Vec<f32>,
     colors: Vec<u8>,
@@ -766,34 +774,79 @@ fn extract_tile(
     th: usize,
     tw: usize,
 ) -> Tile {
+    let mut tile = Tile::default();
+    extract_tile_into(&mut tile, mosaic, width, height, cfa, y0, x0, th, tw);
+    tile
+}
+
+/// `extract_tile` into `tile`'s buffers, which are reused (every value is
+/// written).
+#[allow(clippy::too_many_arguments)]
+fn extract_tile_into(
+    tile: &mut Tile,
+    mosaic: &[f32],
+    width: usize,
+    height: usize,
+    cfa: &CfaPattern,
+    y0: usize,
+    x0: usize,
+    th: usize,
+    tw: usize,
+) {
     let w = tw + 2 * BORDER;
     let h = th + 2 * BORDER;
     let top = y0 as isize - BORDER as isize;
     let left = x0 as isize - BORDER as isize;
-    let mut data = vec![0.0f32; w * h];
-    let mut colors = vec![0u8; w * h];
+    tile.data.clear();
+    tile.data.resize(w * h, 0.0);
+    tile.colors.clear();
+    tile.colors.resize(w * h, 0);
+    tile.w = w;
+    tile.h = h;
+    tile.top = top;
+    tile.left = left;
+    // Columns of the buffer inside the image.
+    let inside_from = (-left).clamp(0, w as isize) as usize;
+    let inside_to = (width as isize - left).clamp(inside_from as isize, w as isize) as usize;
+    let first_phase = left.rem_euclid(cfa.width as isize) as usize;
     for r in 0..h {
         let ay = top + r as isize;
-        for c in 0..w {
-            let ax = left + c as isize;
-            let color = cfa.color(ay, ax);
-            colors[r * w + c] = color as u8;
-            data[r * w + c] = encode(
-                if ay >= 0 && ax >= 0 && (ay as usize) < height && (ax as usize) < width {
-                    mosaic[ay as usize * width + ax as usize]
-                } else {
-                    nearest_same_color(mosaic, width, height, cfa, ay, ax, color)
-                },
-            );
+        let pattern_row = ay.rem_euclid(cfa.height as isize) as usize * cfa.width;
+        let pattern_row = &cfa.colors[pattern_row..][..cfa.width];
+        let colors = &mut tile.colors[r * w..][..w];
+        let mut phase = first_phase;
+        for color in colors.iter_mut() {
+            *color = pattern_row[phase];
+            phase += 1;
+            if phase == cfa.width {
+                phase = 0;
+            }
         }
-    }
-    Tile {
-        data,
-        colors,
-        w,
-        h,
-        top,
-        left,
+        let data = &mut tile.data[r * w..][..w];
+        let row_inside = ay >= 0 && (ay as usize) < height;
+        let (from, to) = if row_inside {
+            (inside_from, inside_to)
+        } else {
+            (w, w)
+        };
+        if from < to {
+            let src = &mosaic[ay as usize * width + (left + from as isize) as usize..][..to - from];
+            for (d, &s) in data[from..to].iter_mut().zip(src) {
+                *d = encode(s);
+            }
+        }
+        for c in (0..from).chain(to..w) {
+            let ax = left + c as isize;
+            data[c] = encode(nearest_same_color(
+                mosaic,
+                width,
+                height,
+                cfa,
+                ay,
+                ax,
+                colors[c] as usize,
+            ));
+        }
     }
 }
 
@@ -855,21 +908,132 @@ fn decided(central: f32, around: f32) -> f32 {
     }
 }
 
+/// Reusable buffers of the Bayer kernel (one set per worker, so the tiles
+/// allocate nothing).
+#[derive(Default)]
+struct BayerBuffers {
+    planes: [Vec<f32>; 3],
+    hp_v: Vec<f32>,
+    hp_h: Vec<f32>,
+    vh: Vec<f32>,
+    hp_p: Vec<f32>,
+    hp_q: Vec<f32>,
+    pq: Vec<f32>,
+    fill: Vec<f32>,
+}
+
+/// `buffer` as `n` copies of `value`, reusing its allocation.
+fn reset(buffer: &mut Vec<f32>, n: usize, value: f32) {
+    buffer.clear();
+    buffer.resize(n, value);
+}
+
+/// The Bayer kernel on one tile, into fresh buffers (tests).
+#[cfg(test)]
+fn bayer_tile(tile: &Tile) -> Vec<[f32; 3]> {
+    let mut buffers = BayerBuffers::default();
+    bayer_planes(tile, &mut buffers);
+    let [red, green, blue] = &buffers.planes;
+    (0..tile.w * tile.h)
+        .map(|i| [red[i], green[i], blue[i]])
+        .collect()
+}
+
+/// The Bayer demosaic: tiles in parallel, each worker reusing one tile
+/// and one set of kernel buffers.
+fn run_bayer(
+    mosaic: &[f32],
+    width: usize,
+    height: usize,
+    cfa: &CfaPattern,
+    cancelled: Cancel,
+) -> Result<Vec<[f32; 3]>, Cancelled> {
+    run_bayer_tiles(mosaic, width, height, cfa, cancelled, BAYER_TILE)
+}
+
+fn run_bayer_tiles(
+    mosaic: &[f32],
+    width: usize,
+    height: usize,
+    cfa: &CfaPattern,
+    cancelled: Cancel,
+    tile_size: usize,
+) -> Result<Vec<[f32; 3]>, Cancelled> {
+    let mut out = vec![[0.0f32; 3]; width * height];
+    if width == 0 || height == 0 {
+        return Ok(out);
+    }
+    let tiles_x = width.div_ceil(tile_size);
+    let tiles_y = height.div_ceil(tile_size);
+    let ptr = OutPtr(out.as_mut_ptr());
+    let given_up = AtomicBool::new(false);
+    (0..tiles_x * tiles_y).into_par_iter().for_each_init(
+        || (Tile::default(), BayerBuffers::default()),
+        |(tile, buffers), index| {
+            if given_up.load(Ordering::Relaxed) || cancelled() {
+                given_up.store(true, Ordering::Relaxed);
+                return;
+            }
+            let y0 = (index / tiles_x) * tile_size;
+            let x0 = (index % tiles_x) * tile_size;
+            let th = tile_size.min(height - y0);
+            let tw = tile_size.min(width - x0);
+            extract_tile_into(tile, mosaic, width, height, cfa, y0, x0, th, tw);
+            bayer_planes(tile, buffers);
+            let [red, green, blue] = &buffers.planes;
+            let ptr = &ptr;
+            for r in 0..th {
+                let start = (r + BORDER) * tile.w + BORDER;
+                let (red, green, blue) = (
+                    &red[start..][..tw],
+                    &green[start..][..tw],
+                    &blue[start..][..tw],
+                );
+                // Tiles cover disjoint output rectangles.
+                let dst = unsafe {
+                    std::slice::from_raw_parts_mut(ptr.0.add((y0 + r) * width + x0), tw)
+                };
+                for (k, d) in dst.iter_mut().enumerate() {
+                    *d = [decode(red[k]), decode(green[k]), decode(blue[k])];
+                }
+            }
+        },
+    );
+    if given_up.into_inner() {
+        Err(Cancelled)
+    } else {
+        Ok(out)
+    }
+}
+
 /// The Bayer kernel. Every pixel's arithmetic is the reference's
 /// (`demosaic_reference::bayer_tile`) in the same order, bit for bit; it
 /// runs on colour planes along row runs, computing every position of a run
 /// and keeping the result only where the reference writes one, so the
 /// loops vectorise. In a Bayer pattern no pass reads a value it writes
-/// itself, so the order of positions does not matter.
-fn bayer_tile(tile: &Tile) -> Vec<[f32; 3]> {
+/// itself, so the order of positions does not matter. The result is
+/// `buffers.planes` (red, green, blue per buffer pixel).
+fn bayer_planes(tile: &Tile, buffers: &mut BayerBuffers) {
     let w = tile.w;
     let h = tile.h;
     let cfa = &tile.data[..];
     let col = &tile.colors[..];
     let n = w * h;
     let (w1, w2, w3, w4) = (w as isize, 2 * w as isize, 3 * w as isize, 4 * w as isize);
+    let BayerBuffers {
+        planes,
+        hp_v,
+        hp_h,
+        vh,
+        hp_p,
+        hp_q,
+        pq,
+        fill,
+    } = buffers;
 
-    let mut planes = [vec![0.0f32; n], vec![0.0f32; n], vec![0.0f32; n]];
+    for plane in planes.iter_mut() {
+        reset(plane, n, 0.0);
+    }
     for i in 0..n {
         planes[col[i] as usize][i] = cfa[i];
     }
@@ -877,8 +1041,8 @@ fn bayer_tile(tile: &Tile) -> Vec<[f32; 3]> {
     // Direction: squared high-pass along each axis. The kernel
     // [1, -3, -1, 6, -1, -3, 1] sums to zero on both colours of a Bayer
     // line, so flat colour areas give zero whatever their hue.
-    let mut hp_v = vec![0.0f32; n];
-    let mut hp_h = vec![0.0f32; n];
+    reset(hp_v, n, 0.0);
+    reset(hp_h, n, 0.0);
     for r in 3..h - 3 {
         let (base, len) = (r * w + 3, w - 6);
         let t = |off| run(cfa, base, off, len);
@@ -894,18 +1058,18 @@ fn bayer_tile(tile: &Tile) -> Vec<[f32; 3]> {
             out_h[k] = hz * hz;
         }
     }
-    let mut vh = vec![0.5f32; n];
+    reset(vh, n, 0.5);
     for r in 4..h - 4 {
         let (base, len) = (r * w + 4, w - 8);
         let (vu, vc, vd) = (
-            run(&hp_v, base, -w1, len),
-            run(&hp_v, base, 0, len),
-            run(&hp_v, base, w1, len),
+            run(hp_v, base, -w1, len),
+            run(hp_v, base, 0, len),
+            run(hp_v, base, w1, len),
         );
         let (hl, hc, hr) = (
-            run(&hp_h, base, -1, len),
-            run(&hp_h, base, 0, len),
-            run(&hp_h, base, 1, len),
+            run(hp_h, base, -1, len),
+            run(hp_h, base, 0, len),
+            run(hp_h, base, 1, len),
         );
         let out = &mut vh[base..][..len];
         for k in 0..len {
@@ -934,7 +1098,7 @@ fn bayer_tile(tile: &Tile) -> Vec<[f32; 3]> {
             );
             let (l4, l3, l2, l1, r1, r2, r3, r4) =
                 (t(-4), t(-3), t(-2), t(-1), t(1), t(2), t(3), t(4));
-            let d = |off| run(&vh, base, off, len);
+            let d = |off| run(vh, base, off, len);
             let (dc, dnw, dne, dsw, dse) = (d(0), d(-w1 - 1), d(-w1 + 1), d(w1 - 1), d(w1 + 1));
             let colors = &col[base..][..len];
             let out = &mut green[base..][..len];
@@ -975,8 +1139,8 @@ fn bayer_tile(tile: &Tile) -> Vec<[f32; 3]> {
     }
 
     // Diagonal direction at red/blue sites.
-    let mut hp_p = vec![0.0f32; n];
-    let mut hp_q = vec![0.0f32; n];
+    reset(hp_p, n, 0.0);
+    reset(hp_q, n, 0.0);
     for r in 3..h - 3 {
         let (base, len) = (r * w + 3, w - 6);
         let t = |off| run(cfa, base, off, len);
@@ -1006,18 +1170,18 @@ fn bayer_tile(tile: &Tile) -> Vec<[f32; 3]> {
             out_q[k] = q * q;
         }
     }
-    let mut pq = vec![0.5f32; n];
+    reset(pq, n, 0.5);
     for r in 4..h - 4 {
         let (base, len) = (r * w + 4, w - 8);
         let (pa, pc, pb) = (
-            run(&hp_p, base, -w1 - 1, len),
-            run(&hp_p, base, 0, len),
-            run(&hp_p, base, w1 + 1, len),
+            run(hp_p, base, -w1 - 1, len),
+            run(hp_p, base, 0, len),
+            run(hp_p, base, w1 + 1, len),
         );
         let (qa, qc, qb) = (
-            run(&hp_q, base, -w1 + 1, len),
-            run(&hp_q, base, 0, len),
-            run(&hp_q, base, w1 - 1, len),
+            run(hp_q, base, -w1 + 1, len),
+            run(hp_q, base, 0, len),
+            run(hp_q, base, w1 - 1, len),
         );
         let out = &mut pq[base..][..len];
         for k in 0..len {
@@ -1029,7 +1193,7 @@ fn bayer_tile(tile: &Tile) -> Vec<[f32; 3]> {
 
     // Red at blue sites and blue at red sites, along the diagonals. A row's
     // non-green sites are all of one colour, whose other colour it fills.
-    let mut fill = vec![0.0f32; w];
+    reset(fill, w, 0.0);
     for r in 7..h - 7 {
         let (base, len) = (r * w + 7, w - 14);
         let colors = &col[base..][..len];
@@ -1045,7 +1209,7 @@ fn bayer_tile(tile: &Tile) -> Vec<[f32; 3]> {
             let (gnw, gne, gsw, gse) = (g(-w1 - 1), g(-w1 + 1), g(w1 - 1), g(w1 + 1));
             let (vnw, vne, vsw, vse) = (v(-w1 - 1), v(-w1 + 1), v(w1 - 1), v(w1 + 1));
             let (vnw3, vne3, vsw3, vse3) = (v(-w3 - 3), v(-w3 + 3), v(w3 - 3), v(w3 + 3));
-            let d = |off| run(&pq, base, off, len);
+            let d = |off| run(pq, base, off, len);
             let (dc, dnw, dne, dsw, dse) = (d(0), d(-w1 - 1), d(-w1 + 1), d(w1 - 1), d(w1 + 1));
             let out = &mut fill[..len];
             for k in 0..len {
@@ -1095,7 +1259,7 @@ fn bayer_tile(tile: &Tile) -> Vec<[f32; 3]> {
                 let (gn1, gs1, gw1, ge1) = (g(-w1), g(w1), g(-1), g(1));
                 let (vn1, vs1, vn3, vs3) = (v(-w1), v(w1), v(-w3), v(w3));
                 let (vw1, ve1, vw3, ve3) = (v(-1), v(1), v(-3), v(3));
-                let d = |off| run(&vh, base, off, len);
+                let d = |off| run(vh, base, off, len);
                 let (dc, dnw, dne, dsw, dse) = (d(0), d(-w1 - 1), d(-w1 + 1), d(w1 - 1), d(w1 + 1));
                 let out = &mut fill[..len];
                 for k in 0..len {
@@ -1135,8 +1299,6 @@ fn bayer_tile(tile: &Tile) -> Vec<[f32; 3]> {
             }
         }
     }
-    let [red, green, blue] = &planes;
-    (0..n).map(|i| [red[i], green[i], blue[i]]).collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -1972,6 +2134,54 @@ mod tests {
             best(&bayer_tile),
             best(&super::demosaic_reference::bayer_tile)
         );
+        // Per output pixel by tile size, buffers reused as in `run_bayer`.
+        for size in [128usize, 192, 256, 384, 512, 768] {
+            let tile = extract_tile(&mosaic, w, h, &cfa, 64, 64, size, size);
+            let mut buffers = BayerBuffers::default();
+            let dense = (0..25)
+                .map(|_| {
+                    let started = std::time::Instant::now();
+                    bayer_planes(&tile, &mut buffers);
+                    std::hint::black_box(&buffers.planes);
+                    started.elapsed().as_secs_f64() * 1e9 / (size * size) as f64
+                })
+                .fold(f64::MAX, f64::min);
+            println!("tile {size}: {dense:.2} ns per output pixel (reused buffers)");
+        }
+    }
+
+    /// The Bayer result does not depend on the tile size: tiles of 192 px
+    /// (and others) give the 512 px tiles' every value, with image edges.
+    #[test]
+    fn bayer_tiles_of_any_size_give_the_same_result() {
+        let mut state = 0x2545_f491u32;
+        let mut noise = move || {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 8) as f32 / (1u32 << 24) as f32
+        };
+        for colors in [[0u8, 1, 1, 2], [1, 2, 0, 1]] {
+            let cfa = CfaPattern::new(2, 2, colors.to_vec()).unwrap();
+            let (w, h) = (1031usize, 577usize);
+            let mosaic: Vec<f32> = (0..w * h)
+                .map(|i| match i % 37 {
+                    0 => 1e3,
+                    1 => 0.0,
+                    _ => noise() * noise(),
+                })
+                .collect();
+            let at = |size| run_bayer_tiles(&mosaic, w, h, &cfa, &|| false, size).unwrap();
+            let reference = at(512);
+            for size in [BAYER_TILE, 64, 100, 128] {
+                let other = at(size);
+                assert!(
+                    reference
+                        .iter()
+                        .zip(&other)
+                        .all(|(a, b)| a.map(f32::to_bits) == b.map(f32::to_bits)),
+                    "{colors:?} tile {size}"
+                );
+            }
+        }
     }
 
     #[test]
