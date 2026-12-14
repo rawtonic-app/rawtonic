@@ -1671,6 +1671,117 @@ mod tests {
         assert_eq!(rgb[i][0], rgb[i][2]);
     }
 
+    #[test]
+    fn xtrans_point_clamp_preserves_star_peaks_and_trail_contrast() {
+        let (w, h) = (180, 120);
+        let cfa = xtrans();
+        let widths = [1.0_f32, 1.3, 1.8, 2.5, 3.5];
+        let snrs = [6.0, 9.0, 14.0, 24.0, 45.0];
+        let star_columns = 0..3 * snrs.len();
+        let star_x = |col: usize| 12 + 11 * col;
+        let star_y = |row| 12 + 16 * row;
+        let trail_y = |x: usize| 90.0 + x as f32 / 12.0;
+        let gaussian = |distance_sq: f32, fwhm: f32| {
+            (-4.0 * std::f32::consts::LN_2 * distance_sq / (fwhm * fwhm)).exp()
+        };
+
+        // Sample neutral light at each sensel. Vary both CFA phase and
+        // subpixel position so a single pixel alignment cannot determine the median.
+        // Use the study's sky level, shot/read noise and peak SNR range.
+        let sky_level = 0.015;
+        let noise_sigma = |signal: f32| (0.0045 * signal + 0.0022_f32.powi(2)).sqrt();
+        let sky_sigma = noise_sigma(sky_level);
+        let mut mosaic = vec![sky_level; w * h];
+        for (row, fwhm) in widths.into_iter().enumerate() {
+            let cy = star_y(row);
+            for col in star_columns.clone() {
+                let cx = star_x(col);
+                for y in cy - 6..=cy + 6 {
+                    for x in cx - 6..=cx + 6 {
+                        let dx = x as f32 - cx as f32 - (col % 3) as f32 / 3.0;
+                        let dy = y as f32 - cy as f32 - (col % 4) as f32 / 4.0;
+                        let peak = snrs[col % snrs.len()] * sky_sigma;
+                        mosaic[y * w + x] += peak * gaussian(dx * dx + dy * dy, fwhm);
+                    }
+                }
+            }
+        }
+        for x in 10..w - 10 {
+            let cy = trail_y(x);
+            for y in cy as usize - 6..=cy as usize + 6 {
+                mosaic[y * w + x] += 20.0 * sky_sigma * gaussian((y as f32 - cy).powi(2), 2.5);
+            }
+        }
+        let mut seed = 31415u32;
+        let mut uniform = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            ((seed >> 8) + 1) as f32 / 16777216.0
+        };
+        for sample in &mut mosaic {
+            let normal = (-2.0 * uniform().ln()).sqrt() * (std::f32::consts::TAU * uniform()).cos();
+            *sample = (*sample + normal * noise_sigma(*sample)).max(0.0);
+        }
+
+        assert_eq!(noise_blend(&mosaic, w, h, &cfa), 1.0);
+        let on = demosaic(&mosaic, w, h, &cfa);
+        // The CPU control keeps the usual fine-grain smoothing and omits both clamp stages.
+        let mut off = xtrans_cpu(&mosaic, w, h, &cfa, &DirectionalTables::new(&cfa));
+        let y: Vec<_> = off.iter().map(luma).collect();
+        smooth_fine_grain(&mut off, &y, w, h, &|| false).unwrap();
+
+        // Measure contrast in square-root luminance against the same sky region in each render.
+        let sky = |image: &[[f32; 3]]| {
+            median(&mut image[106 * w..114 * w].iter().map(luma).collect::<Vec<_>>())
+        };
+        let (sky_on, sky_off) = (sky(&on), sky(&off));
+        for (row, fwhm) in widths.into_iter().enumerate() {
+            let cy = star_y(row);
+            let typical_peak = |image: &[[f32; 3]], sky: f32| {
+                let mut peaks: Vec<_> = star_columns
+                    .clone()
+                    .map(|col| {
+                        let cx = star_x(col);
+                        (cy - 2..=cy + 2)
+                            .flat_map(|y| &image[y * w + cx - 2..=y * w + cx + 2])
+                            .map(luma)
+                            .fold(f32::NEG_INFINITY, f32::max)
+                            - sky
+                    })
+                    .collect();
+                median(&mut peaks)
+            };
+            let peak_off = typical_peak(&off, sky_off);
+            assert!(peak_off > 0.0);
+            let retention = typical_peak(&on, sky_on) / peak_off;
+            // XTDOT2 measured at least 99.28% for wider stars. Allow rounding
+            // to 99% for this sensor-space proxy for rendered L*.
+            // Known gap: narrow stars can fall to about 60% (notes:
+            // benchmark-results/xtdot2-2026-12-14). The 50% floor leaves
+            // headroom below the measured 58% worst case and allows improvements.
+            let minimum = if row < 2 { 0.50 } else { 0.99 };
+            assert!(
+                retention >= minimum,
+                "FWHM {fwhm} px retained {retention:.4}"
+            );
+        }
+
+        let trail_contrast = |image: &[[f32; 3]], sky: f32| {
+            (16..w - 16)
+                .map(|x| luma(&image[trail_y(x).round() as usize * w + x]) - sky)
+                .sum::<f32>()
+                / (w - 32) as f32
+        };
+        let off_contrast = trail_contrast(&off, sky_off);
+        assert!(off_contrast > 0.0);
+        let retention = trail_contrast(&on, sky_on) / off_contrast;
+        // Trail contrast rose slightly in both XTDOT2 edits. Allow 1% loss
+        // for sampling the trail on the sensor grid.
+        assert!(
+            retention >= 0.99,
+            "trail retained {retention:.4} of contrast"
+        );
+    }
+
     fn bayer() -> CfaPattern {
         CfaPattern::new(2, 2, vec![0, 1, 1, 2]).unwrap()
     }
