@@ -86,6 +86,10 @@ todo = "warn"
 opt-level = 1
 debug = 1
 
+# Refine edge and other CPU develop paths run in the engine during local QA.
+[profile.dev.package.rawtonic-engine]
+opt-level = 3
+
 # The AV1 decoder for AVIF sources (crates/engine/src/avif.rs) took 16-19 s
 # for a 45 MP file at the dev profile's settings, 0.35 s like this.
 [profile.dev.package.rav1d]

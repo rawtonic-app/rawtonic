@@ -529,77 +529,127 @@ fn gaussian_blur(values: &mut [f32], width: usize, height: usize, sigma: f32) {
 /// and that pixel's index (Felzenszwalb and Huttenlocher's exact transform);
 /// infinite distance and `u32::MAX` where there is none.
 fn distance_transform(feature: &[bool], width: usize, height: usize) -> (Vec<f32>, Vec<u32>) {
+    if width == 0 || height == 0 {
+        return (Vec::new(), Vec::new());
+    }
     const FAR: f64 = 1e20;
-    // Columns: the nearest feature row within each column.
-    let columns: Vec<(Vec<f64>, Vec<u32>)> = (0..width)
-        .into_par_iter()
-        .map(|x| {
-            let f: Vec<f64> = (0..height)
-                .map(|y| if feature[y * width + x] { 0.0 } else { FAR })
-                .collect();
-            edt_1d(&f)
-        })
-        .collect();
+    const STRIPE: usize = 32;
+    let stripe_len = STRIPE * height;
+    let mut roots = vec![u32::MAX; width * height];
+    // With binary input, the nearest feature within a column is either
+    // the last one above or the first one below. Scan neighbouring
+    // columns together and choose the earlier row at a tie, as EDT does.
+    roots
+        .par_chunks_mut(stripe_len)
+        .enumerate()
+        .for_each(|(stripe, roots)| {
+            let start = stripe * STRIPE;
+            let stride = STRIPE.min(width - start);
+            let mut above = [u32::MAX; STRIPE];
+            for (y, row) in roots.chunks_exact_mut(stride).enumerate() {
+                for (x, (root, previous)) in row.iter_mut().zip(&mut above).enumerate() {
+                    if feature[y * width + start + x] {
+                        *previous = y as u32;
+                    }
+                    *root = *previous;
+                }
+            }
+            let mut below = [u32::MAX; STRIPE];
+            for (y, row) in roots.chunks_exact_mut(stride).enumerate().rev() {
+                let y = y as u32;
+                for (root, next) in row.iter_mut().zip(&mut below) {
+                    if *root == y {
+                        *next = y;
+                    } else if *next != u32::MAX && (*root == u32::MAX || *next - y < y - *root) {
+                        *root = *next;
+                    }
+                }
+            }
+        });
+
     let mut distance = vec![f32::INFINITY; width * height];
     let mut nearest = vec![u32::MAX; width * height];
     distance
         .par_chunks_mut(width)
         .zip(nearest.par_chunks_mut(width))
         .enumerate()
-        .for_each(|(y, (distance, nearest))| {
-            let f: Vec<f64> = columns.iter().map(|(d, _)| d[y]).collect();
-            let (d, column) = edt_1d(&f);
-            for x in 0..width {
-                if d[x] < FAR / 2.0 {
-                    let cx = column[x] as usize;
-                    distance[x] = d[x] as f32;
-                    nearest[x] = (columns[cx].1[y] as usize * width + cx) as u32;
+        .for_each_init(
+            || (EdtLine::new(width), vec![0u32; width]),
+            |(line, row_roots), (y, (distance, nearest))| {
+                for start in (0..width).step_by(STRIPE) {
+                    let stride = STRIPE.min(width - start);
+                    let offset = start * height + y * stride;
+                    row_roots[start..start + stride]
+                        .copy_from_slice(&roots[offset..offset + stride]);
                 }
-            }
-        });
+                for (f, &root) in line.input.iter_mut().zip(row_roots.iter()) {
+                    let dy = y as f64 - root as f64;
+                    *f = if root == u32::MAX { FAR } else { dy * dy };
+                }
+                line.transform(|x, d, root| {
+                    if d < FAR / 2.0 {
+                        distance[x] = d as f32;
+                        nearest[x] = (row_roots[root] as usize * width + root) as u32;
+                    }
+                });
+            },
+        );
     (distance, nearest)
 }
 
-/// One dimension of `distance_transform`: the lower envelope of parabolas
-/// rooted at `f`, with the root each sample's distance comes from.
-fn edt_1d(f: &[f64]) -> (Vec<f64>, Vec<u32>) {
-    let n = f.len();
-    let mut d = vec![0.0; n];
-    let mut arg = vec![0u32; n];
-    if n == 0 {
-        return (d, arg);
-    }
-    let mut v = vec![0usize; n];
-    let mut z = vec![0.0f64; n + 1];
-    let mut k = 0usize;
-    z[0] = f64::NEG_INFINITY;
-    z[1] = f64::INFINITY;
-    let intersection = |q: usize, p: usize| {
-        ((f[q] + (q * q) as f64) - (f[p] + (p * p) as f64)) / (2.0 * (q as f64 - p as f64))
-    };
-    for q in 1..n {
-        // z[0] is −∞, so k never drops below zero.
-        let mut s = intersection(q, v[k]);
-        while s <= z[k] {
-            k -= 1;
-            s = intersection(q, v[k]);
+/// Reusable scratch for the lower envelope of parabolas rooted at each
+/// sample of a row.
+struct EdtLine {
+    input: Vec<f64>,
+    roots: Vec<usize>,
+    breaks: Vec<f64>,
+}
+
+impl EdtLine {
+    fn new(len: usize) -> Self {
+        Self {
+            input: vec![0.0; len],
+            roots: vec![0; len],
+            breaks: vec![0.0; len + 1],
         }
-        k += 1;
-        v[k] = q;
-        z[k] = s;
-        z[k + 1] = f64::INFINITY;
     }
-    k = 0;
-    for q in 0..n {
-        while z[k + 1] < q as f64 {
+
+    fn transform(&mut self, mut output: impl FnMut(usize, f64, usize)) {
+        let Self {
+            input: f,
+            roots: v,
+            breaks: z,
+        } = self;
+        let n = f.len();
+        v[0] = 0;
+        let mut k = 0usize;
+        z[0] = f64::NEG_INFINITY;
+        z[1] = f64::INFINITY;
+        let intersection = |q: usize, p: usize| {
+            ((f[q] + (q * q) as f64) - (f[p] + (p * p) as f64)) / (2.0 * (q as f64 - p as f64))
+        };
+        for q in 1..n {
+            // z[0] is −∞, so k never drops below zero.
+            let mut s = intersection(q, v[k]);
+            while s <= z[k] {
+                k -= 1;
+                s = intersection(q, v[k]);
+            }
             k += 1;
+            v[k] = q;
+            z[k] = s;
+            z[k + 1] = f64::INFINITY;
         }
-        let p = v[k];
-        let dq = q as f64 - p as f64;
-        d[q] = dq * dq + f[p];
-        arg[q] = p as u32;
+        k = 0;
+        for q in 0..n {
+            while z[k + 1] < q as f64 {
+                k += 1;
+            }
+            let p = v[k];
+            let dq = q as f64 - p as f64;
+            output(q, dq * dq + f[p], p);
+        }
     }
-    (d, arg)
 }
 
 /// Constants of Refine edge, in units of the radius where they are lengths.
@@ -714,43 +764,62 @@ pub(super) fn refine_edge(
     let (w, h) = (x1 - x0 + 1, y1 - y0 + 1);
     let at = |x: usize, y: usize| coverage[(y0 + y) * width + x0 + x];
 
-    let mask: Vec<f32> = (0..w * h).map(|i| at(i % w, i / w)).collect();
-    let inside: Vec<bool> = mask.iter().map(|v| *v >= 0.5).collect();
-    let outside: Vec<bool> = inside.iter().map(|v| !v).collect();
-    let (to_inside, _) = distance_transform(&inside, w, h);
-    let (to_outside, _) = distance_transform(&outside, w, h);
     // Signed distance to the 50% line: positive inside.
-    let signed: Vec<f32> = (0..w * h)
-        .map(|i| {
-            if inside[i] {
-                to_outside[i].sqrt()
-            } else {
-                -to_inside[i].sqrt()
-            }
-        })
-        .collect();
-    if !signed.iter().any(|d| d.abs() < radius) {
+    let signed: Vec<f32> = {
+        let inside: Vec<bool> = (0..w * h)
+            .into_par_iter()
+            .map(|i| at(i % w, i / w) >= 0.5)
+            .collect();
+        let outside: Vec<bool> = inside.par_iter().map(|v| !v).collect();
+        let (to_inside, _) = distance_transform(&inside, w, h);
+        let (to_outside, _) = distance_transform(&outside, w, h);
+        inside
+            .par_iter()
+            .zip(to_inside.par_iter().zip(&to_outside))
+            .map(|(inside, (to_inside, to_outside))| {
+                if *inside {
+                    to_outside.sqrt()
+                } else {
+                    -to_inside.sqrt()
+                }
+            })
+            .collect()
+    };
+    if !signed.par_iter().any(|d| d.abs() < radius) {
         return;
     }
 
-    let colours = source_linear_region(sampler, (x0 as u32, y0 as u32, x1 as u32, y1 as u32));
-    let finite = |i: usize| colours[i].iter().all(|c| c.is_finite());
+    let position = |i: usize| ((x0 + i % w) as f32, (y0 + i / w) as f32);
+    let lut = sampler.linear_lut();
+    let linear = |i: usize| {
+        let (x, y) = position(i);
+        sampler
+            .at(x, y)
+            .map(|p| [lut[p[0] as usize], lut[p[1] as usize], lut[p[2] as usize]])
+    };
+    let finite = |i: usize| {
+        let (x, y) = position(i);
+        sampler.source_pixel(x, y).is_some()
+    };
     // The sure regions start at the radius, or nearer the line where the
     // mask (or the gap around it) is thinner than that: a stroke narrower
     // than the radius still has a foreground.
-    let deepest = |sign: f32| signed.iter().map(|d| d * sign).fold(0.0f32, f32::max);
+    let deepest = |sign: f32| signed.par_iter().map(|d| d * sign).reduce(|| 0.0, f32::max);
+    let foreground_depth = deepest(1.0);
     let (depth_f, depth_b) = (
-        radius.min(SURE_SHARE * deepest(1.0)),
+        radius.min(SURE_SHARE * foreground_depth),
         radius.min(SURE_SHARE * deepest(-1.0)),
     );
     // Version 3 reads the far side only where the whole mask lies within
     // the band (a thin stroke); a wider mask has a sure foreground of its
     // own.
-    let both_sides = tuning.both_sides && deepest(1.0) < radius;
+    let both_sides = tuning.both_sides && foreground_depth < radius;
     let sure_f: Vec<bool> = (0..w * h)
+        .into_par_iter()
         .map(|i| signed[i] >= depth_f.max(1.0) && finite(i))
         .collect();
     let sure_b: Vec<bool> = (0..w * h)
+        .into_par_iter()
         .map(|i| signed[i] <= -depth_b.max(1.0) && finite(i))
         .collect();
     let (_, nearest_f) = distance_transform(&sure_f, w, h);
@@ -789,22 +858,23 @@ pub(super) fn refine_edge(
 
     // The band's pixels with their nearest sure foreground and background
     // (and the far side's); the averaged colours are needed only there.
-    let band: Vec<(usize, usize, usize, Option<usize>)> = (0..w * h)
+    let band: Vec<_> = (0..w * h)
         .into_par_iter()
         .filter_map(|i| {
-            if signed[i].abs() >= radius || !finite(i) {
+            if signed[i].abs() >= radius {
                 return None;
             }
             let (nf, nb) = (nearest_f[i], nearest_b[i]);
             if nf == u32::MAX || nb == u32::MAX {
                 return None;
             }
+            let colour = linear(i)?;
             let far = if both_sides { far_side(i) } else { None };
-            Some((i, nf as usize, nb as usize, far))
+            Some((i, nf as usize, nb as usize, far, colour))
         })
         .collect();
     let mean_f = SureMeans::at(
-        &colours,
+        |i| linear(i).unwrap_or([0.0; 3]),
         &sure_f,
         w,
         h,
@@ -812,7 +882,7 @@ pub(super) fn refine_edge(
         band.iter().map(|p| p.1).collect(),
     );
     let mean_b = SureMeans::at(
-        &colours,
+        |i| linear(i).unwrap_or([0.0; 3]),
         &sure_b,
         w,
         h,
@@ -824,9 +894,9 @@ pub(super) fn refine_edge(
 
     let refined: Vec<(usize, f32)> = band
         .par_iter()
-        .filter_map(|&(i, nf, nb, far)| {
+        .filter_map(|&(i, nf, nb, far, c)| {
             let distance = signed[i].abs();
-            let (mut f, mut b, c) = (mean_f.get(nf), mean_b.get(nb), colours[i]);
+            let (mut f, mut b) = (mean_f.get(nf), mean_b.get(nb));
             if let Some(far) = far {
                 let b2 = mean_b.get(far);
                 if let Some((t, true)) = line_share(f, b, b2, AUTO_MASK_BAND)
@@ -857,7 +927,7 @@ pub(super) fn refine_edge(
                 ramp(separation, tuning.separation) * (1.0 - ramp(residual, tuning.residual));
             let taper = ((radius - distance) / (radius * tuning.taper).max(1.0)).clamp(0.0, 1.0);
             let weight = confidence * taper;
-            Some((i, weight * alpha + (1.0 - weight) * mask[i]))
+            Some((i, weight * alpha + (1.0 - weight) * at(i % w, i / w)))
         })
         .collect();
     for (i, value) in refined {
@@ -892,7 +962,7 @@ struct SureMeans {
 
 impl SureMeans {
     fn at(
-        colours: &[[f32; 3]],
+        colour: impl Fn(usize) -> [f32; 3] + Sync,
         sure: &[bool],
         width: usize,
         height: usize,
@@ -909,6 +979,17 @@ impl SureMeans {
             let sum: f32 = raw.iter().sum();
             raw.into_iter().map(|k| k / sum).collect()
         };
+        // Wide kernels can sample the same sure pixel many times. Sample
+        // directly for sparse requests, or reuse an RGB grid when visiting
+        // all the kernels would cost more lookups than filling the grid.
+        let visits = indices.len().saturating_mul(kernel.len().saturating_pow(2));
+        let grid = (visits > sure.len()).then(|| {
+            sure.par_iter()
+                .enumerate()
+                .map(|(i, &known)| if known { colour(i) } else { [0.0; 3] })
+                .collect::<Vec<_>>()
+        });
+        let colour_at = |i| grid.as_ref().map_or_else(|| colour(i), |grid| grid[i]);
         let means = indices
             .par_iter()
             .map(|&i| {
@@ -926,7 +1007,7 @@ impl SureMeans {
                         let xx = (x + kx as isize - radius).clamp(0, width as isize - 1) as usize;
                         let j = yy * width + xx;
                         let (s, c) = if sure[j] {
-                            (1.0, colours[j])
+                            (1.0, colour_at(j))
                         } else {
                             (0.0, [0.0; 3])
                         };
@@ -996,7 +1077,7 @@ mod tests {
 
     #[test]
     fn distance_transform_is_exact() {
-        let (width, height) = (23, 17);
+        let (width, height) = (67, 17);
         let feature: Vec<bool> = (0..width * height)
             .map(|i| (i * 7919) % 31 == 0 || i == 5)
             .collect();
@@ -1004,11 +1085,15 @@ mod tests {
         let expected = brute_force(&feature, width, height);
         for i in 0..width * height {
             assert_eq!(distance[i], expected[i], "pixel {i}");
-            let j = nearest[i] as usize;
-            assert!(feature[j]);
-            let d = ((i % width) as f32 - (j % width) as f32).powi(2)
-                + ((i / width) as f32 - (j / width) as f32).powi(2);
-            assert_eq!(d, expected[i]);
+            let expected_root = (0..width * height)
+                .filter(|&j| feature[j])
+                .min_by_key(|&j| {
+                    let d = (i % width).abs_diff(j % width).pow(2)
+                        + (i / width).abs_diff(j / width).pow(2);
+                    (d, j % width, j / width)
+                })
+                .unwrap();
+            assert_eq!(nearest[i] as usize, expected_root, "pixel {i}");
         }
         let (none, nearest) = distance_transform(&[false; 6], 3, 2);
         assert!(none.iter().all(|d| d.is_infinite()));
@@ -1131,7 +1216,14 @@ mod tests {
             .collect();
         for sigma in [0.75f32, 3.3] {
             let whole = sure_mean(&colours, &sure, w, h, sigma);
-            let lazy = SureMeans::at(&colours, &sure, w, h, sigma, (0..w * h).rev().collect());
+            let lazy = SureMeans::at(
+                |i| colours[i],
+                &sure,
+                w,
+                h,
+                sigma,
+                (0..w * h).rev().collect(),
+            );
             for (i, mean) in whole.iter().enumerate() {
                 assert_eq!(lazy.get(i), *mean, "sigma {sigma}, pixel {i}");
             }

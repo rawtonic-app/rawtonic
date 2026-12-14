@@ -1496,6 +1496,19 @@ impl<'a> SourceSampler<'a> {
     }
 
     fn at(&self, x_out: f32, y_out: f32) -> Option<Rgba<u8>> {
+        self.source_pixel(x_out, y_out)
+            .map(|(x, y)| self.image.get_pixel(x, y))
+    }
+
+    fn linear_lut(&self) -> &'static [f32; 256] {
+        if self.raw_curve {
+            raw8_linear_lut()
+        } else {
+            srgb8_linear_lut()
+        }
+    }
+
+    fn source_pixel(&self, x_out: f32, y_out: f32) -> Option<(u32, u32)> {
         let (sin_a, cos_a) = self.sin_cos;
         let x_centered = x_out + self.crop_offset.0 - self.centre.0;
         let y_centered = y_out + self.crop_offset.1 - self.centre.1;
@@ -1527,8 +1540,7 @@ impl<'a> SourceSampler<'a> {
         }
         let x_src = ((x / self.scale) as f64 * self.source_scale.0) as u32;
         let y_src = ((y / self.scale) as f64 * self.source_scale.1) as u32;
-        (x_src < self.source_size.0 && y_src < self.source_size.1)
-            .then(|| self.image.get_pixel(x_src, y_src))
+        (x_src < self.source_size.0 && y_src < self.source_size.1).then_some((x_src, y_src))
     }
 }
 
@@ -1551,11 +1563,7 @@ fn source_lab_region(sampler: &SourceSampler, bounds: (u32, u32, u32, u32)) -> V
 /// Linear-light RGB of the source under each pixel of `bounds` (row-major),
 /// for Auto Mask version 2; pixels outside the photo are NaN.
 fn source_linear_region(sampler: &SourceSampler, bounds: (u32, u32, u32, u32)) -> Vec<[f32; 3]> {
-    let lut = if sampler.raw_curve {
-        raw8_linear_lut()
-    } else {
-        srgb8_linear_lut()
-    };
+    let lut = sampler.linear_lut();
     let (min_x, min_y, max_x, max_y) = bounds;
     (min_y..=max_y)
         .into_par_iter()

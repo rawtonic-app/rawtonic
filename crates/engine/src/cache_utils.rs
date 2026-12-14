@@ -167,7 +167,7 @@ pub fn calculate_visual_hash(path: &str, adjustments: &serde_json::Value) -> u64
                 continue;
             }
             key.hash(&mut hasher);
-            value.to_string().hash(&mut hasher);
+            hash_render_value(value, &mut hasher);
         }
     }
 
@@ -210,25 +210,25 @@ pub fn calculate_transform_hash(adjustments: &serde_json::Value) -> u64 {
     blur_enabled.hash(&mut hasher);
     if blur_enabled {
         if let Some(val) = adjustments.get(effects::LENS_BLUR_AMOUNT.name()) {
-            val.to_string().hash(&mut hasher);
+            hash_render_value(val, &mut hasher);
         }
         if let Some(val) = adjustments.get(effects::LENS_BLUR_DIFFUSION.name()) {
-            val.to_string().hash(&mut hasher);
+            hash_render_value(val, &mut hasher);
         }
         if let Some(val) = adjustments.get(effects::LENS_BLUR_SHAPE.name()) {
             val.as_str().unwrap_or("").hash(&mut hasher);
         }
         if let Some(val) = adjustments.get(effects::LENS_BLUR_MIN_DEPTH.name()) {
-            val.to_string().hash(&mut hasher);
+            hash_render_value(val, &mut hasher);
         }
         if let Some(val) = adjustments.get(effects::LENS_BLUR_MAX_DEPTH.name()) {
-            val.to_string().hash(&mut hasher);
+            hash_render_value(val, &mut hasher);
         }
         if let Some(val) = adjustments.get(effects::LENS_BLUR_MIN_FADE.name()) {
-            val.to_string().hash(&mut hasher);
+            hash_render_value(val, &mut hasher);
         }
         if let Some(val) = adjustments.get(effects::LENS_BLUR_MAX_FADE.name()) {
-            val.to_string().hash(&mut hasher);
+            hash_render_value(val, &mut hasher);
         }
         if let Some(val) = adjustments.get(effects::LENS_BLUR_DEPTH_MAP.into_name()) {
             val.as_str().unwrap_or("").len().hash(&mut hasher);
@@ -238,26 +238,26 @@ pub fn calculate_transform_hash(adjustments: &serde_json::Value) -> u64 {
     if let Some(crop_val) = adjustments.get(geometry::CROP.name())
         && !crop_val.is_null()
     {
-        crop_val.to_string().hash(&mut hasher);
+        hash_render_value(crop_val, &mut hasher);
     }
 
     for key in GEOMETRY_KEYS {
         if let Some(val) = adjustments.get(key) {
             key.hash(&mut hasher);
-            val.to_string().hash(&mut hasher);
+            hash_render_value(val, &mut hasher);
         }
     }
     hash_resampling(adjustments, &mut hasher);
     hash_negative(adjustments, &mut hasher);
 
     if let Some(eyes) = adjustments.get("redEyes") {
-        eyes.to_string().hash(&mut hasher);
+        hash_render_value(eyes, &mut hasher);
     }
     if let Some(spots) = adjustments.get("spots") {
-        spots.to_string().hash(&mut hasher);
+        hash_render_value(spots, &mut hasher);
     }
     if let Some(retouch) = adjustments.get("faceRetouch") {
-        retouch.to_string().hash(&mut hasher);
+        hash_render_value(retouch, &mut hasher);
     }
 
     if let Some(patches_val) = adjustments.get("aiPatches")
@@ -300,7 +300,7 @@ pub fn calculate_transform_hash(adjustments: &serde_json::Value) -> u64 {
             }
 
             if let Some(sub_masks_val) = patch.get(masks::SUB_MASKS.name()) {
-                sub_masks_val.to_string().hash(&mut hasher);
+                hash_render_value(sub_masks_val, &mut hasher);
             }
 
             let invert = patch
@@ -314,10 +314,48 @@ pub fn calculate_transform_hash(adjustments: &serde_json::Value) -> u64 {
     hasher.finish()
 }
 
+/// Hash a transient render key without serializing large bitmap strings.
+/// Type tags distinguish integer and floating-point recipe values; floats
+/// keep their signed zero. Persisted thumbnail keys use their existing hash.
+pub fn hash_render_value(value: &serde_json::Value, hasher: &mut impl Hasher) {
+    use serde_json::Value;
+    std::mem::discriminant(value).hash(hasher);
+    match value {
+        Value::Null => {}
+        Value::Bool(value) => value.hash(hasher),
+        Value::Number(value) => {
+            if let Some(integer) = value.as_u64() {
+                0u8.hash(hasher);
+                integer.hash(hasher);
+            } else if let Some(integer) = value.as_i64() {
+                1u8.hash(hasher);
+                integer.hash(hasher);
+            } else {
+                2u8.hash(hasher);
+                value.as_f64().map(f64::to_bits).hash(hasher);
+            }
+        }
+        Value::String(value) => value.hash(hasher),
+        Value::Array(values) => {
+            values.len().hash(hasher);
+            for value in values {
+                hash_render_value(value, hasher);
+            }
+        }
+        Value::Object(values) => {
+            values.len().hash(hasher);
+            for (key, value) in values {
+                key.hash(hasher);
+                hash_render_value(value, hasher);
+            }
+        }
+    }
+}
+
 pub fn calculate_full_job_hash(path: &str, adjustments: &serde_json::Value) -> u64 {
     let mut hasher = DefaultHasher::new();
     path.hash(&mut hasher);
-    adjustments.to_string().hash(&mut hasher);
+    hash_render_value(adjustments, &mut hasher);
     hasher.finish()
 }
 
@@ -467,6 +505,13 @@ mod resampling_hash_tests {
 
     /// Warped and transformed pixels resample by render version: caches of
     /// one are not the other's; version 1 (or no key) hashes as before.
+    #[test]
+    fn render_keys_distinguish_json_numbers_with_different_representations() {
+        let hash = |number| calculate_full_job_hash("photo", &serde_json::json!({"value": number}));
+        assert_ne!(hash(serde_json::json!(1)), hash(serde_json::json!(1.0)));
+        assert_ne!(hash(serde_json::json!(0.0)), hash(serde_json::json!(-0.0)));
+    }
+
     #[test]
     fn geometry_and_transform_hashes_tell_render_versions_apart() {
         let recipe = |version: Option<u64>| {
