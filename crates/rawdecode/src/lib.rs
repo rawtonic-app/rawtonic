@@ -35,6 +35,7 @@ pub use rawtonic_raw_format::extensions as format_extensions;
 pub mod source_frame;
 pub mod unit_calibration;
 pub mod unit_calibration_table;
+mod xtdot_study;
 
 use rawtonic_runtime::allocator;
 #[cfg(feature = "performance-profiling")]

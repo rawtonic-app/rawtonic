@@ -171,6 +171,12 @@ pub fn demosaic_unless(
         run_tiled(mosaic, width, height, cfa, cancelled, bayer_tile)
     } else {
         let tables = DirectionalTables::new(cfa);
+        if let Ok(mode) = std::env::var("RAWTONIC_XTDOT_MODE")
+            && !mode.is_empty()
+            && mode != "baseline"
+        {
+            return crate::xtdot_study::run(mosaic, width, height, cfa, &tables, cancelled, &mode);
+        }
         let mut out =
             match crate::gpu_demosaic::xtrans(mosaic, width, height, cfa, &tables, cancelled) {
                 Some(out) => out?,
@@ -204,7 +210,7 @@ pub fn xtrans_cpu(
 /// image's own pixel-scale noise brings that band to Camera Raw's level at
 /// ISO 640-4000 for 1-2 % of texture detail (notes: benchmark-results/
 /// xtrans-fine-grain.json). Colour ratios are kept.
-fn smooth_fine_grain(
+pub(crate) fn smooth_fine_grain(
     rgb: &mut [[f32; 3]],
     width: usize,
     height: usize,
