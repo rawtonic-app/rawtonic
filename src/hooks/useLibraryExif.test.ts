@@ -33,9 +33,33 @@ it('does no background RAW reads for ordinary browsing and discards a stale EXIF
   expect(invoke).not.toHaveBeenCalled();
   rerender({ required: true });
   expect(invoke).toHaveBeenCalledTimes(1);
-  expect((vi.mocked(invoke).mock.calls[0][1] as { paths: string[] }).paths).toHaveLength(100);
+  expect((vi.mocked(invoke).mock.calls[0][1] as { paths: string[] }).paths).toHaveLength(2048);
   rerender({ required: false });
   await act(async () => resolve({ '/image-0.RAF': { ISO: '100' } }));
   expect(useLibraryStore.getState().imageList).toBe(images);
   expect(invoke).toHaveBeenCalledTimes(1);
+});
+
+it('publishes all batches once and keeps edits made during the read', async () => {
+  const images = Array.from({ length: 2049 }, (_, i) => ({ path: String(i), exif: null })) as ImageFile[];
+  const store = useLibraryStore.getState();
+  store.setLibrary({ imageList: images });
+  const date = { DateTimeOriginal: '2026:01:02 12:00:00' };
+  let finish!: (value: Record<string, Record<string, string>>) => void;
+  vi.mocked(invoke)
+    .mockResolvedValueOnce({ '0': date, '1': date })
+    .mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+  await act(async () => {
+    renderHook(() => useLibraryExif(true));
+  });
+  expect(invoke).toHaveBeenCalledTimes(2);
+  expect(useLibraryStore.getState().imageList).toBe(images);
+  const edited = { DateTimeOriginal: '2025:01:02 12:00:00' };
+  act(() => store.setLibrary({ imageList: [{ ...images[0], exif: edited }, ...images.slice(1)] }));
+  await act(async () => finish({ '2048': date }));
+  const loaded = useLibraryStore.getState().imageList;
+  expect(loaded[0].exif).toBe(edited);
+  expect(loaded[1].exif).toEqual(date);
+  expect(loaded[2].exif).toEqual({});
+  expect(loaded[2048].exif).toEqual(date);
 });

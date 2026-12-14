@@ -236,6 +236,7 @@ pub struct Library {
     pub directory: PathBuf,
     pub manifest: Manifest,
     conn: Connection,
+    batch_reads: bool,
     /// The import batch new assets join (`Library::import_batch`): its kind
     /// and, once its first asset is in, its id.
     import: std::cell::Cell<Option<(ImportKind, Option<i64>)>>,
@@ -436,12 +437,22 @@ impl Library {
             directory,
             manifest,
             conn,
+            batch_reads: false,
             import: Default::default(),
             #[cfg(any(test, feature = "test-support"))]
             markings: Default::default(),
             #[cfg(any(test, feature = "test-support"))]
             crash_after_publish: Default::default(),
         })
+    }
+
+    /// For a connection retained across a batch of asset lookups. Caching
+    /// the statements costs more on single-photo opens than preparing once.
+    pub fn open_for_batch(directory: &Path) -> Result<Self, CatalogError> {
+        let mut library = Self::open(directory)?;
+        library.batch_reads = true;
+        library.conn.pragma_update(None, "cache_size", -16384)?;
+        Ok(library)
     }
 
     pub fn open(directory: &Path) -> Result<Self, CatalogError> {
@@ -474,6 +485,7 @@ impl Library {
             directory,
             manifest,
             conn,
+            batch_reads: false,
             import: Default::default(),
             #[cfg(any(test, feature = "test-support"))]
             markings: Default::default(),
@@ -780,8 +792,21 @@ impl Library {
         self.asset(&id)
     }
 
+    fn asset_query<T>(
+        &self,
+        sql: &str,
+        args: impl rusqlite::Params,
+        read: impl FnOnce(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+    ) -> rusqlite::Result<T> {
+        if self.batch_reads {
+            self.conn.prepare_cached(sql)?.query_row(args, read)
+        } else {
+            self.conn.query_row(sql, args, read)
+        }
+    }
+
     pub fn asset(&self, id: &str) -> Result<Asset, CatalogError> {
-        self.conn.query_row("SELECT a.id,a.rel_path,a.size,a.fingerprint,m.rating,m.label,m.flag,a.missing,r.path,r.external,a.mtime,a.removed FROM assets a JOIN metadata m ON m.asset_id=a.id JOIN roots r ON r.id=a.root_id WHERE a.id=?", [id], |r| {
+        self.asset_query("SELECT a.id,a.rel_path,a.size,a.fingerprint,m.rating,m.label,m.flag,a.missing,r.path,r.external,a.mtime,a.removed FROM assets a JOIN metadata m ON m.asset_id=a.id JOIN roots r ON r.id=a.root_id WHERE a.id=?", [id], |r| {
             let relative: String = r.get(1)?; let root: String = r.get(8)?; let external: bool = r.get(9)?;
             Ok(Asset { id:r.get(0)?, path: self.join_root(root, external, relative.clone()), rel_path:relative, size:r.get::<_,i64>(2)? as u64, fingerprint:r.get(3)?, rating:r.get(4)?, label:r.get(5)?, flag:r.get(6)?, missing:r.get(7)?, mtime:r.get(10)?, removed:r.get(11)? })
         }).map_err(Into::into)
@@ -794,8 +819,7 @@ impl Library {
         let id = if let Ok(relative) = path.strip_prefix(&self.directory) {
             match portable_relative(relative) {
                 Ok(stored) => self
-                    .conn
-                    .query_row(
+                    .asset_query(
                         "SELECT id FROM assets WHERE root_id='session' AND rel_path=?",
                         [stored.as_str()],
                         |r| r.get::<_, String>(0),
@@ -810,25 +834,24 @@ impl Library {
                 // registering picks (`root_for`) first.
                 let parent = path.parent().context("No parent")?;
                 let root = one_root::root_for(&self.conn, parent)?;
-                self.conn
-                    .query_row(
-                        &format!(
-                            "SELECT a.id FROM roots r JOIN assets a ON a.root_id=r.id AND a.rel_path=?2
+                self.asset_query(
+                    &format!(
+                        "SELECT a.id FROM roots r JOIN assets a ON a.root_id=r.id AND a.rel_path=?2
                              WHERE r.external=1 AND {folder}(r.path)={folder}(?1)
                              ORDER BY r.id=?3 DESC, r.rowid LIMIT 1",
-                            folder = one_root::FOLDER
-                        ),
-                        params![
-                            parent.to_string_lossy().as_ref(),
-                            path.file_name()
-                                .context("No filename")?
-                                .to_string_lossy()
-                                .as_ref(),
-                            root
-                        ],
-                        |r| r.get::<_, String>(0),
-                    )
-                    .optional()?
+                        folder = one_root::FOLDER
+                    ),
+                    params![
+                        parent.to_string_lossy().as_ref(),
+                        path.file_name()
+                            .context("No filename")?
+                            .to_string_lossy()
+                            .as_ref(),
+                        root
+                    ],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()?
             }
         };
         id.map(|id| self.asset(&id)).transpose()
@@ -1606,46 +1629,81 @@ impl Library {
         Ok(state)
     }
 
-    /// One connection/query for a listing. Stream one editor payload at a time
-    /// to let callers retain only their compact browser fields. Primary heads
-    /// and metadata overrides have the same meaning as `editor_state`.
+    /// Stream browser metadata for the requested paths only. Adjustment
+    /// blobs stay as references: these states must never be saved or rendered.
+    /// The full editor and export use `editor_state`.
     pub fn visit_editor_states(
         &self,
         paths: &HashSet<PathBuf>,
         mut visit: impl FnMut(&Path, Option<Value>),
     ) -> Result<(), CatalogError> {
-        let mut query = self.conn.prepare(
-            "SELECT a.rel_path,r.path,r.external,p.payload,m.data
-             FROM assets a JOIN roots r ON r.id=a.root_id
-             JOIN metadata m ON m.asset_id=a.id
-             JOIN versions v ON v.asset_id=a.id AND v.is_primary=1
-             LEFT JOIN recipes p ON p.id=v.head",
-        )?;
+        if paths.is_empty() {
+            return Ok(());
+        }
+        // Keep one read snapshot across indexed (root_id, rel_path) lookups.
+        let tx = self.conn.unchecked_transaction()?;
+        let mut roots = HashMap::<PathBuf, Vec<String>>::new();
+        let mut query = tx.prepare_cached("SELECT id,path,external FROM roots")?;
         let mut rows = query.query([])?;
         while let Some(row) = rows.next()? {
-            let relative: String = row.get(0)?;
-            let root: String = row.get(1)?;
-            let external: bool = row.get(2)?;
-            let path = self.join_root(root, external, relative);
-            if !paths.contains(&path) {
-                continue;
+            let base = self.join_root(row.get(1)?, row.get(2)?, String::new());
+            roots.entry(base).or_default().push(row.get(0)?);
+        }
+        let mut lookup = tx.prepare_cached(
+            "SELECT p.payload,m.data,c.captured,c.subsec,c.offset,
+                    p.id IS NULL AND EXISTS(SELECT 1 FROM snapshots WHERE version_id=v.id)
+             FROM assets a JOIN metadata m ON m.asset_id=a.id
+             JOIN versions v ON v.asset_id=a.id AND v.is_primary=1
+             LEFT JOIN recipes p ON p.id=v.head
+             LEFT JOIN capture_overrides c ON c.asset_id=a.id
+             WHERE a.root_id=? AND a.rel_path=?",
+        )?;
+        for path in paths {
+            for base in path.ancestors().skip(1) {
+                let Some(ids) = roots.get(base) else { continue };
+                let Ok(relative) = portable_relative(path.strip_prefix(base).unwrap()) else {
+                    continue;
+                };
+                for id in ids {
+                    let mut rows = lookup.query(params![id, relative])?;
+                    let Some(row) = rows.next()? else { continue };
+                    let payload: Option<String> = row.get(0)?;
+                    let mut state = payload
+                        .map(|text| serde_json::from_str::<Value>(&text))
+                        .transpose()?
+                        .and_then(|mut recipe| recipe.get_mut("editor_state").map(Value::take));
+                    if state.is_none() && row.get::<_, bool>(5)? {
+                        state = Some(json!({"version":1,"rating":0,"tags":[],"adjustments":null}));
+                    }
+                    // Long user tags or EXIF can also be externalized. Only
+                    // adjustment data (masks, patches, etc.) is disposable here.
+                    if let Some(fields) = state.as_mut().and_then(Value::as_object_mut) {
+                        for (name, value) in fields {
+                            if name != "adjustments" {
+                                load_blobs(&tx, value)?;
+                            }
+                        }
+                    }
+                    let metadata: String = row.get(1)?;
+                    let mut state = with_library_metadata(state, serde_json::from_str(&metadata)?);
+                    if let Some(state) = &mut state {
+                        rawtonic_metadata::resources::visit_sidecar_recipes(state, |recipe| {
+                            rawtonic_metadata::resources::resolve(recipe, &self.directory);
+                        });
+                        if let Some(local) = row.get(2)? {
+                            capture_time::overlay(
+                                state,
+                                &capture_time::CaptureTime {
+                                    local,
+                                    subsec: row.get(3)?,
+                                    offset: row.get(4)?,
+                                },
+                            );
+                        }
+                    }
+                    visit(path, state);
+                }
             }
-            let payload: Option<String> = row.get(3)?;
-            let mut state = payload
-                .map(|text| serde_json::from_str::<Value>(&text))
-                .transpose()?
-                .and_then(|recipe| recipe.get("editor_state").cloned());
-            if let Some(ref mut state) = state {
-                load_blobs(&self.conn, state)?;
-            }
-            let metadata: String = row.get(4)?;
-            let mut state = with_library_metadata(state, serde_json::from_str(&metadata)?);
-            if let Some(ref mut state) = state {
-                rawtonic_metadata::resources::visit_sidecar_recipes(state, |recipe| {
-                    rawtonic_metadata::resources::resolve(recipe, &self.directory);
-                });
-            }
-            visit(&path, state);
         }
         Ok(())
     }

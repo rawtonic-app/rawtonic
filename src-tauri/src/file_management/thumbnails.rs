@@ -2893,7 +2893,9 @@ fn encode_tile(thumbnail: &DynamicImage) -> Result<Vec<u8>> {
 }
 
 fn cache_thumbnail(path: &Path, bytes: &[u8]) -> Result<()> {
-    rawtonic_fs::atomic_write(path, bytes)
+    let mut writer = rawtonic_fs::AtomicWriter::new(path)?;
+    writer.write_all(bytes)?;
+    writer.commit_regenerable_cache()
 }
 
 /// Camera pixels depend on the source and orientation decoder, not the RAW
@@ -3149,10 +3151,13 @@ fn embedded_thumbnail_allowed(path_str: &str, adjustments: &[u8], settings: &App
 /// names from our manifest are eligible; anchored eviction refuses links and
 /// respects active readers. Originals and embedded previews are never eligible.
 fn supersede_thumbnail(directory: &Path, path_str: &str, hash: &str) -> Result<()> {
-    static UPDATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _update = lock_recover(&UPDATE);
+    // Serialize replacement and eviction for the same manifest, while
+    // unrelated owners can publish in parallel.
+    static UPDATES: [std::sync::Mutex<()>; 256] = [const { std::sync::Mutex::new(()) }; 256];
     let (source, _) = parse_virtual_path(path_str);
-    let owner = blake3::hash(cache_label(path_str, &source).as_bytes()).to_hex();
+    let digest = blake3::hash(cache_label(path_str, &source).as_bytes());
+    let _update = lock_recover(&UPDATES[usize::from(digest.as_bytes()[0])]);
+    let owner = digest.to_hex();
     let index = directory.join(format!("{owner}.latest"));
     let previous = fs::read_to_string(&index).ok();
     cache_thumbnail(&index, hash.as_bytes())?;
@@ -5096,6 +5101,43 @@ mod source_preview_tests {
             1,
             "cache misses must not fan out unbounded decodes"
         );
+    }
+
+    #[test]
+    fn concurrent_thumbnail_writers_keep_each_owners_current_pair() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = root.path().join("thumbnails");
+        std::fs::create_dir(&cache).unwrap();
+        std::thread::scope(|scope| {
+            for i in 0..16 {
+                let cache = &cache;
+                scope.spawn(move || {
+                    let owner = format!("photo-{}.arw", i % 4);
+                    let hash = format!("{i:064x}");
+                    for size in ["small", "medium"] {
+                        super::cache_thumbnail(
+                            &cache.join(format!("{hash}_{size}.jpg")),
+                            hash.as_bytes(),
+                        )
+                        .unwrap();
+                    }
+                    super::supersede_thumbnail(cache, &owner, &hash).unwrap();
+                });
+            }
+        });
+        for i in 0..4 {
+            let owner = format!("photo-{i}.arw");
+            let label = super::cache_label(&owner, std::path::Path::new(&owner));
+            let key = blake3::hash(label.as_bytes()).to_hex();
+            let hash = std::fs::read_to_string(cache.join(format!("{key}.latest"))).unwrap();
+            assert_eq!(usize::from_str_radix(&hash, 16).unwrap() % 4, i);
+            for size in ["small", "medium"] {
+                assert_eq!(
+                    std::fs::read_to_string(cache.join(format!("{hash}_{size}.jpg"))).unwrap(),
+                    hash
+                );
+            }
+        }
     }
 
     #[test]

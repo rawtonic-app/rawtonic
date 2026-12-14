@@ -334,6 +334,52 @@ mod followup_regressions {
     }
 
     #[test]
+    fn album_keeps_order_ratings_and_copies_with_one_open() {
+        use crate::session_bridge::KEPT_LIBRARY_OPENS;
+        use rawtonic_catalog::{Library, Mode};
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = Library::create(tmp.path(), "Album", Mode::Session).unwrap();
+        let mut paths = Vec::new();
+        for (name, rating) in [("z", 4), ("a", 3), ("removed", 2)] {
+            let path = lib.directory.join(format!("Capture/{name}.arw"));
+            rawtonic_fs::atomic_write(&path, b"synthetic").unwrap();
+            let asset = lib.add_asset(&path).unwrap();
+            lib.save_editor_state(
+                &asset.id,
+                &serde_json::json!({
+                    "version":1,"rating":rating,"adjustments":{"exposure":1}
+                }),
+            )
+            .unwrap();
+            if name == "removed" {
+                lib.set_removed(&[asset.id], true).unwrap();
+            }
+            paths.push(path.to_string_lossy().into_owned());
+        }
+        let copy = format!("{}?vc=abcdef", paths[0]);
+        let (_, sidecar) = parse_virtual_path(&copy);
+        rawtonic_fs::atomic_write(&sidecar, br#"{"version":1,"rating":1,"adjustments":{}}"#)
+            .unwrap();
+        paths.push(copy);
+        KEPT_LIBRARY_OPENS.with(|n| n.set(0));
+        let album = album_images(
+            paths.clone(),
+            &crate::AppSettings::default(),
+            |_, _, _| panic!(),
+        )
+        .unwrap();
+        assert_eq!(KEPT_LIBRARY_OPENS.with(|n| n.get()), 1);
+        assert_eq!(
+            album
+                .iter()
+                .map(|f| (&f.path, f.rating))
+                .collect::<Vec<_>>(),
+            [(&paths[0], 4), (&paths[1], 3), (&paths[3], 1)]
+        );
+        assert!(album[2].is_virtual_copy);
+    }
+
+    #[test]
     fn adding_existing_members_is_successful_without_a_write() {
         let mut tree: Vec<AlbumItem> = serde_json::from_value(serde_json::json!([
             {"type":"album", "id":"album", "name":"Album", "images":["photo.dng"]}
@@ -549,52 +595,71 @@ pub async fn get_album_images(
     paths: Vec<String>,
     app_handle: AppHandle,
 ) -> Result<Vec<ImageFile>, String> {
-    super::blocking(move || album_images(paths, app_handle)).await?
+    super::blocking(move || {
+        let settings = crate::state::settings::current(&app_handle);
+        album_images(paths, &settings, |path, source, sidecar| {
+            enqueue_metadata(&app_handle, path, source, sidecar);
+        })
+    })
+    .await?
 }
 
-fn album_images(paths: Vec<String>, app_handle: AppHandle) -> Result<Vec<ImageFile>, String> {
-    let settings = crate::state::settings::current(&app_handle);
+fn album_images(
+    paths: Vec<String>,
+    settings: &crate::AppSettings,
+    queue: impl Fn(String, PathBuf, PathBuf) + Sync,
+) -> Result<Vec<ImageFile>, String> {
     let enable_xmp_sync = settings.enable_xmp_sync.unwrap_or(false);
-
-    // Photographs removed from the library (files kept), with their
-    // virtual copies, are no longer listed (RFL1).
-    let sources: Vec<PathBuf> = paths
-        .iter()
-        .map(|path| parse_virtual_path(path).0)
-        .collect();
-    let removed = crate::session_bridge::removed_photos(&sources);
-    let paths: Vec<String> = if removed.is_empty() {
-        paths
-    } else {
-        paths
-            .into_iter()
-            .filter(|path| !removed.contains(&parse_virtual_path(path).0))
-            .collect()
-    };
-
-    // Photographs a library holds whose file is offline stay in their
-    // albums (and make up the Missing Photographs view).
-    // Virtual copies of offline photographs stay too (listed from the
-    // library with their photograph).
-    let mut gone: Vec<PathBuf> = paths
-        .iter()
-        .map(|path| parse_virtual_path(path).0)
-        .filter(|source| !source.exists())
-        .collect();
-    gone.sort();
-    gone.dedup();
-    let offline: HashMap<String, ImageFile> = if gone.is_empty() {
-        HashMap::new()
-    } else {
-        let entries = crate::session_bridge::offline_status(&gone)
-            .into_values()
+    // All catalog work runs on this thread. Drop the connections before
+    // the parallel filesystem reads for copies and unmanaged files.
+    let (paths, offline, snapshot) = crate::session_bridge::with_libraries_kept(|| {
+        // Photographs removed from the library (files kept), with their
+        // virtual copies, are no longer listed (RFL1).
+        let sources: Vec<PathBuf> = paths
+            .iter()
+            .map(|path| parse_virtual_path(path).0)
             .collect();
-        super::offline_image_files(entries, &settings)
-            .into_iter()
-            .map(|file| (file.path.clone(), file))
-            .collect()
-    };
+        let removed = crate::session_bridge::removed_photos(&sources);
+        let paths: Vec<String> = if removed.is_empty() {
+            paths
+        } else {
+            paths
+                .into_iter()
+                .filter(|path| !removed.contains(&parse_virtual_path(path).0))
+                .collect()
+        };
 
+        // Photographs a library holds whose file is offline stay in their
+        // albums (and make up the Missing Photographs view).
+        // Virtual copies of offline photographs stay too (listed from the
+        // library with their photograph).
+        let mut gone = Vec::new();
+        let mut online = Vec::new();
+        for path in &paths {
+            let source = parse_virtual_path(path).0;
+            if !source.exists() {
+                gone.push(source);
+            } else if !photo_ref::is_copy(path) {
+                online.push(source);
+            }
+        }
+        gone.sort();
+        gone.dedup();
+        let offline: HashMap<String, ImageFile> = if gone.is_empty() {
+            HashMap::new()
+        } else {
+            let entries = crate::session_bridge::offline_status(&gone)
+                .into_values()
+                .collect();
+            super::offline_image_files(entries, settings)
+                .into_iter()
+                .map(|file| (file.path.clone(), file))
+                .collect()
+        };
+
+        let snapshot = super::listing_metadata_snapshot(&online, settings);
+        (paths, offline, snapshot)
+    });
     let mut result_list: Vec<ImageFile> = paths
         .into_par_iter()
         .filter_map(|virtual_path| {
@@ -620,8 +685,7 @@ fn album_images(paths: Vec<String>, app_handle: AppHandle) -> Result<Vec<ImageFi
             let metadata = if crate::file_management::is_cloud_placeholder(&sidecar_path)
                 || xmp_is_placeholder
             {
-                enqueue_metadata(
-                    &app_handle,
+                queue(
                     virtual_path.clone(),
                     source_path.clone(),
                     sidecar_path.clone(),
@@ -632,8 +696,10 @@ fn album_images(paths: Vec<String>, app_handle: AppHandle) -> Result<Vec<ImageFi
                     rating: 0,
                     is_raw: crate::formats::is_raw_file(&source_path),
                 }
+            } else if let Some(metadata) = snapshot.get(&sidecar_path) {
+                metadata.clone()
             } else {
-                resolve_image_metadata(&source_path, &sidecar_path, enable_xmp_sync, &settings)
+                resolve_image_metadata(&source_path, &sidecar_path, enable_xmp_sync, settings)
             };
 
             Some(ImageFile {
@@ -654,6 +720,6 @@ fn album_images(paths: Vec<String>, app_handle: AppHandle) -> Result<Vec<ImageFi
         })
         .collect();
 
-    assign_group_ids(&mut result_list, &settings);
+    assign_group_ids(&mut result_list, settings);
     Ok(result_list)
 }

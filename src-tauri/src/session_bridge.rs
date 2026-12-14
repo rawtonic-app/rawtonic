@@ -252,7 +252,13 @@ fn open_kept_library(directory: &Path) -> Option<Rc<Library>> {
     }
     #[cfg(test)]
     KEPT_LIBRARY_OPENS.with(|opens| opens.set(opens.get() + 1));
-    let opened = Library::open(directory).ok().map(Rc::new);
+    let opened = if KEPT_LIBRARIES.with(|kept| kept.borrow().is_some()) {
+        Library::open_for_batch(directory)
+    } else {
+        Library::open(directory)
+    }
+    .ok()
+    .map(Rc::new);
     KEPT_LIBRARIES.with(|kept| {
         if let Some(kept) = kept.borrow_mut().as_mut() {
             kept.insert(directory.to_path_buf(), opened.clone());
@@ -451,7 +457,7 @@ fn read_editor_sidecar_now(sidecar: &Path) -> Option<Value> {
 }
 
 /// Resolve each owning library once per directory and stream primary states
-/// through one query per library. The caller keeps only its listing fields;
+/// through one connection per library. The caller keeps only its listing fields;
 /// full edit payloads are released before visiting the next photo.
 pub(crate) fn visit_editor_sidecars(
     sources: &[PathBuf],
@@ -477,7 +483,7 @@ pub(crate) fn visit_editor_sidecars(
             .push(source.clone());
     }
     for (directory, aliases) in groups {
-        let Ok(lib) = Library::open(&directory) else {
+        let Some(lib) = open_kept_library(&directory) else {
             continue;
         };
         let mut pending: HashSet<_> = aliases.keys().cloned().collect();
@@ -2806,7 +2812,7 @@ pub(crate) fn removed_photos(sources: &[PathBuf]) -> HashSet<PathBuf> {
     }
     let mut removed = HashSet::new();
     for (dir, sources) in by_library {
-        let Ok(lib) = Library::open(&dir) else {
+        let Some(lib) = open_kept_library(&dir) else {
             continue;
         };
         for source in sources {
@@ -2848,7 +2854,7 @@ pub(crate) fn offline_status(paths: &[PathBuf]) -> HashMap<PathBuf, OfflineEntry
     }
     let mut status = HashMap::new();
     for (dir, paths) in by_library {
-        let Ok(lib) = Library::open(&dir) else {
+        let Some(lib) = open_kept_library(&dir) else {
             continue;
         };
         for path in paths {
