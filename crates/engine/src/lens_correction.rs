@@ -2141,6 +2141,14 @@ mod tests {
     }
 
     #[test]
+    fn bundled_database_resolves_pergear_35mm() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/lensfun_db");
+        let db = load_lensfun_dir(&dir);
+        let lens = find_lens_exact(&db, "Pergear", "Pergear 35mm f/1.4").unwrap();
+        assert_eq!(lens.get_maker(), "Pergear");
+    }
+
+    #[test]
     fn exif_lens_names_match_lensfun_names_exactly() {
         let db = quick_xml::de::from_str::<LensDatabase>(RF28).unwrap();
         assert!(find_lens_exact(&db, "Canon", "RF28mm F2.8 STM").is_some());
