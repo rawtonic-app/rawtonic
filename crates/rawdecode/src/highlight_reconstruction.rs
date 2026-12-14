@@ -1595,7 +1595,9 @@ mod tests {
         let robust = best(&|| {
             std::hint::black_box(robust_maxima(&data, w, active, &pattern, [0.65; 3]));
         });
-        println!("unclipped 24 MP: detect_clip_levels {detect:.1} ms, robust histogram {robust:.1} ms");
+        println!(
+            "unclipped 24 MP: detect_clip_levels {detect:.1} ms, robust histogram {robust:.1} ms"
+        );
     }
 
     #[test]

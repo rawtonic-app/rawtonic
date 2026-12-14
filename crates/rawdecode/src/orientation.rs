@@ -114,6 +114,8 @@ mod tests {
         let ours = best(&|| apply_orientation(image.clone(), Orientation::Rotate90));
         let theirs = best(&|| image.clone().rotate90());
         let clone = best(&|| image.clone());
-        println!("rotate90 24 MP: parallel {ours:.1} ms, image {theirs:.1} ms (clone {clone:.1} ms included)");
+        println!(
+            "rotate90 24 MP: parallel {ours:.1} ms, image {theirs:.1} ms (clone {clone:.1} ms included)"
+        );
     }
 }

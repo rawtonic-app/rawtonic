@@ -908,8 +908,8 @@ fn decided(central: f32, around: f32) -> f32 {
     }
 }
 
-/// Reusable buffers of the Bayer kernel (one set per worker, so the tiles
-/// allocate nothing).
+/// Scratch shared by successive Bayer tiles within a Rayon job. A larger
+/// tile can grow these buffers.
 #[derive(Default)]
 struct BayerBuffers {
     planes: [Vec<f32>; 3],
@@ -939,8 +939,7 @@ fn bayer_tile(tile: &Tile) -> Vec<[f32; 3]> {
         .collect()
 }
 
-/// The Bayer demosaic: tiles in parallel, each worker reusing one tile
-/// and one set of kernel buffers.
+/// Demosaic Bayer tiles in parallel, reusing scratch within each Rayon job.
 fn run_bayer(
     mosaic: &[f32],
     width: usize,
@@ -990,9 +989,8 @@ fn run_bayer_tiles(
                     &blue[start..][..tw],
                 );
                 // Tiles cover disjoint output rectangles.
-                let dst = unsafe {
-                    std::slice::from_raw_parts_mut(ptr.0.add((y0 + r) * width + x0), tw)
-                };
+                let dst =
+                    unsafe { std::slice::from_raw_parts_mut(ptr.0.add((y0 + r) * width + x0), tw) };
                 for (k, d) in dst.iter_mut().enumerate() {
                     *d = [decode(red[k]), decode(green[k]), decode(blue[k])];
                 }
