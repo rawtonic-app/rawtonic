@@ -154,7 +154,11 @@ pub(crate) fn level(parts: &[Vec<f32>]) -> Option<f32> {
         return None;
     }
     let p25 = crate::order_statistic::nth(parts, count / 4);
-    Some(p25 * P25_TO_SIGMA * RESIDUAL_TO_PIXEL)
+    let out = p25 * P25_TO_SIGMA * RESIDUAL_TO_PIXEL;
+    if std::env::var_os("RAWTONIC_XTRANS1N_DIAG").is_some() {
+        eprintln!("XTRANS1N_DIAG noise_level::measure={out:.6} (samples={count})");
+    }
+    Some(out)
 }
 
 /// Noise level (σ of single-pixel luminance in square-root encoding, as
@@ -194,7 +198,16 @@ pub fn measure_blocks(image: &DynamicImage) -> Option<f32> {
     }
     let index = (chosen.len() as f32 * BLOCK_PERCENTILE) as usize;
     let p5 = crate::order_statistic::nth(&[&chosen], index);
-    Some(p5 * BLOCK_P5_TO_SIGMA * RESIDUAL_TO_PIXEL)
+    let out = p5 * BLOCK_P5_TO_SIGMA * RESIDUAL_TO_PIXEL;
+    if std::env::var_os("RAWTONIC_XTRANS1N_DIAG").is_some() {
+        let p50 = crate::order_statistic::nth(&[&chosen], chosen.len() / 2);
+        eprintln!(
+            "XTRANS1N_DIAG noise_level::measure_blocks={out:.6} (blocks={}, p50_sigma={:.6})",
+            chosen.len(),
+            p50 * RESIDUAL_TO_PIXEL
+        );
+    }
+    Some(out)
 }
 
 /// The measurable blocks of block row `by` (image rows from

@@ -313,6 +313,10 @@ fn file_name(info: &wgpu::AdapterInfo, build: &str) -> Option<String> {
         hash.write(part.as_bytes());
         hash.write(&[0]);
     }
+    if let Ok(study) = std::env::var("RAWTONIC_XTRANS1N_GPU") {
+        hash.write(study.as_bytes());
+        hash.write(&[0]);
+    }
     Some(format!("{PREFIX}{adapter}-{:016x}.bin", hash.0))
 }
 

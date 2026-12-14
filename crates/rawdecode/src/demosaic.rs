@@ -171,6 +171,26 @@ pub fn demosaic_unless(
         run_tiled(mosaic, width, height, cfa, cancelled, bayer_tile)
     } else {
         let blend = noise_blend(mosaic, width, height, cfa);
+        if let Some(cfg) = crate::xtrans1n_study::Config::from_env() {
+            return crate::xtrans1n_study::run_xtrans_study(
+                mosaic,
+                width,
+                height,
+                cfa,
+                blend,
+                &cfg,
+                cancelled,
+                clamp_mosaic,
+                |m, w, h, c, tables, cancel| match crate::gpu_demosaic::xtrans(
+                    m, w, h, c, tables, cancel,
+                ) {
+                    Some(out) => out,
+                    None => run_tiled(m, w, h, c, cancel, |tile| directional_tile(tile, tables)),
+                },
+                clamp_luma,
+                smooth_fine_grain,
+            );
+        }
         let cleaned;
         let mosaic = if blend > 0.0 {
             cleaned = clamp_mosaic(mosaic, width, height, cfa, blend, cancelled)?;

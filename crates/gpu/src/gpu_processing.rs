@@ -2239,6 +2239,16 @@ fn prepare_color_noise_on_gpu(
     if luma_profile {
         let p = pyramid.measured.luma_profile;
         global.luma_noise_profile = [[p[0], p[1], p[2], p[3]], [p[4], p[5], p[6], p[7]]];
+        if std::env::var_os("RAWTONIC_XTRANS1N_DIAG").is_some() {
+            eprintln!(
+                "XTRANS1N_DIAG gpu: noise_level={:.6} luma_nr_noise={:.6} luma_profile={:?} chroma_noise={:?} luma_pyr={:?}",
+                global.noise_level,
+                global.luma_nr_noise,
+                p,
+                pyramid.measured.noise,
+                pyramid.measured.luma_noise,
+            );
+        }
     }
     let Some(settings) = settings else {
         if !interactive {
@@ -9296,6 +9306,177 @@ const EXPORT_TILE_SIZE: u32 = 1024;
 
 const TILE_OVERLAP: u32 = 128;
 
+/// Study-only WGSL patcher for XTRANS1N (G17 gap 3). No-op unless
+/// `RAWTONIC_XTRANS1N_GPU` is set.
+fn xtrans1n_study_shader_source() -> std::borrow::Cow<'static, str> {
+    const BASE: &str = include_str!("shaders/shader.wgsl");
+    let Ok(spec) = std::env::var("RAWTONIC_XTRANS1N_GPU") else {
+        return std::borrow::Cow::Borrowed(BASE);
+    };
+    if spec.trim().is_empty() {
+        return std::borrow::Cow::Borrowed(BASE);
+    }
+    let mut s = BASE.to_string();
+    let replace_checked = |src: &mut String, pat: &str, rep: &str| {
+        assert!(src.contains(pat), "xtrans1n_gpu: pattern not found: {pat}");
+        *src = src.replace(pat, rep);
+    };
+    for part in spec.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let (k, v) = part.split_once('=').unwrap_or((part, "1"));
+        match k.trim() {
+            "no_edge_nr" if v != "0" => {
+                replace_checked(&mut s, "if (EDGE_NR && edge_share > 0.0) {", "if (false) {");
+            }
+            "no_luma_speck" if v != "0" => {
+                replace_checked(
+                    &mut s,
+                    "if (adjustments.global.luma_speck > 0.0 && measured > LUMA_SPECK_NOISE.x) {",
+                    "if (false) {",
+                );
+            }
+            "no_luma_dot" if v != "0" => {
+                replace_checked(&mut s, "if (dot_strength > 0.0) {", "if (false) {");
+            }
+            "no_luma_profile" if v != "0" => {
+                replace_checked(
+                    &mut s,
+                    "let prof = luma_noise_at(get_luma(nr_encode(g2_c)));",
+                    "let prof = 1.0;",
+                );
+            }
+            "no_nr_sharpen" if v != "0" => {
+                replace_checked(
+                    &mut s,
+                    "nr_fine_keep = keep_edges.x;",
+                    "nr_fine_keep = 0.0;",
+                );
+            }
+            "no_speck_sharpen" if v != "0" => {
+                replace_checked(&mut s, "if (nr_speck_sharpen > 0.0) {", "if (false) {");
+            }
+            "noise_mul" => {
+                let f: f32 = v.parse().expect("noise_mul f32");
+                replace_checked(
+                    &mut s,
+                    "return select(level, g.luma_nr_noise, g.luma_nr_noise > 0.0);",
+                    &format!(
+                        "return select(level, g.luma_nr_noise, g.luma_nr_noise > 0.0) * {f:.6};"
+                    ),
+                );
+            }
+            "band0_mul" => {
+                let f: f32 = v.parse().expect("band0_mul f32");
+                replace_checked(
+                    &mut s,
+                    "const LUMA_NR_BAND_NOISE_0: f32 = 0.873;",
+                    &format!("const LUMA_NR_BAND_NOISE_0: f32 = {:.6};", 0.873 * f),
+                );
+            }
+            "band1_mul" => {
+                let f: f32 = v.parse().expect("band1_mul f32");
+                replace_checked(
+                    &mut s,
+                    "const LUMA_NR_BAND_NOISE_1: f32 = 0.192;",
+                    &format!("const LUMA_NR_BAND_NOISE_1: f32 = {:.6};", 0.192 * f),
+                );
+            }
+            "dot_margin" => {
+                let f: f32 = v.parse().expect("dot_margin f32");
+                replace_checked(
+                    &mut s,
+                    "const LUMA_DOT_MARGIN: f32 = 1.0;",
+                    &format!("const LUMA_DOT_MARGIN: f32 = {f:.6};"),
+                );
+            }
+            "dot_lone" => {
+                let ps: Vec<f32> = v.split(':').map(|x| x.parse().unwrap()).collect();
+                replace_checked(
+                    &mut s,
+                    "const LUMA_DOT_LONE: vec2<f32> = vec2<f32>(1.5, 2.5);",
+                    &format!(
+                        "const LUMA_DOT_LONE: vec2<f32> = vec2<f32>({:.6}, {:.6});",
+                        ps[0], ps[1]
+                    ),
+                );
+            }
+            "dot_far" => {
+                let ps: Vec<f32> = v.split(':').map(|x| x.parse().unwrap()).collect();
+                replace_checked(
+                    &mut s,
+                    "const LUMA_DOT_FAR: vec2<f32> = vec2<f32>(6.0, 8.0);",
+                    &format!(
+                        "const LUMA_DOT_FAR: vec2<f32> = vec2<f32>({:.6}, {:.6});",
+                        ps[0], ps[1]
+                    ),
+                );
+            }
+            "dot_sigma_mul" => {
+                let f: f32 = v.parse().expect("dot_sigma_mul f32");
+                replace_checked(
+                    &mut s,
+                    "let sig = max(noise, luma_dot_noise(e_quadrants, own.x * own.x)) * unit;",
+                    &format!(
+                        "let sig = max(noise, luma_dot_noise(e_quadrants, own.x * own.x)) * unit * {f:.6};"
+                    ),
+                );
+            }
+            "dot_calm_pow" => {
+                let f: f32 = v.parse().expect("dot_calm_pow f32");
+                let rep = if f <= 0.0 {
+                    "let calm = 1.0;".to_string()
+                } else {
+                    format!("let calm = pow(max(1.0 - around_edges.x, 0.0), {f:.6});")
+                };
+                replace_checked(&mut s, "let calm = 1.0 - around_edges.x;", &rep);
+            }
+            "dot_use_n1" if v != "0" => {
+                replace_checked(
+                    &mut s,
+                    "let second = select(base - bottom.y, top.y - base, bright);",
+                    "let second = select(base - bottom.x, top.x - base, bright);",
+                );
+            }
+            "wiener_no_own" if v != "0" => {
+                replace_checked(
+                    &mut s,
+                    "let energy = e0 / vec2<f32>(25.0, 9.0);",
+                    "let own_c = vec2<f32>(get_luma(v_c) - speck_shift - l1_c, l1_c - l2_c) / unit;\n        let energy = max(e0 - own_c * own_c, vec2<f32>(0.0)) / vec2<f32>(24.0, 8.0);",
+                );
+            }
+            "sharpen_use_around" if v != "0" => {
+                replace_checked(
+                    &mut s,
+                    "let calm = 1.0 - around_edges.x;",
+                    "let calm = 1.0 - around_edges.x;\n    nr_fine_keep = min(nr_fine_keep, around_edges.x);",
+                );
+            }
+            "dot_sharpen_full" if v != "0" => {
+                replace_checked(
+                    &mut s,
+                    "    let beyond = max(out - hi, lo - out);\n    if (beyond <= margin) { return out; }",
+                    "    let beyond = max(out - hi, lo - out);\n    let base_p = sum / 16.0;\n    let bright_p = out > base_p;\n    let rise_p = select(base_p - out, out - base_p, bright_p);\n    let sec_p = select(base_p - bottom.y, top.y - base_p, bright_p);\n    let lone_p = smoothstep(LUMA_DOT_LONE.x, LUMA_DOT_LONE.y, rise_p / max(sec_p, 1e-9 * rise_p));\n    let far_p = 1.0 - smoothstep(LUMA_DOT_FAR.x, LUMA_DOT_FAR.y, max(beyond, 0.0) / max(sig, 1e-9));\n    if (beyond > 0.0) { nr_speck_sharpen = max(nr_speck_sharpen, strength * lone_p * far_p * smoothstep(0.0, margin, beyond)); }\n    if (beyond <= margin) { return out; }",
+                );
+            }
+            "res_mul" => {
+                let f: f32 = v.parse().expect("res_mul f32");
+                replace_checked(
+                    &mut s,
+                    "let residual = luma_nr_residual(luma_a);",
+                    &format!(
+                        "let residual = clamp(luma_nr_residual(luma_a) * {f:.6}, vec2<f32>(0.0), vec2<f32>(1.0));"
+                    ),
+                );
+            }
+            _ => eprintln!("xtrans1n_gpu: unknown key {k}"),
+        }
+    }
+    std::borrow::Cow::Owned(s)
+}
+
 impl GpuProcessor {
     /// Whether this processor was made on `context`'s device.
     pub fn uses(&self, context: &GpuContext) -> bool {
@@ -9303,14 +9484,8 @@ impl GpuProcessor {
     }
 
     pub fn new(context: GpuContext, max_width: u32, max_height: u32) -> Result<Self, String> {
-        Self::with_shader_source(
-            context,
-            max_width,
-            max_height,
-            include_str!("shaders/shader.wgsl"),
-            true,
-            false,
-        )
+        let src = xtrans1n_study_shader_source();
+        Self::with_shader_source(context, max_width, max_height, &src, true, false)
     }
 
     /// Compiles display variant `features` on this thread the way display
@@ -9341,14 +9516,8 @@ impl GpuProcessor {
         max_width: u32,
         max_height: u32,
     ) -> Result<Self, String> {
-        Self::with_shader_source(
-            context,
-            max_width,
-            max_height,
-            include_str!("shaders/shader.wgsl"),
-            false,
-            true,
-        )
+        let src = xtrans1n_study_shader_source();
+        Self::with_shader_source(context, max_width, max_height, &src, false, true)
     }
 
     /// `new` with the image-processing WGSL supplied by the caller, so tests can
