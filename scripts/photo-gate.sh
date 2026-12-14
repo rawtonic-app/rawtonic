@@ -13,9 +13,9 @@ for arg in "$@"; do
   esac
 done
 if [[ " $* " == *" --check-set "* ]]; then
-  exec python3 "$here/photo-gate/gate.py" --check-set
+  exec python3 "$here/photo-gate/gate.py" "$@"
 fi
-if [[ -z "$refs" || ( ! -d "$refs/refs" && " $* " != *" --series "* && " $* " != *" --detail "* ) ]]; then
+if [[ -z "$refs" || ( ! -d "$refs/refs" && ! -d "$refs/fresh/refs" && " $* " != *" --series "* && " $* " != *" --detail "* ) ]]; then
   echo "photo-gate: SKIP: no references (set RAWTONIC_PHOTO_GATE_REFS to the reference folder, docs/DEVELOPMENT.md \"Photo gate\"). This is not a pass."
   exit 2
 fi

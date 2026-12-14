@@ -2,11 +2,14 @@
 import json
 import sys
 import unittest
+import tempfile
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import logic  # noqa: E402
 import detail
+import gate
 import series  # noqa: E402
 
 
@@ -345,6 +348,57 @@ class Decide(unittest.TestCase):
 # `--bless` (and `--split chk --bless`) on the gate's host; that commit empties this set, and the two coverage
 # tests below then demand the full baseline again.
 UNBLESSED_EDITS: set[str] = set()
+
+
+class Fresh(unittest.TestCase):
+    def test_fresh_baselines_cover_disjoint_photos_and_all_edits(self):
+        public, edits = logic.load_set()
+        expected = {e["edit"] for e in edits if public[e["id"]]["split"] == "val"}
+        seen = set(public)
+        for split, count in logic.FRESH_SPLITS.items():
+            baseline = json.loads(logic.baseline_path(split).read_text())
+            self.assertEqual((baseline["set_sha256"], baseline["edits_sha256"]), logic.FRESH_HASHES)
+            keys = set(baseline["renders"])
+            ids = {key.split("/")[0] for key in keys}
+            self.assertEqual(len(ids), count)
+            self.assertFalse(ids & seen)
+            self.assertEqual(keys, {f"{pid}/{edit}" for pid in ids for edit in expected})
+            seen.update(ids)
+
+    def test_two_in_small_band_both_must_register(self):
+        photos = {i: photo(i, split="fresh-check") for i in ("a", "b")}
+        results = {(i, "def"): summ() for i in photos}
+        self.assertEqual(logic.decide(photos, photos, results, results)[0], logic.PASS)
+        bad = results | {("a", "def"): summ(unregistered=0.1)}
+        self.assertEqual(logic.decide(photos, photos, bad, results)[0], logic.FAIL)
+
+    def test_camera_limit_and_disjoint_splits(self):
+        photos = {i: dict(photo(i, camera="m/c", split="fresh"), raw_sha256=i * 64) for i in "abc"}
+        edits = [{"id": i, "edit": "def", "ref_sha256": "0" * 64} for i in photos]
+        self.assertEqual(logic.check_set(photos, edits, []), [
+            "m/c: at most two fresh photos, both in the same split"])
+        photos["c"]["camera"] = "m/d"
+        self.assertEqual(logic.check_set(photos, edits, []), [])
+        photos["b"]["split"] = "fresh-check"
+        self.assertTrue(any("same split" in m for m in logic.check_set(photos, edits, [])))
+        photos["c"]["raw_sha256"] = photos["a"]["raw_sha256"]
+        self.assertTrue(any("duplicate RAW" in m for m in logic.check_set(photos, edits, [])))
+
+    def test_missing_private_raw_never_requests_a_download(self):
+        row = dict(photo("f01", split="fresh"), raw_path="f01.raf")
+        with tempfile.TemporaryDirectory() as tmp, patch("urllib.request.urlopen") as download:
+            self.assertIn("missing private RAW", gate.fetch_raws(Path(tmp), [row])[0])
+            download.assert_not_called()
+
+    def test_changed_private_manifest_rejected_before_loading(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "fresh"
+            folder.mkdir()
+            for name in ("set.tsv", "edits.tsv"):
+                (folder / name).write_text("changed")
+            with patch.object(sys, "argv", ["gate", "--refs", tmp, "--split", "fresh", "--check-set"]):
+                with self.assertRaisesRegex(SystemExit, "checksum mismatch"):
+                    gate.main()
 
 
 class FrozenSet(unittest.TestCase):

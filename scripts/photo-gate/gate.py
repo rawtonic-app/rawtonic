@@ -97,6 +97,9 @@ def fetch_raws(refs, photos):
                     continue
                 cache[p["id"]] = stamp
             continue
+        if p["split"] in logic.FRESH_SPLITS:
+            failed.append(f"{p['id']}: missing private RAW (copy the fresh folder)")
+            continue
         log(f"fetching {p['id']} from raw.pixls.us ({p['raw_path']})")
         try:
             data = urllib.request.urlopen(RAW_BASE + urllib.parse.quote(p["raw_path"]), timeout=600).read()
@@ -157,14 +160,18 @@ def snapshot_cli(exe, refs):
     return dst
 
 
-def render_set(refs, cli_sha, src):
+def manifest_hashes(folder):
+    return sha256_file(folder / "set.tsv"), sha256_file(folder / "edits.tsv")
+
+
+def render_set(refs, cli_sha, src, manifest=logic.HERE):
     """The folder of one render set, named by everything an export of the set reads: the CLI binary, the
     checkout's Lensfun data and base recipe (`logic.gate_recipe`), and the frozen set (photos, edits). A blessed
     set is never written again; any changed input renders into a new folder."""
     h = hashlib.sha256()
     for part in (cli_sha, tree_sha256(src / "src-tauri/lensfun_db"),
                  hashlib.sha256(json.dumps(logic.gate_recipe(src), sort_keys=True).encode()).hexdigest(),
-                 sha256_file(logic.SET_TSV), sha256_file(logic.EDITS_TSV)):
+                 *manifest_hashes(manifest)):
         h.update(part.encode() + b"\n")
     return refs / "renders" / h.hexdigest()[:16]
 
@@ -712,12 +719,36 @@ def main():
     ap.add_argument("--against-cli", help="the CLI of --against (else it is built there)")
     ap.add_argument("--jobs", type=int, default=2, help="measurement processes (rendering is one process)")
     ap.add_argument("--check-set", action="store_true", help="only check the frozen set's integrity")
-    ap.add_argument("--split", default="val", choices=logic.GATED_SPLITS,
-                    help="the split to score: val (default) or the check split chk (MESS1 fit guard: only for a final "
-                         "candidate, never while choosing parameters; logged in check-log.tsv)")
+    ap.add_argument("--split", default="val", choices=(*logic.GATED_SPLITS, *logic.FRESH_SPLITS),
+                    help="val (default) or fresh for development, chk or fresh-check only for a final "
+                         "candidate (logged)")
     a = ap.parse_args()
-    photos, edits = logic.load_set()
-    problems = logic.check_set(photos, edits)
+    fresh = a.split in logic.FRESH_SPLITS
+    manifest = logic.HERE
+    if fresh:
+        if a.holdout or a.detail or a.series or (a.split == "fresh-check" and (a.photos or a.against)):
+            ap.error("fresh splits run separately and fresh-check requires a full candidate")
+        if not a.refs:
+            sys.exit("photo-gate: missing reference folder for fresh set")
+        manifest = Path(a.refs).resolve() / "fresh"
+        try:
+            if manifest_hashes(manifest) != logic.FRESH_HASHES:
+                sys.exit("photo-gate: FAIL: fresh manifest checksum mismatch")
+        except OSError as e:
+            sys.exit(f"photo-gate: FAIL: copy the private fresh folder: {e}")
+    photos, edits = logic.load_set(manifest / "set.tsv", manifest / "edits.tsv")
+    problems = logic.check_set(photos, edits, bases=[] if fresh else None)
+    if fresh:
+        counts = {name: sum(p["split"] == name for p in photos.values()) for name in logic.FRESH_SPLITS}
+        if counts != logic.FRESH_SPLITS or len(photos) != sum(counts.values()):
+            problems.append("expected 16 fresh and 8 fresh-check photos")
+        public, public_edits = logic.load_set()
+        expected = {e["edit"] for e in public_edits if public[e["id"]]["split"] == "val"}
+        if any({e["edit"] for e in edits if e["id"] == pid} != expected for pid in photos):
+            problems.append("each fresh photo needs every validation edit")
+        known = {p["raw_sha256"] for p in public.values()}
+        if known.intersection(p["raw_sha256"] for p in photos.values()):
+            problems.append("fresh RAW overlaps the existing set")
     if problems:
         sys.exit("photo-gate: FAIL: set.tsv/edits.tsv broken:\n  " + "\n  ".join(problems))
     if a.check_set:
@@ -744,11 +775,11 @@ def main():
             log(failure)
         log(f"{name} only: " + ("BLESSED" if a.bless else "FAIL" if failures else "PASS"))
         return int(bool(failures) and not a.bless)
-    if not a.refs or not (Path(a.refs) / "refs").is_dir():
+    refs = manifest if fresh else Path(a.refs).resolve() if a.refs else None
+    if not refs or not (refs / "refs").is_dir():
         print("photo-gate: SKIP: no references (set RAWTONIC_PHOTO_GATE_REFS to the reference folder, "
               "docs/DEVELOPMENT.md \"Photo gate\"). This is not a pass.")
         return logic.EXIT[logic.SKIP]
-    refs = Path(a.refs).resolve()
     if a.holdout:
         split = logic.active_holdout(photos)
         if not a.release:
@@ -789,8 +820,7 @@ def main():
     if a.rebuild_baseline:
         if not baseline:
             sys.exit(f"photo-gate: no {baseline_p.name} to rebuild")
-        if (baseline.get("set_sha256"), baseline.get("edits_sha256")) != (sha256_file(logic.SET_TSV),
-                                                                           sha256_file(logic.EDITS_TSV)):
+        if (baseline.get("set_sha256"), baseline.get("edits_sha256")) != manifest_hashes(manifest):
             sys.exit("photo-gate: set.tsv/edits.tsv differ from the ones the baseline was blessed with; "
                      "bless again instead of rebuilding")
         if a.cli or partial or a.src or a.against or a.holdout or a.bless:
@@ -808,7 +838,7 @@ def main():
         sys.exit("photo-gate: --bless and --holdout need a clean checkout and the whole set")
     cli = snapshot_cli(Path(a.cli), refs) if a.cli else build_cli(src, refs)
     cli_sha = sha256_file(cli)
-    rdir = render_set(refs, cli_sha, src)
+    rdir = render_set(refs, cli_sha, src, manifest)
     rdir.mkdir(parents=True, exist_ok=True)
     (rdir / "about.json").write_text(json.dumps({"commit": commit, "dirty": dirty, "cli_sha256": cli_sha}))
     base_dir = None
@@ -824,7 +854,7 @@ def main():
         asrc = Path(a.against).resolve()
         acli = snapshot_cli(Path(a.against_cli), refs) if a.against_cli else build_cli(asrc, refs)
         acommit = git("rev-parse", "HEAD", cwd=asrc)
-        base_dir = render_set(refs, sha256_file(acli), asrc)
+        base_dir = render_set(refs, sha256_file(acli), asrc, manifest)
         base_dir.mkdir(parents=True, exist_ok=True)
         (base_dir / "about.json").write_text(json.dumps({"commit": acommit, "cli_sha256": sha256_file(acli)}))
         log(f"rendering the comparison checkout {asrc} ({acommit[:10]})")
@@ -929,7 +959,7 @@ def main():
     (run / "metrics.json").write_text(json.dumps({"head": head, "verdict": verdict,
                                                   "results": {f"{k[0]}/{k[1]}": v for k, v in results.items()}}))
     if a.bless and not suite_failures and not any(r.get("error") for r in results.values()):
-        bless(refs, rdir, commit, cli_sha, results, baseline_p, pres)
+        bless(refs, rdir, commit, cli_sha, results, baseline_p, pres, manifest)
         log(f"against the previous baseline this run was {verdict}; say in the PR what moved (report below)")
         verdict, shown = logic.PASS, "BLESSED"
     elif a.bless:
@@ -943,10 +973,11 @@ def main():
         log("  warn " + w)
     if not a.bless and not a.holdout and base and head["renders changed"] and verdict == logic.PASS:
         log("renders changed: once the change is final, bless it (scripts/photo-gate.sh --bless on the clean "
-            "branch) and commit scripts/photo-gate/baseline.json with it")
-    if split == "chk" and not partial:
-        check_log(commit, baseline, shown or verdict, failures, results)   # BLESSED only once the baseline is written
-        log("chk run logged in scripts/photo-gate/check-log.tsv: commit it with the branch")
+            f"branch) and commit scripts/photo-gate/{baseline_p.name} with it")
+    if split in ("chk", "fresh-check") and not partial:
+        path = logic.FRESH_LOG if fresh else logic.CHECK_LOG
+        check_log(commit, baseline, shown or verdict, failures, results, path)   # BLESSED only once the baseline is written
+        log(f"{split} run logged in scripts/photo-gate/{path.name}: commit it with the branch")
     log(f"{shown or verdict}: {len(failures)} failures, {len(warnings)} warnings; report {run / 'report.md'}")
     prune(refs, rdir, base_dir)
     return logic.EXIT[verdict]
@@ -987,15 +1018,15 @@ def holdout_verdict(photos, ids, results, baseline, release, split, commit):
     return verdict, failures, warnings, notes
 
 
-def check_log(commit, baseline, verdict, failures, results):
-    """One line per scored chk run (MESS1 fit guard): who looked at the check split, when, and what it said."""
-    new = not logic.CHECK_LOG.exists()
+def check_log(commit, baseline, verdict, failures, results, path):
+    """One line per scored check run (MESS1 fit guard): who looked at the check split, when, and what it said."""
+    new = not path.exists()
     meds = []
     for edit in sorted({k[1] for k in results if k[1] != "def"}):
         m = logic.median([r["chg_median"] for k, r in results.items() if k[1] == edit and r.get("chg_median") is not None])
         meds.append(f"{edit}={fmt(m)}")
     dm = logic.median([r["median"] for k, r in results.items() if k[1] == "def" and r.get("median") is not None])
-    with logic.CHECK_LOG.open("a") as f:
+    with path.open("a") as f:
         if new:
             f.write("date\tcommit\tbaseline\tverdict\tfailures\tdef_median\tchange_medians\n")
         f.write(f"{dt.date.today()}\t{commit}\t{(baseline or {}).get('commit', 'none')}\t{verdict}\t{len(failures)}\t"
@@ -1011,11 +1042,12 @@ BLESS_FIELDS = ("median", "p95", "mean_hi", "mean_sh", "worst_window", "clip_pp"
                 "frame_scale", "frame_cover", "black_edge", "black_edge_cr", "corner", "corner_cr")
 
 
-def bless(refs, rdir, commit, cli_sha, results, path, portrait_results=None):
+def bless(refs, rdir, commit, cli_sha, results, path, portrait_results=None, manifest=logic.HERE):
     # a geometry-moved render was compared on the pixels it shares with the old baseline; the baseline records its
     # own numbers over its whole coverage (`standalone`), as every other render's
+    set_sha, edits_sha = manifest_hashes(manifest)
     data = {"commit": commit, "cli_sha256": cli_sha, "hardware": hardware(),
-            "set_sha256": sha256_file(logic.SET_TSV), "edits_sha256": sha256_file(logic.EDITS_TSV),
+            "set_sha256": set_sha, "edits_sha256": edits_sha,
             "date": dt.date.today().isoformat(),
             "renders": {f"{k[0]}/{k[1]}": {f: (round(v[f], 4) if isinstance(v.get(f), float) else v.get(f))
                                            for f in BLESS_FIELDS if f in v}
