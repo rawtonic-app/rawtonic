@@ -222,8 +222,12 @@ pub fn detect_clip_levels<T: Copy + Into<f32> + Send + Sync>(
     let (mut thresholds, mut soft) =
         onset_thresholds(samples, width, active, &pattern, maxima, nominal_white);
     // A colour missed because a few stray samples lie above its clip: try
-    // again from the level that a group of samples reaches.
-    if thresholds.iter().any(Option::is_none) {
+    // again from the level that a group of samples reaches. A colour whose
+    // maximum is below the nominal white's fraction cannot gain a threshold
+    // that way (its lower robust maximum is skipped by `onset_thresholds`
+    // too), so photos without such a colour skip the histogram.
+    let below_nominal = |c: usize| maxima[c] < nominal_white * NOMINAL_FRACTION;
+    if (0..3).any(|c| thresholds[c].is_none() && !below_nominal(c)) {
         let robust = robust_maxima(samples, width, active, &pattern, maxima);
         if (0..3).any(|c| thresholds[c].is_none() && robust[c] < maxima[c]) {
             let (retry, retry_soft) =
@@ -629,22 +633,24 @@ fn robust_maxima<T: Copy + Into<f32> + Send + Sync>(
     let bin_width = maxima.map(|m| (m * ROBUST_RANGE / ROBUST_BINS as f32).max(f32::MIN_POSITIVE));
     let histograms = (top..top + ah)
         .into_par_iter()
-        .map(|row| {
-            let mut local = vec![[0u32; 3]; ROBUST_BINS];
-            let line = &samples[row * width + left..row * width + left + aw];
-            for (i, value) in line.iter().enumerate() {
-                let color = pattern.color(row, left + i);
-                if color < 3 {
-                    let v: f32 = (*value).into();
-                    if v >= lows[color] {
-                        let bin =
-                            (((v - lows[color]) / bin_width[color]) as usize).min(ROBUST_BINS - 1);
-                        local[bin][color] += 1;
+        .fold(
+            || vec![[0u32; 3]; ROBUST_BINS],
+            |mut local, row| {
+                let line = &samples[row * width + left..row * width + left + aw];
+                for (i, value) in line.iter().enumerate() {
+                    let color = pattern.color(row, left + i);
+                    if color < 3 {
+                        let v: f32 = (*value).into();
+                        if v >= lows[color] {
+                            let bin = (((v - lows[color]) / bin_width[color]) as usize)
+                                .min(ROBUST_BINS - 1);
+                            local[bin][color] += 1;
+                        }
                     }
                 }
-            }
-            local
-        })
+                local
+            },
+        )
         .reduce(
             || vec![[0u32; 3]; ROBUST_BINS],
             |mut a, b| {
