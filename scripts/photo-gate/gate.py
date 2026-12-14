@@ -311,6 +311,12 @@ def _metrics_cached(rdir, pid, reg_key, edits, refs, reg, bases, mask=None, stor
                 and summ[e].get("ref_sha256") == sha256_file(ref_png(refs, pid, e))
                 and summ[e].get("base_sha256", "") == ("" if e == "def" else sha256_file(ref_png(refs, pid, bases[e])))
                 for e in edits):
+            # Older caches stored missing window maxima as NaN, which is invalid in JSON.
+            for summary in summ.values():
+                for field in logic.WINDOW_MAXIMA:
+                    value = summary.get(field)
+                    if value != value:
+                        summary[field] = None
             d = np.load(cache)
             wins = {e: {k.split("__", 1)[1]: d[k] for k in d.files if k.split("__", 1)[0] == e} for e in summ}
             return summ, wins
@@ -950,6 +956,8 @@ def main():
         if baseline is None or a.bless:
             verdict = logic.PARTIAL if not a.bless else verdict
             notes.append("no baseline compared: absolute numbers only" if not a.bless else "blessed as the new baseline")
+    warnings += logic.missing_window_maxima(results, "current")
+    warnings += logic.missing_window_maxima(base, "baseline")
     notes += suite_notes
     if suite_failures:
         failures += suite_failures

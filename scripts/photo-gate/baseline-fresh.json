@@ -2490,7 +2490,7 @@
    "chg_chroma_top": 0.8027,
    "chg_median": 5.8071,
    "chg_p95": 8.3268,
-   "chg_worst_window": NaN,
+   "chg_worst_window": null,
    "chroma_sat": 0.6228,
    "chroma_top": 0.7903,
    "clip_pp": 0.0269,
@@ -2521,7 +2521,7 @@
    "tone_hi": null,
    "tone_mid": -2.5753,
    "tone_sh": -0.0942,
-   "worst_window": NaN
+   "worst_window": null
   },
   "f05/wbw": {
    "chg_chroma_sat": null,
