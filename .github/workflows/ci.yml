@@ -39,6 +39,7 @@ jobs:
   verify:
     if: ${{ github.event_name != 'pull_request' && !inputs.windows_only && !inputs.windows_app_only }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 240
     steps:
       # The runner image's preinstalled SDKs we do not use, ~30 GB.
       - name: Free disk space
@@ -105,7 +106,7 @@ jobs:
               date -u
               free -m
               df -h /
-              sleep 30
+              exec sleep 30
             done
           ) &
           sampler=$!
@@ -124,6 +125,7 @@ jobs:
         run: scripts/artefact_gate.sh
       - run: sh scripts/ship_test.sh
       - if: always()
+        name: Final disk usage
         run: df -h /
   # The file-safety and core crates on Windows (G77): rename over existing or
   # open files, sharing violations, read-only attributes, reserved names, long
