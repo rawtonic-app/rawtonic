@@ -257,7 +257,7 @@ export function ToolGroup({
           <EyeToggle
             on={toggle.enabled}
             className="studio-tool-eye"
-            title={
+            data-tooltip={
               toggle.enabled
                 ? t('studio.develop.toolGroup.turnOff', { tool: name })
                 : t('studio.develop.toolGroup.turnOn', { tool: name })
@@ -285,7 +285,7 @@ export function ToolGroup({
           <button
             type="button"
             className="studio-tool-reset"
-            title={
+            data-tooltip={
               before
                 ? t('studio.develop.toolGroup.resetOrHold', { tool: name })
                 : t('studio.develop.toolGroup.reset', { tool: name })
@@ -1569,7 +1569,7 @@ export default function StudioDevelop() {
             className="studio-tool-auto"
             disabled={!panelsReady}
             aria-label={t('studio.develop.whiteBalance.auto')}
-            title={t('studio.develop.whiteBalance.autoTitle', { shortcut: platformLabel('⌘⇧U', osPlatform) })}
+            data-tooltip={t('studio.develop.whiteBalance.autoTitle', { shortcut: platformLabel('⌘⇧U', osPlatform) })}
             onClick={(e) => {
               e.preventDefault();
               void handleAutoWhiteBalance();
@@ -1613,7 +1613,7 @@ export default function StudioDevelop() {
   );
 
   return (
-    <div className="studio-develop" data-arranging={arranging || undefined}>
+    <div className="studio-develop" data-adjust={tab === 'all' || undefined} data-arranging={arranging || undefined}>
       <PerfProfiler id="histogram">
         <StudioHistogram />
       </PerfProfiler>
@@ -1935,40 +1935,6 @@ export default function StudioDevelop() {
               </label>
             </ToolGroup>
           )}
-          {inTab('all') && selectedImage && !layer && (
-            // A film negative turned positive first, so every tool below
-            // works on the positive (Capture One's film negative mode).
-            <ToolGroup
-              key="negative"
-              title="Negative"
-              label={t('studio.develop.negative.title')}
-              open={!!adjustments.negative}
-              toggle={
-                adjustments.negative
-                  ? {
-                      enabled: adjustments.negative.enabled,
-                      onToggle: () =>
-                        change({
-                          negative: {
-                            ...adjustments.negative!,
-                            enabled: !adjustments.negative!.enabled
-                          }
-                        })
-                    }
-                  : undefined
-              }
-              copy={photoOnly([['negative', t('studio.develop.negative.title')]])}
-              onReset={() => {
-                cancelNegativeAnalysis();
-                setEditor({ filmBasePicking: false });
-                change({ negative: undefined });
-              }}
-            >
-              <ToolSliderContent>
-                <StudioNegative disabled={!panelsReady} onInteraction={onInteraction} />
-              </ToolSliderContent>
-            </ToolGroup>
-          )}
           {!layer && whiteBalanceGroup}
           {inTab('all', 'layers') && (
             <ToolGroup
@@ -1982,7 +1948,7 @@ export default function StudioDevelop() {
                     type="button"
                     className="studio-tool-auto"
                     disabled={!panelsReady}
-                    title={t('studio.develop.auto.title', { shortcut: platformLabel('⌘L', osPlatform) })}
+                    data-tooltip={t('studio.develop.auto.title', { shortcut: platformLabel('⌘L', osPlatform) })}
                     onClick={(e) => {
                       e.preventDefault();
                       handleAutoAdjustments();
@@ -2783,6 +2749,38 @@ export default function StudioDevelop() {
               }
             >
               <StudioRelight key={selectedImage?.path} disabled={!panelsReady} onInteraction={onInteraction} />
+            </ToolGroup>
+          )}
+          {inTab('all') && selectedImage && !layer && (
+            <ToolGroup
+              key="negative"
+              title="Negative"
+              label={t('studio.develop.negative.title')}
+              open={!!adjustments.negative}
+              toggle={
+                adjustments.negative
+                  ? {
+                      enabled: adjustments.negative.enabled,
+                      onToggle: () =>
+                        change({
+                          negative: {
+                            ...adjustments.negative!,
+                            enabled: !adjustments.negative!.enabled
+                          }
+                        })
+                    }
+                  : undefined
+              }
+              copy={photoOnly([['negative', t('studio.develop.negative.title')]])}
+              onReset={() => {
+                cancelNegativeAnalysis();
+                setEditor({ filmBasePicking: false });
+                change({ negative: undefined });
+              }}
+            >
+              <ToolSliderContent>
+                <StudioNegative disabled={!panelsReady} onInteraction={onInteraction} />
+              </ToolSliderContent>
             </ToolGroup>
           )}
         </ToolColumn>

@@ -157,7 +157,7 @@ export default function StudioToolCopy({
     <>
       <button
         type="button"
-        title={t('studio.tools.copy.buttonTitle', { tool: label })}
+        data-tooltip={t('studio.tools.copy.buttonTitle', { tool: label })}
         aria-label={t('studio.tools.copy.aria', { tool: label })}
         disabled={!panelsReady}
         onClick={(e) => {
