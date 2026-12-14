@@ -135,6 +135,13 @@ fn ramp(v: f32, lo: f32, hi: f32) -> f32 {
     return t * t * (3.0 - 2.0 * t);
 }
 
+// Mirror fringe_result in edge_fringe.rs. A sign change from rounding
+// near zero must not toggle an entire correction.
+fn fringe_weight(p: vec3<f32>) -> f32 {
+    let negative = max(-min(p.x, min(p.y, p.z)), 0.0);
+    return 1.0 - ramp(negative, 0.0, 0.0005);
+}
+
 // `keep_luminance` of edge_fringe.rs: with `P.keep_luminance` (version 7),
 // the luminance or colour-line stage's result scaled to the pixel's
 // Rec. 709 luminance before it.
@@ -876,10 +883,11 @@ fn suppress_apply(
     if weight <= 0.0 {
         return;
     }
-    let p = px.xyz;
-    if !all_finite(p) || p.x < 0.0 || p.y < 0.0 || p.z < 0.0 {
+    let fade = fringe_weight(px.xyz);
+    if !all_finite(px.xyz) || fade <= 0.0 {
         return;
     }
+    let p = px.xyz;
     var m0 = vec4<f32>(0.0);
     for (var j = 0; j <= 2 * r; j++) {
         var r0 = vec4<f32>(0.0);
@@ -907,7 +915,8 @@ fn suppress_apply(
     }
     let red = nonneg(g + u0 + weight * (u1 - u0));
     let blue = nonneg(g + v0 + weight * (v1 - v0));
-    dst[i] = vec4<f32>(kept(p, vec3<f32>(red * red, p.y, blue * blue)), px.w);
+    let corrected = kept(nonneg3(p), vec3<f32>(red * red, nonneg(p.y), blue * blue));
+    dst[i] = vec4<f32>(p + fade * (corrected - p), px.w);
 }
 
 // ---- Colour-line stage (`colour_lines`) ----
@@ -1148,6 +1157,10 @@ fn line_apply(
     let y = i32(id.y);
     let i = at(x, y);
     let px = src[i];
+    // The two tile buffers swap after suppress_apply. Read this thread's
+    // original pixel before overwriting it. A second fade computed from
+    // the partially corrected pixel would amplify rounding near zero.
+    let fade = fringe_weight(dst[i].xyz);
     dst[i] = px;
     let gx = i32(wid.x) * 16;
     let gy = i32(wid.y) * 16;
@@ -1168,10 +1181,10 @@ fn line_apply(
     if weight <= 0.0 {
         return;
     }
-    let p = px.xyz;
-    if !all_finite(p) || p.x < 0.0 || p.y < 0.0 || p.z < 0.0 {
+    if !all_finite(px.xyz) || fade <= 0.0 {
         return;
     }
+    let p = nonneg3(px.xyz);
     var m0 = vec4<f32>(0.0);
     var m1 = vec4<f32>(0.0);
     var m2 = 0.0;
@@ -1240,5 +1253,5 @@ fn line_apply(
         nonneg(p.y + weight * (projected.y - p.y)),
         nonneg(p.z + weight * (projected.z - p.z)),
     );
-    dst[i] = vec4<f32>(kept(p, moved), px.w);
+    dst[i] = vec4<f32>(px.xyz + fade * (kept(p, moved) - px.xyz), px.w);
 }
