@@ -292,7 +292,7 @@ fn listing_uses_scoped_external_paths_and_skips_adjustment_blobs() {
         );
     })
     .unwrap();
-    assert_eq!(seen, [wanted.path.clone()]);
+    assert_eq!(seen, std::slice::from_ref(&wanted.path));
     assert_eq!(
         lib.editor_state(&wanted.id).unwrap().unwrap()["adjustments"]["aiPatches"][0]["data"],
         mask
