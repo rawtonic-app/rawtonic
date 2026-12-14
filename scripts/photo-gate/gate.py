@@ -311,12 +311,8 @@ def _metrics_cached(rdir, pid, reg_key, edits, refs, reg, bases, mask=None, stor
                 and summ[e].get("ref_sha256") == sha256_file(ref_png(refs, pid, e))
                 and summ[e].get("base_sha256", "") == ("" if e == "def" else sha256_file(ref_png(refs, pid, bases[e])))
                 for e in edits):
-            # Older caches stored missing window maxima as NaN, which is invalid in JSON.
             for summary in summ.values():
-                for field in logic.WINDOW_MAXIMA:
-                    value = summary.get(field)
-                    if value != value:
-                        summary[field] = None
+                logic.normalize_distances(summary)
             d = np.load(cache)
             wins = {e: {k.split("__", 1)[1]: d[k] for k in d.files if k.split("__", 1)[0] == e} for e in summ}
             return summ, wins
@@ -956,8 +952,7 @@ def main():
         if baseline is None or a.bless:
             verdict = logic.PARTIAL if not a.bless else verdict
             notes.append("no baseline compared: absolute numbers only" if not a.bless else "blessed as the new baseline")
-    warnings += logic.missing_window_maxima(results, "current")
-    warnings += logic.missing_window_maxima(base, "baseline")
+    warnings += logic.missing_distance_warnings(results, base)
     notes += suite_notes
     if suite_failures:
         failures += suite_failures
@@ -1004,15 +999,22 @@ def holdout_verdict(photos, ids, results, baseline, release, split, commit):
         if n < logic.MIN_STRATUM:
             failures.append(f"inconclusive: stratum {name} has {n} usable photos")
     hd = [r for k, r in results.items() if k[1] == "def" and k[0] in ok]
-    vd = [s for k, s in (baseline or {}).get("renders", {}).items() if k.endswith("/def")]
-    h_med = logic.median([r["median"] for r in hd])
-    v_med = logic.median([s["median"] for s in vd])
+    validation = {tuple(k.split("/", 1)): dict(s) for k, s in (baseline or {}).get("renders", {}).items()
+                  if k.endswith("/def")}
+    for s in validation.values():
+        logic.normalize_distances(s)
+    vd = list(validation.values())
+    warnings += logic.missing_distance_warnings({}, validation)
+    h_med = logic.median([r["median"] for r in hd if r.get("median") is not None])
+    v_med = logic.median([s["median"] for s in vd if s.get("median") is not None])
     h_par = sum(logic.parity(r) for r in hd) / max(1, len(hd))
     v_par = sum(logic.parity(s) for s in vd) / max(1, len(vd))
     notes.append(f"default edit: median dE00 holdout {fmt(h_med)} vs validation {fmt(v_med)}; parity share "
                  f"{h_par:.0%} vs {v_par:.0%}. The verdict covers default renders; the edits of the CORP1 photos "
                  "are reported in the tables, without a budget (no baseline exists for a photo scored once)")
-    if h_med is not None and v_med is not None and (h_med > v_med + 0.5 or h_par < v_par - 0.10):
+    if h_med is None or v_med is None:
+        failures.append("inconclusive: no default median dE00 for the holdout or validation set")
+    elif h_med > v_med + 0.5 or h_par < v_par - 0.10:
         failures.append("the holdout is further from Camera Raw than the validation set (median +0.5 dE00 or "
                         "parity share −10 pp): the gate's set does not generalise; find out why before releasing")
     verdict = logic.FAIL if failures else logic.PASS

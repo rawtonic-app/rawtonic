@@ -13,14 +13,40 @@ import gate
 import series  # noqa: E402
 
 
-class MissingWindowMaxima(unittest.TestCase):
-    def test_missing_maxima_warn_and_cannot_count_as_parity(self):
+class MissingDistances(unittest.TestCase):
+    def test_shared_missing_maxima_warn_once(self):
+        key = ("a", "wbc")
         summary = {"median": 0.1, "clip_pp": 0.0, "worst_window": None, "chg_worst_window": None}
-        results = {("a", "wbc"): summary, ("a", "def"): {"worst_window": 0.1}}
         self.assertFalse(logic.parity(summary))
-        self.assertEqual(logic.missing_window_maxima(results, "current"), [
-            "a/wbc (current): missing worst_window, chg_worst_window (no valid unclipped windows)",
+        self.assertEqual(logic.missing_distance_warnings({key: dict(summary, unchanged=True)}, {key: summary}), [
+            "a/wbc (current and baseline): missing worst_window, chg_worst_window (no valid unclipped windows)",
         ])
+
+    def test_missing_pixel_distances_appear_in_report(self):
+        key = ("a", "def")
+        results = {key: {"median": None, "p95": None, "worst_window": None, "dL_bands": [None] * 10}}
+        base = {key: {"median": 0.1, "p95": 0.2, "worst_window": 0.3, "clip_pp": 0.0}}
+        warnings = logic.missing_distance_warnings(results, base)
+        with tempfile.TemporaryDirectory() as folder:
+            report = Path(folder) / "report.md"
+            gate.write_report(report, {}, logic.PARTIAL, [], warnings, [], results, base, {"a": {"key": "mid", "tags": []}}, ["a"])
+            self.assertEqual(report.read_text().count("a/def (current): missing median, p95 (no valid pixels)"), 1)
+
+    def test_legacy_missing_distances_are_normalized(self):
+        summary = {field: float("nan") for field in logic.PIXEL_DISTANCES + logic.WINDOW_MAXIMA}
+        logic.normalize_distances(summary)
+        self.assertTrue(all(value is None for value in summary.values()))
+        json.dumps(summary, allow_nan=False)
+
+    def test_holdout_cannot_pass_without_a_validation_median(self):
+        results = {("a", "def"): {"median": 0.1, "p95": 0.2, "worst_window": 0.3, "clip_pp": 0.0}}
+        base = {"renders": {"b/def": {"median": None, "p95": None}}}
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.object(logic, "HOLDOUT_LOG", Path(folder) / "holdout.tsv"), patch.object(logic, "strata", return_value={}):
+                verdict, failures, warnings, _ = gate.holdout_verdict({}, ["a"], results, base, "v1", "hold1", "commit")
+        self.assertEqual(verdict, logic.FAIL)
+        self.assertIn("no default median dE00", failures[0])
+        self.assertEqual(warnings, ["b/def (baseline): missing median, p95 (no valid pixels)"])
 
 
 class Detail(unittest.TestCase):
