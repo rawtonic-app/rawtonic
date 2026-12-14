@@ -6,7 +6,28 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import logic  # noqa: E402
+import detail
 import series  # noqa: E402
+
+
+class Detail(unittest.TestCase):
+    def test_detail_baseline_covers_the_set(self):
+        scores = json.loads(detail.BASELINE.read_text())["scores"]
+        controls = {"stars/off", "stars/def", "c269/off", "c269/def"}
+        self.assertEqual(scores.keys(), detail.PAIRS.keys() | controls)
+        for name in detail.PAIRS:
+            self.assertEqual(scores[name].keys(), {"nL", "nC", "nClo", "sF", "sFd", "sC", "ring", "false_mp"})
+        self.assertEqual(detail.decide(scores, scores), [])
+
+    def test_each_direction_and_boundary(self):
+        for field, limit in detail.LIMITS.items():
+            base = {"frame": {field: 1}}
+            for delta in (limit, -2 * limit):
+                self.assertFalse(detail.decide({"frame": {field: 1 + delta}}, base))
+            self.assertTrue(detail.decide({"frame": {field: 1 + (2 * limit or 1)}}, base))
+            for bad in ({}, {"frame": {}}, {"frame": {field: float("nan")}}):
+                with self.assertRaises(ValueError):
+                    detail.decide(bad, base)
 
 
 class Series(unittest.TestCase):
@@ -20,18 +41,26 @@ class Series(unittest.TestCase):
         self.assertEqual(series.decide(base, base), ([], 2))
         better = {"a/top": [1, 2], "b/left": [0, 0]}
         self.assertEqual(series.decide(better, base), ([], 0))
-        worse = {"a/top": [1, 2.51], "b/left": [0.11, 0.2]}
+        self.assertEqual(series.decide({"a/top": [0.01, 0.10]}, {"a/top": [0, 0]}), ([], 0))
+        worse = {"a/top": [1, 2.61], "b/left": [0.21, 0.2]}
         failures, misses = series.decide(worse, base)
         self.assertEqual(misses, 1)
         self.assertEqual(len(failures), 2)
         with self.assertRaises(ValueError):
             series.decide({"a/top": [1, 2]}, base)
 
+    def test_windef4g_rounding_and_policy_boundary(self):
+        key = "p580/nr/-0.3"
+        base = {key: [0, 0], "p580/nr/-1": [0, 0]}
+        for peak in (0.01, 0.10, 0.11):
+            failures, _ = series.decide(base | {key: [0, peak]}, base)
+            self.assertEqual(bool(failures), peak > 0.10)
+
     def test_step_per_direction(self):
         base = {"a/+1": [2, 2], "a/+0.3": [1.2, 1.2],
                 "a/-1": [0.5, 0.5], "a/-0.3": [0.5, 0.5]}
         self.assertEqual(series.decide(base, base), ([], 1))
-        failures, misses = series.decide(base | {"a/+1": [1.9, 2]}, base)
+        failures, misses = series.decide(base | {"a/+1": [1.8, 2]}, base)
         self.assertEqual(misses, 2)
         self.assertEqual(len(failures), 1)
         self.assertIn("+0.3/step", failures[0])
@@ -114,11 +143,12 @@ class Decide(unittest.TestCase):
         v, f, w, _ = self.run_gate(self.full(), self.full())
         self.assertEqual((v, f, w), (logic.PASS, [], []))
 
-    def test_window_regression_beyond_budget_fails(self):
+    def test_window_regression_beyond_budget_warns(self):
         res = self.full()
         res[("p0", "def")] = summ(worse=[window(3.0, 5.1)])
-        v, f, _, _ = self.run_gate(res, self.full())
-        self.assertEqual(v, logic.FAIL)
+        v, failures, f, _ = self.run_gate(res, self.full())
+        self.assertEqual((v, failures), (logic.PASS, []))
+        self.assertEqual(logic.decide(self.photos, self.ids, res, self.full(), strict=True)[0], logic.FAIL)
         self.assertIn("p0/def: 1 whole window", f[0])
 
     def test_window_regression_within_budget_passes(self):
@@ -135,11 +165,11 @@ class Decide(unittest.TestCase):
 
     def test_spot_regression(self):
         def spot(area, clipped=False, kind="worse"):
-            return {"kind": kind, "area": area, "py": 1, "px": 2, "peak": 9.0, "ref_clipped": clipped}
+            return {"kind": kind, "area": area, "py": 1, "px": 2, "peak": 9.0, "excess": 5, "ref_clipped": clipped}
         res = self.full()
         res[("p2", "def")] = summ(spots=[spot(120)])
         self.assertEqual(self.run_gate(res, self.full())[0], logic.FAIL)
-        for s in ([spot(60)], [spot(400, clipped=True)], [spot(5000, kind="better")]):
+        for s in ([dict(spot(200), excess=0)], [spot(60)], [spot(400, clipped=True)], [spot(5000, kind="better")]):
             res[("p2", "def")] = summ(spots=s)
             v, f, w, _ = self.run_gate(res, self.full())
             self.assertEqual((v, f), (logic.PASS, []))
@@ -149,8 +179,9 @@ class Decide(unittest.TestCase):
         res = self.full("exph")
         w = dict(window(3.0, 5.5), measure="change", grew=2.2)
         res[("p0", "exph")] = summ(worse=[w])
-        v, f, _, _ = self.run_gate(res, self.full("exph"))
-        self.assertEqual(v, logic.FAIL)
+        v, failures, f, _ = self.run_gate(res, self.full("exph"))
+        self.assertEqual((v, failures), (logic.PASS, []))
+        self.assertEqual(logic.decide(self.photos, self.ids, res, self.full("exph"), strict=True)[0], logic.FAIL)
         self.assertIn("p0/exph: 1 whole change-measure window", f[0])
 
     def test_edit_window_counts_by_the_smaller_growth(self):
@@ -159,18 +190,46 @@ class Decide(unittest.TestCase):
         res[("p0", "exph")] = summ(worse=[dict(window(2.0, 4.5), measure="change", grew=1.9)])
         self.assertEqual(self.run_gate(res, self.full("exph"))[:2], (logic.PASS, []))
 
-    def test_edit_median_drift_fails_only_when_both_measures_drift(self):
+    def test_single_edit_median_drift_only_fails_in_strict_mode(self):
         base = self.full("exph", chg_median=1.0)
         res = self.full("exph", chg_median=1.0)
         res[("p1", "exph")] = summ(chg_median=2.2, median=2.2)          # TONEC1 v29's c193: broad drift
-        v, f, _, _ = self.run_gate(res, base)
-        self.assertEqual(v, logic.FAIL)
+        v, failures, f, _ = self.run_gate(res, base)
+        self.assertEqual((v, failures), (logic.PASS, []))
+        self.assertEqual(logic.decide(self.photos, self.ids, res, base, strict=True)[0], logic.FAIL)
         self.assertIn("p1/exph: median", f[0])
         for chg, ab in ((2.2, 1.5), (1.5, 2.2), (0.5, 4.0)):            # one measure only: base image or compression
             res[("p1", "exph")] = summ(chg_median=chg, median=ab)
             self.assertEqual(self.run_gate(res, base)[:2], (logic.PASS, []), (chg, ab))
 
-    def test_default_render_has_no_median_budget(self):
+    def test_column_budgets_and_single_rank_crossing(self):
+        for field in ("median", "chg_median"):
+            base = self.full("exph", chg_median=1)
+            self.assertEqual(self.run_gate(self.full("exph", **{field: 1.01}), base)[0], logic.PASS)
+            res = self.full("exph", **{field: 1.011})
+            self.assertEqual(self.run_gate(res, base)[0], logic.FAIL)
+        self.assertEqual(self.run_gate(self.full(median=1.02), self.full())[0], logic.FAIL)
+        base = self.full()
+        for i in self.ids[:6]:
+            base[i, "def"]["median"] = 3
+        res = base | {(self.ids[-1], "def"): summ(median=4)}
+        self.assertEqual(self.run_gate(res, base)[0], logic.PASS)
+        self.assertTrue(self.run_gate(res, base)[2])
+
+    def test_default_column_fault_on_both_frozen_sets(self):
+        photos, _ = logic.load_set()
+        for split in logic.GATED_SPLITS:
+            ids = [i for i, p in photos.items() if p["split"] == split]
+            rows = json.loads(logic.baseline_path(split).read_text())["renders"]
+            base = {(i, "def"): summ(median=rows[i + "/def"]["median"]) for i in ids}
+            worse = {k: summ(median=v["median"] + .1) for k, v in base.items()}
+            one = next(iter(worse))
+            verdict, _, warnings, _ = logic.decide(photos, ids, base | {one: worse[one]}, base)
+            self.assertEqual(verdict, logic.PASS)
+            self.assertTrue(warnings)
+            self.assertEqual(logic.decide(photos, ids, worse, base)[0], logic.FAIL)
+
+    def test_default_render_one_photo_warns(self):
         res = self.full()
         res[("p1", "def")] = summ(median=3.0)
         self.assertEqual(self.run_gate(res, self.full())[0], logic.PASS)

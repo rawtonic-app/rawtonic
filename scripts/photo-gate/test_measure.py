@@ -192,6 +192,19 @@ class ChangeMeasure(unittest.TestCase):
         return measure.spots(ref, measure.f32(_grey(new_edit)), measure.f32(_grey(base_edit)), valid,
                              (ref_def, def_lab, def_lab))
 
+    def test_blotch_but_not_a_uniform_offset_has_excess_contrast(self):
+        ref = measure.Reference(_grey(.4))
+        base = measure.f32(ref.rgb16)
+        valid = np.ones(base.shape[:2], bool)
+        for uniform in (False, True):
+            new = base.copy()
+            patch = new if uniform else new[32:64, 32:64]
+            patch += .16
+            spots = measure.spots(ref, new, base, valid)
+            self.assertEqual(len(spots), 1)
+            self.assertGreaterEqual(spots[0]["area"], 100)
+            self.assertEqual(spots[0]["excess"] >= 5, not uniform)
+
     def test_an_edit_spot_needs_both_measures_to_agree(self):
         # review r1: absolute better (0.50 -> 0.60 = Camera Raw's edit) but change worse (dark default): no spot
         s = self.spots(0.25, 0.50, 0.60, 0.40, 0.60)
@@ -398,12 +411,13 @@ class ChainRegistration(unittest.TestCase):
         keep = measure.CHAIN_MIN_PX
         measure.CHAIN_MIN_PX = float("inf")
         try:
-            r, failures, _ = self.gate(new)
+            r, failures, warnings = self.gate(new)
         finally:
             measure.CHAIN_MIN_PX = keep
         self.assertFalse(r["geometry_chain"]["used"])
         worse = [x for x in r["spots"] if x["kind"] == "worse" and x["area"] >= 100]
-        self.assertTrue(failures and worse, (failures, worse))
+        self.assertTrue(worse and any("spot" in w for w in warnings), warnings)
+        self.assertEqual(failures, [])  # misregistration alone adds no local contrast
         for x in worse:   # all of them near the frame's border
             self.assertLess(min(x["px"], x["py"], VW - x["px"] - x["w"], VH - x["py"] - x["h"]), 60, x)
 
@@ -512,6 +526,30 @@ class ChainRegistration(unittest.TestCase):
         r, _, warnings = self.gate(new)
         self.assertFalse(r["geometry_chain"]["used"])
         self.assertTrue(any("registered to Camera Raw on its own" in w for w in warnings), warnings)
+
+
+@unittest.skipIf(measure is None, "needs OpenCV")
+class Detail(unittest.TestCase):
+    def test_only_unmatched_points_count(self):
+        import detail_metrics as dm
+        clean = np.full((100, 100), 30, np.float32)
+        clean[40, 40] = 80
+        image = np.full_like(clean, 30)
+        image[43, 43] = 80
+        self.assertEqual(dm.false_mp(image, clean), 0)
+        image[80, 80] = 80
+        self.assertEqual(dm.false_mp(image, clean), 100)
+
+    def test_smoothing_loses_fine_and_colour_detail(self):
+        import detail_metrics as dm
+        rng = np.random.default_rng(4)
+        clean = rng.uniform(0.01, 0.6, (200, 200, 3)).astype(np.float32)
+        clean[:70] *= .05
+        base = dm.pair(clean, clean, (0, 0))
+        soft = dm.pair(dm.blur(clean, 2), clean, (0, 0))
+        for field in ("sF", "sFd", "sC"):
+            self.assertLess(soft[field], base[field] - .1)
+        self.assertGreater(soft["ring"], base["ring"] + .01)
 
 
 if __name__ == "__main__":

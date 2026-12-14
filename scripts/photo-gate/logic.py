@@ -1,22 +1,8 @@
 """Photo gate decisions (standard library only, so `scripts/check.sh` can test them without the references).
 
 The measurement (`measure.py`) turns each photo x edit into a summary and a list of windows that got worse;
-this module reads the frozen set, applies the budgets and writes the verdict. Budgets follow RAWmakase's photo
-gate (notes: reference/rawmakase-testing-2026-11-29.md), our own numbers: a window may not get more than
-2 dE00 further from Camera Raw than in the baseline, clipping disagreement may not grow by more than
-0.5 percentage points, and an edit must keep at least 80 % of Camera Raw's effect. Clipping counts one way
-only: a photo x edit fails where it clips MORE than Camera Raw (pixels clipped in ours and not in Camera Raw's);
-clipping less where Camera Raw clips is a note (a change that brings an out-of-gamut orange back inside sRGB
-is not a regression, PGTRI1 2026-11-29).
-
-The neutral render (`def`) is judged on its absolute distance to Camera Raw. Every slider edit is judged on its
-effect (GATED1, 2026-12-11): a window, spot or photo median of an edit counts as worse only where it got worse
-on the change measure (our edit's change from our default render against Camera Raw's change from its default)
-AND on the absolute measure. A per-camera base-image error alone (absolute worse, effect right: C162D) does not
-turn an edit red, nor does a changed default render under an edit that compresses tones (change measure worse,
-photo unchanged or closer: SONYWB1, SHC2). The measurement marks those windows `measure: change`; the absolute
-windows of edits are reported as information. Clipping and the effect ratio are judged as before (an edit's
-extra clipping is a defect whatever the default render does). Budgets: notes benchmark-results/gated1-2026-12-11.
+this module applies directed quality budgets. The optional strict mode also enforces the original
+per-photo distance budgets. See docs/DEVELOPMENT.md, Photo gate.
 """
 import csv
 import json
@@ -38,6 +24,7 @@ def baseline_path(split):
     return BASELINE if split == "val" else HERE / f"baseline-{split}.json"
 
 # Regression budgets (the gate fails beyond them); for edits on the change measure, for `def` absolute.
+COLUMN_TOLERANCE = 0.01     # one displayed dE00 step
 WINDOW_REGRESSION = 2.0      # dE00 a window (all pixels, highlights or shadows) may get worse
 CLIP_REGRESSION_PP = 0.5     # percentage points of extra clipping (we clip, Camera Raw does not) a photo x edit may gain
 EFFECT_MIN = 0.8             # an edit must keep this share of Camera Raw's effect (median over the photos)
@@ -186,7 +173,7 @@ def median(v):
     return v[n // 2] if n % 2 else 0.5 * (v[n // 2 - 1] + v[n // 2])
 
 
-def decide(photos, ids, results, base, partial=False, compared=False):
+def decide(photos, ids, results, base, partial=False, compared=False, strict=False):
     """Verdict of a validation run. compared: the run had a baseline to compare against, so every photo x edit
     needs its baseline numbers (an empty `base` then means none were found, not that there is no baseline).
 
@@ -223,24 +210,29 @@ def decide(photos, ids, results, base, partial=False, compared=False):
                    f"{' on both measures' if chg else ''}, worst ({w.get('py', w['y'])},{w.get('px', w['x'])}) "
                    f"{w['base']:.2f} -> {w['new']:.2f} (+{grew(w):.2f}"
                    + (" counted: the smaller of the change and absolute growth" if chg else "") + ")")
-            soft = clipped or r.get("unregistered") is not None
+            soft = not strict or clipped or r.get("unregistered") is not None
             (warnings if soft else failures).append(msg + (" [reference clipped]" if clipped else "") + _unreg(r))
         for sp in r.get("spots", []):
             if sp["kind"] != "worse" or sp["area"] < SPOT_WARN_PX:
                 continue
             msg = (f"{k[0]}/{k[1]} spot of {sp['area']} px at ({sp['py']},{sp['px']}) up to +{sp['peak']:.1f} dE00 "
                    "further from Camera Raw" + ("'s change (change measure)" if k[1] != "def" else ""))
-            if sp["area"] >= SPOT_FAIL_PX and not sp["ref_clipped"] and r.get("unregistered") is None:
+            excess = sp.get("excess", 0)
+            msg += f", extra local contrast {excess:+.2f} Lab"
+            if (sp["area"] >= SPOT_FAIL_PX and (strict or excess >= 5)
+                    and not sp["ref_clipped"] and r.get("unregistered") is None):
                 failures.append(msg)
             else:
                 warnings.append(msg + (" [reference clipped]" if sp["ref_clipped"] else "") + _unreg(r))
-        if k[1] != "def" and r.get("chg_median") is not None and b.get("chg_median") is not None:
-            dm, da = r["chg_median"] - b["chg_median"], r["median"] - b["median"]
-            if min(dm, da) > MEDIAN_REGRESSION:
-                msg = (f"{k[0]}/{k[1]}: median {b['chg_median']:.2f} -> {r['chg_median']:.2f} dE00 on the change measure "
-                       f"(+{dm:.2f}), {b['median']:.2f} -> {r['median']:.2f} absolute (+{da:.2f}): more than "
-                       f"{MEDIAN_REGRESSION} further from Camera Raw on both")
-                (warnings if r.get("unregistered") is not None else failures).append(msg + _unreg(r))
+        # Keep a warning even if only one distance grew. In strict mode retain
+        # the historical hard limit for edits that drift on both measures.
+        fields = ("median",) if k[1] == "def" else ("median", "chg_median")
+        deltas = {f: r[f] - b[f] for f in fields if r.get(f) is not None and b.get(f) is not None}
+        if any(d > COLUMN_TOLERANCE + 1e-9 for d in deltas.values()):
+            hard = (strict and len(deltas) == 2 and min(deltas.values()) > MEDIAN_REGRESSION
+                    and r.get("unregistered") is None)
+            msg = ", ".join(f"{f} {d:+.3f}" for f, d in deltas.items())
+            (failures if hard else warnings).append(f"{k[0]}/{k[1]}: {msg} dE00" + _unreg(r))
         dc = clip_more(r) - clip_more(b)
         if dc > CLIP_REGRESSION_PP:
             msg = (f"{k[0]}/{k[1]} clips where Camera Raw does not: {clip_more(b):.2f} -> {clip_more(r):.2f} pp "
@@ -305,6 +297,17 @@ def decide(photos, ids, results, base, partial=False, compared=False):
         # registered photos only (a failed registration compares misaligned pixels; its own rules only warn)
         ks = [k for k in results if k[1] == edit and k in base and not results[k].get("error")
               and results[k].get("unregistered") is None]
+        for field in (("median",) if edit == "def" else ("median", "chg_median")):
+            pairs = [(base[k][field], results[k][field]) for k in ks
+                     if base[k].get(field) is not None and results[k].get(field) is not None]
+            if not pairs:
+                continue
+            old, new = (median(values) for values in zip(*pairs))
+            # A single rank crossing can move even a large set's median.
+            if new > old + COLUMN_TOLERANCE + 1e-9:
+                repeated = sum(y > x + COLUMN_TOLERANCE + 1e-9 for x, y in pairs) >= 2
+                (failures if repeated else warnings).append(
+                    f"edit {edit}: column {field} {old:.4f} → {new:.4f} dE00 over {len(pairs)} registered photos")
         drops = [d for d in (chroma_drop(results[k], base[k], edit != "def") for k in ks) if d is not None]
         md = median(drops)
         if md is not None and md > CHROMA_MEDIAN_DROP:

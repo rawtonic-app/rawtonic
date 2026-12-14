@@ -704,7 +704,17 @@ def spots(ref, new_w, base_w, valid, change=None):
         n, lab, st, _ = cv2.connectedComponentsWithStats((sign * d >= SPOT_DE).astype(np.uint8), connectivity=8)
         for i in np.where(st[1:, 4] >= SPOT_MIN_PX)[0] + 1:
             m = lab == i
-            out.append({"kind": kind, "area": int(st[i, 4]), "py": int(st[i, 1]), "px": int(st[i, 0]),
+            # A colour offset across a frame is not a blotch. Require excess
+            # contrast against an 8 px collar, in lightness or either colour axis.
+            excess = 0.0
+            if kind == "worse":
+                collar = (cv2.dilate(m.astype(np.uint8), np.ones((17, 17), np.uint8)) > 0) & valid & ~m
+                if collar.any():
+                    def contrast(image):
+                        return float(np.linalg.norm(image[m].mean(0, dtype=np.float64)
+                                                    - image[collar].mean(0, dtype=np.float64)))
+                    excess = contrast(new_lab) - max(contrast(base_lab), contrast(ref.lab))
+            out.append({"kind": kind, "excess": excess, "area": int(st[i, 4]), "py": int(st[i, 1]), "px": int(st[i, 0]),
                         "h": int(st[i, 3]), "w": int(st[i, 2]), "peak": float(sign * d[m].max()),
                         "ref_clipped": bool(clipped[m].mean() > 0.5)})
     out.sort(key=lambda x: -x["area"])
