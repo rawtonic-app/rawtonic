@@ -1,1 +1,3 @@
-Added RAW decoding for the Sony ILX-LR1 and camera identification for DNGs from the Ricoh GR, GR II, GR III, GR IIIx and GR IV Monochrome, Sigma fp and fp L, and Leica M11 and SL3.
+### Highlights
+
+- Open Sony ILX-LR1 RAW files. Rawtonic now shows the camera names for Ricoh GR, GR II, GR III, GR IIIx and GR IV Monochrome DNGs and for Sigma fp and fp L DNGs.
