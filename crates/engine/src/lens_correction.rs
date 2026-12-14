@@ -2142,7 +2142,8 @@ mod tests {
 
     #[test]
     fn bundled_database_resolves_pergear_35mm() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/lensfun_db");
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/lensfun_db");
         let db = load_lensfun_dir(&dir);
         let lens = find_lens_exact(&db, "Pergear", "Pergear 35mm f/1.4").unwrap();
         assert_eq!(lens.get_maker(), "Pergear");
