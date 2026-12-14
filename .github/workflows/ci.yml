@@ -101,16 +101,18 @@ jobs:
         run: |
           # Record resource pressure while the tests run in case the runner stops
           # before the final diagnostic step.
-          (
+          setsid bash -c '
             while true; do
               date -u
               free -m
               df -h /
-              exec sleep 30
+              sleep 30
             done
-          ) &
+          ' &
           sampler=$!
-          trap 'kill "$sampler" 2>/dev/null || true; wait "$sampler" 2>/dev/null || true' EXIT
+          # The sampler runs in its own process group (setsid), so the group kill
+          # also ends the sleep child: no orphaned sleep keeps the runner busy.
+          trap 'kill -- -"$sampler" 2>/dev/null || true; wait "$sampler" 2>/dev/null || true' EXIT
           # Serialize heavy software-GPU tests. A flag keeps the limit out of
           # child test processes, where it can change the libtest output format.
           cargo test --workspace --locked -- --test-threads 1
