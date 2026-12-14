@@ -7614,7 +7614,7 @@ struct HighPrecisionTile {
     view: wgpu::TextureView,
 }
 
-enum RenderedPixels {
+pub(crate) enum RenderedPixels {
     U8(Vec<u8>),
     U16(Vec<u16>),
 }
@@ -12728,7 +12728,7 @@ impl GpuProcessor {
 
     /// Test shorthand for the exact export shader on readback jobs.
     #[cfg(test)]
-    fn run(
+    pub(crate) fn run(
         &self,
         input_texture_view: &wgpu::TextureView,
         width: u32,
@@ -12855,6 +12855,39 @@ impl GpuProcessor {
             .filter(|_| output_to_display)
             .map(|idle| (&idle.0, idle.0.frame_waits()));
         let mut request = request;
+        let mut chroma = chroma;
+        let _lumanr1n_denoised = if let Some(cfg) = crate::lumanr1n_study::config_from_env() {
+            if request.adjustments.uniforms.global.luma_noise_reduction > 0.001 {
+                let denoised = crate::lumanr1n_study::denoise_input_texture(
+                    &self.context.device,
+                    &self.context.queue,
+                    input_texture_view,
+                    window.width,
+                    window.height,
+                    &request.adjustments.uniforms.global,
+                    &cfg,
+                )?;
+                request.adjustments.uniforms.global.luma_noise_reduction = 0.0;
+                if cfg.chroma && request.adjustments.uniforms.global.color_noise_reduction > 0.001 {
+                    request.adjustments.uniforms.global.color_noise_reduction = 0.0;
+                    request.adjustments.uniforms.global.color_noise[0] = 0.0;
+                    chroma = None;
+                }
+                if !cfg.keep_sharpen_noise {
+                    request.adjustments.uniforms.global.noise_level = 0.0;
+                }
+                Some(denoised)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let input_texture_view = if let Some((_, ref view)) = _lumanr1n_denoised {
+            view
+        } else {
+            input_texture_view
+        };
         if request.lut.is_none() {
             // A recipe whose LUT file did not load renders without it, not
             // through the empty placeholder table (black). From RapidRAW
