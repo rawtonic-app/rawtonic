@@ -765,15 +765,13 @@ impl GpuPyramid {
             sizes[0],
             8,
         );
-        if short_submissions() {
-            submit_and_wait(
-                context,
-                "colour noise pyramid level 1",
-                u64::from(width) * u64::from(height),
-                encoder,
-            )?;
-            encoder = device.create_command_encoder(&Default::default());
-        }
+        submit_and_wait(
+            context,
+            "colour noise pyramid level 1",
+            u64::from(width) * u64::from(height),
+            encoder,
+        )?;
+        let mut encoder = device.create_command_encoder(&Default::default());
         for l in 1..color_noise::LEVELS {
             params.fine_size = sizes[l - 1];
             params.out_size = sizes[l];
@@ -913,8 +911,9 @@ impl GpuPyramid {
         let mut levels = Vec::new();
         let mut follow = Vec::new();
         let mut rebuilt = Vec::new();
-        let mut encoder = context.device.create_command_encoder(&Default::default());
+        // One level at a time, each its own submission.
         for l in 1..color_noise::LEVELS {
+            let mut encoder = context.device.create_command_encoder(&Default::default());
             let size = self.sizes[l - 1];
             let gradient = self.coherent_gradient(context, pipelines, &mut encoder, l);
             let prepared = empty_view(context, "Chroma prepared level", size, rgba);
@@ -931,12 +930,8 @@ impl GpuPyramid {
             levels.push(prepared);
             follow.push(following);
             rebuilt.push(empty_view(context, "Chroma rebuilt level", size, rgba));
-            if short_submissions() && l + 1 < color_noise::LEVELS {
-                submit_and_wait(context, "colour noise level preparation", 0, encoder)?;
-                encoder = context.device.create_command_encoder(&Default::default());
-            }
+            submit_and_wait(context, "colour noise level preparation", 0, encoder)?;
         }
-        submit_and_wait(context, "colour noise level preparation", 0, encoder)?;
         Ok(ChromaReconstruction {
             levels,
             follow,
@@ -1584,9 +1579,9 @@ impl ChromaGpu {
         let mut coarser = pyramid
             .coarsest(context, pipelines, base_sigma, tuning)
             .unwrap_or_else(|| levels[color_noise::LEVELS - 1].clone());
-        let mut encoder = context.device.create_command_encoder(&Default::default());
         for l in (2..color_noise::LEVELS).rev() {
             let size = pyramid.sizes[l - 1];
+            let mut encoder = context.device.create_command_encoder(&Default::default());
             let gradient = pyramid.coherent_gradient(context, pipelines, &mut encoder, l);
             let prepared = empty_view(context, "Chroma prepared level", size, rgba);
             let following = empty_view(context, "Chroma luminance-following detail", size, rgba);
@@ -1615,10 +1610,7 @@ impl ChromaGpu {
                 },
                 size,
             );
-            if short_submissions() {
-                submit_and_wait(context, "colour noise export preparation", 0, encoder)?;
-                encoder = context.device.create_command_encoder(&Default::default());
-            }
+            submit_and_wait(context, "colour noise export preparation", 0, encoder)?;
             coarser = rebuilt;
         }
         let [width, height] = pyramid.sizes[0];
@@ -1627,6 +1619,7 @@ impl ChromaGpu {
         let prepared = empty_view(context, "Chroma prepared level 1 (band)", band, rgba);
         let following = empty_view(context, "Chroma following level 1 (band)", band, rgba);
         let rebuilt = empty_view(context, "Chroma rebuilt level 1 (band)", band, rgba);
+        let mut encoder = context.device.create_command_encoder(&Default::default());
         let gradient = pyramid.coherent_gradient(context, pipelines, &mut encoder, 1);
         let mut first_row = 0;
         while first_row < height {
