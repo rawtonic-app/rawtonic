@@ -1298,8 +1298,8 @@ pub fn denoise_input_texture(
         c_uni.tau2 = cfg.coarse_tau2 * slider_scale * detail_mul;
         c_uni.guard_lo = 0.0;
         c_uni.coh_lo = 0.0;
-        for k in 0..64 {
-            c_uni.psd8[k / 4][k % 4] = h_psd8[k];
+        for (k, &val) in h_psd8.iter().enumerate() {
+            c_uni.psd8[k / 4][k % 4] = val;
         }
 
         // Start fresh command encoder for half-res coarse pass + Pass 5 + Pass 6!
@@ -1590,6 +1590,16 @@ mod tests {
                         ..Default::default()
                     },
                 ),
+                (
+                    "BM3D_s4+C1+Chroma6",
+                    StudyConfig {
+                        mode: StudyMode::Bm3d,
+                        stride: 4,
+                        coarse_mode: 1,
+                        chroma: true,
+                        ..Default::default()
+                    },
+                ),
             ];
 
             let sync_gpu = || {
@@ -1708,6 +1718,12 @@ mod tests {
                 15,
                 25,
                 Some("mode=bm3d,stride=4,cmode=2"),
+            );
+            measure_full(
+                "BM3D_s4+C1+Chroma6",
+                15,
+                25,
+                Some("mode=bm3d,stride=4,cmode=1,chroma=1,csigl=1.1,csigc=2.6,cscales=6"),
             );
             unsafe {
                 std::env::remove_var("RAWTONIC_LUMANR1N");
