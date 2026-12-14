@@ -12868,6 +12868,11 @@ impl GpuProcessor {
                     &cfg,
                 )?;
                 request.adjustments.uniforms.global.luma_noise_reduction = 0.0;
+                if cfg.sharpen_gate {
+                    // Sentinel read by shader.wgsl to apply per-pixel sharpen_keep from input.a
+                    // (identical to nr_fine_keep * (1 - nr_speck_sharpen) in production).
+                    request.adjustments.uniforms.global.luma_speck = -1.0;
+                }
                 if cfg.chroma && request.adjustments.uniforms.global.color_noise_reduction > 0.001 {
                     request.adjustments.uniforms.global.color_noise_reduction = 0.0;
                     request.adjustments.uniforms.global.color_noise[0] = 0.0;

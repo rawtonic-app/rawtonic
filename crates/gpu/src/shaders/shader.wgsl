@@ -7597,7 +7597,8 @@ var<private> nr_speck_sharpen: f32 = 0.0;
 /// from the input it started from.
 fn sharpen_detail(l: f32, blur: f32, is_raw: u32) -> f32 {
     if (!nr_active) {
-        return l - blur;
+        let d = l - blur;
+        return select(d, d * nr_fine_keep, adjustments.global.luma_speck < -0.5);
     }
     var l_in: f32;
     if (is_raw == 1u) {
@@ -7985,7 +7986,7 @@ fn apply_sharpen_extended(
     if (tilt != 0.0) {
         // The band of the input around the pixel, kept where noise
         // reduction kept the detail.
-        let band = (blur_sum / blur_w - wide_sum / wide_w) * select(1.0, nr_fine_keep, nr_active);
+        let band = (blur_sum / blur_w - wide_sum / wide_w) * select(1.0, nr_fine_keep, nr_active || adjustments.global.luma_speck < -0.5);
         d -= tilt * band;
     }
     let t_gate = max(threshold * SHARPEN_THRESHOLD_SCALE, 1e-4);
@@ -8157,7 +8158,7 @@ fn apply_sharpen_v2(
     let mean = blur_sum / blur_w;
     var d = sharpen_detail(l, mean, is_raw);
     if (tilt != 0.0) {
-        let band = (mean - wide_sum / wide_w) * select(1.0, nr_fine_keep, nr_active);
+        let band = (mean - wide_sum / wide_w) * select(1.0, nr_fine_keep, nr_active || adjustments.global.luma_speck < -0.5);
         d -= tilt * band;
     }
     let t_gate = max(threshold * SHARPEN_THRESHOLD_SCALE, 1e-4);
@@ -8321,7 +8322,7 @@ fn apply_sharpen_v4(
     let mean = blur_sum / blur_w;
     var d = sharpen_detail(l, mean, is_raw);
     if (tilt != 0.0) {
-        let band = (mean - wide_sum / wide_w) * select(1.0, nr_fine_keep, nr_active);
+        let band = (mean - wide_sum / wide_w) * select(1.0, nr_fine_keep, nr_active || adjustments.global.luma_speck < -0.5);
         d -= tilt * band;
     }
     // Response 4: Radius 1's kernel high-pass share over this one's (1 at
@@ -8514,7 +8515,7 @@ fn apply_sharpen_v5(
     let mean = blur_sum / blur_w;
     var d = sharpen_detail(l, mean, is_raw);
     if (tilt != 0.0) {
-        let band = (mean - wide_sum / wide_w) * select(1.0, nr_fine_keep, nr_active);
+        let band = (mean - wide_sum / wide_w) * select(1.0, nr_fine_keep, nr_active || adjustments.global.luma_speck < -0.5);
         d -= tilt * band;
     }
     // Response 4: Radius 1's kernel high-pass share over this one's (1 at
@@ -8737,7 +8738,7 @@ fn apply_sharpen_v7(
     let mean = blur_sum / blur_w;
     var d = sharpen_detail(l, mean, is_raw);
     if (tilt != 0.0) {
-        let band = (mean - wide_sum / wide_w) * select(1.0, nr_fine_keep, nr_active);
+        let band = (mean - wide_sum / wide_w) * select(1.0, nr_fine_keep, nr_active || adjustments.global.luma_speck < -0.5);
         d -= tilt * band;
     }
     // Response 4: Radius 1's kernel high-pass share over this one's (1 at
@@ -8957,7 +8958,7 @@ fn apply_sharpen_v8(
     let kernel_var = max(dev_sq / blur_w - dev_mean * dev_mean, 0.0);
     var d = sharpen_detail(l, mean, is_raw);
     if (tilt != 0.0) {
-        let band = (mean - wide_sum / wide_w) * select(1.0, nr_fine_keep, nr_active);
+        let band = (mean - wide_sum / wide_w) * select(1.0, nr_fine_keep, nr_active || adjustments.global.luma_speck < -0.5);
         d -= tilt * band;
     }
     // Response 4: Radius 1's kernel high-pass share over this one's (1 at
@@ -9210,7 +9211,7 @@ fn apply_sharpen_v9(
     let kernel_var = max(dev_sq / blur_w - dev_mean * dev_mean, 0.0);
     var d = sharpen_detail(l, mean, is_raw);
     if (tilt != 0.0) {
-        let band = (mean - wide_sum / wide_w) * select(1.0, nr_fine_keep, nr_active);
+        let band = (mean - wide_sum / wide_w) * select(1.0, nr_fine_keep, nr_active || adjustments.global.luma_speck < -0.5);
         d -= tilt * band;
     }
     // Response 4: Radius 1's kernel high-pass share over this one's (1 at
@@ -13575,6 +13576,9 @@ fn detail_stage(
             amount *= 1.0 + FALLOFF_GAIN * falloff * falloff * dot(uv, uv);
         }
         let unsharpened = rgb;
+        if (adjustments.global.luma_speck < -0.5) {
+            nr_fine_keep = clamp(load_input(absolute_coord_i).a, 0.0, 1.0);
+        }
         rgb = apply_sharpen(rgb, sharpness_blurred, tonal_blurred, absolute_coord_i, amount, sharp_thresh, is_raw);
         if (SHARPEN_VIEW && rgb.x <= SHARPEN_VIEW_MARK + 0.5) {
             return rgb;
@@ -13664,7 +13668,7 @@ fn main(
     let absolute_coord = id.xy + vec2<u32>(adjustments.tile_offset_x, adjustments.tile_offset_y);
     let absolute_coord_i = vec2<i32>(absolute_coord);
 
-    let original_alpha = load_input(vec2<i32>(absolute_coord)).a;
+    let original_alpha = select(load_input(vec2<i32>(absolute_coord)).a, 1.0, adjustments.global.luma_speck < -0.5);
     let is_raw = adjustments.global.is_raw_image;
     let initial_linear_rgb = initial_linear_at(absolute_coord, is_raw);
 
