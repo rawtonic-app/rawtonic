@@ -817,6 +817,8 @@ engine/export crates; still inherited and Tauri-bound: file_management, ai_*, in
 `src-tauri/src/state/` holds the sub-states split out of `AppState` (plan step 3.3), each managed on its own:
 `state::settings::SettingsStore` reads and migrates `settings.json` once per run and serves it from memory
 (`current` / `try_current`; changes through `update`, one read-modify-write under one lock).
+The Library grid stores its slider width in `gridThumbnailSize`. The frontend saves it after a pause
+or when quitting or relaunching drains pending settings saves.
 `state::develop::DevelopSession` owns the caches built from the open photograph (decodes, preview bases and their
 GPU upload, masks, warps, geometry bases, the editor's patches); they are dropped only through
 `DevelopSession::invalidate(Scope)` (`OtherPhoto`, `Source`, `Decoder`, `DecodedCache`, `PreviewUpload`).

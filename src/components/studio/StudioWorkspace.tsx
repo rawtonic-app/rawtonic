@@ -138,6 +138,7 @@ import NikonHighEfficiencyNotice from './NikonHighEfficiencyNotice';
 import LightroomHdrNotice from './LightroomHdrNotice';
 import { LoupeFaces } from './StudioEyes';
 import { useIdleCursor } from './useIdleCursor';
+import { GRID_THUMBNAIL_SIZE, useGridThumbnailSize } from './useGridThumbnailSize';
 import { followPhotoFullScreen } from '../../utils/photoFullScreen';
 import { ProgressRing } from '../activity/ProgressRing';
 import { sourceFileName } from '../../entities/photo/photoRef';
@@ -808,7 +809,8 @@ export default function StudioWorkspace(props: Props) {
     chooseWidth((v) => steppedWidth(v, sides.tools, delta, TOOLS_MIN_WIDTH, sides.toolsCap));
   const sidesHidden = present.filter((group) => group === 'left' || group === 'right').every((group) => !panels[group]);
   const { togglePanels, showPanels } = useUIStore.getState();
-  const [size, setSize] = useState(205);
+  const [size, setSizeFromUser] = useGridThumbnailSize();
+  const gridSettingsLoaded = useSettingsStore((state) => state.appSettings !== null);
   useRecipeMenuCommands();
   const [drawer, setDrawer] = useState<Panel | null>(null);
   // The export queue stays beside the work (not modal): edit on while it runs.
@@ -1932,10 +1934,11 @@ export default function StudioWorkspace(props: Props) {
                     <input
                       type="range"
                       aria-label={t('studio.workspace.grid.thumbnailSize')}
-                      min="150"
-                      max="320"
+                      min={GRID_THUMBNAIL_SIZE.min}
+                      max={GRID_THUMBNAIL_SIZE.max}
+                      disabled={!gridSettingsLoaded}
                       value={size}
-                      onChange={(e) => setSize(Number(e.target.value))}
+                      onChange={(e) => setSizeFromUser(Number(e.target.value))}
                     />
                   </label>
                 </div>

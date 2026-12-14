@@ -637,6 +637,7 @@ export interface AppSettings {
   /** Legacy theme picker value; kept but ignored. interfaceShade controls the chrome. */
   theme?: string;
   thumbnailSize?: ThumbnailSize;
+  gridThumbnailSize?: number;
   thumbnailAspectRatio?: ThumbnailAspectRatio;
   uiVisibility?: UiVisibility;
   processingBackend?: string;
