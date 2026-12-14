@@ -4,6 +4,7 @@ import { deferSettingsSave, flushSettingsSaves, useSettingsStore } from '../../s
 import type { AppSettings } from '../ui/AppProperties';
 import { useGridThumbnailSize } from './useGridThumbnailSize';
 
+const settings: AppSettings = { lastRootPath: null };
 const save = vi.fn(async (appSettings: AppSettings) => {
   useSettingsStore.setState({ appSettings });
 });
@@ -32,7 +33,7 @@ it.each([
   expect(result.current[0]).toBe(205);
   act(() =>
     useSettingsStore.setState({
-      appSettings: stored === undefined ? {} : ({ gridThumbnailSize: stored } as AppSettings)
+      appSettings: stored === undefined ? settings : ({ ...settings, gridThumbnailSize: stored } as AppSettings)
     })
   );
   expect(result.current[0]).toBe(expected);
@@ -41,28 +42,28 @@ it.each([
 });
 
 it('saves the last slider move after 300 ms using the latest settings', () => {
-  useSettingsStore.setState({ appSettings: { gridThumbnailSize: 240 } });
+  useSettingsStore.setState({ appSettings: { ...settings, gridThumbnailSize: 240 } });
   const { result } = renderHook(useGridThumbnailSize);
   act(() => result.current[1](260));
   act(() => vi.advanceTimersByTime(200));
   act(() => result.current[1](275));
-  act(() => useSettingsStore.setState({ appSettings: { gridThumbnailSize: 240, uiScale: 1.25 } }));
+  act(() => useSettingsStore.setState({ appSettings: { ...settings, gridThumbnailSize: 240, uiScale: 1.25 } }));
   expect(result.current[0]).toBe(275);
   act(() => vi.advanceTimersByTime(299));
   expect(save).not.toHaveBeenCalled();
   act(() => vi.advanceTimersByTime(1));
-  expect(save).toHaveBeenCalledExactlyOnceWith({ gridThumbnailSize: 275, uiScale: 1.25 });
+  expect(save).toHaveBeenCalledExactlyOnceWith({ ...settings, gridThumbnailSize: 275, uiScale: 1.25 });
 });
 
 it('keeps the slider move when quitting before the debounce expires', async () => {
   const saveFilters = vi.fn();
-  useSettingsStore.setState({ appSettings: {} });
+  useSettingsStore.setState({ appSettings: settings });
   const { result } = renderHook(useGridThumbnailSize);
   deferSettingsSave(saveFilters, 600);
   act(() => result.current[1](275));
   await act(async () => {
     expect(await flushSettingsSaves()).toEqual([]);
   });
-  expect(save).toHaveBeenCalledExactlyOnceWith({ gridThumbnailSize: 275 });
+  expect(save).toHaveBeenCalledExactlyOnceWith({ ...settings, gridThumbnailSize: 275 });
   expect(saveFilters).toHaveBeenCalledOnce();
 });
