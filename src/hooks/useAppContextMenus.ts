@@ -325,7 +325,7 @@ export function useAppContextMenus(props: UseAppContextMenusProps) {
 
   const getCommonTags = useCallback((paths: ReadonlySet<string>): { tag: string; isUser: boolean }[] => {
     const { imageList } = useLibraryStore.getState();
-    if (paths.length === 0) return [];
+    if (paths.size === 0) return [];
     const imageFiles = imageList.filter((img) => paths.has(img.path));
     if (imageFiles.length === 0) return [];
 
