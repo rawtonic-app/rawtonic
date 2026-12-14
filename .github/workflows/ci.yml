@@ -39,6 +39,7 @@ jobs:
   verify:
     if: ${{ github.event_name != 'pull_request' && !inputs.windows_only && !inputs.windows_app_only }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 240
     steps:
       # The runner image's preinstalled SDKs we do not use, ~30 GB.
       - name: Free disk space
@@ -100,16 +101,18 @@ jobs:
         run: |
           # Record resource pressure while the tests run in case the runner stops
           # before the final diagnostic step.
-          (
+          setsid bash -c '
             while true; do
               date -u
               free -m
               df -h /
               sleep 30
             done
-          ) &
+          ' &
           sampler=$!
-          trap 'kill "$sampler" 2>/dev/null || true; wait "$sampler" 2>/dev/null || true' EXIT
+          # The sampler runs in its own process group (setsid), so the group kill
+          # also ends the sleep child: no orphaned sleep keeps the runner busy.
+          trap 'kill -- -"$sampler" 2>/dev/null || true; wait "$sampler" 2>/dev/null || true' EXIT
           # Serialize heavy software-GPU tests. A flag keeps the limit out of
           # child test processes, where it can change the libtest output format.
           cargo test --workspace --locked -- --test-threads 1
@@ -124,6 +127,7 @@ jobs:
         run: scripts/artefact_gate.sh
       - run: sh scripts/ship_test.sh
       - if: always()
+        name: Final disk usage
         run: df -h /
   # The file-safety and core crates on Windows (G77): rename over existing or
   # open files, sharing violations, read-only attributes, reserved names, long
