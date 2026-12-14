@@ -1286,49 +1286,55 @@
             <distortion model="ptlens" focal="33" a="0.01528" b="-0.03717" c="0.05194"/>
             <distortion model="ptlens" focal="36" a="0.00406" b="0.0011" c="0.01987"/>
             <distortion model="ptlens" focal="40" a="-0.00254" b="0.02191" c="-0.00049"/>
-			<vignetting model="pa" focal="17" aperture="1.8" distance="1000" k1="-0.6022989475330582" k2="-0.023527167760250156" k3="-0.019631377984471586"/>
-			<vignetting model="pa" focal="17" aperture="2.5" distance="1000" k1="-0.4205536207414098" k2="-0.2377954583934801" k3="0.11345455508815762"/>
-			<vignetting model="pa" focal="17" aperture="3.5" distance="1000" k1="-0.3499123979308232" k2="-0.15395669002938212" k3="0.010409062452496481"/>
-			<vignetting model="pa" focal="17" aperture="5" distance="1000" k1="-0.4727093491598293" k2="0.23283534773865466" k3="-0.2100787841478207"/>
-			<vignetting model="pa" focal="17" aperture="7.1" distance="1000" k1="-0.403524306413335" k2="0.004694155229723214" k3="-0.005817302529266608"/>
-			<vignetting model="pa" focal="17" aperture="10" distance="1000" k1="-0.3761720467523644" k2="-0.10506247651501648" k3="0.08932585217579689"/>
-			<vignetting model="pa" focal="17" aperture="16" distance="1000" k1="-0.3758916175463562" k2="-0.10327770077809004" k3="0.08707512283167321"/>
-			<vignetting model="pa" focal="20" aperture="1.8" distance="1000" k1="-0.5192288815128605" k2="0.11803563393636521" k3="-0.13122235013248776"/>
-			<vignetting model="pa" focal="20" aperture="2.5" distance="1000" k1="-0.31821071898285797" k2="-0.10654579807582279" k3="-0.00787135831727397"/>
-			<vignetting model="pa" focal="20" aperture="3.5" distance="1000" k1="-0.3580911770352497" k2="0.16140060998088263" k3="-0.168087391113013"/>
-			<vignetting model="pa" focal="20" aperture="5" distance="1000" k1="-0.35192889828158136" k2="0.11369763177340425" k3="-0.07205387962812586"/>
-			<vignetting model="pa" focal="20" aperture="7.1" distance="1000" k1="-0.30092706741902353" k2="-0.012413815095491805" k3="0.01606383250519476"/>
-			<vignetting model="pa" focal="20" aperture="10" distance="1000" k1="-0.289421261345497" k2="-0.02740850559779112" k3="0.02008646059800031"/>
-			<vignetting model="pa" focal="20" aperture="16" distance="1000" k1="-0.28758162465068193" k2="-0.0295578992036631" k3="0.020326271684022332"/>
-            <vignetting model="pa" focal="23" aperture="1.8" distance="1000" k1="-0.4802842324495472" k2="0.012862201273869934" k3="-0.03875022493617368"/>
-			<vignetting model="pa" focal="23" aperture="2.5" distance="1000" k1="-0.3192756799325792" k2="0.06629451849940358" k3="-0.13465703393766776"/>
-			<vignetting model="pa" focal="23" aperture="3.5" distance="1000" k1="-0.25371224726815444" k2="0.09652207551286283" k3="-0.13150355674619152"/>
-			<vignetting model="pa" focal="23" aperture="5" distance="1000" k1="-0.22943578250363417" k2="-0.036615984393244205" k3="0.02203799576246595"/>
-			<vignetting model="pa" focal="23" aperture="7.1" distance="1000" k1="-0.26092651577955756" k2="0.016145412234104536" k3="-0.00357044689116431"/>
-			<vignetting model="pa" focal="23" aperture="10" distance="1000" k1="-0.26696608555767426" k2="0.031016378380677365" k3="-0.012198498674237728"/>
-			<vignetting model="pa" focal="23" aperture="16" distance="1000" k1="-0.2715950921516852" k2="0.045406319916037906" k3="-0.02338858573631764"/>
-			<vignetting model="pa" focal="26" aperture="16" distance="1000" k1="-0.2525979469172045" k2="0.07313854637666799" k3="-0.04148675057949881"/>
-			<vignetting model="pa" focal="30" aperture="1.8" distance="1000" k1="-0.6032737200204402" k2="0.035740681373207364" k3="0.06764380314766277"/>
-			<vignetting model="pa" focal="30" aperture="2.5" distance="1000" k1="-0.24465242785042876" k2="-0.0030204203865420286" k3="-0.10985214459338341"/>
-			<vignetting model="pa" focal="30" aperture="3.5" distance="1000" k1="-0.2261092094032275" k2="0.18505785021635335" k3="-0.15761689754237942"/>
-			<vignetting model="pa" focal="30" aperture="5" distance="1000" k1="-0.2636026907335232" k2="0.18318173516662928" k3="-0.10673824610895907"/>
-			<vignetting model="pa" focal="30" aperture="7.1" distance="1000" k1="-0.23895818933500734" k2="0.1397826162624313" k3="-0.08475674923385956"/>
-			<vignetting model="pa" focal="30" aperture="10" distance="1000" k1="-0.24028780781953157" k2="0.14007604641577945" k3="-0.0833035039435551"/>
-			<vignetting model="pa" focal="30" aperture="16" distance="1000" k1="-0.2349182207123471" k2="0.12947129796600185" k3="-0.07786606946304361"/>
-			<vignetting model="pa" focal="34" aperture="1.8" distance="1000" k1="-0.7725558239643484" k2="0.4126338513528277" k3="-0.1539136155561447"/>
-			<vignetting model="pa" focal="34" aperture="2.5" distance="1000" k1="-0.12342300267172074" k2="-0.3090304312163072" k3="0.09597685134761708"/>
-			<vignetting model="pa" focal="34" aperture="3.5" distance="1000" k1="-0.30520738999930286" k2="0.39072181510546583" k3="-0.325667794648728"/>
-			<vignetting model="pa" focal="34" aperture="5" distance="1000" k1="-0.25153855558067156" k2="0.21452096871145981" k3="-0.12888123389011608"/>
-			<vignetting model="pa" focal="34" aperture="7.1" distance="1000" k1="-0.21735868930001986" k2="0.1377316430853498" k3="-0.077986349903626"/>
-			<vignetting model="pa" focal="34" aperture="10" distance="1000" k1="-0.22048764311553273" k2="0.14575055069924578" k3="-0.0842374166968398"/>
-			<vignetting model="pa" focal="34" aperture="16" distance="1000" k1="-0.22554085318857703" k2="0.15279049085781202" k3="-0.08673878493479778"/>
-			<vignetting model="pa" focal="40" aperture="1.8" distance="1000" k1="-1.0275136100083813" k2="0.9369310549280917" k3="-0.4148455426057416"/>
-			<vignetting model="pa" focal="40" aperture="2.5" distance="1000" k1="-0.25248958232151975" k2="-0.15871287456040917" k3="0.07309158920220774"/>
-			<vignetting model="pa" focal="40" aperture="3.5" distance="1000" k1="-0.12366726460867676" k2="-0.04928788727387103" k3="-0.07488433837905792"/>
-			<vignetting model="pa" focal="40" aperture="5" distance="1000" k1="-0.2707689874489315" k2="0.3969658676364896" k3="-0.31408516174416196"/>
-			<vignetting model="pa" focal="40" aperture="7.1" distance="1000" k1="-0.2134260225628253" k2="0.18375093626911437" k3="-0.10823651129203601"/>
-			<vignetting model="pa" focal="40" aperture="10" distance="1000" k1="-0.2133961035342362" k2="0.17832676273582096" k3="-0.10222450537748527"/>
-			<vignetting model="pa" focal="40" aperture="16" distance="1000" k1="-0.21554194378160135" k2="0.17821401785946828" k3="-0.10060539464139662"/>
+			<vignetting model="pa" focal="17" aperture="1.8" distance="1000" k1="-0.91557" k2="-0.23010" k3="0.30556"/>
+			<vignetting model="pa" focal="17" aperture="2.5" distance="1000" k1="-0.78813" k2="-0.29521" k3="0.32038"/>
+			<vignetting model="pa" focal="17" aperture="3.5" distance="1000" k1="-0.59472" k2="-0.35011" k3="0.22750"/>
+			<vignetting model="pa" focal="17" aperture="5" distance="1000" k1="-0.84818" k2="0.39620" k3="-0.22425"/>
+			<vignetting model="pa" focal="17" aperture="7.1" distance="1000" k1="-0.71965" k2="0.01055" k3="0.09279"/>
+			<vignetting model="pa" focal="17" aperture="10" distance="1000" k1="-0.69424" k2="-0.08754" k3="0.17693"/>
+			<vignetting model="pa" focal="17" aperture="16" distance="1000" k1="-0.74863" k2="0.02951" k3="0.11016"/>
+			<vignetting model="pa" focal="20" aperture="1.8" distance="1000" k1="-0.09710" k2="-1.58428" k3="0.97432"/>
+			<vignetting model="pa" focal="20" aperture="2.5" distance="1000" k1="-0.32476" k2="-0.77843" k3="0.46861"/>
+			<vignetting model="pa" focal="20" aperture="3.5" distance="1000" k1="-0.51163" k2="-0.02835" k3="-0.02662"/>
+			<vignetting model="pa" focal="20" aperture="5" distance="1000" k1="-0.64240" k2="0.21222" k3="-0.07336"/>
+			<vignetting model="pa" focal="20" aperture="7.1" distance="1000" k1="-0.54304" k2="-0.02454" k3="0.08223"/>
+			<vignetting model="pa" focal="20" aperture="10" distance="1000" k1="-0.52078" k2="-0.06440" k3="0.10197"/>
+			<vignetting model="pa" focal="20" aperture="16" distance="1000" k1="-0.57010" k2="0.04722" k3="0.03369"/>
+			<vignetting model="pa" focal="26" aperture="1.8" distance="1000" k1="-0.94187" k2="0.17749" k3="0.03497"/>
+			<vignetting model="pa" focal="26" aperture="2.5" distance="1000" k1="0.05354" k2="-1.10067" k3="0.51582"/>
+			<vignetting model="pa" focal="26" aperture="3.5" distance="1000" k1="-0.64302" k2="0.59623" k3="-0.38864"/>
+			<vignetting model="pa" focal="26" aperture="5" distance="1000" k1="-0.31561" k2="-0.16925" k3="0.12648"/>
+			<vignetting model="pa" focal="26" aperture="7.1" distance="1000" k1="-0.43095" k2="0.06417" k3="-0.00709"/>
+			<vignetting model="pa" focal="26" aperture="10" distance="1000" k1="-0.42285" k2="0.04847" k3="0.00246"/>
+			<vignetting model="pa" focal="26" aperture="16" distance="1000" k1="-0.41715" k2="0.01445" k3="0.02594"/>
+			<vignetting model="pa" focal="23" aperture="1.8" distance="1000" k1="-0.11659" k2="-1.58065" k3="1.01437"/>
+			<vignetting model="pa" focal="23" aperture="2.5" distance="1000" k1="-0.34191" k2="-0.45351" k3="0.20692"/>
+			<vignetting model="pa" focal="23" aperture="3.5" distance="1000" k1="-0.41581" k2="0.01762" k3="-0.07896"/>
+			<vignetting model="pa" focal="23" aperture="5" distance="1000" k1="-0.37274" k2="-0.19877" k3="0.16362"/>
+			<vignetting model="pa" focal="23" aperture="7.1" distance="1000" k1="-0.45551" k2="-0.03700" k3="0.07376"/>
+			<vignetting model="pa" focal="23" aperture="10" distance="1000" k1="-0.46279" k2="-0.01530" k3="0.06025"/>
+			<vignetting model="pa" focal="23" aperture="16" distance="1000" k1="-0.48185" k2="0.03877" k3="0.02216"/>
+			<vignetting model="pa" focal="30" aperture="1.8" distance="1000" k1="-1.14480" k2="0.38195" k3="0.03258"/>
+			<vignetting model="pa" focal="30" aperture="2.5" distance="1000" k1="-0.43299" k2="-0.10211" k3="-0.04429"/>
+			<vignetting model="pa" focal="30" aperture="3.5" distance="1000" k1="-0.31431" k2="0.04687" k3="-0.07300"/>
+			<vignetting model="pa" focal="30" aperture="5" distance="1000" k1="-0.43109" k2="0.17578" k3="-0.07202"/>
+			<vignetting model="pa" focal="30" aperture="7.1" distance="1000" k1="-0.39194" k2="0.10794" k3="-0.03910"/>
+			<vignetting model="pa" focal="30" aperture="10" distance="1000" k1="-0.37476" k2="0.07462" k3="-0.02043"/>
+			<vignetting model="pa" focal="30" aperture="16" distance="1000" k1="-0.38659" k2="0.10751" k3="-0.04281"/>
+			<vignetting model="pa" focal="34" aperture="1.8" distance="1000" k1="-1.43865" k2="1.05479" k3="-0.36448"/>
+			<vignetting model="pa" focal="34" aperture="2.5" distance="1000" k1="0.27395" k2="-1.73131" k3="0.94957"/>
+			<vignetting model="pa" focal="34" aperture="3.5" distance="1000" k1="-0.52737" k2="0.58701" k3="-0.48023"/>
+			<vignetting model="pa" focal="34" aperture="5" distance="1000" k1="-0.39731" k2="0.20722" k3="-0.10313"/>
+			<vignetting model="pa" focal="34" aperture="7.1" distance="1000" k1="-0.32407" k2="0.05139" k3="-0.00658"/>
+			<vignetting model="pa" focal="34" aperture="10" distance="1000" k1="-0.32716" k2="0.06052" k3="-0.01417"/>
+			<vignetting model="pa" focal="34" aperture="16" distance="1000" k1="-0.31758" k2="0.03285" k3="0.00608"/>
+			<vignetting model="pa" focal="40" aperture="1.8" distance="1000" k1="-1.99884" k2="2.32251" k3="-1.08134"/>
+			<vignetting model="pa" focal="40" aperture="2.5" distance="1000" k1="-0.09059" k2="-1.15469" k3="0.72972"/>
+			<vignetting model="pa" focal="40" aperture="3.5" distance="1000" k1="-0.10079" k2="-0.44315" k3="0.12007"/>
+			<vignetting model="pa" focal="40" aperture="5" distance="1000" k1="-0.40685" k2="0.46778" k3="-0.39289"/>
+			<vignetting model="pa" focal="40" aperture="7.1" distance="1000" k1="-0.29387" k2="0.07558" k3="-0.02710"/>
+			<vignetting model="pa" focal="40" aperture="10" distance="1000" k1="-0.29617" k2="0.08001" k3="-0.02794"/>
+			<vignetting model="pa" focal="40" aperture="16" distance="1000" k1="-0.30399" k2="0.08854" k3="-0.03002"/>
         </calibration>
     </lens>
 
@@ -1482,6 +1488,43 @@
             <vignetting model="pa" focal="70" aperture="22" distance="0.258" k1="-0.1612" k2="-0.0066" k3="0.0460"/>
             <vignetting model="pa" focal="70" aperture="22" distance="0.5" k1="-0.1793" k2="-0.0189" k3="0.0582"/>
             <vignetting model="pa" focal="70" aperture="22" distance="1000" k1="-0.2002" k2="0.0095" k3="0.0397"/>
+        </calibration>
+    </lens>
+
+	<lens>
+        <maker>Sigma</maker>
+        <model>Sigma 85mm F1.4 DG HSM | A Art 016</model>
+        <model lang="en">Sigma 85mm F1.4 DG HSM | Art</model>
+        <mount>Canon EF</mount>
+        <mount>Sony E</mount>
+        <mount>Leica L</mount>
+        <mount>Nikon F AF</mount>
+        <mount>Sigma SA</mount>
+        <cropfactor>1.0</cropfactor>
+        <calibration>
+            <!-- Taken with Canon EOS 5DIII -->
+            <distortion model="ptlens" focal="85.0" a="0.00599" b="-0.01901" c="0.02323" />
+            <tca model="poly3" focal="85.0" br="-0.0000304" vr="1.0000821" bb="0.0000392" vb="0.9999521" />
+            <vignetting model="pa" focal="85.0" aperture="1.4" distance="10" k1="-1.3192783" k2="1.2139697" k3="-0.5720289" />
+            <vignetting model="pa" focal="85.0" aperture="1.4" distance="1000" k1="-1.3192783" k2="1.2139697" k3="-0.5720289" />
+            <vignetting model="pa" focal="85.0" aperture="1.6" distance="10" k1="-0.6044321" k2="-0.2098742" k3="0.2306379" />
+            <vignetting model="pa" focal="85.0" aperture="1.6" distance="1000" k1="-0.6044321" k2="-0.2098742" k3="0.2306379" />
+            <vignetting model="pa" focal="85.0" aperture="1.8" distance="10" k1="-0.2125362" k2="-0.7554829" k3="0.4667795" />
+            <vignetting model="pa" focal="85.0" aperture="1.8" distance="1000" k1="-0.2125362" k2="-0.7554829" k3="0.4667795" />
+            <vignetting model="pa" focal="85.0" aperture="2.0" distance="10" k1="-0.1468754" k2="-0.4598680" k3="0.2003330" />
+            <vignetting model="pa" focal="85.0" aperture="2.0" distance="1000" k1="-0.1468754" k2="-0.4598680" k3="0.2003330" />
+            <vignetting model="pa" focal="85.0" aperture="2.8" distance="10" k1="-0.3463068" k2="0.3450205" k3="-0.2610464" />
+            <vignetting model="pa" focal="85.0" aperture="2.8" distance="1000" k1="-0.3463068" k2="0.3450205" k3="-0.2610464" />
+            <vignetting model="pa" focal="85.0" aperture="4.0" distance="10" k1="-0.3740056" k2="0.2951177" k3="-0.1193865" />
+            <vignetting model="pa" focal="85.0" aperture="4.0" distance="1000" k1="-0.3740056" k2="0.2951177" k3="-0.1193865" />
+            <vignetting model="pa" focal="85.0" aperture="5.6" distance="10" k1="-0.3682002" k2="0.2877456" k3="-0.1216789" />
+            <vignetting model="pa" focal="85.0" aperture="5.6" distance="1000" k1="-0.3682002" k2="0.2877456" k3="-0.1216789" />
+            <vignetting model="pa" focal="85.0" aperture="8.0" distance="10" k1="-0.2376712" k2="0.1206305" k3="-0.0519886" />
+            <vignetting model="pa" focal="85.0" aperture="8.0" distance="1000" k1="-0.2376712" k2="0.1206305" k3="-0.0519886" />
+            <vignetting model="pa" focal="85.0" aperture="11.0" distance="10" k1="-0.3252944" k2="0.2231152" k3="-0.0927213" />
+            <vignetting model="pa" focal="85.0" aperture="11.0" distance="1000" k1="-0.3252944" k2="0.2231152" k3="-0.0927213" />
+            <vignetting model="pa" focal="85.0" aperture="16.0" distance="10" k1="-0.3868270" k2="0.3224550" k3="-0.1408847" />
+            <vignetting model="pa" focal="85.0" aperture="16.0" distance="1000" k1="-0.3868270" k2="0.3224550" k3="-0.1408847" />
         </calibration>
     </lens>
 
