@@ -223,17 +223,31 @@ pub(crate) fn keep_own_exif(metadata: &mut ImageMetadata, source_path: &Path) {
     metadata.exif_overrides = (!overrides.is_empty()).then_some(overrides);
 }
 
-fn load_primary_metadata(image_path: &Path) -> ImageMetadata {
-    let primary = get_primary_sidecar_path(image_path);
-    load_sidecar(&primary)
+pub fn read_rrexif_sidecar(image_path: &Path) -> Option<HashMap<String, String>> {
+    read_listing_exif(image_path, None)
 }
 
-pub fn read_rrexif_sidecar(image_path: &Path) -> Option<HashMap<String, String>> {
+/// A batch already looked up the primary recipe in SQLite. Some(None)
+/// means it found no state for this photo, so the physical file decides.
+pub(crate) fn read_listing_exif(
+    image_path: &Path,
+    catalog: Option<&Option<ImageMetadata>>,
+) -> Option<HashMap<String, String>> {
     let primary = get_primary_sidecar_path(image_path);
-
     if primary.exists() {
-        let metadata = load_primary_metadata(image_path);
-        if let Some(shown) = stated_exif(image_path, &metadata) {
+        let loaded;
+        let metadata = match catalog {
+            Some(Some(meta)) => meta,
+            known => {
+                loaded = if known.is_some() {
+                    load_sidecar_file(&primary)
+                } else {
+                    load_sidecar(&primary)
+                };
+                &loaded
+            }
+        };
+        if let Some(shown) = stated_exif(image_path, metadata) {
             return Some(shown);
         }
     }
