@@ -851,3 +851,31 @@ writes DNG only for merges), and the RAF orientation turn for S2Pro/GX680
   version key (decoder defect, user decision 2026-10-28, PV4): saved edits
   of these files change too; the app's `ENGINE_VERSION` 67 renews their
   cached previews and thumbnails.
+
+## Selected dnglab camera definitions (2026-12-14)
+
+The following files under `data/cameras/` come from dnglab commit
+[`eb029e52f24dad9d4f9c78583797a8ccf5c472fc`](https://github.com/dnglab/dnglab/tree/eb029e52f24dad9d4f9c78583797a8ccf5c472fc/rawler/data/cameras)
+(GNU LGPL v2.1).
+
+- DNG camera names: Ricoh GR, GR II, GR III, GR IIIx and GR IV Monochrome
+  (`ricoh/{gr,grmk2,grmk3,grmk3x,grmk4_monochrome}.toml`), Sigma fp and fp L
+  (`sigma/{fp,fpl}.toml`), Leica M11 and SL3
+  (`leica/{m11,sl3}.toml`). These definitions supply canonical names;
+  the DNG files supply their own sensor and colour data.
+- Sony ILX-LR1 (`sony/ilx-lr1.toml`), Canon EOS R6 V (`canon/r6v.toml`)
+  and Hasselblad X2D II 100C (`hasselblad/x2d2_100c.toml`).
+  Upstream's `unsupported = "missing-samples"` is omitted for the Canon
+  and Hasselblad because the vendored camera loader has no such field.
+- **Definition only, unverified on real files:** Canon EOS R6 V,
+  Hasselblad X2D II 100C, Leica M11 and SL3. No open sample was found in
+  the raw.pixls.us or RawDB catalogues as of 2026-12-14.
+- The upstream Leica M10 and SL2 definitions are byte-identical to ours.
+  This upstream snapshot has a Ricoh GR IV Monochrome entry. The colour
+  GR IV has no entry there.
+- Local decode to full-resolution linear RGB passed on 20 CC0 samples.
+  [raw.pixls.us](https://raw.pixls.us/) supplied 14 DNGs: Ricoh GR, GR II,
+  GR III and GR IIIx, Sigma fp (seven modes) and fp L, Leica M10 and
+  SL2. RawDB supplied the [Ricoh GR IV Monochrome](https://rawdb.dnglab.org/sets/Ricoh/GR%20IV%20Monochrome)
+  DNG and five [Sony ILX-LR1](https://rawdb.dnglab.org/sets/Sony/ILX-LR1)
+  ARWs (compressed, lossless L/M/S and uncompressed).
