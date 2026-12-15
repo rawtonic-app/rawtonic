@@ -242,6 +242,36 @@ RAWTONIC_M6_RAW=/path/photo.NEF RAWTONIC_M6_RECIPES=/path/32-layers.json RAWTONI
   cargo test -p rawtonic-gpu --release --lib --locked many_layer_frame_probe -- --ignored --nocapture
 ```
 
+#### Timing wide blurs and raised Shadows
+
+On an M4 Pro Mac mini (Metal, 2026-12-15), export a copy of the 6000 × 4000
+RAW `c017` from the photo gate to a full-size 16-bit TIFF. Use
+`logic.gate_recipe` with just the indicated slider changed. These are medians
+of seven pairs after one warm-up per build, alternating which build ran first.
+Both used the dev CLI with `performance-profiling`, comparing main `ca8633ae7`
+with the GPU changes in `2bdde36ab` and `5ab58b845`.
+
+| Stage | Submission through completion, ms | Instrumented CLI, ms |
+| --- | ---: | ---: |
+| Shadows +100, level | 148.5 → 123.5 | 2232.2 → 2229.6 |
+| Dehaze +50, blurs | 328.2 → 106.2 | 2255.9 → 2050.8 |
+| Glow 80, blurs | 338.5 → 117.1 | 2271.4 → 2081.3 |
+
+For this measurement only, in `gpu_submit::submit`, drain the queue with
+`device.poll(wgpu::PollType::wait_indefinitely())` before each `shadows level tile`
+and `tile blur` submission. Time `queue.submit` through a second identical wait.
+Sum each label across tiles per export before taking medians. This includes
+submission overhead. The CLI column includes those waits, startup, decoding
+and encoding. The blur time covers all blur radii in the recipe. These
+results cover one device and image.
+
+Check Glow separately because the photo gate has no Glow edit. Against
+main, full-resolution release exports of `c000`, `c017` and `c203` at Glow 80
+changed by at most 985 of 65535 codes per channel (peak 1.30 L*). Native
+crops at the largest changes near edges and on flat areas showed no new
+visible halos or bands. The six raised Shadows exports (+75 at tone 27,
++100 at tone 28) were byte-identical.
+
 #### Artefact gate
 
 `artefact_gate` (`crates/gpu/src/artefact_gate_tests.rs`, task ARTG1) renders generated charts through the export path with a new RAW edit's recipe and each local operator at strong but ordinary settings (every Basic and Presence slider at ±50 and ±100, Exposure ±2, Sharpening and noise reduction raised, Defringe on generated fringes, the common combinations, two mask layers, and each part of the defaults alone), and fails on visible local artefacts a whole-frame ΔE misses: halos, rims and inner outlines at edges (in focus, soft and defocused), coloured outlines, blotches and mottle in noisy areas, texture lost to noise reduction, banding and turn-overs in smooth gradients, hue shifts of flat saturated patches and of warm light on its way to white, and single-pixel speckle in near-clipped raw flats. Four charts are Bayer DNGs (`rawdecode::fingerprint::synthetic::mosaic_dng`, white-level clipping and as-shot white balance) developed by the CLI's own decode (`BaseImageOptions::default().for_recipe`, `load_base_image_measured`), so demosaicing and highlight reconstruction are covered there; a `raw decode` row measures such a decode against its scene. The thresholds are provisional regression limits from just-noticeable-difference and quantization estimates (no viewing test yet; the ARTG1 report gives the basis). Known failures are a ratchet per measured place (`crates/gpu/tests/data/artefact_gate_known.tsv`: task or finding that fixes it, row, chart, metric, place, recorded value): such a place may not get worse (slack: 5 % plus a tenth of the metric's limit, for other GPUs; one host repeats bit for bit), every other place keeps the normal limit, and the test asks you to drop a line once it passes — a fix updates the file in the same change. `scripts/check.sh` runs it after the Rust tests on hosts with a native GPU (2–4 min on an M5 Pro; skipped locally if the diff against `origin/main` changes no engine, decode, GPU, shader or rendering dependency inputs). `custom_white_balance_is_smooth_at_low_kelvin` (same file, no GPU, runs with the normal tests and on CI) checks a custom white balance of 2000–3000 K × Tint −60…+60 on four cameras' calibrations, with its own ratchet (`crates/gpu/tests/data/artefact_gate_wb_known.tsv`; `WB_GRID_PRINT=1` prints the current failures as its lines):
