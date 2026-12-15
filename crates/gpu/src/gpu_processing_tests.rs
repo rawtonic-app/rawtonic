@@ -14146,6 +14146,18 @@ fn gamut_mapping_keeps_the_hue_outside_the_output_space_and_every_pixel_inside_i
                 let wanted = cam16_hue_degrees(source);
                 let mapped_hue = cam16_hue_degrees(linear(&mapped, space, x, y));
                 let clip_hue = cam16_hue_degrees(linear(&clipped, space, x, y));
+                // Both blue ramps develop negative red. Where keeping
+                // CAM16 hue at the clipped lightness would turn blue teal,
+                // allow a shift up to the clip's, but keep the blue peak.
+                if in_space[0] < 0.0 && in_space[2] > in_space[1].max(0.0) {
+                    let blue = space.transfer().to_linear(mapped[i + 2] as f64 / 65535.0);
+                    assert!(
+                        blue >= 0.75 * in_space[2].min(1.0)
+                            && hue_error(mapped_hue, wanted) <= hue_error(clip_hue, wanted) + 1.0,
+                        "{space:?} {x},{y}: {in_space:?} -> blue {blue}, hue {mapped_hue}"
+                    );
+                    continue;
+                }
                 assert!(
                     hue_error(mapped_hue, wanted) < 1.0,
                     "{space:?} at {x},{y}: hue {mapped_hue:.2} vs {wanted:.2}"
@@ -14165,6 +14177,41 @@ fn gamut_mapping_keeps_the_hue_outside_the_output_space_and_every_pixel_inside_i
             mapped_error / outside as f64,
             clip_error / outside as f64
         );
+    }
+}
+
+#[test]
+#[ignore = "requires a native GPU; negative red and green in a wide-gamut RAW"]
+fn gamut_knee_keeps_deep_blues_blue_without_hard_clipping() {
+    let context = context();
+    let (width, height) = (64, 16);
+    let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
+    let colours: Vec<_> = (0..width * height)
+        .map(|i| {
+            let b = 0.15 + 0.4 * (i % width) as f32 / width as f32;
+            [-0.09 * b, -0.02 * b, b]
+        })
+        .collect();
+    let view = rgb_texture(&context, width, height, &colours);
+    let render = |version| {
+        render_raw_look(
+            &processor,
+            &view,
+            (width, height),
+            &json!({"renderVersion":version}),
+            (0, 0.0),
+        )
+    };
+    let eased = render(12);
+    assert_eq!(eased, render(12));
+    for (pixel, clip) in eased.iter().zip(render(3)) {
+        let [r, g, b] = pixel.map(srgb_code_to_linear);
+        let peak = srgb_code_to_linear(clip[2]);
+        assert!(
+            peak > 0.01 && b >= 0.8 * peak && g < 0.02 * b,
+            "{pixel:?} vs {clip:?}"
+        );
+        assert!(r > 0.0 || g > 0.0, "hard clip at {pixel:?}");
     }
 }
 

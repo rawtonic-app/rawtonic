@@ -861,18 +861,35 @@ fn unit_cube_excess(c: vec3<f32>) -> f32 {
     return max(beyond.x, max(beyond.y, beyond.z));
 }
 
-// A colour outside a space, clipped to its unit cube (`clipped`, the
-// space's linear RGB by `to_space`), turned back to the hue of `source`
-// (linear sRGB): the clipped colour's lightness and chroma at the source's
-// CAM16 hue, its chroma lowered to the gamut where that hue holds less. The
-// clip keeps texture and colourfulness; only the hue it bends is restored.
-fn restore_hue(source: vec3<f32>, clipped: vec3<f32>, to_space: mat3x3<f32>) -> vec3<f32> {
-    let wanted = linear_srgb_to_cam(source);
-    let chroma_wanted = length(wanted.yz);
-    if (chroma_wanted < 1e-6) {
-        return clipped;
+// Negative channels can make restoring the source hue at the clipped
+// lightness trade most of the dominant channel for a brighter primary.
+// Compare peaks in the destination primaries. Allow modest losses, then
+// smoothly favour the positive part's hue over 15–35% peak loss. Keep
+// values above white when deriving that hue so highlights retain detail.
+const PEAK_LOW: f32 = 0.65;
+const PEAK_HIGH: f32 = 0.85;
+
+fn positive_direction(in_space: vec3<f32>, to_space: mat3x3<f32>) -> vec2<f32> {
+    let cam = linear_srgb_to_cam(mat3_inverse(to_space) * max(in_space, vec3<f32>(0.0)));
+    let chroma = length(cam.yz);
+    if (chroma < 1e-6) {
+        return vec2<f32>(0.0);
     }
-    let direction = wanted.yz / chroma_wanted;
+    return cam.yz / chroma;
+}
+
+fn source_hue_weight(mapped: vec3<f32>, reference: vec3<f32>) -> f32 {
+    let peak = max(mapped.x, max(mapped.y, mapped.z));
+    let ref_peak = max(reference.x, max(reference.y, reference.z));
+    if (ref_peak > 1e-4 && peak < PEAK_HIGH * ref_peak) {
+        return smoothstep(PEAK_LOW, PEAK_HIGH, peak / ref_peak);
+    }
+    return 1.0;
+}
+
+// Restore a CAM16 hue at the clipped colour's lightness and chroma,
+// lowering chroma only where the destination cube holds less.
+fn restore_hue_dir(clipped: vec3<f32>, direction: vec2<f32>, to_space: mat3x3<f32>) -> vec3<f32> {
     let kept = linear_srgb_to_cam(mat3_inverse(to_space) * clipped);
     let chroma = length(kept.yz);
     let full = to_space * cam_to_linear_srgb(vec3<f32>(kept.x, direction * chroma));
@@ -916,6 +933,24 @@ fn restore_hue(source: vec3<f32>, clipped: vec3<f32>, to_space: mat3x3<f32>) -> 
     }
     let root = low + (high - low) * clamp(-low_excess / max(high_excess - low_excess, 1e-12), 0.0, 1.0);
     return clamp(to_space * cam_to_linear_srgb(vec3<f32>(kept.x, direction * root)), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+fn restore_hue(source: vec3<f32>, clipped: vec3<f32>, to_space: mat3x3<f32>) -> vec3<f32> {
+    let wanted = linear_srgb_to_cam(source);
+    let chroma_wanted = length(wanted.yz);
+    if (chroma_wanted < 1e-6) {
+        return clipped;
+    }
+    let restored = restore_hue_dir(clipped, wanted.yz / chroma_wanted, to_space);
+    let in_space = to_space * source;
+    if (any(in_space < vec3<f32>(0.0))) {
+        let direction = positive_direction(in_space, to_space);
+        if (any(direction != vec2<f32>(0.0))) {
+            let reference = restore_hue_dir(clipped, direction, to_space);
+            return mix(reference, restored, source_hue_weight(restored, reference));
+        }
+    }
+    return restored;
 }
 
 // Where the soft knee of `gamut_mapping` 2 starts: colours from this
@@ -998,6 +1033,31 @@ fn clipped_lightness_chroma(clipped: vec3<f32>, direction: vec2<f32>, to_space: 
     return vec2<f32>(kept.x, knee_crossing(kept.x, 0.0, direction, 0.0, chroma, grey_excess, full_excess, 4, to_space));
 }
 
+fn apply_gamut_knee(base: vec2<f32>, direction: vec2<f32>, chroma: f32, u: f32) -> vec3<f32> {
+    // In units of the edge: u from GAMUT_KNEE on is squeezed into
+    // GAMUT_KNEE to 1 by a rational knee of slope 1 at its start that
+    // approaches the edge as u grows.
+    let past = u - GAMUT_KNEE;
+    let squeezed = GAMUT_KNEE + past / (1.0 + past / (1.0 - GAMUT_KNEE));
+    // Near-neutral colours (light highlights beyond white) are left to the
+    // clip, which turns them white; the knee comes in smoothly up to
+    // KNEE_FULL_CHROMA.
+    let strength = smoothstep(0.0, KNEE_FULL_CHROMA, chroma);
+    // The share of the chroma that is kept: of the colour's own inside the
+    // space, of the clip's outside it (the same at the edge, where the
+    // clip leaves the colour as it is).
+    let kept = mix(1.0, squeezed / min(u, 1.0), strength);
+    return cam_to_linear_srgb(vec3<f32>(base.x, direction * (base.y * kept)));
+}
+
+// Both directions use the same source chroma and soft knee. Blending
+// towards a hard clip instead would lose highlights and pin shadows.
+fn ease_outside(clipped: vec3<f32>, direction: vec2<f32>, chroma: f32, to_space: mat3x3<f32>) -> vec3<f32> {
+    let base = clipped_lightness_chroma(clipped, direction, to_space);
+    let u = max(chroma / max(base.y, 1e-9), 1.0);
+    return apply_gamut_knee(base, direction, chroma, u);
+}
+
 // `gamut_mapping` 2 (`renderVersion` 12): saturated colours near or beyond
 // the edge of the space that clips (`to_space`, linear RGB from linear
 // sRGB) are eased towards it at their own CAM16 hue, so fewer of them end
@@ -1028,46 +1088,38 @@ fn ease_into_gamut(colour: vec3<f32>, to_space: mat3x3<f32>) -> vec3<f32> {
     }
     let direction = cam.yz / chroma;
     let in_space = to_space * colour;
-    // The lightness and chroma the eased colour starts from, and u.
-    var base = vec2<f32>(cam.x, chroma);
-    var u = 1.0;
     if (outside_unit_cube(in_space)) {
-        base = clipped_lightness_chroma(clamp(in_space, vec3<f32>(0.0), vec3<f32>(1.0)), direction, to_space);
-        u = max(chroma / max(base.y, 1e-9), 1.0);
-    } else {
-        let focal = clamp(cam.x, KNEE_DARK_FOCAL_J, KNEE_FOCAL_J);
-        let slope = (cam.x - focal) / chroma;
-        let reach = chroma / GAMUT_KNEE;
-        let reach_excess = knee_excess(focal, slope, direction, reach, to_space);
-        // Further than the knee from the edge (most pixels).
-        if (reach_excess <= 0.0) {
-            return colour;
+        let clipped = clamp(in_space, vec3<f32>(0.0), vec3<f32>(1.0));
+        let eased = ease_outside(clipped, direction, chroma, to_space);
+        if (any(in_space < vec3<f32>(0.0))) {
+            let positive = positive_direction(in_space, to_space);
+            if (any(positive != vec2<f32>(0.0))) {
+                let reference = ease_outside(clipped, positive, chroma, to_space);
+                let weight = source_hue_weight(to_space * eased, to_space * reference);
+                return mix(reference, eased, weight);
+            }
         }
-        // The edge lies between the colour itself (inside) and `reach`: a
-        // narrow bracket, so the crossing is found closely also where the
-        // ray leaves the cube near one of its edges (two faces at once;
-        // searched from the grey on, u was off there by enough to show as
-        // a step between neighbouring colours).
-        let edge = knee_crossing(focal, slope, direction, chroma, reach, unit_cube_excess(in_space), reach_excess, 4, to_space);
-        u = min(chroma / max(edge, 1e-9), 1.0);
-        if (u <= GAMUT_KNEE) {
-            return colour;
-        }
+        return eased;
     }
-    // In units of the edge: u from GAMUT_KNEE on is squeezed into
-    // GAMUT_KNEE to 1 by a rational knee of slope 1 at its start that
-    // approaches the edge as u grows.
-    let past = u - GAMUT_KNEE;
-    let squeezed = GAMUT_KNEE + past / (1.0 + past / (1.0 - GAMUT_KNEE));
-    // Near-neutral colours (light highlights beyond white) are left to the
-    // clip, which turns them white; the knee comes in smoothly up to
-    // KNEE_FULL_CHROMA.
-    let strength = smoothstep(0.0, KNEE_FULL_CHROMA, chroma);
-    // The share of the chroma that is kept: of the colour's own inside the
-    // space, of the clip's outside it (the same at the edge, where the
-    // clip leaves the colour as it is).
-    let kept = mix(1.0, squeezed / min(u, 1.0), strength);
-    return cam_to_linear_srgb(vec3<f32>(base.x, direction * (base.y * kept)));
+    let focal = clamp(cam.x, KNEE_DARK_FOCAL_J, KNEE_FOCAL_J);
+    let slope = (cam.x - focal) / chroma;
+    let reach = chroma / GAMUT_KNEE;
+    let reach_excess = knee_excess(focal, slope, direction, reach, to_space);
+    // Further than the knee from the edge (most pixels).
+    if (reach_excess <= 0.0) {
+        return colour;
+    }
+    // The edge lies between the colour itself (inside) and `reach`: a
+    // narrow bracket, so the crossing is found closely also where the
+    // ray leaves the cube near one of its edges (two faces at once;
+    // searched from the grey on, u was off there by enough to show as
+    // a step between neighbouring colours).
+    let edge = knee_crossing(focal, slope, direction, chroma, reach, unit_cube_excess(in_space), reach_excess, 4, to_space);
+    let u = min(chroma / max(edge, 1e-9), 1.0);
+    if (u <= GAMUT_KNEE) {
+        return colour;
+    }
+    return apply_gamut_knee(vec2<f32>(cam.x, chroma), direction, chroma, u);
 }
 
 // The last step: display values → the output space's primaries and curve
