@@ -218,7 +218,12 @@ fn reconstruct_level(@builtin(global_invocation_id) id: vec3<u32>) {
         // `Tuning::aware_far`); the plain expansion too where the weights
         // would be within 0.1 % of each other (`AWARE_FLAT`).
         // Mirror ms_expand_aware and color_noise.rs::noise_transition.
-        let fade = smoothstep(0.95 * params.aware_far, 1.05 * params.aware_far, nearest * inv2);
+        let limit = params.aware_far;
+        let distance = nearest * inv2;
+        var fade = select(0.0, 1.0, distance > limit);
+        if limit > 0.0 {
+            fade = smoothstep(0.95 * limit, 1.05 * limit, distance);
+        }
         let use_plain = fade >= 1.0 || (farthest - nearest) * inv2 < 1e-3;
         var ra = vec2<f32>(0.0);
         var ca = vec2<f32>(0.0);

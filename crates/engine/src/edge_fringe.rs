@@ -712,6 +712,9 @@ fn fringe_weight(before: [f32; 3]) -> f32 {
 
 fn fringe_result(before: [f32; 3], after: [f32; 3], keep: bool, weight: f32) -> [f32; 3] {
     let target = keep_luminance(before.map(|v| v.max(0.0)), after, keep);
+    if weight >= 1.0 {
+        return target;
+    }
     std::array::from_fn(|c| before[c] + weight * (target[c] - before[c]))
 }
 
