@@ -10523,8 +10523,9 @@ fn exposure_preview_with_reduced_buffer_limits_matches_export() {
     for (width, height, color) in [(320, 480, 25), (480, 720, 25), (480, 720, 0)] {
         let view = input(&context, width, height, 23);
         recipe["colorNoiseReduction"] = json!(color);
-        for exposure in [0.0, -1.0, 2.5] {
+        for (exposure, highlights) in [(0.0, 0), (-1.0, 0), (2.5, 0), (0.0, -100), (2.0, -100)] {
             recipe["exposure"] = json!(exposure);
+            recipe["highlights"] = json!(highlights);
             let mut adjustments =
                 crate::image_processing::get_all_adjustments_from_json(&recipe, true, Some(3));
             adjustments.global.profile_curve[15][3] = 2.0;
@@ -10573,7 +10574,7 @@ fn exposure_preview_with_reduced_buffer_limits_matches_export() {
                 .unwrap();
             assert!(
                 delta <= 1,
-                "{width}x{height}, Color {color}, Exposure {exposure}: delta {delta}"
+                "{width}x{height}, Color {color}, Exposure {exposure}, Highlights {highlights}: delta {delta}"
             );
         }
     }
@@ -18179,6 +18180,49 @@ fn tone_version_14_highlights_no_light_rim() {
             "Highlights -{amount}: texture {det_14:.3} (version 13 {det_13:.3})"
         );
     }
+}
+
+#[test]
+#[ignore = "requires a native GPU; lowering Highlights keeps faint structure in bright areas"]
+fn lowered_highlights_preserve_low_contrast_texture() {
+    let context = context();
+    let (width, height) = (720u32, 540u32);
+    let processor = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
+    // A bright field with a low-contrast weave. Both levels are close
+    // enough for the former flatness cap to treat them as a plateau.
+    let field: Vec<_> = (0..width * height)
+        .map(|i| {
+            if (i % width / 3 + i / width / 3) % 2 == 0 {
+                0.396
+            } else {
+                0.404
+            }
+        })
+        .collect();
+    let view = grey_texture(&context, width, height, &field);
+    let levels = |highlights: i32| {
+        let pixels = render_raw_look(
+            &processor,
+            &view,
+            (width, height),
+            &json!({"toneVersion": 28, "highlights": highlights}),
+            (3, 2.0),
+        );
+        let centre = (width * height / 2 + width / 2) as usize;
+        let a = lstar_of_codes(&pixels[centre]);
+        let b = lstar_of_codes(&pixels[centre + 3]);
+        ((a + b) / 2.0, (a - b).abs())
+    };
+    let (before, contrast) = levels(0);
+    let (after, detail) = levels(-100);
+    assert!(
+        before - after > 4.0,
+        "insufficient pull: {before} to {after}"
+    );
+    assert!(
+        contrast > 0.1 && detail >= 0.9 * contrast,
+        "detail: {contrast} to {detail}"
+    );
 }
 
 /// Lit lettering on a dark ground (HLH1): vertical strokes 20 px wide every

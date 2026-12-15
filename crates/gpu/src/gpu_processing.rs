@@ -15619,7 +15619,7 @@ const FLARE_WINDOW_ERROR: &str = "Light flare needs the whole photo on the GPU."
 /// - blurs (`run_blur`): each tile's blur covers the tile and `TILE_OVERLAP`
 ///   around it, the horizontal pass reads its radius further (largest base
 ///   radius 40, Structure), Clarity version 4's block field two blocks more;
-/// - Highlights' local contrast (`apply_highlights_adjustment`): 7.5 x scale;
+/// - Highlights' local contrast: 32 x scale in `lower_highlights`, otherwise 7.5;
 /// - Defringe (`apply_defringe`): up to 18 detail-scaled pixels (the
 ///   second detector, `apply_defringe2`, up to 16);
 /// - Moiré (`apply_moire`): two pattern steps, at most 8 detail-scaled pixels
@@ -15690,7 +15690,12 @@ fn render_window_margin(adjustments: &AllAdjustments, width: u32, height: u32) -
     let blur = blur.max(clarity_lower);
     // Full-resolution renders have detail scale 0 (1), previews less.
     let detail = global.detail_scale.max(1.0);
-    let highlights = (7.5 * shader_scale).round().max(2.0) as u32;
+    let highlight_radius = if highlights_v24(adjustments) {
+        32.0
+    } else {
+        7.5
+    };
+    let highlights = (highlight_radius * shader_scale).round().max(2.0) as u32;
     let defringe = (18.0 * detail).ceil() as u32 + 1;
     let moire = (2.0 * 8.0 * detail).ceil() as u32 + 1;
     let aberration = global
