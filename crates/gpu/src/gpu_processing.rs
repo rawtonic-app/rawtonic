@@ -34,6 +34,14 @@ mod compile_probe;
 #[path = "gpu_processing_tests.rs"]
 mod preview_tests;
 
+#[path = "frame_completion.rs"]
+mod frame_completion;
+pub use frame_completion::FrameCompletions;
+
+#[path = "scope_reduce.rs"]
+mod scope_reduce;
+pub use scope_reduce::AnalyticsImage;
+
 #[path = "camera_cover.rs"]
 pub mod camera_cover;
 #[path = "clarity_base.rs"]
@@ -2313,7 +2321,7 @@ pub type GpuProcessorSlot = ProcessorSlot<Option<GpuProcessorState>>;
 
 pub struct AnalyticsJob {
     pub path: String,
-    pub image: Arc<DynamicImage>,
+    pub image: Arc<AnalyticsImage>,
     pub compute_waveform: bool,
     pub active_waveform_channel: Option<String>,
     /// From a drag's frame (`AnalyticsConfig::interactive`).
@@ -5450,6 +5458,7 @@ pub struct GpuProcessor {
     // Full-image presentation targets are unnecessary for CPU readback jobs.
     // Keep only the current display size instead of the largest image/export.
     display_targets: Mutex<Option<Arc<DisplayTargets>>>,
+    scope_reducer: std::sync::OnceLock<scope_reduce::Reducer>,
     analytics_readback: std::sync::OnceLock<LatestJobSender<AnalyticsReadbackJob>>,
     display_frame: Mutex<Option<DisplayFrame>>,
     display_render_state: Mutex<Option<DisplayRenderState>>,
@@ -5533,6 +5542,7 @@ pub fn start_latest_job_worker<T: Send + 'static>(
 }
 
 struct AnalyticsReadbackJob {
+    reduced: Option<scope_reduce::Pending>,
     buffer: wgpu::Buffer,
     width: u32,
     height: u32,
@@ -5576,6 +5586,21 @@ fn complete_analytics_readback(device: &wgpu::Device, job: AnalyticsReadbackJob)
         job.buffer.unmap();
         return;
     };
+    if let Some(reduced) = job.reduced {
+        let bytes = mapped.to_vec();
+        drop(mapped);
+        job.buffer.unmap();
+        let (image, clipped) = reduced.finish(job.buffer, &bytes);
+        send_scope_frame(
+            job.analytics,
+            job.space,
+            job.proof_space,
+            job.proof_warning,
+            image,
+            clipped,
+        );
+        return;
+    }
     let unpadded_bytes_per_row = job.width as usize * 4;
     let pixels = if job.padded_bytes_per_row as usize == unpadded_bytes_per_row {
         mapped.to_vec()
@@ -5611,27 +5636,44 @@ fn send_analytics(
     height: u32,
     pixels: Vec<u8>,
 ) {
-    let clipped = clipped_sides(&pixels).union(analytics.also_clipped);
-    let sender = match analytics.sender {
-        AnalyticsSink::Scopes(sender) => sender,
-        AnalyticsSink::ClipMarks(marks) => {
-            let per_pixel = pixels.iter().skip(3).step_by(4).copied().collect();
-            let _ = marks.send(ClipMarks {
-                all: clipped,
-                per_pixel,
-            });
-            return;
-        }
-    };
+    let clipped = clipped_sides(&pixels);
+    if let AnalyticsSink::ClipMarks(marks) = analytics.sender {
+        let per_pixel = pixels.iter().skip(3).step_by(4).copied().collect();
+        let _ = marks.send(ClipMarks {
+            all: clipped.union(analytics.also_clipped),
+            per_pixel,
+        });
+        return;
+    }
     if let Some(image) = ImageBuffer::<Rgba<u8>, _>::from_raw(width, height, pixels) {
+        send_scope_frame(
+            analytics,
+            space,
+            proof_space,
+            proof_warning,
+            Arc::new(DynamicImage::ImageRgba8(image)).into(),
+            clipped,
+        );
+    }
+}
+
+fn send_scope_frame(
+    analytics: AnalyticsConfig,
+    space: OutputColorSpace,
+    proof_space: Option<OutputColorSpace>,
+    proof_warning: bool,
+    image: AnalyticsImage,
+    clipped: ClippedSides,
+) {
+    if let AnalyticsSink::Scopes(sender) = analytics.sender {
         sender.send_unless_older(
             AnalyticsJob {
                 path: analytics.path,
-                image: Arc::new(DynamicImage::ImageRgba8(image)),
+                image: Arc::new(image),
                 compute_waveform: analytics.compute_waveform,
                 active_waveform_channel: analytics.active_waveform_channel,
                 interactive: analytics.interactive,
-                clipped,
+                clipped: clipped.union(analytics.also_clipped),
                 space,
                 proof_space,
                 proof_warning,
@@ -10424,6 +10466,7 @@ impl GpuProcessor {
             tile_analytics: std::sync::OnceLock::new(),
             no_analytics_output,
             display_targets: Mutex::new(None),
+            scope_reducer: std::sync::OnceLock::new(),
             analytics_readback: std::sync::OnceLock::new(),
             display_frame: Mutex::new(None),
             display_render_state: Mutex::new(None),
@@ -17440,7 +17483,26 @@ fn render_dynamic_image(
     let mut async_readback_buffer: Option<wgpu::Buffer> = None;
     let mut async_padded_bpr: u32 = 0;
 
-    if analytics_config.is_some() && skip_readback {
+    let mut reduced = None;
+    if skip_readback
+        && let Some(config) = &analytics_config
+        && let Some(mode) = scope_reduce::Mode::of(config)
+    {
+        let reducer = processor
+            .scope_reducer
+            .get_or_init(|| scope_reduce::Reducer::new(device));
+        let (buffer, pending) = reducer.encode(
+            context,
+            &mut final_encoder,
+            &display_targets.as_ref().unwrap().analytics_texture,
+            analytics_space,
+            mode,
+            config.interactive,
+        );
+        async_readback_buffer = Some(buffer);
+        reduced = Some(pending);
+        submit_final_encoder = true;
+    } else if analytics_config.is_some() && skip_readback {
         let unpadded_bytes_per_row = 4 * out_w;
         let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
         let padded_bytes_per_row = (unpadded_bytes_per_row + align - 1) & !(align - 1);
@@ -17653,6 +17715,7 @@ fn render_dynamic_image(
                 start_latest_job_worker(move |job| complete_analytics_readback(&device, job))
             });
             worker.send(AnalyticsReadbackJob {
+                reduced,
                 buffer,
                 width: out_w,
                 height: out_h,

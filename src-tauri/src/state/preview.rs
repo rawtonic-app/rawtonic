@@ -21,6 +21,7 @@ pub struct PreviewState {
     pub preview_generation: AtomicUsize,
     /// The recipe of the brush stroke being drawn (live_stroke.rs).
     pub live_stroke: Mutex<crate::live_stroke::LiveStrokeRecipe>,
+    pub frame_completions: std::sync::OnceLock<crate::gpu_processing::FrameCompletions>,
     pub analytics_worker_tx: Mutex<Option<LatestJobSender<AnalyticsJob>>>,
     /// The last generation of analytics requests
     /// (`scope_analytics::next_generation`), and the last one a frame

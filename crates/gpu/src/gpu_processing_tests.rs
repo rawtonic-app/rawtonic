@@ -30751,7 +30751,7 @@ fn analytics_config(sender: LatestJobSender<AnalyticsJob>, generation: u64) -> A
 /// Normalized luma histogram of an analytics job's image.
 fn luma_shares(job: &AnalyticsJob) -> Vec<f64> {
     let counts = rawtonic_engine::scopes::histogram_counts(
-        &job.image,
+        job.image.pixels().unwrap(),
         rawtonic_engine::scopes::ScopeSpace::of(job.space),
     );
     let total: f64 = counts.luma.iter().map(|&c| c as f64).sum();
@@ -30777,7 +30777,7 @@ fn a_zoomed_drag_delivers_analytics_of_the_whole_frame() {
     let recipe = json!({"exposure": 0.3, "contrast": 20});
     // The full-size frame's own analytics (the release frame's).
     let whole = analytics_of_render(&context, &frame, &recipe, None).expect("whole frame");
-    assert_eq!(whole.image.dimensions(), (width, height));
+    assert_eq!(whole.image.pixels().unwrap().dimensions(), (width, height));
     // A frame of the dark quarter alone describes only that region: what
     // the scopes showed before (had it sent any).
     let region = Roi {
@@ -30787,7 +30787,10 @@ fn a_zoomed_drag_delivers_analytics_of_the_whole_frame() {
         height: height / 2,
     };
     let zoomed = analytics_of_render(&context, &frame, &recipe, Some(region)).expect("region");
-    assert_eq!(zoomed.image.dimensions(), (width / 4, height / 2));
+    assert_eq!(
+        zoomed.image.pixels().unwrap().dimensions(),
+        (width / 4, height / 2)
+    );
 
     // The scope render of a small copy of the frame's input.
     let (w, h) = (800, 500);
@@ -30813,7 +30816,11 @@ fn a_zoomed_drag_delivers_analytics_of_the_whole_frame() {
     let scoped = receive
         .recv_timeout(std::time::Duration::from_secs(10))
         .expect("the scope render sends analytics");
-    assert_eq!(scoped.image.dimensions(), (w, h), "the whole frame, small");
+    assert_eq!(
+        scoped.image.pixels().unwrap().dimensions(),
+        (w, h),
+        "the whole frame, small"
+    );
     assert_eq!(scoped.generation, 7);
     assert_eq!(scoped.space, whole.space);
 
@@ -30955,7 +30962,7 @@ fn zoomed_drag_clipping(
             .recv_timeout(std::time::Duration::from_secs(10))
             .expect("the scope render sends analytics");
         assert_eq!(
-            job.image.dimensions(),
+            job.image.pixels().unwrap().dimensions(),
             (w, h),
             "the scopes count the averaged copy"
         );

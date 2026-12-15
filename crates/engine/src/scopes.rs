@@ -544,6 +544,11 @@ pub fn calculate_histogram_within(
     weights: Option<&ScopeWeights>,
 ) -> Result<HistogramData, String> {
     let counts = histogram_counts_within(image, space, weights);
+    Ok(histogram_from_counts(&counts, clipped))
+}
+
+/// Apply the same smoothing and display scales to CPU or GPU counts.
+pub fn histogram_from_counts(counts: &HistogramCounts, clipped: ClippedSides) -> HistogramData {
     let smoothed = |bins: [u32; 256]| {
         let mut bins: Vec<f32> = bins.into_iter().map(|c| c as f32).collect();
         smooth_inner(&mut bins, 2.0);
@@ -581,7 +586,7 @@ pub fn calculate_histogram_within(
         }
     }
     let [red, green, blue, luma] = channels;
-    Ok(HistogramData {
+    HistogramData {
         red,
         green,
         blue,
@@ -591,7 +596,7 @@ pub fn calculate_histogram_within(
         clipped_highlights: clipped.highlights,
         shadow_channels: clipped.shadow_channels,
         highlight_channels: clipped.highlight_channels,
-    })
+    }
 }
 
 /// Gaussian smoothing of bins 1–254 among themselves (edges clamped to them).
@@ -1375,6 +1380,27 @@ pub fn calculate_waveform_with_reference(
     let mask = mask.filter(|m| m.fit(image));
     let weights = ScopeSpace::of(space);
     let counts = scope_counts_weighted(image, weights, active_channel, row_step, view, mask)?;
+    let rim_weight = match mask.filter(|_| !counts.rim.is_empty()) {
+        // Both in weight units: the rim is not rounded to pixels.
+        Some(mask) => {
+            let total: u64 = mask.weights.par_iter().map(|&w| u64::from(w)).sum();
+            total as f64
+        }
+        None => image.width() as f64 * image.height() as f64,
+    }
+    .max(1.0);
+    waveform_from_counts(&counts, space, view, reference, rim_weight)
+}
+
+/// Encode already accumulated scope planes. Only the vectorscope needs the rim weight.
+pub fn waveform_from_counts(
+    counts: &ScopeCounts,
+    space: OutputColorSpace,
+    view: ScopeView,
+    reference: Option<&[u32]>,
+    rim_weight: f64,
+) -> Result<WaveformData, String> {
+    let weights = ScopeSpace::of(space);
     let zoom = f64::from(view.zoom());
     let pixels = SCOPE_SIZE * SCOPE_SIZE;
     let reference = reference.filter(|r| r.len() == pixels);
@@ -1480,19 +1506,10 @@ pub fn calculate_waveform_with_reference(
         skin_range: skin_range(space),
         vectorscope_zoom: view.zoom(),
         rim_clipping: {
-            let pixels = match mask.filter(|_| !counts.rim.is_empty()) {
-                // Both in weight units: the rim is not rounded to pixels.
-                Some(mask) => {
-                    let total: u64 = mask.weights.par_iter().map(|&w| u64::from(w)).sum();
-                    total as f64
-                }
-                None => image.width() as f64 * image.height() as f64,
-            }
-            .max(1.0);
             counts
                 .rim
                 .iter()
-                .map(|&count| (f64::from(count) / pixels) as f32)
+                .map(|&count| (f64::from(count) / rim_weight) as f32)
                 .collect()
         },
         has_reference: reference.is_some(),
