@@ -236,6 +236,21 @@ def check(changed, pages, touched):
     return rows, sorted(set(failures))
 
 
+def changed_tools(app, prev_tag, head, tools, section):
+    changed = {}
+    for key, files in groups_changed(app, prev_tag, head).items():
+        changed.setdefault(key, []).append("Develop/Library group: " + ", ".join(Path(f).name for f in files))
+    files = git(app, "diff", "--name-only", f"{prev_tag}..{head}").split()
+    for key, spec in tools.items():
+        hit = sorted({f for f in files for g in spec.get("paths", [])
+                      if fnmatch.fnmatch(f, g) and "test" not in Path(f).name})
+        if hit:
+            changed.setdefault(key, []).append("files: " + ", ".join(hit[:3]) + (f" (+{len(hit) - 3})" if len(hit) > 3 else ""))
+        for b in term_hits(section, spec.get("terms", [])):
+            changed.setdefault(key, []).append("CHANGELOG: " + b[2:90].replace("\n", " ") + ("…" if len(b) > 90 else ""))
+    return changed
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["branches"]:
@@ -258,19 +273,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
     tools = json.loads(Path(a.map).read_text())["tools"]
 
-    changed = {}
-    for key, files in groups_changed(a.app, a.prev_tag, a.head).items():
-        changed.setdefault(key, []).append("Develop/Library group: " + ", ".join(Path(f).name for f in files))
-    files = git(a.app, "diff", "--name-only", f"{a.prev_tag}..{a.head}").split()
     section = changelog_section(git(a.app, "show", f"{a.head}:CHANGELOG.md"), a.version)
-    for key, spec in tools.items():
-        hit = sorted({f for f in files for g in spec.get("paths", [])
-                      if fnmatch.fnmatch(f, g) and "test" not in Path(f).name})
-        if hit:
-            changed.setdefault(key, []).append("files: " + ", ".join(hit[:3]) + (f" (+{len(hit) - 3})" if len(hit) > 3 else ""))
-        for b in term_hits(section, spec.get("terms", [])):
-            changed.setdefault(key, []).append("CHANGELOG: " + b[2:90].replace("\n", " ") + ("…" if len(b) > 90 else ""))
-
+    changed = changed_tools(a.app, a.prev_tag, a.head, tools, section)
     prev = a.prev_tag[1:] if a.prev_tag.startswith("v") else a.prev_tag
     base = site_base(a.website, prev)
     pages = doc_pages(a.website, a.site_ref)
