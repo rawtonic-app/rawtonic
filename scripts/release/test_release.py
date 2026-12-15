@@ -20,6 +20,7 @@ from test_candidate import Candidate  # noqa: E402,F401
 import docs_check  # noqa: E402
 import gui_smoke  # noqa: E402
 import notes  # noqa: E402
+import preview  # noqa: E402
 import updater_manifest  # noqa: E402
 import website  # noqa: E402
 
@@ -590,6 +591,42 @@ class DocsCheck(unittest.TestCase):
             rc = docs_check.main(["--app", str(app), "--prev-tag", "v1.0.0", "--head", "HEAD", "--version", "1.1.0",
                                   "--website", str(site), "--site-ref", "docs-2", "--site-ref", "main", *extra])
         return rc, out.getvalue()
+
+    def test_preview_reads_only_committed_fragments_and_keeps_unpublished_sections(self):
+        with tempfile.TemporaryDirectory() as d:
+            app, site, run, write = self.repos(d)
+            run(site, "update-ref", "refs/remotes/origin/main", "main")
+            log = "## Unreleased\n\nIntroduction.\n\n" + (app / "CHANGELOG.md").read_text()
+            write(app, {"CHANGELOG.md": log, "changelog.d/Z.md": "### Fixes\n\n- Last.",
+                        "changelog.d/A.md": "### Fixes\n\n- Shadows and Whites."}, "next")
+            (app / "changelog.d/Z.md").write_text("uncommitted")
+            write(site, {"pages/docs/basic-tone.html": page("exposure", "en", "New.")}, "English only")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                preview.preview(app, "HEAD", "v1.0.0", site)
+            report = out.getvalue()
+            self.assertIn("Pending changelog (2 fragments)", report)
+            self.assertLess(report.index("    - Shadows"), report.index("    - Last."))
+            self.assertIn("CHANGELOG: Shadows and Whites.", report)
+            self.assertIn("exposure: NOT updated: de pages/de/docs/basic-tone.html", report)
+            self.assertIn("Included docs-2", report)
+            self.assertIn("CHANGELOG: AI Denoise is faster.", report)
+            self.assertNotIn("- old", report)
+            self.assertEqual((app / "CHANGELOG.md").read_text(), log)
+            self.assertEqual((app / "changelog.d/Z.md").read_text(), "uncommitted")
+
+    def test_preview_empty_and_invalid_fragments(self):
+        with tempfile.TemporaryDirectory() as d:
+            app, site, run, write = self.repos(d)
+            run(site, "update-ref", "refs/remotes/origin/main", "main")
+            write(app, {"CHANGELOG.md": "## Unreleased\n\n## 1.0.0 — 2026-01-01\n"}, "empty")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                preview.preview(app, "HEAD", "v1.0.0", site)
+            self.assertIn("No pending entries.", out.getvalue())
+            write(app, {"changelog.d/B.md": "bad"}, "invalid fragment")
+            with self.assertRaisesRegex(ValueError, "changelog.d/B.md"):
+                preview.preview(app, "HEAD", "v1.0.0", site)
 
     def test_changed_tools_need_their_pages_updated_in_both_languages(self):
         with tempfile.TemporaryDirectory() as d:

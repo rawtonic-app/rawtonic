@@ -1,0 +1,32 @@
+name: Release preview
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/release
+            changelog.d
+            src/components/studio
+      - name: Preview pending entries and English and German documentation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release list --exclude-drafts --limit 1 --json tagName -q '.[0].tagName')
+          [[ "$tag" == v[0-9]* ]]
+          git fetch -q --no-tags --depth=1 --filter=blob:none origin "refs/tags/$tag:refs/tags/$tag"
+          site="$RUNNER_TEMP/website"
+          git clone -q --no-checkout --filter=blob:none https://github.com/rawtonic-app/website.git "$site"
+          git -C "$site" sparse-checkout set pages/docs pages/de/docs
+          git -C "$site" checkout -q main
+          python3 scripts/release/preview.py --prev-tag "$tag" --website "$site" >> "$GITHUB_STEP_SUMMARY"

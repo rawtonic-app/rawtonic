@@ -10,6 +10,18 @@ scripts/release.sh --publish 0.1.0-alpha.12   # only on the user's word: publish
 
 The release run never publishes a release, pushes a tag or deploys the website: it stops at a draft prerelease (`gh release create --draft --prerelease`) and a website branch. Read the summary table, the generated notes and the website branch, edit the draft on GitHub where needed; `--publish` follows only on the user's word. Do not publish while parity or benchmark gates are open (AGENTS.md).
 
+## Preview after each merge
+
+The **Release preview** workflow writes a read-only summary on each push to main. It groups committed `changelog.d` fragments as the version bump will, includes Unreleased text and keeps any bumped section visible until publication. Check the listed English and German pages as changes land. The report uses the release check's tool groups, paths and terms, comparing the public website's main and open `docs-*` branches with the last published release. A pending page is a prompt to review the wording. Only the release's `docs` stage checks the actual release branch and enforces coverage. Invalid fragments and unavailable comparisons fail the preview job.
+
+To reproduce with an up-to-date website clone and the latest published tag, run
+
+```sh
+python3 scripts/release/preview.py --prev-tag v0.1.0-beta.2 --website "$RAWTONIC_WEBSITE_DIR"
+```
+
+The local command reads HEAD and also considers local website `docs-*` branches. It does not consume fragments or change either checkout.
+
 ## One PR for the introduction and version bump
 
 Prepare the introduction as UTF-8 Markdown prose without headings outside the worktree. After preparing the website as described below, run these steps with the intended publication date and version.
