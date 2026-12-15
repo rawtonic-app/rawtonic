@@ -328,6 +328,24 @@ impl ColorNoiseView {
         *lock_recover(&self.split_before) = Some(request);
     }
 
+    /// A missing input alone can mean that the zoom interrupted a build.
+    /// Remember a failed attempt only while its native Fit is still current.
+    fn note_failed_fit(&self, wanted: &Wanted) {
+        let Some((number, refresh)) = &wanted.frame else {
+            return;
+        };
+        let mut fallback = lock_recover(&self.fallback);
+        if refresh.native && *number == self.frames.load(Ordering::SeqCst) {
+            *fallback = Some(FitFallback {
+                source: wanted.source.clone(),
+                path: wanted.path.clone(),
+                key: wanted.key,
+                dims: wanted.dims,
+                restore_at: None,
+            });
+        }
+    }
+
     /// Only a direct return from a native region restores the previous Fit.
     /// A drag, an edit in Fit or another view consumes the next frame number.
     pub(crate) fn note_native_region(&self, number: u64) {
@@ -543,13 +561,7 @@ pub(crate) fn corrected_base(
             log::info!("Colour noise view: restored Fit without retrying the full upload");
             return None;
         }
-        *fallback = input.is_none().then(|| FitFallback {
-            source: source.clone(),
-            path: frame.path.to_owned(),
-            key,
-            dims,
-            restore_at: None,
-        });
+        *fallback = None;
     }
     let Some(input) = input else {
         let recipe = match frame.recipe.as_object() {
@@ -1112,6 +1124,7 @@ fn build(app: &tauri::AppHandle, wanted: Wanted) {
             MEMORY_WAIT.saturating_sub(first.elapsed()),
         );
         let Some(reservation) = reservation else {
+            view.note_failed_fit(&wanted);
             return;
         };
         let stop = || !current(&wanted.frame) || cancelled.load(Ordering::SeqCst);
@@ -1151,6 +1164,7 @@ fn build(app: &tauri::AppHandle, wanted: Wanted) {
         timed,
     }) = built
     else {
+        view.note_failed_fit(&wanted);
         return;
     };
     log::info!(
@@ -1532,10 +1546,21 @@ mod tests {
                 refresh,
             )
         };
-        // The first Fit settled on its own base (e.g. no memory for a
-        // full upload). Zoom, release and pan. Fit should stay as it was.
+        // Zooming during the initial build supersedes it. Even a late
+        // failure of that build must not prevent a retry on return.
         assert!(fit(25).is_none());
-        let initial = lock_recover(&view.builds).wanted.pop().unwrap();
+        let interrupted = lock_recover(&view.builds).wanted.pop().unwrap();
+        view.note_native_region(view.note_frame());
+        view.note_failed_fit(&interrupted);
+        assert!(fit(25).is_none());
+        let initial = lock_recover(&view.builds)
+            .wanted
+            .pop()
+            .expect("retry interrupted build");
+
+        // This time Fit settled on its own base (e.g. no memory for a
+        // full upload). Zoom, release and pan. Fit should stay as it was.
+        view.note_failed_fit(&initial);
         for _ in 0..3 {
             view.note_native_region(view.note_frame());
         }
@@ -1552,7 +1577,8 @@ mod tests {
 
         // A change at actual pixels needs its own correction.
         assert!(fit(50).is_none());
-        assert!(lock_recover(&view.builds).wanted.pop().is_some());
+        let failed = lock_recover(&view.builds).wanted.pop().unwrap();
+        view.note_failed_fit(&failed);
         view.note_native_region(view.note_frame());
         assert!(fit(60).is_none());
         assert!(view.has_wanted());
