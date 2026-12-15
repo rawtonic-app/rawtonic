@@ -2,8 +2,8 @@
 import hashlib
 import math
 import re
-import subprocess
 from dataclasses import dataclass
+from io import BytesIO
 
 import logic
 
@@ -52,12 +52,24 @@ def image(path, photo):
     return np.ascontiguousarray(pixels[..., ::-1])
 
 
+def check_srgb(path):
+    """Read the TIFF's ICC tag without decoding or converting its pixels."""
+    from PIL import Image, ImageCms
+
+    try:
+        with Image.open(path, formats=("TIFF",)) as tiff:
+            profile = ImageCms.getOpenProfile(BytesIO(tiff.info.get("icc_profile", b"")))
+        description = ImageCms.getProfileDescription(profile).strip()
+    except (OSError, ImageCms.PyCMSError) as error:
+        raise ValueError(f"{path.name}: expected an embedded sRGB profile") from error
+    if profile.profile.xcolor_space.strip() != "RGB" or description not in (
+            "sRGB", "sRGB IEC61966-2.1", "sRGB built-in"):
+        raise ValueError(f"{path.name}: expected an embedded sRGB profile (found {description!r})")
+
+
 def capture_one_image(path, photo):
     pixels = image(path, photo)
-    result = subprocess.run(["sips", "-g", "profile", str(path)], check=True,
-                            capture_output=True, text=True)
-    if not re.search(r"^\s*profile:\s+sRGB(?: IEC61966-2\.1)?\s*$", result.stdout, re.MULTILINE):
-        raise ValueError(f"{path.name}: expected an embedded sRGB profile")
+    check_srgb(path)
     return pixels
 
 
