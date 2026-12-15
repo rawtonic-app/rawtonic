@@ -1067,19 +1067,7 @@ fn ease_into_gamut(colour: vec3<f32>, to_space: mat3x3<f32>) -> vec3<f32> {
     // space, of the clip's outside it (the same at the edge, where the
     // clip leaves the colour as it is).
     let kept = mix(1.0, squeezed / min(u, 1.0), strength);
-    let mapped = cam_to_linear_srgb(vec3<f32>(base.x, direction * (base.y * kept)));
-    // Near a primary, two channels can go below the output black.
-    // As the second one runs out, fade to the destination primary
-    // instead of restoring a hue that depends on negative channels.
-    let low = min(in_space.x, min(in_space.y, in_space.z));
-    if (low < 0.0) {
-        let middle = max(min(in_space.x, in_space.y), min(max(in_space.x, in_space.y), in_space.z));
-        if (middle < -low) {
-            let corner = mat3_inverse(to_space) * clamp(in_space, vec3<f32>(0.0), vec3<f32>(1.0));
-            return mix(corner, mapped, smoothstep(0.0, -low, middle));
-        }
-    }
-    return mapped;
+    return cam_to_linear_srgb(vec3<f32>(base.x, direction * (base.y * kept)));
 }
 
 // The last step: display values → the output space's primaries and curve
