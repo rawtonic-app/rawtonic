@@ -4990,6 +4990,7 @@ fn apply_highlights_adjustment_v14(
     is_raw: u32,
     highlights_adj: f32,
     lifted_ev: f32,
+    lift_weight: f32,
     shoulder_amount: f32
 ) -> vec3<f32> {
     if (abs(highlights_adj) < 0.001) {
@@ -5023,10 +5024,8 @@ fn apply_highlights_adjustment_v14(
     if (v2) {
         if (adjustments.global.tone_version > 2.5) {
             let fade = pow(min(-highlights_adj / HL_K100, 1.0), HL_V3_AMOUNT_EXPONENT);
-            let shift = hl_v3_shift(true);
-            let weight = lifted_midtone_weight(shift, lifted_ev);
-            key_shift = exposed_highlight_shift(shift, lifted_ev, weight) * fade;
-            range_shift = exposed_highlight_shift(hl_v3_shift(false), lifted_ev, weight) * fade;
+            key_shift = exposed_highlight_shift(hl_v3_shift(true), lifted_ev, lift_weight) * fade;
+            range_shift = exposed_highlight_shift(hl_v3_shift(false), lifted_ev, lift_weight) * fade;
         }
         hl_unit = exp2(adjustments.global.baseline_exposure + key_shift);
         pivot_unit = exp2(adjustments.global.baseline_exposure + max(key_shift, 0.0));
@@ -5286,7 +5285,10 @@ fn apply_highlights_adjustment_v14(
         let d = max(log_base_offset / log_base_weight, 0.0);
         let detail = exp2(-d * exp(-d * d) * smoothstep(1.0, 2.0, pixel_luma * gain));
         let base = final_color * gain / detail;
-        final_color = highlight_shoulder(base, 0.5, 1.0, shoulder_amount) * detail / gain;
+        // A saturated channel may already exceed the knee at the pivot.
+        // Ease in from the same zero response as the early return there.
+        let coverage = smoothstep(l_pivot, 2.0 * l_pivot, pixel_luma);
+        final_color = highlight_shoulder(base, 0.5, 1.0, shoulder_amount * coverage) * detail / gain;
     }
     return final_color;
 }
@@ -13922,9 +13924,15 @@ fn main(
     // The split preview runs Highlights and the base look in separate
     // passes. Both reconstruct the shoulder from the same summed sliders.
     let lifted_ev = select(0.0, max(t_exposure, 0.0), is_raw == 1u && base_look_is_camera_raw());
-    let shoulder_amount = select(0.0,
-        smoothstep(0.0, 2.0, lifted_ev) * clamp(-t_highlights / HL_K100, 0.0, 1.0),
-        ENABLE_HIGHLIGHTS && HIGHLIGHTS_V14 && adjustments.global.tone_version > 13.5);
+    // Only replace the compression actually released by lifting the
+    // midtones. With no lift, rolling a single bright channel off again
+    // changes the hue and can draw a rim on a saturated background.
+    var lift_weight = 0.0;
+    if (ENABLE_HIGHLIGHTS && HIGHLIGHTS_V14 && adjustments.global.tone_version > 13.5
+            && lifted_ev > 0.0 && t_highlights < 0.0) {
+        lift_weight = lifted_midtone_weight(hl_v3_shift(true), lifted_ev);
+    }
+    let shoulder_amount = lift_weight * clamp(-t_highlights / HL_K100, 0.0, 1.0);
 
     // Layers that change noise reduction or sharpening need their own amounts.
     let cached_detail = adjustments.detail_cache.x != 0u
@@ -14130,7 +14138,7 @@ fn main(
     }
     if (ENABLE_HIGHLIGHTS) {
         if (HIGHLIGHTS_V14 && adjustments.global.tone_version > 13.5) {
-            composite_rgb_linear = apply_highlights_adjustment_v14(composite_rgb_linear, absolute_coord_i, scale, is_raw, t_highlights, lifted_ev, shoulder_amount);
+            composite_rgb_linear = apply_highlights_adjustment_v14(composite_rgb_linear, absolute_coord_i, scale, is_raw, t_highlights, lifted_ev, lift_weight, shoulder_amount);
         } else {
             composite_rgb_linear = apply_highlights_adjustment(composite_rgb_linear, absolute_coord_i, scale, is_raw, t_highlights);
         }
