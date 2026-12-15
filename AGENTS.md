@@ -108,6 +108,8 @@ EXIF display values come from `kamadak-exif` as English text; translate only kno
 
 `docs/ARCHITECTURE.md`, `docs/DEVELOPMENT.md`, `docs/RECIPE_SCHEMA.md`, `docs/MODELS.md` (AI models, origins and licenses), `docs/RELEASING.md` (scripts/release.sh), `docs/testing/README.md` (fixture manifest format), `docs/decisions/` (ADRs), `CONTRIBUTING.md`, `PRIVACY.md`, `TRADEMARKS.md`, `THIRD_PARTY_NOTICES.md`.
 
+For a Camera Raw cross-check of the GPU slider chart, use the same linear RGB patches and the same inner rectangles as `slider_response_tests.rs`. Write `NewSubfileType=0` explicitly when creating a synthetic linear DNG and embed the settings. Camera Raw 18.7 rejected the file without that tag. Compare changes from each renderer's own neutral (docs/benchmark-results/blue3-2026-12-15/REPORT.md).
+
 For native preview analytics, run the ignored `scope_reduction_matches_cpu` test separately from `gpu_processing::preview_tests`. It compares GPU counters and the retained pixel snapshot with CPU results in every output space. Set `RAWTONIC_SCOPE_BENCH=1` for paired timings. Worker handoff time and completion latency are separate measurements (docs/benchmark-results/perf3-scopes-2026-12-15/REPORT.md).
 
 The photo gate exercises the wide colour grid through Dehaze and Clarity with Dehaze. Check Glow separately on full-size images. The grid starts at radius 64 (short side above 1701 px). `wide_colour_grid_matches_export` covers cached preview changes and `clarity_version_4_windows_match_whole_renders` checks windows with unaligned origins.
