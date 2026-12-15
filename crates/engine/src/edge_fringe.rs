@@ -1883,7 +1883,7 @@ mod tests {
         let plan = Plan {
             gpu: false,
             axial: None,
-            ..plan_of(VERSION, 0.0, 1.0)
+            ..plan_for(FringeVersion::from_raw(VERSION), 0.0, 1.0)
         };
         let input = misregistered_patches(w as u32, h as u32, 0).into_raw();
         let mut first = input.clone();
@@ -1907,7 +1907,7 @@ mod tests {
         for (i, red, blue) in luminance {
             let before = pixel(&input, i);
             let weight = fringe_weight(before);
-            if !(0.0..1.0).contains(&weight) || weight == 0.0 {
+            if weight <= 0.0 || weight >= 1.0 {
                 continue;
             }
             let target = [red, before[1].max(0.0), blue];
