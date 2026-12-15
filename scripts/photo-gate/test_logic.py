@@ -100,7 +100,7 @@ class MissingDistances(unittest.TestCase):
         key = ("a", "wbc")
         summary = {"median": 0.1, "clip_pp": 0.0, "worst_window": None, "chg_worst_window": None}
         self.assertFalse(logic.parity(summary))
-        self.assertEqual(logic.missing_distance_warnings({key: dict(summary, unchanged=True)}, {key: summary}), [
+        self.assertEqual(logic.missing_distance_warnings({key: dict(summary)}, {key: summary}), [
             "a/wbc (current and baseline): missing worst_window, chg_worst_window (no valid unclipped windows)",
         ])
 
