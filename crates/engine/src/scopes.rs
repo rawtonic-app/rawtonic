@@ -288,6 +288,23 @@ fn rim_bins() -> &'static [u8] {
     })
 }
 
+/// Partial sums for the display reducer. Preserve the CPU addition order
+/// even on GPUs that reassociate chains of floating point additions.
+/// Each plane holds 256² red + green sums, then 256 blue terms. The final
+/// table maps the 1× vectorscope pixel to its clipping gauge bin.
+pub fn reduction_tables(space: ScopeSpace) -> Vec<f32> {
+    let tables = Tables::new(space);
+    let mut data = Vec::with_capacity(3 * (65536 + 256) + 65536);
+    for Weights([red, green, blue]) in [tables.luma, tables.cb, tables.cr] {
+        for r in red {
+            data.extend(green.iter().map(|g| r + g));
+        }
+        data.extend(blue);
+    }
+    data.extend(rim_bins().iter().map(|&bin| f32::from(bin)));
+    data
+}
+
 /// Counts per 8-bit code of each channel and of luma, over every pixel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HistogramCounts {

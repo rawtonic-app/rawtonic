@@ -3757,11 +3757,10 @@ pub(crate) fn start_analytics_worker(app_handle: tauri::AppHandle) {
         // without its mask at the frame's size, the whole photo.
         let compute = |options: &crate::scope_view::ScopeOptions,
                        layer_weights: &mut crate::scope_view::LayerWeights| {
-            let reduced = job
-                .image
-                .counts
-                .as_ref()
-                .filter(|_| options.mask_layer.is_none());
+            let reduced = job.image.counts.as_ref().filter(|(_, counts)| {
+                options.mask_layer.is_none()
+                    && (counts.vectorscope.is_empty() || options.view().zoom() == 1)
+            });
             let image = if reduced.is_none() {
                 match job.image.pixels() {
                     Ok(image) => Some(image.as_ref()),
@@ -3826,7 +3825,7 @@ pub(crate) fn start_analytics_worker(app_handle: tauri::AppHandle) {
                         job.space,
                         options.view(),
                         reference.counts.as_deref(),
-                        1.0,
+                        job.image.pixel_count(),
                     )
                 } else {
                     scopes::calculate_waveform_with_reference(

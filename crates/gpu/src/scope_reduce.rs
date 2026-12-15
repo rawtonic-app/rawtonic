@@ -10,6 +10,8 @@ pub(super) enum Mode {
     Luma,
     Parade,
     Rgb,
+    Vector,
+    All,
 }
 
 impl Mode {
@@ -24,6 +26,8 @@ impl Mode {
             Some("rgb") => Some(Self::Rgb),
             Some("luma") => Some(Self::Luma),
             Some("parade") => Some(Self::Parade),
+            Some("vectorscope") => Some(Self::Vector),
+            None => Some(Self::All),
             _ => None,
         }
     }
@@ -32,9 +36,15 @@ impl Mode {
         let planes = match self {
             Self::Histogram => 0,
             Self::Rgb => 3,
+            Self::All => 6,
             _ => 1,
         };
-        4 * (1025 + planes * 65536)
+        let rim = if matches!(self, Self::Vector | Self::All) {
+            crate::scopes::RIM_BINS as u64
+        } else {
+            0
+        };
+        4 * (1025 + planes * 65536 + rim)
     }
 }
 
@@ -55,6 +65,15 @@ impl From<Arc<DynamicImage>> for AnalyticsImage {
 }
 
 impl AnalyticsImage {
+    pub fn pixel_count(&self) -> f64 {
+        if let Some(snapshot) = &self.snapshot {
+            let size = snapshot.texture.size();
+            return f64::from(size.width) * f64::from(size.height);
+        }
+        self.pixels()
+            .map_or(0.0, |img| f64::from(img.width()) * f64::from(img.height()))
+    }
+
     pub fn pixels(&self) -> Result<&Arc<DynamicImage>, String> {
         self.pixels
             .get_or_init(|| {
@@ -115,16 +134,28 @@ impl Pending {
             luma: bins[768..1024].try_into().unwrap(),
         };
         let mut scopes = ScopeCounts::default();
-        let mut planes = bins[1025..].chunks_exact(65536).map(<[u32]>::to_vec);
+        let mut planes = bins[1025..]
+            .as_chunks::<65536>()
+            .0
+            .iter()
+            .map(|plane| plane.to_vec());
         match self.mode {
-            Mode::Histogram => (),
+            Mode::Histogram | Mode::Vector => (),
             Mode::Luma => scopes.luma = planes.next().unwrap(),
             Mode::Parade => scopes.parade = planes.next().unwrap(),
-            Mode::Rgb => {
+            Mode::Rgb | Mode::All => {
                 scopes.red = planes.next().unwrap();
                 scopes.green = planes.next().unwrap();
                 scopes.blue = planes.next().unwrap();
             }
+        }
+        if matches!(self.mode, Mode::All) {
+            scopes.luma = planes.next().unwrap();
+            scopes.parade = planes.next().unwrap();
+        }
+        if matches!(self.mode, Mode::All | Mode::Vector) {
+            scopes.vectorscope = planes.next().unwrap();
+            scopes.rim = bins[bins.len() - crate::scopes::RIM_BINS..].to_vec();
         }
         self.pool.keep(buffer);
         (
@@ -162,7 +193,7 @@ impl Reducer {
         });
         let bins = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Scope counts"),
-            size: Mode::Rgb.bytes(),
+            size: Mode::All.bytes(),
             usage: wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::COPY_SRC
                 | wgpu::BufferUsages::COPY_DST,
@@ -184,19 +215,15 @@ impl Reducer {
         {
             return buffer.clone();
         }
-        let ScopeSpace { kr, kg, kb } = ScopeSpace::of(space);
-        let mut terms = Vec::with_capacity(65536 + 256);
-        for r in 0..256 {
-            for g in 0..256 {
-                terms.push((kr * r as f64) as f32 + (kg * g as f64) as f32);
-            }
-        }
-        terms.extend((0..256).map(|b| (kb * b as f64) as f32));
-        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Scope luma terms"),
-            contents: bytemuck::cast_slice(&terms),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
+        let terms = crate::scopes::reduction_tables(ScopeSpace::of(space));
+        let buffer = create_buffer_init(
+            device,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("Scope terms"),
+                contents: bytemuck::cast_slice(&terms),
+                usage: wgpu::BufferUsages::STORAGE,
+            },
+        );
         *cache = Some((space, buffer.clone()));
         buffer
     }
@@ -233,11 +260,14 @@ impl Reducer {
         encoder.copy_texture_to_texture(frame.as_image_copy(), texture.as_image_copy(), size);
         let terms = self.terms(device, space);
         let step = if interactive { 2.min(size.height) } else { 1 };
-        let options = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Scope options"),
-            contents: bytemuck::cast_slice(&[mode as u32, step]),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
+        let options = create_buffer_init(
+            device,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("Scope options"),
+                contents: bytemuck::cast_slice(&[mode as u32, step]),
+                usage: wgpu::BufferUsages::UNIFORM,
+            },
+        );
         let view = frame.create_view(&Default::default());
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Scope reduction"),
@@ -313,10 +343,10 @@ mod tests {
         };
         let mut seed = 1u32;
         let mut pixels = vec![0u8; (width * height * 4) as usize];
-        for p in pixels.chunks_exact_mut(4) {
+        for p in pixels.as_chunks_mut::<4>().0 {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
             p.copy_from_slice(&seed.to_le_bytes());
-            p[3] = 0;
+            p[3] &= 0x49;
         }
         *pixels.last_mut().unwrap() = 0x92;
         let frame = ctx.device.create_texture_with_data(
@@ -378,6 +408,8 @@ mod tests {
                 (Some("luma"), Mode::Luma),
                 (Some("parade"), Mode::Parade),
                 (Some("rgb"), Mode::Rgb),
+                (Some("vectorscope"), Mode::Vector),
+                (Some("all"), Mode::All),
             ] {
                 for interactive in [true, false] {
                     for pair in 0..if bench { 16 } else { 1 } {
@@ -402,7 +434,7 @@ mod tests {
                                 scope_counts_of_rows(
                                     &image,
                                     s,
-                                    Some(c),
+                                    (c != "all").then_some(c),
                                     if interactive { 2 } else { 1 },
                                 )
                                 .unwrap()

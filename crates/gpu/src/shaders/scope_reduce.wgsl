@@ -15,6 +15,25 @@ fn plot(plane: u32, col: u32, value: u32, weight: u32) {
     }
 }
 
+// At 1x all four output spaces fit inside radius 127. The clamp
+// separates the two additions, including near a half-code boundary.
+fn vector_coord(plane: u32, p: vec4u, sign: f32) -> u32 {
+    let base = plane * 65792u;
+    let delta = terms[base + p.r * 256u + p.g] + terms[base + 65536u + p.b];
+    let v = 128.0 + sign * clamp(delta, -127.0, 127.0);
+    return u32(v) + u32(fract(v) >= 0.5);
+}
+
+fn plot_vector(plane: u32, p: vec4u, weight: u32) {
+    let bin = vector_coord(2u, p, -1.0) * 256u + vector_coord(1u, p, 1.0);
+    let base = 1025u + plane * 65536u;
+    if weight != 0u { atomicAdd(&bins[base + bin], weight); }
+    if (p.a & 252u) != 0u {
+        let rim = u32(terms[197376u + bin]);
+        if rim < 72u { atomicAdd(&bins[base + 65536u + rim], 1u); }
+    }
+}
+
 @compute @workgroup_size(256)
 fn reduce(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) i: u32) {
     let size = textureDimensions(frame);
@@ -42,10 +61,19 @@ fn reduce(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) 
                     plot(0u, c + 87u, p.g, w);
                     plot(0u, c + 174u, p.b, w);
                 }
-                case 3u: {
+                case 4u: { plot_vector(0u, p, w); }
+                case 3u, 5u: {
                     plot(0u, col, p.r, w);
                     plot(1u, col, p.g, w);
                     plot(2u, col, p.b, w);
+                    if options.mode == 5u {
+                        plot(3u, col, l, w);
+                        let c = x * 82u / size.x;
+                        plot(4u, c, p.r, w);
+                        plot(4u, c + 87u, p.g, w);
+                        plot(4u, c + 174u, p.b, w);
+                        plot_vector(5u, p, w);
+                    }
                 }
                 default: {}
             }
