@@ -184,7 +184,8 @@ interface ScopeImageFrame {
  * this, so the image is put on screen here, not by a component of one mode. */
 function useScopePlotFrame(
   layers: readonly RefObject<HTMLImageElement | null>[],
-  pending: RefObject<ScopeImageFrame | null>
+  pending: RefObject<ScopeImageFrame | null>,
+  mountedMode: ScopeMode | null
 ): {
   frame: ScopeImageFrame | null;
   front: number;
@@ -209,6 +210,8 @@ function useScopePlotFrame(
     if (next && element && element.getAttribute('src') !== next.src) element.src = next.src;
   }, [front, layers, pending]);
   useLayoutEffect(() => {
+    // The image elements mount with the first PNG and are replaced when the mode changes.
+    if (mountedMode === null) return;
     const elements = layers.map((ref) => ref.current).filter((element): element is HTMLImageElement => !!element);
     if (!elements.length) return;
     let active = true;
@@ -255,7 +258,7 @@ function useScopePlotFrame(
       active = false;
       off.forEach((stop) => stop());
     };
-  }, [layers, pending]);
+  }, [layers, pending, mountedMode]);
   return { frame, front, hidden, frozen };
 }
 
@@ -464,7 +467,7 @@ export default memo(function StudioScopes() {
   const layerB = useRef<HTMLImageElement>(null);
   const layers = useMemo(() => [layerA, layerB], [layerA, layerB]);
   const pending = useRef<ScopeImageFrame | null>(null);
-  const { frame, front, hidden, frozen } = useScopePlotFrame(layers, pending);
+  const { frame, front, hidden, frozen } = useScopePlotFrame(layers, pending, hasImage ? mode : null);
   useEditorStoreDom(
     selectWaveform,
     (waveform) => {
