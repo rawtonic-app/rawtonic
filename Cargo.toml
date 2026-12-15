@@ -111,6 +111,8 @@ naga = { path = "vendor/naga" }
 # driver has, and gave up on its context after 6 s; the processing pipeline
 # needs 21 and compiles longer, so OpenGL (Linux's fallback) developed nothing
 # (vendor/wgpu-hal/RAWTONIC_PATCH.md). Remove when upstream fixes both.
+# Metal command buffers the driver ends with an error are logged and
+# counted, which wgpu reports nowhere (same file, part 2; BUG46).
 wgpu-hal = { path = "vendor/wgpu-hal" }
 # Serialize the shared-handle Windows WAL lock transition (see patch note).
 libsqlite3-sys = { path = "vendor/libsqlite3-sys" }

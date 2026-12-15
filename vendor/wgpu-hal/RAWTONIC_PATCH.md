@@ -1,4 +1,4 @@
-# OpenGL runs Rawtonic's processing pipeline
+# OpenGL runs Rawtonic's processing pipeline; Metal logs aborted GPU work
 
 Origin: wgpu-hal 30.0.1 from crates.io (archive SHA-256
 b6b7fb58561a792bc237628ba0792e332de418fefe145f13b5ed8201e6d52f58), part of
@@ -50,3 +50,38 @@ Upstream: wgpu-hal 31.0.1 (2026-12) still has the fixed 16 and the 6 s
 timeout. Remove this copy and its `[patch.crates-io]` entry when a released
 wgpu-hal reports the driver's texture units and waits longer for the
 context.
+
+## Part 2: Metal logs command buffers that end with an error (BUG46)
+
+Only the Metal backend (`src/metal/`) changes, in a file of its own,
+`rawtonic_diagnostics.rs`, and three calls to it:
+
+1. `mod.rs` `Queue::submit`: every command buffer it commits gets a
+   completed handler (`watch`). A buffer whose status is
+   `MTLCommandBufferStatus::Error` is counted, and the first 20 (then every
+   100th) are logged at error level with the buffer's label and the
+   `NSError` code and description. `metal::command_buffer_errors()` returns
+   the count (Rawtonic's `rawtonic_rawdecode::gpu_submit` names the
+   submission that was queued when it rose).
+2. `adapter.rs` `Adapter::open`: the device's name and highest GPU families
+   (`apple7 mac2 metal3` on an M1) are logged once per process.
+
+Why: wgpu-hal treats a command buffer that ended with an error like one that
+completed (`Fence::get_latest`) and reports it nowhere. When the driver
+aborts GPU work (out of memory, a page fault, work that took the GPU too
+long), the textures it was writing stay half written without any trace in
+the log. Three problem reports from an 8 GB M1 (BUG46) showed Develop
+frames and thumbnails black with 8 x 4 blocks of the photograph after an
+Exposure change, which an M5 Pro and an M4 Pro did not reproduce, also with
+the memory of an 8 GB Mac held (notes `docs/QUEUE.md`, BUG46). The next
+report's log tells an aborted buffer from a shader that computes wrongly on
+that GPU.
+
+Nothing is rendered differently: the handler only reads the buffer's status.
+No unit test here: the workspace cannot test this crate (it is not a member
+and has dev-dependencies), and a driver abort cannot be forced. Rawtonic's
+side, which submission is named and how often, is tested in
+`rawtonic_rawdecode::gpu_submit::tests`.
+
+Upstream: wgpu-hal 31.0.1 still ignores the error status. Remove this part
+when wgpu reports command buffer errors (for example as a device error).

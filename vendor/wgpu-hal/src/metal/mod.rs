@@ -25,8 +25,11 @@ mod command;
 mod conv;
 mod device;
 mod library_from_metallib;
+mod rawtonic_diagnostics;
 mod surface;
 mod time;
+
+pub use rawtonic_diagnostics::command_buffer_errors;
 
 use alloc::{
     string::{String, ToString as _},
@@ -782,6 +785,7 @@ impl crate::Queue for Queue {
             };
 
             for cmd_buffer in command_buffers {
+                rawtonic_diagnostics::watch(&cmd_buffer.raw);
                 cmd_buffer.raw.commit();
                 // One command buffer per `end_encoding` call moves from the
                 // "created but not yet submitted" bucket into the submitted
@@ -794,6 +798,7 @@ impl crate::Queue for Queue {
             }
 
             if let Some(raw) = extra_command_buffer {
+                rawtonic_diagnostics::watch(&raw);
                 raw.commit();
             }
             Ok(())

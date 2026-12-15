@@ -46,7 +46,7 @@ export const CREDITS: Credit[] = [
   {
     name: 'wgpu-hal',
     url: 'https://github.com/gfx-rs/wgpu',
-    what: "wgpu's graphics backends, with a Rawtonic change so OpenGL offers as many textures per shader as the driver has and waits for long shader compiles.",
+    what: "wgpu's graphics backends, with Rawtonic changes so OpenGL offers as many textures per shader as the driver has and waits for long shader compiles, and Metal logs GPU work the driver aborts.",
     license: 'MIT OR Apache-2.0; Rawtonic change: AGPL-3.0-or-later'
   },
   {
