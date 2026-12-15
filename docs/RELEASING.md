@@ -64,11 +64,27 @@ After `prev`, three chains run in parallel: the Mac chain (Apple Silicon build �
 
 Announcements stay by hand.
 
+## Verified candidate on the signing Mac
+
+After the joint PR, use its full merge SHA and the intended version. The first command replaces the immediate draft step above. Run it early with the usual release inputs, including the documentation demo. Repeat any comparison or documentation options on both runs.
+
+```sh
+scripts/release.sh --no-bump --sha MERGE_SHA --no-draft 0.1.0-beta.3
+# Review the local results, notes and website branch. Leave the work folder intact.
+scripts/release.sh --no-bump --sha MERGE_SHA 0.1.0-beta.3
+```
+
+The first run builds, signs and notarizes as usual, runs the full comparisons and smokes (including `ident`, `linux-smoke`, GUI and `docs-shots`), prepares the website locally and scans credentials after generating notes. It records no `draft.ok`. Keep the private `WORK/state/candidate.json` and the trusted checksum beside the version directory (`WORK.candidate.sha256`) on this Mac. These protect against changed or missing files under WORK. They assume the local account, scripts and checksum are trusted. Never attach them to a release.
+
+On resume, the Mac needs the same inputs, GitHub access, the website clone and the Linux host. It verifies the selected previous release, tool versions, scripts, worktrees, Windows run, stage results and logs, test inputs and the complete asset directory against the record and SHA256SUMS. A matching run scans credentials again and creates only the draft. Review and edit the draft text on GitHub before publishing. Publication still requires the user's word and a separate `--publish`.
+
+Changed inputs rerun their checks and dependent steps. For example, a changed recipe reruns identity and the credential scan, and new website docs rerun docs, screenshots, the website build and the scan. A refresh stops for review, so repeat the second command for the draft. Changed build inputs (including SHA, previous release, tools or scripts), incomplete prebuilds and altered evidence stop reuse. Investigate and rebuild with a fresh `RAWTONIC_RELEASE_WORK` parent. Free the website release branch first if the old worktree still holds it. Keep the prebuild and release-day timings separate. No speedup is assumed.
+
 ## Reruns
 
 A full run takes about an hour, most of it the Windows runner: start it where it survives a closed terminal (`tmux`, `nohup … &`). An interrupted run keeps its markers; a step already running on the Linux host finishes there, and the rerun waits for it (build lock, smoke lock); a remembered Windows run is waited for again. Only one run per version at a time (`WORK/run.lock`).
 
-A rerun with the same version skips every stage that passed. `--from STAGE` redoes that stage and all after it, `--only STAGE` runs one stage (its inputs must exist), e.g. `--only gui` after fixing the QA machine. A failed Windows run is not waited for again: the rerun starts a new one.
+Outside a verified candidate, a rerun with the same version skips every stage that passed. A candidate requires a full pinned run and refuses partial reruns before the draft. `--from STAGE` redoes that stage and all after it, `--only STAGE` runs one stage (its inputs must exist), e.g. `--only gui` after fixing the QA machine. A failed Windows run is not waited for again: the rerun starts a new one.
 
 Other options: `--no-bump` builds `--sha` (default `origin/main`), which must already carry the version and its CHANGELOG section (a hotfix branch, or a rebuild); `--no-draft` stops before `gh release create`; `--prev VERSION` sets the release the identity checks compare with; `--accept-ident-diff` lists identity differences instead of failing — only for an export change the CHANGELOG states; `--docs-reviewed "WHY"` lets `docs` pass with a changed tool's page untouched (after a failed `docs`, run the same command again with it); `--docs-branch B` names the website docs branches to carry.
 

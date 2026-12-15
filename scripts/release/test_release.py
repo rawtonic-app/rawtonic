@@ -16,6 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bump  # noqa: E402
+from test_candidate import Candidate  # noqa: E402,F401
 import docs_check  # noqa: E402
 import gui_smoke  # noqa: E402
 import notes  # noqa: E402

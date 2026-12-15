@@ -18,7 +18,8 @@
 #                          must already carry VERSION and its CHANGELOG section
 #     --sha SHA            the commit to build with --no-bump
 #     --no-draft           stop before `gh release create` (notes and sums are
-#                          still written)
+#                          still written). With --no-bump --sha in a full run,
+#                          prepare a verified candidate. Omit --no-draft to resume.
 #     --prev VERSION       the previous release for the identity checks
 #                          (default: the newest release on GitHub before VERSION)
 #     --intro FILE         prepared introduction for the bump PR (plain Markdown prose)
@@ -51,7 +52,9 @@ STAGES=(preflight bump docs source prev
   mac-arm64 dmg-arm64 ident mac-x86_64 dmg-x86_64 qa-app gui docs-shots relay
   linux linux-smoke
   windows
-  updater creds sums notes site draft)
+  updater creds sums notes site)
+PREBUILD=("${STAGES[@]}")
+STAGES+=(draft)
 # --publish: the user's word turns the draft into the release and the website follows.
 PUB_STAGES=(publish site-deploy site-verify)
 
@@ -223,6 +226,13 @@ website_branch_ready() {
 }
 
 # --- stages -----------------------------------------------------------------
+resolve_previous() {
+  if [ -z "$PREV" ]; then
+    PREV=$(gh release list -R "$GH_REPO" --exclude-drafts --limit 30 --json tagName -q '.[].tagName' \
+      | sed 's/^v//' | grep -vxF "$VERSION" | head -1)
+  fi
+  [ -n "$PREV" ] || fail "no previous release found (--prev)"
+}
 st_preflight() {
   local t
   for t in git gh node npm cargo python3 shasum hdiutil spctl xcrun codesign lipo ditto; do
@@ -257,11 +267,7 @@ st_preflight() {
     | python3 -c 'import json,sys;print(json.load(sys.stdin)["plugins"]["updater"]["pubkey"])') || fail "no updater public key in tauri.conf.json"
   [ "$carried" = "$(cat "$key.pub" 2>/dev/null)" ] || fail "tauri.conf.json carries another updater public key than $key.pub"
   if [ "$DRAFT" = 1 ] && gh release view "$TAG" -R "$GH_REPO" >/dev/null 2>&1; then fail "a release $TAG exists already (draft or published)"; fi
-  if [ -z "$PREV" ]; then
-    PREV=$(gh release list -R "$GH_REPO" --exclude-drafts --limit 30 --json tagName -q '.[].tagName' \
-      | sed 's/^v//' | grep -vxF "$VERSION" | head -1)
-  fi
-  [ -n "$PREV" ] || fail "no previous release found (--prev)"
+  resolve_previous
   gh release view "v$PREV" -R "$GH_REPO" >/dev/null || fail "no release v$PREV"
   echo "$PREV" > "$STATE/prev"
   echo "version $VERSION, previous release $PREV, work $WORK"
@@ -630,6 +636,10 @@ st_linux_smoke() {
   local d; d=$(linux_d)
   local p; p=$(ls "$PREVD"/*_amd64.AppImage) || fail "no previous AppImage"
   remote "mkdir -p $d/prev && cat > $d/prev/prev.AppImage && chmod +x $d/prev/prev.AppImage" < "$p" || fail "upload previous AppImage"
+  if [ "$CANDIDATE" = 1 ]; then
+    local image="Rawtonic_${VERSION}_amd64.AppImage"
+    (cd "$ASSETS" && remote "cd $d/out && sha256sum $image" | shasum -a 256 -c) || fail "Linux smoke image differs"
+  fi
   remote_step smoke "$d" "$LINUX_PHOTOS" "$VERSION" | tee "$WORK/linux-smoke.txt"
   [ "${PIPESTATUS[0]}" = 0 ] || fail "Linux smoke"
   if grep -q 'DIFF-vs-prev' "$WORK/linux-smoke.txt"; then [ "$ACCEPT_DIFF" = 1 ] || fail "host exports differ from the previous AppImage"; fi
@@ -903,7 +913,7 @@ st_site() {
 }
 
 st_draft() {
-  [ "$DRAFT" = 1 ] || { echo "skipped (--no-draft)"; return; }
+  [ "$DRAFT" = 1 ] || fail "draft disabled"
   need sums notes creds site
   local s; for s in dmg-arm64 dmg-x86_64 ident gui relay linux-smoke windows updater; do need "$s"; done
   gh release view "$TAG" -R "$GH_REPO" >/dev/null 2>&1 && fail "$TAG exists already"
@@ -1005,6 +1015,7 @@ st_site_verify() {
 fn_of() { echo "st_${1//-/_}"; }
 run_stage() {
   local name=$1 t0 rc
+  if [ "$name" = draft ] && [ "$DRAFT" = 0 ]; then say "draft: disabled"; return 0; fi
   if [ -f "$STATE/$name.ok" ]; then say "$name: done earlier, skipped"; touch "$STATE/$name.skipped"; return 0; fi
   say "$name: start (log $LOGS/$name.log)"
   t0=$(date +%s)
@@ -1046,13 +1057,63 @@ summary() {
   [ "$DRAFT" = 1 ] && [ -f "$STATE/draft.ok" ] && echo "Draft: $(gh release view "$TAG" -R "$GH_REPO" --json url -q .url) — review the notes, the assets and the website branch $WEB_BRANCH ($WEBWT); on the user's word: scripts/release.sh --publish $VERSION"
 }
 
+# A pinned prebuild never trusts bare stage markers from an earlier run.
+CANDIDATE=0
+candidate_record() (
+  local branches="" linux_inputs
+  if [ ${#DOCS_BRANCHES[@]} -gt 0 ]; then branches=${DOCS_BRANCHES[*]}; fi
+  linux_inputs=$(remote "set -eo pipefail; docker --version; cd $LINUX_PHOTOS; sha256sum -c SHA256SUMS --quiet; sha256sum -- ./* | sha256sum") \
+    || fail "Linux smoke inputs"
+  export WORK WEBSITE VERSION SHA_ARG PREV GH_REPO SIGNING_ENV PHOTOS PHOTO_SUMS RECIPES
+  export QA_ID QA_PORT ACCEPT_DIFF DOCS_REVIEWED WEB_BRANCH DOCS_DEMO DOCS_MODELS RAWTONIC_GUI_RAW
+  DOCS_DESC="$branches" LINUX_INPUTS="$linux_inputs" python3 "$SCRIPTS/candidate.py" "$1" "${PREBUILD[@]}"
+)
+
+candidate_begin() {
+  [ "$BUMP" = 0 ] && [ -n "$SHA_ARG" ] && [ -z "$ONLY$FROM" ] \
+    || fail "candidate requires a full --no-bump --sha run without --only or --from"
+  [ "$DOCS_SHOTS" = 1 ] && [ -d "$DOCS_DEMO" ] || fail "candidate requires documentation screenshots and RAWTONIC_DOCS_DEMO"
+  [ -n "$LINUX_PHOTOS" ] && [ -d "$RECIPES" ] && [ -d "$PHOTOS" ] || fail "missing candidate test inputs"
+  [ -n "$(photos)" ] || fail "empty candidate photos"
+  compgen -G "$RECIPES/*.json" >/dev/null || fail "empty candidate recipes"
+  originals_unchanged
+  SHA_ARG=$(git -C "$REPO_ROOT" rev-parse --verify "$SHA_ARG^{commit}") || fail "invalid candidate commit"
+  if [ -f "$STATE/sha" ] && [ "$(sha)" != "$SHA_ARG" ]; then fail "different commit: rebuild in a new work folder"; fi
+  check_release_commit "$SHA_ARG"
+  resolve_previous
+  [ -f "$SIGNING_ENV" ] || fail "candidate requires signing credentials"
+  [ -d "$WEBSITE" ] || fail "missing website clone"
+  [ ! -e "$STATE/draft.ok" ] || fail "draft already marked complete"
+  local plan
+  plan=$(candidate_record begin) || fail "candidate verification failed"
+  say "candidate: $plan"
+  if [ "$plan" = ready ]; then
+    MAIN_START=$(date +%s)
+    if [ "$DRAFT" = 1 ]; then
+      # Scan the final notes and logs again immediately before upload.
+      (set -e; st_creds) || fail "credential check"
+      run_stage draft || fail "draft"
+    fi
+    summary
+    exit 0
+  fi
+  case "$plan" in build|"refresh "*) ;; *) fail "invalid prebuild plan" ;; esac
+  # A refresh must be reviewed again before the draft.
+  DRAFT=0
+}
+
 # The whole run is one function, parsed before it starts: editing this file
 # during a run cannot change the running one.
 main() {
   if [ "$DRY" = 1 ]; then
+    local tail_steps="updater → creds → sums → notes → site → draft"
     echo "release $VERSION (dry run: nothing is changed) — work folder $WORK"
+    if [ "$BUMP" = 0 ] && [ -n "$SHA_ARG" ] && [ -z "$ONLY$FROM" ]; then
+      echo "candidate: verify pinned inputs, stage evidence and packages on resume; --no-draft records a prebuild through site"
+      if [ "$DRAFT" = 0 ]; then tail_steps="updater → sums → notes → site → creds → local verification record"; fi
+    fi
     if [ "$PUBLISH" = 1 ]; then echo "publish (only on the user's word): ${PUB_STAGES[*]}"
-    else echo "parallel after 'prev': [mac-arm64 → (dmg-arm64, ident) · mac-x86_64 → dmg-x86_64 · qa-app → gui → docs-shots · relay] ∥ [linux → linux-smoke] ∥ [windows]; then updater → creds → sums → notes → site → draft; publish later with --publish"; fi
+    else echo "parallel after 'prev': [mac-arm64 → (dmg-arm64, ident) · mac-x86_64 → dmg-x86_64 · qa-app → gui → docs-shots · relay] ∥ [linux → linux-smoke] ∥ [windows]; then $tail_steps; publish later with --publish"; fi
     for s in "${RUN_STAGES[@]}"; do printf '\n[%s]\n  %s\n' "$s" "$(describe "$s")"; done
     exit 0
   fi
@@ -1068,6 +1129,12 @@ main() {
   trap 'rm -rf "$WORK/run.lock"' EXIT
   rm -f "$STATE"/*.skipped
   START=$(date +%s); MAIN_START=""
+  if [ "$PUBLISH" = 0 ] && { [ -e "$STATE/candidate.json" ] || [ -e "$STATE/candidate.pending" ] ||
+      [ -e "$WORK.candidate.sha256" ] || [ -e "$STATE/candidate.required" ] ||
+      { [ "$BUMP" = 0 ] && [ "$DRAFT" = 0 ] && [ -n "$SHA_ARG" ] && [ -z "$ONLY$FROM" ]; }; }; then
+    CANDIDATE=1
+    candidate_begin
+  fi
   if [ -n "$FROM" ]; then
     drop=0; for s in "${RUN_STAGES[@]}"; do [ "$s" = "$FROM" ] && drop=1; [ "$drop" = 1 ] && rm -f "$STATE/$s.ok" "$STATE/$s.fail"; done
     case $FROM in preflight|bump|windows) rm -f "$STATE/windows-run";; esac
@@ -1075,7 +1142,7 @@ main() {
   [ -f "$STATE/prev" ] && PREV=${PREV:-$(cat "$STATE/prev")}
   # Without a bump the commit is resolved again on every run, --only runs too
   # (keep_sha refuses a changed one; the stages after it keep their markers).
-  if [ "$BUMP" = 0 ] && [ "$PUBLISH" = 0 ] && [ -f "$STATE/preflight.ok" ] && [ "$ONLY" != bump ]; then
+  if [ "$CANDIDATE" = 0 ] && [ "$BUMP" = 0 ] && [ "$PUBLISH" = 0 ] && [ -f "$STATE/preflight.ok" ] && [ "$ONLY" != bump ]; then
     rm -f "$STATE/bump.ok"; run_stage bump || { summary; exit 1; }
   fi
   if [ -n "$ONLY" ]; then
@@ -1096,9 +1163,20 @@ main() {
   if [ "$ok" = 1 ]; then
     chain_mac & m=$!; chain_linux & l=$!; run_stage windows & w=$!
     wait $m; wait $l; wait $w
-    run_stage updater; run_stage creds; run_stage sums && run_stage notes && run_stage site && run_stage draft
+    run_stage updater
+    if [ "$CANDIDATE" = 1 ]; then
+      run_stage sums && run_stage notes && run_stage site && run_stage creds
+    else
+      run_stage creds; run_stage sums && run_stage notes && run_stage site && run_stage draft
+    fi
   fi
   summary
-  for s in "${STAGES[@]}"; do [ -f "$STATE/$s.ok" ] || exit 1; done
+  for s in "${PREBUILD[@]}"; do [ -f "$STATE/$s.ok" ] || exit 1; done
+  if [ "$CANDIDATE" = 1 ]; then
+    candidate_record finish || fail "could not verify prebuild"
+    say "candidate verified. Review the notes, then resume with the same arguments without --no-draft."
+  elif [ "$DRAFT" = 1 ]; then
+    need draft
+  fi
 }
 main; exit $?
