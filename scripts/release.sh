@@ -21,6 +21,7 @@
 #                          still written)
 #     --prev VERSION       the previous release for the identity checks
 #                          (default: the newest release on GitHub before VERSION)
+#     --intro FILE         prepared introduction for the bump PR (plain Markdown prose)
 #     --date YYYY-MM-DD    the CHANGELOG date (default: today)
 #     --from STAGE         redo STAGE and every stage after it
 #     --only STAGE         run STAGE alone (its inputs must exist), e.g. gui
@@ -57,7 +58,7 @@ PUB_STAGES=(publish site-deploy site-verify)
 usage() { sed -n '3,/^set -uo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit "${1:-2}"; }
 
 DRY=0 BUMP=1 DRAFT=1 PUBLISH=0 SHA_ARG="" PREV="" DATE="" FROM="" ONLY="" ACCEPT_DIFF=0 VERSION=""
-DOCS_REVIEWED="" DOCS_BRANCH_ARGS=() DOCS_SHOTS=1
+INTRO="" DOCS_REVIEWED="" DOCS_BRANCH_ARGS=() DOCS_SHOTS=1
 while [ $# -gt 0 ]; do
   case $1 in
     --dry-run) DRY=1; shift ;;
@@ -66,6 +67,7 @@ while [ $# -gt 0 ]; do
     --no-draft) DRAFT=0; shift ;;
     --publish) PUBLISH=1; shift ;;
     --prev) PREV=${2#v}; shift 2 ;;
+    --intro) INTRO=${2:?missing intro file}; shift 2 ;;
     --date) DATE=$2; shift 2 ;;
     --from) FROM=$2; shift 2 ;;
     --only) ONLY=$2; shift 2 ;;
@@ -83,6 +85,10 @@ done
 [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "release: $VERSION is not a version" >&2; exit 2; }
 [ -n "$SHA_ARG" ] && [ "$BUMP" = 1 ] && { echo "release: --sha needs --no-bump" >&2; exit 2; }
 [ "$PUBLISH" = 1 ] && { [ "$BUMP" = 1 ] && [ -z "$SHA_ARG" ] && [ "$DRAFT" = 1 ] || { echo "release: --publish takes no --no-bump, --sha or --no-draft" >&2; exit 2; }; }
+if [ -n "$INTRO" ]; then
+  [ "$BUMP" = 1 ] && [ "$PUBLISH" = 0 ] || { echo "release: --intro requires a bump PR" >&2; exit 2; }
+  [[ $INTRO = /* ]] || INTRO=$PWD/$INTRO
+fi
 # The stages this run walks: the release up to its draft, or the publish.
 RUN_STAGES=("${STAGES[@]}"); [ "$PUBLISH" = 1 ] && RUN_STAGES=("${PUB_STAGES[@]}")
 for s in "$FROM" "$ONLY"; do
@@ -166,7 +172,7 @@ describe() {
   case $1 in
     preflight) echo "check tools (git gh node npm cargo hdiutil spctl xcrun python3), gh auth, $SIGNING_ENV (Apple credentials and TAURI_SIGNING_PRIVATE_KEY_PATH/_PASSWORD, key file mode 600), photos, recipes, the website branch $WEB_BRANCH in ${WEBSITE:-\$RAWTONIC_WEBSITE_DIR} (not checked out elsewhere, whatsNew of $VERSION), Linux host (ssh), free disk; find the previous release";;
     bump) if [ "$BUMP" = 0 ]; then echo "skipped (--no-bump): SHA = ${SHA_ARG:-origin/main}; check package.json = $VERSION and '## $VERSION — ' in its CHANGELOG"; else
-          echo "git worktree add -b release-$VERSION $WORK/bump origin/main; set $VERSION in package.json, package-lock.json (top entries), src-tauri/Cargo.toml, src-tauri/tauri.conf.json, Cargo.lock (cargo update -p rawtonic-app --offline), both THIRD_PARTY_NOTICES.md rows; collect changelog.d fragments and turn CHANGELOG '## Unreleased' → '## $VERSION — $DATE'; commit; scripts/ship.sh --title 'chore(release): $VERSION' → merged SHA"; fi;;
+          echo "git worktree add -b release-$VERSION $WORK/bump origin/main; set $VERSION in package.json, package-lock.json (top entries), src-tauri/Cargo.toml, src-tauri/tauri.conf.json, Cargo.lock (cargo update -p rawtonic-app --offline), both THIRD_PARTY_NOTICES.md rows; ${INTRO:+include prepared intro; }collect and verify changelog.d fragments and turn CHANGELOG '## Unreleased' → '## $VERSION — $DATE'; commit; scripts/ship.sh --title 'chore(release): $VERSION' → merged SHA"; fi;;
     docs) echo "website clone: the docs branches to carry ($DOCS_DESC; local or origin, the newer commit) → $STATE/docs-branches (name, commit); scripts/release/docs_check.py: tools changed v<prev>..SHA (ToolGroup blocks in src/components/studio, docs_map.json paths and CHANGELOG terms) against the docs pages (front matter tool) the website changed since the previous release on $WEB_BRANCH + those branches + origin/main; fails when a changed tool's page (en or de) was not updated${DOCS_REVIEWED:+ — reviewed: $DOCS_REVIEWED}";;
     source) echo "git worktree add --detach $WT SHA; git worktree add --detach $WTQA SHA; npm ci in both";;
     prev) echo "gh release download v<prev> (both DMGs, AppImage, LGPL source tarballs) → $PREVD; mount each DMG read-only, ditto Rawtonic.app out";;
@@ -271,19 +277,25 @@ st_bump() {
     git -C "$REPO_ROOT" worktree add -b "$branch" "$b" origin/main || fail "worktree"
   fi
   cd "$b" || fail "no $b"
+  local args=("$VERSION" "$DATE") exceptions=() path
+  if [ -n "$INTRO" ]; then args+=(--intro "$INTRO"); fi
+  [ -z "$(git status --porcelain)" ] || fail "dirty bump worktree"
   if [ "$(git log -1 --format=%s)" != "chore(release): $VERSION" ]; then
-    python3 "$SCRIPTS/bump.py" "$VERSION" "$DATE" || fail "bump"
+    python3 "$SCRIPTS/bump.py" "${args[@]}" || fail "bump"
     cargo update -p rawtonic-app --offline || fail "Cargo.lock"
-    git add -A || fail "git add"
+    git add -u || fail "git add"
     git commit -q -m "chore(release): $VERSION" -m "Changelog: none" || fail "commit"
   fi
+  python3 "$SCRIPTS/bump.py" "${args[@]}" --verify > "$WORK/consumed" || fail "verify release changes"
+  while IFS= read -r path; do exceptions+=(--allow-revert "$path"); done < "$WORK/consumed"
   npm ci --no-audit --no-fund >/dev/null || fail "npm ci"
   cat > "$WORK/bump-pr.md" <<EOF
 Version $VERSION: version bump and collection of changelog fragments into \`## $VERSION — $DATE\`.
 
 Made by \`scripts/release.sh\`; the release assets are built from the merge commit.
 EOF
-  scripts/ship.sh --title "chore(release): $VERSION" --body-file "$WORK/bump-pr.md" | tee "$WORK/ship.out"
+  scripts/ship.sh --title "chore(release): $VERSION" --body-file "$WORK/bump-pr.md" \
+    ${exceptions[@]+"${exceptions[@]}"} | tee "$WORK/ship.out" || fail "ship.sh"
   local merged; merged=$(tail -1 "$WORK/ship.out" | sed -n 's/^ship: merged PR #[0-9]* as \([0-9a-f]*\).*/\1/p')
   [ -n "$merged" ] || fail "ship.sh did not merge (see above)"
   git -C "$REPO_ROOT" fetch -q origin
@@ -1021,6 +1033,12 @@ summary() {
     printf '%-12s %-22s %8s  %s\n' "$s" "$r" "${t:+$((t / 60))m$(printf %02d $((t % 60)))s}" "$([ -f "$LOGS/$s.log" ] && echo "$LOGS/$s.log")"
   done
   printf '%-12s %-22s %8s\n' total "this run" "$((total / 60))m$(printf %02d $((total % 60)))s"
+  if [ "$PUBLISH" = 0 ]; then
+    local prep=$total
+    if [ -n "$MAIN_START" ]; then prep=$((MAIN_START - START)); fi
+    printf 'this run: preparation %ss, main run %ss (wall time, excludes manual editing)\n' "$prep" "$((total - prep))"
+    if [ "$ONLY" = bump ] && [ -f "$STATE/bump.ok" ]; then echo "resume: scripts/release.sh --no-bump --sha $(sha) $VERSION"; fi
+  fi
   if [ "$PUBLISH" = 1 ]; then
     [ -f "$STATE/site-verify.ok" ] && echo "Published: https://github.com/$GH_REPO/releases/tag/$TAG and $SITE_URL show $VERSION. By hand: announcements; check README.md against the new CHANGELOG section — features, What it does, keyboard table, limitations, download file names."
     return 0
@@ -1049,7 +1067,7 @@ main() {
   echo $$ > "$WORK/run.lock/pid"
   trap 'rm -rf "$WORK/run.lock"' EXIT
   rm -f "$STATE"/*.skipped
-  START=$(date +%s)
+  START=$(date +%s); MAIN_START=""
   if [ -n "$FROM" ]; then
     drop=0; for s in "${RUN_STAGES[@]}"; do [ "$s" = "$FROM" ] && drop=1; [ "$drop" = 1 ] && rm -f "$STATE/$s.ok" "$STATE/$s.fail"; done
     case $FROM in preflight|bump|windows) rm -f "$STATE/windows-run";; esac
@@ -1062,6 +1080,7 @@ main() {
   fi
   if [ -n "$ONLY" ]; then
     rm -f "$STATE/$ONLY.ok"; [ "$ONLY" = windows ] && rm -f "$STATE/windows-run"
+    case "$ONLY" in preflight|bump|docs|source) ;; *) MAIN_START=$(date +%s) ;; esac
     run_stage "$ONLY"; rc=$?; summary; exit $rc
   fi
   if [ "$PUBLISH" = 1 ]; then
@@ -1071,7 +1090,9 @@ main() {
     exit 0
   fi
   ok=1
-  for s in preflight bump docs source prev; do run_stage "$s" || { ok=0; break; }; done
+  for s in preflight bump docs source; do run_stage "$s" || { ok=0; break; }; done
+  MAIN_START=$(date +%s)
+  if [ "$ok" = 1 ]; then run_stage prev || ok=0; fi
   if [ "$ok" = 1 ]; then
     chain_mac & m=$!; chain_linux & l=$!; run_stage windows & w=$!
     wait $m; wait $l; wait $w
