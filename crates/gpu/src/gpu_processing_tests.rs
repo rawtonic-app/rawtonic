@@ -10376,6 +10376,52 @@ fn sharpened_curve_stack(count: usize) -> serde_json::Value {
 }
 
 #[test]
+#[ignore = "requires a native GPU; wide colour blur across tiles and cached edits"]
+fn wide_colour_grid_matches_export() {
+    let context = context();
+    // Odd edges, two tiles, sigma > 4 blocks. Alternate the large blur
+    // with and without the level field and legacy Clarity on one input.
+    let (w, h) = (2123, 1761);
+    let processor = GpuProcessor::new(context.clone(), w, h).unwrap();
+    let view = input(&context, w, h, 17);
+    for profile in [
+        json!({"glowAmount":80}),
+        json!({"clarity":60,"clarityVersion":1}),
+        json!({"glowAmount":80}),
+        json!({"dehaze":50,"dehazeVersion":6,"clarityVersion":5}),
+        json!({"clarity":50,"clarityVersion":5}),
+        json!({"clarity":50,"clarityVersion":5,"dehaze":50,"dehazeVersion":6}),
+    ] {
+        let adjustments = get_all_adjustments_from_json(&profile, true, Some(3));
+        prepare_preview_pipeline(&processor, preview_features(&adjustments));
+        let render = |shader| {
+            let RenderedPixels::U8(pixels) = readback_pixels(
+                &processor,
+                &view,
+                (w, h),
+                *adjustments,
+                &[],
+                RenderOutputPrecision::EightBit,
+                shader,
+            ) else {
+                unreachable!()
+            };
+            pixels
+        };
+        let preview = render(ReadbackShader::Preview);
+        let export = render(ReadbackShader::Export);
+        assert_eq!(preview.len(), export.len());
+        let max = preview
+            .iter()
+            .zip(export)
+            .map(|(x, y)| x.abs_diff(y))
+            .max()
+            .unwrap();
+        assert!(max <= 1, "{profile}: maximum delta {max}");
+    }
+}
+
+#[test]
 #[ignore = "requires a native GPU; browser preview cache correctness and background isolation"]
 fn browser_preview_readback_retains_intermediates_and_matches_uncached_pixels() {
     let context = context();
@@ -23326,13 +23372,16 @@ fn clarity_version_4_windows_match_whole_renders() {
             json!({"clarity":-50,"clarityVersion":5,"dehaze":30,"dehazeVersion":4}),
         ),
         (2900, json!({"dehaze":60,"dehazeVersion":5})),
+        (2600, json!({"glowAmount":70})),
     ] {
         let limited = limited_context(&context, limit);
         let adjustments = get_all_adjustments_from_json(&profile, true, Some(2));
         let margin = render_window_margin(&adjustments.uniforms, width, height);
         // Version 5 reads level fields with their own blocks.
         let radius = (40.0f32 * height as f32 / 1080.0).ceil() as u32;
-        let step = if profile["clarityVersion"] == 5
+        let step = if profile.get("glowAmount").is_some() {
+            8
+        } else if profile["clarityVersion"] == 5
             || profile["dehazeVersion"].as_u64().is_some_and(|v| v >= 4)
         {
             clarity_base::level_block_step(radius * clarity_base::CLARITY_LEVEL_SHAPE.reach)
