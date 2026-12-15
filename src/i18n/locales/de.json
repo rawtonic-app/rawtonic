@@ -2763,7 +2763,7 @@
       "saveRelaunchFailed": "Die Einstellungen konnten nicht gesichert werden, daher wurde Rawtonic nicht neu gestartet. Prüfe, ob auf dem Datenträger Platz ist, und versuche es erneut.",
       "smallThumbnailRes": "Raster-Miniaturbild-Auflösung",
       "smallThumbnailResDesc": "Auflösung der Miniaturbilder, die im Bibliotheksraster angezeigt werden.",
-      "staticDesc": "Der Editor rendert das Bild in einer festen Auflösung. Dieser Modus ist am schnellsten und am besten für schwächere Hardware geeignet.",
+      "staticDesc": "Unter 100 % Zoom spart eine feste Vorschauauflösung Rechenleistung. Ab 100 % siehst du alle Details, sobald du den Regler loslässt.",
       "staticPreviewRes": "Statische Vorschauauflösung",
       "staticPreviewResDesc": "Legt die Auflösung für statische Vorschauen wie Zuschnitt und Perspektive fest. Beeinflusst nicht die Hauptvorschau.",
       "threads": "Threads",

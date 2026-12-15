@@ -2664,7 +2664,7 @@
       "saveRelaunchFailed": "無法儲存設定，因此 Rawtonic 未重新啟動。請檢查磁碟空間後再試一次。",
       "smallThumbnailRes": "網格縮圖解析度",
       "smallThumbnailResDesc": "圖庫網格中顯示的縮圖解析度。",
-      "staticDesc": "編輯器以固定解析度渲染影像。此模式最快且最一致，非常適合低端硬體，優先考慮流暢效能而非畫素完美的縮放。",
+      "staticDesc": "縮放比例低於 100% 時，預覽採用固定解析度以節省資源。達到或超過 100% 時，放開滑桿即可看到所有細節。",
       "staticPreviewRes": "靜態預覽解析度",
       "staticPreviewResDesc": "設定靜態預覽的解析度，如裁剪模式、鏡頭校正和透視工具。不影響主編輯器預覽。",
       "threads": "執行緒數",

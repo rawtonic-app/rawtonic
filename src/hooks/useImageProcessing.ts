@@ -51,6 +51,7 @@ import { interactivePreview, isRegionFrame } from '../utils/interactivePreview';
 import { placementSignature } from '../utils/beforeAfter';
 import { retireDraftPatches, showDraftPatch } from '../utils/browserDraftPatch';
 import { previewBuffer } from '../utils/previewBuffer';
+import { shownImageSize } from '../utils/viewerDisplay';
 import { dragTargetResolution, needsFrameSize, previewTargetResolution } from '../utils/previews';
 import { applyLayerSolo } from '../utils/layerSolo';
 import { onSharpenViewReady, type SharpenView } from '../utils/sharpenView';
@@ -475,7 +476,20 @@ export function useImageProcessing(
         if (referenced && errorCode(err) === 'mask_parameters_missing') {
           // The backend lost strokes it held: send them in full again.
           forgetParameterReferences();
-          await executeRef.current(currentAdjustments, dragging, targetRes, live, inputAt, dispatchAt);
+          // A retry gets a fresh sequence. Never let an old Fit or drag
+          // request overtake a newer zoom or release.
+          if (jobId === previewJobIdRef.current && currentPath === selectedImagePathRef.current) {
+            await executeRef.current(
+              currentAdjustments,
+              dragging,
+              targetRes,
+              live,
+              inputAt,
+              dispatchAt,
+              liveStroke,
+              regionFirst
+            );
+          }
           return;
         }
         if (errorCode(err) === 'live_stroke_resync') forgetLiveStroke();
@@ -972,19 +986,19 @@ export function useImageProcessing(
     }
   }, [activeView, adjustments, activePanel, selectedImage?.isReady, generateUncroppedPreview]);
 
+  const previewCrop = activePanel === Panel.Crop ? null : adjustments.crop;
   const calculateTargetRes = useCallback(
     (drag?: { grain: boolean; keepGrainSize: boolean }) => {
       const baseTargetRes = appSettings?.editorPreviewResolution || 1920;
-      if (!(appSettings?.enableZoomHifi ?? true) || displaySize.width === 0) {
-        return baseTargetRes;
-      }
+      if (displaySize.width === 0) return baseTargetRes;
 
       const params = {
         display: displaySize,
         dpr: typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
         fullDpi: !!appSettings?.useFullDpiRendering,
         zoomMultiplier: appSettings?.highResZoomMultiplier || 1.0,
-        original: originalSize,
+        original: shownImageSize(originalSize, { crop: previewCrop }),
+        fixedResolution: appSettings?.enableZoomHifi === false ? baseTargetRes : undefined,
         grain: drag?.grain ?? hasGrain
       };
       return drag
@@ -1000,6 +1014,7 @@ export function useImageProcessing(
       displaySize.width,
       displaySize.height,
       originalSize,
+      previewCrop,
       hasGrain
     ]
   );
@@ -1068,7 +1083,7 @@ export function useImageProcessing(
         ) {
           currentResRef.current = targetRes;
           const renderAdjustments = previewOverride ?? adjustments;
-          applyAdjustments(renderAdjustments, false, targetRes);
+          applyAdjustments(renderAdjustments, false, targetRes, true);
         }
       }, 50),
     [applyAdjustments, browserFullZoom, currentResRef]

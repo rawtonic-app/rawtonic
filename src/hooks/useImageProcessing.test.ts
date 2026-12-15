@@ -1089,3 +1089,60 @@ it('requests JPEG at the Linux full zoom target even when no larger frame is nee
   act(() => vi.advanceTimersByTime(60));
   expect(calls()[2][1]).not.toHaveProperty('browserFullZoom');
 });
+
+it.each([true, false])('requests the full visible region on zoom and slider release (dynamic %s)', async (dynamic) => {
+  vi.stubGlobal('devicePixelRatio', 2);
+  try {
+    useSettingsStore.setState({ appSettings: { enableZoomHifi: dynamic, useFullDpiRendering: false } } as never);
+    const fit = { width: 1200, height: 800 };
+    const actual = { width: 3000, height: 2000 };
+    useEditorStore.setState({
+      originalSize: { width: 6000, height: 4000 },
+      displaySize: fit,
+      baseRenderSize: { ...fit, offsetX: 0, offsetY: 0, containerWidth: 1200, containerHeight: 800, margin: 0 }
+    });
+    const transform = { scale: 1, positionX: 0, positionY: 0 };
+    const viewer = { current: { instance: { targetTransformState: transform } } };
+    const refs = {
+      previewJobIdRef: { current: 0 },
+      latestRenderedJobIdRef: { current: 0 },
+      currentResRef: { current: 0 }
+    };
+    renderHook(() => useImageProcessing(viewer as never, { current: null }, refs));
+    expect(calls()[0][1]).toMatchObject({ targetResolution: dynamic ? 1536 : 1920, roi: null });
+    await finish();
+    transform.scale = 2.5;
+    act(() => useEditorStore.setState({ displaySize: actual }));
+    act(() => vi.advanceTimersByTime(60));
+    const settled = { targetResolution: 6000, isInteractive: false, regionFirst: true, roi: expect.any(Array) };
+    expect(calls()[1][1]).toMatchObject(settled);
+    await finish();
+    act(() => useEditorStore.setState({ isSliderDragging: true }));
+    expect(calls()[2][1]).toMatchObject({ targetResolution: dynamic ? 3840 : 1920, isInteractive: true });
+    act(() => useEditorStore.setState({ isSliderDragging: false }));
+    expect(calls()[3][1]).toMatchObject(settled);
+    expect(args(3).sequence).toBeGreaterThan(args(2).sequence);
+    // A delayed error from the draft must not resubmit it with a newer sequence.
+    await act(async () => fail[2]({ code: 'mask_parameters_missing' }));
+    act(() => vi.advanceTimersByTime(100));
+    expect(calls()).toHaveLength(4);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('uses the crop as the source size at actual pixels', () => {
+  vi.stubGlobal('devicePixelRatio', 2);
+  try {
+    useUIStore.setState({ activePanel: Panel.Adjustments });
+    useEditorStore.setState({
+      originalSize: { width: 6000, height: 4000 },
+      displaySize: { width: 1500, height: 1000 },
+      adjustments: { ...INITIAL_ADJUSTMENTS, crop: { x: 40, y: 20, width: 3000, height: 2000, unit: 'px' } }
+    });
+    mount();
+    expect(calls()[0][1]).toMatchObject({ targetResolution: 3000 });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
