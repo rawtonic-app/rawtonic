@@ -55,10 +55,11 @@ We compared the release command-line builds of beta.2 (`cb8e5654d`) and `3147080
 ### Known gaps
 
 - Setting Highlights to −100 can leave a milky veil on some photos. Ease the slider back if the bright areas lose detail.
-- Very saturated deep blues can shift towards petrol, especially in stage lighting. We are working on a fix. Strong Vibrance or Exposure adjustments can also leave blue fringes around bright lights.
+- Very saturated deep blues can shift towards petrol, especially in stage lighting. There is no general fix yet. Strong Vibrance or Exposure adjustments can also leave blue fringes around bright lights.
+- On high-resolution screens the 100% preview can look softer than the export. Try turning on High-DPI Rendering in Settings to check fine detail.
 - Raising Shadows all the way can lift dark areas too much or leave a halo beside blown highlights. Try a smaller adjustment or a mask.
 - Relight from the opposite side can leave a grey patch on the lit cheek. Try turning Original light all the way up. Lower Strength if a peach rim appears along hair or the jaw.
-- On a Windows laptop with Radeon 680M graphics at 200% scaling, the second window stayed black. Use the main window for side-by-side views.
+- On a Windows laptop with Radeon 680M graphics at 200% scaling, the second window could stay black. Use the main window for side-by-side views.
 - On Windows, Select Subject can be slow when the processor has to prepare a new mask. Opening Layers early can help. On slower laptops, selecting an object during export can slow both jobs.
 - Batch edits from alpha.12 or earlier can retain the older colour noise treatment in saturated blue light. Reset the noise reduction tool to use the current treatment.
 - Unsupported files include Nikon HE and HE\*, Sigma X3F, GoPro GPR, Sony pixel-shift ARQ, some lossy Blackmagic DNGs and some action camera RAWs. Convert them first.
