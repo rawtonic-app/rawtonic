@@ -618,15 +618,20 @@ pub(crate) fn fallback_failed(state: &GuardState) -> Option<GuardState> {
 /// although the guard left some out.
 pub(crate) fn note_fallback_failed(config_dir: &Path) {
     let path = state_path(config_dir);
-    if let Some(next) = fallback_failed(&read_state(&path)) {
-        match write_state(&path, &next) {
-            Ok(()) => log::warn!(
+    let save = || -> Result<(), String> {
+        let _lock = lock_state(&path)?;
+        if let Some(next) = fallback_failed(&read_state(&path)) {
+            write_state(&path, &next)?;
+            log::warn!(
                 "No GPU backend started with {} left out after a crash; the next start tries \
                  them again.",
                 next.avoid
-            ),
-            Err(error) => log::warn!("Could not save the GPU start state: {error}"),
+            );
         }
+        Ok(())
+    };
+    if let Err(error) = save() {
+        log::warn!("Could not save the GPU start state: {error}");
     }
 }
 
@@ -682,7 +687,31 @@ pub(crate) fn read_state(path: &Path) -> GuardState {
         .unwrap_or_default()
 }
 
-pub(crate) fn write_state(path: &Path, state: &GuardState) -> Result<(), String> {
+// Lock a separate, persistent file. An atomic replacement changes the
+// identity of the JSON file, so locking the JSON itself would not work.
+fn lock_state(path: &Path) -> Result<std::fs::File, String> {
+    let lock = std::fs::File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path.with_extension("json.lock"))
+        .map_err(|e| e.to_string())?;
+    lock.lock().map_err(|e| e.to_string())?;
+    Ok(lock)
+}
+
+pub(crate) fn reset_state(path: &Path) -> Result<(), String> {
+    let _lock = lock_state(path)?;
+    write_state(
+        path,
+        &GuardState {
+            gl_checked: true,
+            ..GuardState::default()
+        },
+    )
+}
+
+fn write_state(path: &Path, state: &GuardState) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(state).map_err(|e| e.to_string())?;
     rawtonic_fs::atomic_write(path, bytes).map_err(|e| e.to_string())
 }
@@ -699,7 +728,13 @@ pub(crate) fn note_backend_started(
     }
     let state = read_state(path);
     let mut avoided = parse(&state.avoid);
-    if !avoided.contains(Backends::VULKAN) || !ready() || read_state(path) != state {
+    if !avoided.contains(Backends::VULKAN) || !ready() {
+        return Ok(false);
+    }
+    // Shader compilation can take minutes. Lock only for the final
+    // comparison and write, leaving any newer guard state in place.
+    let _lock = lock_state(path)?;
+    if read_state(path) != state {
         return Ok(false);
     }
     avoided.remove(Backends::VULKAN);
@@ -731,8 +766,12 @@ pub(crate) fn at_start(
 ) -> (Decision, Vec<String>) {
     let flag = config_dir.join(FLAG_FILE);
     let state_file = state_path(config_dir);
+    let lock = lock_state(&state_file);
     let state = read_state(&state_file);
     let mut log = Vec::new();
+    if let Err(error) = &lock {
+        log.push(format!("Could not lock the GPU start state: {error}"));
+    }
     let decision = match check_flag(&flag, alive) {
         FlagCheck::InProgressElsewhere => {
             log.push(
@@ -749,7 +788,11 @@ pub(crate) fn at_start(
         }
         FlagCheck::Clean => decide(&state, None, preference, gl_compiled, usable, today),
         FlagCheck::Crashed(crash) => {
-            let _ = std::fs::remove_file(&flag);
+            // Still use the crash for this start if locking failed. Leave
+            // the flag in place when we cannot persist the decision.
+            if lock.is_ok() {
+                let _ = std::fs::remove_file(&flag);
+            }
             log.push(format!(
                 "The previous run ended while {} ({} step, backends: {}).",
                 if crash.stage == LATER_COMPILE_STAGE {
@@ -767,7 +810,8 @@ pub(crate) fn at_start(
             decide(&state, Some(&crash), preference, gl_compiled, usable, today)
         }
     };
-    if decision.next != state
+    if lock.is_ok()
+        && decision.next != state
         && let Err(error) = write_state(&state_file, &decision.next)
     {
         log.push(format!("Could not save the GPU start state: {error}"));
@@ -839,6 +883,74 @@ mod tests {
         .unwrap();
         assert!(note_backend_started(&path, wgpu::Backend::Vulkan, || true).unwrap());
         assert_eq!(read_state(&path), clean);
+    }
+
+    #[test]
+    fn a_start_during_vulkan_compilation_keeps_its_new_crash_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = state_path(dir.path());
+        let flag = dir.path().join(FLAG_FILE);
+        rawtonic_fs::atomic_write(
+            &flag,
+            r#"{"pid":4242,"backends":"vulkan","stage":"compile"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            at_start(dir.path(), None, false, WINDOWS, TODAY, |_| false)
+                .0
+                .avoid,
+            Backends::VULKAN
+        );
+
+        let recovered = note_backend_started(&path, wgpu::Backend::Vulkan, || {
+            // Model a second process recording a crash while the first
+            // process is still waiting on its display shader.
+            rawtonic_fs::atomic_write(&flag, r#"{"pid":4242,"backends":"dx12","stage":"device"}"#)
+                .unwrap();
+            at_start(dir.path(), None, false, WINDOWS, TODAY, |_| false);
+            true
+        })
+        .unwrap();
+        assert!(!recovered);
+        let state = read_state(&path);
+        assert_eq!(parse(&state.avoid), WINDOWS);
+        assert_eq!(state.crashed, "dx12");
+    }
+
+    #[test]
+    fn a_lock_error_still_protects_the_current_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = state_path(dir.path());
+        std::fs::create_dir(path.with_extension("json.lock")).unwrap();
+        let flag = dir.path().join(FLAG_FILE);
+        rawtonic_fs::atomic_write(
+            &flag,
+            r#"{"pid":4242,"backends":"vulkan","stage":"compile"}"#,
+        )
+        .unwrap();
+        let (decision, log) = at_start(dir.path(), None, false, WINDOWS, TODAY, |_| false);
+        assert_eq!(decision.avoid, Backends::VULKAN);
+        assert!(log[0].contains("Could not lock"));
+        assert!(flag.exists());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn state_lock_survives_atomic_replacement() {
+        use std::fs::File;
+        use std::fs::TryLockError;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = state_path(dir.path());
+        let lock = lock_state(&path).unwrap();
+        let other = File::options()
+            .write(true)
+            .open(path.with_extension("json.lock"))
+            .unwrap();
+        write_state(&path, &GuardState::default()).unwrap();
+        assert!(matches!(other.try_lock(), Err(TryLockError::WouldBlock)));
+        drop(lock);
+        other.try_lock().unwrap();
     }
 
     const TODAY: &str = "2026-11-06";
