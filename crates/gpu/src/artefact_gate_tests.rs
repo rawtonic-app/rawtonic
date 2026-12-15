@@ -2565,7 +2565,7 @@ const BLACK_KNOWN: &[(&str, &str, usize, &str, f64)] = &[
 #[ignore = "requires a native GPU; lifted high-ISO blacks on a generated Bayer DNG (BLKB1)"]
 fn lifted_high_iso_blacks_stay_neutral() {
     let context = context();
-    let _limit = DeviceCompileLimit::set(&context);
+    let _drain = DrainCompiles;
     rawtonic_engine::edge_fringe::gpu::register(context.device.clone(), context.queue.clone());
     let slot = GpuProcessorSlot::new(None);
     let print = std::env::var("BLACK_CHART_PRINT").is_ok();
@@ -2724,7 +2724,7 @@ fn lifted_high_iso_blacks_stay_neutral() {
 fn artefact_gate() {
     let started = Instant::now();
     let context = context();
-    let _limit = DeviceCompileLimit::set(&context);
+    let _drain = DrainCompiles;
     rawtonic_engine::edge_fringe::gpu::register(context.device.clone(), context.queue.clone());
     let slot = GpuProcessorSlot::new(None);
     let charts = charts();
