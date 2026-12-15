@@ -866,13 +866,7 @@ fn unit_cube_excess(c: vec3<f32>) -> f32 {
 // (linear sRGB): the clipped colour's lightness and chroma at the source's
 // CAM16 hue, its chroma lowered to the gamut where that hue holds less. The
 // clip keeps texture and colourfulness; only the hue it bends is restored.
-fn restore_hue(source: vec3<f32>, clipped: vec3<f32>, to_space: mat3x3<f32>) -> vec3<f32> {
-    let wanted = linear_srgb_to_cam(source);
-    let chroma_wanted = length(wanted.yz);
-    if (chroma_wanted < 1e-6) {
-        return clipped;
-    }
-    let direction = wanted.yz / chroma_wanted;
+fn restore_hue_dir(clipped: vec3<f32>, direction: vec2<f32>, to_space: mat3x3<f32>) -> vec3<f32> {
     let kept = linear_srgb_to_cam(mat3_inverse(to_space) * clipped);
     let chroma = length(kept.yz);
     let full = to_space * cam_to_linear_srgb(vec3<f32>(kept.x, direction * chroma));
@@ -916,6 +910,30 @@ fn restore_hue(source: vec3<f32>, clipped: vec3<f32>, to_space: mat3x3<f32>) -> 
     }
     let root = low + (high - low) * clamp(-low_excess / max(high_excess - low_excess, 1e-12), 0.0, 1.0);
     return clamp(to_space * cam_to_linear_srgb(vec3<f32>(kept.x, direction * root)), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+fn restore_hue(source: vec3<f32>, clipped: vec3<f32>, to_space: mat3x3<f32>) -> vec3<f32> {
+    let wanted = linear_srgb_to_cam(source);
+    let chroma_wanted = length(wanted.yz);
+    if (chroma_wanted < 1e-6) {
+        return clipped;
+    }
+    let restored = restore_hue_dir(clipped, wanted.yz / chroma_wanted, to_space);
+    let in_space = to_space * source;
+    if (any(in_space < vec3<f32>(0.0))) {
+        let nonneg_cam = linear_srgb_to_cam(mat3_inverse(to_space) * max(in_space, vec3<f32>(0.0)));
+        let nonneg_chroma = length(nonneg_cam.yz);
+        if (nonneg_chroma >= 1e-6) {
+            let ref_rgb = restore_hue_dir(clipped, nonneg_cam.yz / nonneg_chroma, to_space);
+            let m_cam = max(restored.x, max(restored.y, restored.z));
+            let m_ref = max(ref_rgb.x, max(ref_rgb.y, ref_rgb.z));
+            if (m_ref > 1e-4 && m_cam < 0.85 * m_ref) {
+                let w = smoothstep(0.65, 0.85, m_cam / m_ref);
+                return mix(ref_rgb, restored, w);
+            }
+        }
+    }
+    return restored;
 }
 
 // Where the soft knee of `gamut_mapping` 2 starts: colours from this
@@ -1032,8 +1050,36 @@ fn ease_into_gamut(colour: vec3<f32>, to_space: mat3x3<f32>) -> vec3<f32> {
     var base = vec2<f32>(cam.x, chroma);
     var u = 1.0;
     if (outside_unit_cube(in_space)) {
-        base = clipped_lightness_chroma(clamp(in_space, vec3<f32>(0.0), vec3<f32>(1.0)), direction, to_space);
+        let clipped_space = clamp(in_space, vec3<f32>(0.0), vec3<f32>(1.0));
+        base = clipped_lightness_chroma(clipped_space, direction, to_space);
         u = max(chroma / max(base.y, 1e-9), 1.0);
+        let past = u - GAMUT_KNEE;
+        let squeezed = GAMUT_KNEE + past / (1.0 + past / (1.0 - GAMUT_KNEE));
+        let strength = smoothstep(0.0, KNEE_FULL_CHROMA, chroma);
+        let kept = mix(1.0, squeezed / min(u, 1.0), strength);
+        let eased = cam_to_linear_srgb(vec3<f32>(base.x, direction * (base.y * kept)));
+        if (any(in_space < vec3<f32>(0.0))) {
+            let nonneg_cam = linear_srgb_to_cam(mat3_inverse(to_space) * max(in_space, vec3<f32>(0.0)));
+            let nonneg_chroma = length(nonneg_cam.yz);
+            if (nonneg_chroma >= 1e-6) {
+                let nonneg_dir = nonneg_cam.yz / nonneg_chroma;
+                let ref_base = clipped_lightness_chroma(clipped_space, nonneg_dir, to_space);
+                let ref_u = max(chroma / max(ref_base.y, 1e-9), 1.0);
+                let ref_past = ref_u - GAMUT_KNEE;
+                let ref_squeezed = GAMUT_KNEE + ref_past / (1.0 + ref_past / (1.0 - GAMUT_KNEE));
+                let ref_kept = mix(1.0, ref_squeezed / min(ref_u, 1.0), strength);
+                let eased_ref = cam_to_linear_srgb(vec3<f32>(ref_base.x, nonneg_dir * (ref_base.y * ref_kept)));
+                let eased_sp = to_space * eased;
+                let ref_sp = to_space * eased_ref;
+                let m_cam = max(eased_sp.x, max(eased_sp.y, eased_sp.z));
+                let m_ref = max(ref_sp.x, max(ref_sp.y, ref_sp.z));
+                if (m_ref > 1e-4 && m_cam < 0.85 * m_ref) {
+                    let w = smoothstep(0.65, 0.85, m_cam / m_ref);
+                    return mix(eased_ref, eased, w);
+                }
+            }
+        }
+        return eased;
     } else {
         let focal = clamp(cam.x, KNEE_DARK_FOCAL_J, KNEE_FOCAL_J);
         let slope = (cam.x - focal) / chroma;
