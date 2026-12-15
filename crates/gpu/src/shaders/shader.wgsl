@@ -4958,12 +4958,39 @@ fn highlights_v24_recovered(
     return mix(recovered, capped, smoothstep(0.15, 0.35, flat_share));
 }
 
+// A positive key shift adds compression for a dark capture. Retire that
+// boost as the exposed median rises through the stop below middle grey.
+// Where the frame stays dark, bright islands still need the full pull.
+// Use the capped shift for both decisions so the local range follows it.
+fn lifted_midtone_weight(shift: f32, ev: f32) -> f32 {
+    let median = adjustments.global.image_key_median * exp2(adjustments.global.baseline_exposure + ev);
+    let raised = smoothstep(0.09, 0.18, median);
+    return smoothstep(0.0, 1.0, ev * max(shift, 0.0) * raised);
+}
+
+fn exposed_highlight_shift(shift: f32, ev: f32, weight: f32) -> f32 {
+    let exposed = max(-HL_V4_BRIGHT_MAX, min(shift - 0.5 * ev, -0.25 * ev));
+    return mix(shift, exposed, weight);
+}
+
+// Above the knee, approach knee + span continuously with unit initial
+// slope. Per-channel roll-off keeps a strong colour from darkening its
+// neighbours in the other channels.
+fn highlight_shoulder(rgb: vec3<f32>, knee: f32, span: f32, amount: f32) -> vec3<f32> {
+    let d = max(rgb - knee, vec3<f32>(0.0));
+    let u = d / span;
+    let rolled = min(rgb, vec3<f32>(knee)) + d / sqrt(1.0 + u * u);
+    return mix(rgb, rolled, amount);
+}
+
 fn apply_highlights_adjustment_v14(
     color_in: vec3<f32>,
     coords_i: vec2<i32>,
     scale: f32,
     is_raw: u32,
-    highlights_adj: f32
+    highlights_adj: f32,
+    lifted_ev: f32,
+    shoulder_amount: f32
 ) -> vec3<f32> {
     if (abs(highlights_adj) < 0.001) {
         return color_in;
@@ -4996,8 +5023,10 @@ fn apply_highlights_adjustment_v14(
     if (v2) {
         if (adjustments.global.tone_version > 2.5) {
             let fade = pow(min(-highlights_adj / HL_K100, 1.0), HL_V3_AMOUNT_EXPONENT);
-            key_shift = hl_v3_shift(true) * fade;
-            range_shift = hl_v3_shift(false) * fade;
+            let shift = hl_v3_shift(true);
+            let weight = lifted_midtone_weight(shift, lifted_ev);
+            key_shift = exposed_highlight_shift(shift, lifted_ev, weight) * fade;
+            range_shift = exposed_highlight_shift(hl_v3_shift(false), lifted_ev, weight) * fade;
         }
         hl_unit = exp2(adjustments.global.baseline_exposure + key_shift);
         pivot_unit = exp2(adjustments.global.baseline_exposure + max(key_shift, 0.0));
@@ -5063,6 +5092,8 @@ fn apply_highlights_adjustment_v14(
     // where version 24 lowers Highlights.
     let v24 = HIGHLIGHTS_V24 && highlights_adj < 0.0 && v2 && adjustments.global.tone_version > 23.5;
     var edge_keep: f32 = 0.0;
+    var log_base_offset = 0.0;
+    var log_base_weight = 1.0;
 
     for (var i = 0u; i < 12u; i = i + 1u) {
         let coord = clamp(coords_i + offsets[i], vec2<i32>(0), max_idx);
@@ -5086,6 +5117,15 @@ fn apply_highlights_adjustment_v14(
         if (v5) {
             let log_diff = log2(max(s_luma, 1e-6) / pixel_luma);
             w *= exp(-(log_diff * log_diff) * HL_V14_INV_TWO_LOG_RANGE_SQ);
+            if (shoulder_amount > 0.0) {
+                // Log of exposed neighbour minus log of exposed centre.
+                // Keep both sides symmetric in EV. Reject samples across
+                // edges rather than restoring the edge as bright detail.
+                let support = 1.0 - smoothstep(HL_V24_STEP.x, HL_V24_STEP.y, abs(log_diff));
+                let range_w = spatial_weights[i] * support * exp(-log_diff * log_diff * HL_V14_INV_TWO_LOG_RANGE_SQ);
+                log_base_offset += range_w * log_diff;
+                log_base_weight += range_w;
+            }
             if (v24) {
                 edge_keep += (1.0 - smoothstep(HL_V24_STEP.x, HL_V24_STEP.y, abs(log_diff))) * spatial_weights[i];
             }
@@ -5238,6 +5278,16 @@ fn apply_highlights_adjustment_v14(
         final_color = mix(final_color, vec3<f32>(target_luma), blowout);
     }
 
+    if (shoulder_amount > 0.0) {
+        // Separate darker structure above diffuse white before rolling
+        // the local base off. Multiplying it back cannot raise the peak.
+        // Dampen large residuals so a step cannot turn into a dark rim.
+        let gain = exp2(adjustments.global.baseline_exposure);
+        let d = max(log_base_offset / log_base_weight, 0.0);
+        let detail = exp2(-d * exp(-d * d) * smoothstep(1.0, 2.0, pixel_luma * gain));
+        let base = final_color * gain / detail;
+        final_color = highlight_shoulder(base, 0.5, 1.0, shoulder_amount) * detail / gain;
+    }
     return final_color;
 }
 
@@ -13869,6 +13919,13 @@ fn main(
     let clarity_blurred = textureLoad(clarity_blur_texture, id.xy, 0).rgb;
     let structure_blurred = textureLoad(structure_blur_texture, id.xy, 0).rgb;
 
+    // The split preview runs Highlights and the base look in separate
+    // passes. Both reconstruct the shoulder from the same summed sliders.
+    let lifted_ev = select(0.0, max(t_exposure, 0.0), is_raw == 1u && base_look_is_camera_raw());
+    let shoulder_amount = select(0.0,
+        smoothstep(0.0, 2.0, lifted_ev) * clamp(-t_highlights / HL_K100, 0.0, 1.0),
+        ENABLE_HIGHLIGHTS && HIGHLIGHTS_V14 && adjustments.global.tone_version > 13.5);
+
     // Layers that change noise reduction or sharpening need their own amounts.
     let cached_detail = adjustments.detail_cache.x != 0u
         && t_luma_nr == adjustments.global.luma_noise_reduction
@@ -14073,7 +14130,7 @@ fn main(
     }
     if (ENABLE_HIGHLIGHTS) {
         if (HIGHLIGHTS_V14 && adjustments.global.tone_version > 13.5) {
-            composite_rgb_linear = apply_highlights_adjustment_v14(composite_rgb_linear, absolute_coord_i, scale, is_raw, t_highlights);
+            composite_rgb_linear = apply_highlights_adjustment_v14(composite_rgb_linear, absolute_coord_i, scale, is_raw, t_highlights, lifted_ev, shoulder_amount);
         } else {
             composite_rgb_linear = apply_highlights_adjustment(composite_rgb_linear, absolute_coord_i, scale, is_raw, t_highlights);
         }
@@ -14202,6 +14259,11 @@ fn main(
     // look's output before the curve choice (engine base_colour.rs).
     if (BASE_COLOUR && base_colour_active(is_raw)) {
         default_tonemapped = apply_base_colour(default_tonemapped);
+    }
+    // The look can push a single channel back above white. Roll off the
+    // last part of that channel before the output clips it.
+    if (HIGHLIGHTS_V14 && shoulder_amount > 0.0) {
+        default_tonemapped = highlight_shoulder(default_tonemapped, 0.93, 0.07, shoulder_amount);
     }
     // Curve choice on top of the base look (RAW only).
     if (is_raw == 1u && adjustments.global.tonemapper_mode >= 2u) {

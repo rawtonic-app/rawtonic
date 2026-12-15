@@ -18342,6 +18342,38 @@ fn tone_version_24_highlights_no_rim_in_bright_shapes() {
     }
 }
 
+#[test]
+#[ignore = "requires a native GPU; compare raised midtones and highlights in a RAW export"]
+fn lifted_midtone_survives_highlight_recovery() {
+    let context = context();
+    let (width, height) = (512, 32);
+    let _drain = DrainCompiles;
+    let processor = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
+    // Four flat patches. At +3 stops the first sits below middle grey
+    // and the last two are beyond diffuse white.
+    let levels: Vec<f32> = (0..width * height)
+        .map(|i| [0.0125, 0.0225, 0.25, 1.0][(i % width / 128) as usize])
+        .collect();
+    let view = grey_texture(&context, width, height, &levels);
+    let render = |amount: i32| {
+        let recipe = with_image_key(
+            &json!({"toneVersion": 28, "exposure": 3.0, "highlights": amount}),
+            [0.002, 0.0625, 0.0225],
+        );
+        let rgb = render_raw_look(&processor, &view, (width, height), &recipe, (3, 2.0));
+        [64, 192, 320, 448].map(|x| lstar_of_codes(&rgb[16 * width as usize + x]))
+    };
+    let neutral = render(0);
+    let lowered = render(-100);
+    assert!(
+        (lowered[0] - neutral[0]).abs() < 2.0,
+        "{neutral:?} -> {lowered:?}"
+    );
+    assert!(lowered[2] < neutral[2], "{neutral:?} -> {lowered:?}");
+    assert!(lowered.windows(2).all(|w| w[0] < w[1]), "{lowered:?}");
+    assert!(lowered[3] < 100.0, "{lowered:?}");
+}
+
 /// Bright bars on a dark ground (SHBW1): bars 160 px wide every 320 px at
 /// −0.5 EV (white once displayed) on a ground at −5.5 EV, both with a faint
 /// texture, their edges in focus (a logistic over about 1 px). The ground
