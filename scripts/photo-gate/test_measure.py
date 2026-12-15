@@ -601,5 +601,21 @@ class Detail(unittest.TestCase):
         self.assertGreater(soft["ring"], base["ring"] + .01)
 
 
+@unittest.skipIf(measure is None, "needs numpy and OpenCV")
+class HighlightVeilTest(unittest.TestCase):
+    def test_highlight_reference_that_brightens_is_reported_separately(self):
+        import highlight_veil as veil
+
+        x = 80 + _noise(3, 0.2)
+        valid = np.ones_like(x, dtype=bool)
+        rows = list(veil.score("example", x, x + 1, x, x - 10, valid, 1.0))
+        self.assertEqual([row['app'] for row in rows], ['CR', 'RT', 'needs_lift'])
+        self.assertEqual(rows[-1]['drop'], -1)
+        x.fill(80)
+        for row in veil.score("example", x, x - 12, x, x - 10, valid, 1.0):
+            if 'amp' in row:
+                self.assertAlmostEqual(row['drop'], 12, places=4)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

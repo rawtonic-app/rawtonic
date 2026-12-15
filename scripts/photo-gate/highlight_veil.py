@@ -67,6 +67,8 @@ def score(pid, cr, target, rt, edit, valid, quality):
         yield dict(**common, app='insufficient')
         return
     prof = m.edge_profiles(cr, valid, m.halo_seed(pid))
+    if prof is not None and not prof[0].size:
+        prof = None
     drop = (cr-target)[mask].mean()
     for app, before, after in [('CR', cr, target), ('RT', rt, edit)]:
         initial = contrast(before, mask)
@@ -74,6 +76,9 @@ def score(pid, cr, target, rt, edit, valid, quality):
                    halo=m.halo90(prof, cr, after-before),
                    K0=initial['K'], micro0=initial['micro'],
                    **contrast(after, mask))
+    if drop < 0:
+        yield dict(**common, app='needs_lift', drop=drop)
+        return
     for radius, eps in [(48, 10), (24, 10), (96, 10), (48, 5), (48, 20)]:
         amp, w = oracle(rt, mask, drop, radius, eps)
         out = rt - amp*w
