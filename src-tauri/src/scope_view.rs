@@ -133,7 +133,7 @@ impl ScopeOptions {
 /// The frame the analytics worker counted last and how it counted it.
 pub(crate) struct ScopedFrame {
     path: String,
-    image: Arc<DynamicImage>,
+    image: Arc<crate::gpu_processing::AnalyticsImage>,
     space: OutputColorSpace,
     proof_space: Option<OutputColorSpace>,
     proof_warning: bool,
@@ -695,7 +695,7 @@ fn render_reference_in_background(
 /// Pins `path` as the vectorscope reference photo (or clears it when `None`).
 /// When `use_shown_frame` is true and the analytics worker already holds that
 /// photo's settled, final-rendition frame (never an uncropped Crop preview or
-/// drag proxy), its `Arc<DynamicImage>` is shared immediately without a second
+/// drag proxy), its pixels are read on demand and shared without a second
 /// GPU render (and keeps full preview resolution so reference sample points
 /// agree bit-for-bit with Develop sample points); otherwise the photo is
 /// developed at scope size (`SCOPE_PROXY_EDGE`) in the background and cached
@@ -736,6 +736,7 @@ pub async fn set_scope_reference(
                 )
             });
         if let Some((image, space, proof_space, proof_warning)) = shown {
+            let image = Arc::clone(image.pixels()?);
             *lock_recover(&preview.scope_reference) = Some(ScopeReference {
                 path: path.clone(),
                 revision,
@@ -956,7 +957,7 @@ pub async fn sample_scope_reference_point(
         }
     };
     if let Some((image, space)) = shown_match {
-        let sample = scopes::sample_points(&image, space, &[point], clamped_radius)
+        let sample = scopes::sample_points(image.pixels()?, space, &[point], clamped_radius)
             .into_iter()
             .next()
             .flatten();
@@ -1039,7 +1040,7 @@ pub async fn sample_scope_points(
     let points: Vec<[f64; 2]> = points.into_iter().take(MAX_POINTS).collect();
     Ok(Some(ScopeSamples {
         generation,
-        samples: scopes::sample_points(&image, space, &points, radius.min(MAX_RADIUS)),
+        samples: scopes::sample_points(image.pixels()?, space, &points, radius.min(MAX_RADIUS)),
     }))
 }
 
@@ -1059,7 +1060,7 @@ mod tests {
     fn analytics_job(path: &str, generation: u64) -> AnalyticsJob {
         AnalyticsJob {
             path: path.to_string(),
-            image: solid_frame(32, 24, [120, 140, 160]),
+            image: Arc::new(solid_frame(32, 24, [120, 140, 160]).into()),
             compute_waveform: true,
             active_waveform_channel: None,
             interactive: false,
