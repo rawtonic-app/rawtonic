@@ -56,7 +56,7 @@ pub(super) fn watch(raw: &ProtocolObject<dyn MTLCommandBuffer>) {
         );
         log::error!(
             "Metal command buffer '{label}' failed on the GPU (error {code}: {description}); \
-                 its output textures are incomplete ({n} failed so far)"
+                 work in it may not have finished ({n} failed so far)"
         );
     });
     // SAFETY: the handler only reads the buffer it is given.

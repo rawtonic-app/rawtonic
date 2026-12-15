@@ -207,9 +207,10 @@ pub fn failed_command_buffers() -> u64 {
 }
 
 /// Names the submission `label` if command buffers failed between its
-/// queuing (`failed_before`: the count just before) and its completion. That
-/// is a correlation, not proof: the failed buffer may be this submission's or
-/// one queued before or beside it (the Metal log line names the buffer). The
+/// queuing (`failed_before`: the count just before) and the delivery of its
+/// completion callback, which wgpu runs on a later poll. That is a
+/// correlation, not proof: the failed buffer may be this submission's or one
+/// queued before, beside or after it (the Metal log line names the buffer). The
 /// first [`FAILURES_NAMED`] failures only, so a device failing every frame
 /// does not fill the log.
 fn log_failed(label: &str, pixels: u64, failed_before: u64) {
@@ -227,8 +228,8 @@ fn failure_message(label: &str, pixels: u64, before: u64, now: u64) -> Option<St
     (failed > 0 && before < FAILURES_NAMED).then(|| {
         format!(
             "GPU work may be incomplete: {label}, {pixels} px: {failed} command buffer(s) \
-             ended with an error between its queuing and its completion (its own or other \
-             queued work)"
+             ended with an error between its queuing and its completion callback (its own or \
+             other work)"
         )
     })
 }
