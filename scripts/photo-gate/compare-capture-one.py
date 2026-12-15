@@ -17,15 +17,12 @@ import sys
 import cv2
 import numpy as np
 
+import gate
+import logic
 import measure
 
 
 EDITS = ("def", "exp+2", "hl-100", "sh+100")
-
-
-def read_rows(path):
-    with path.open(encoding="utf-8", newline="") as table:
-        return list(csv.DictReader(table, delimiter="\t"))
 
 
 def image(path, photo):
@@ -51,9 +48,11 @@ def main():
     parser.add_argument("fresh", type=Path)
     parser.add_argument("capture_one", type=Path)
     args = parser.parse_args()
-    photos = read_rows(args.fresh / "set.tsv")
+    if gate.manifest_hashes(args.fresh) != logic.FRESH_HASHES:
+        parser.error("fresh manifest checksum mismatch")
+    photos = logic.read_tsv(args.fresh / "set.tsv")
     edits = {(row["id"], row["edit"]): row["ref_sha256"]
-             for row in read_rows(args.fresh / "edits.tsv")}
+             for row in logic.read_tsv(args.fresh / "edits.tsv")}
 
     def load_pair(photo, edit):
         pid = photo["id"]
