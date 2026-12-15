@@ -1118,6 +1118,9 @@ export function useImageProcessing(
 
       if (browserFullZoom !== submittedFullZoom.current || needsFrameSize(finalRes, currentResRef.current, hasGrain)) {
         requestHiFiZoom(finalRes);
+        // A native region cannot fill the Fit view. Submit the whole frame
+        // now so it can supersede a pan while the zoom animates.
+        if (!browserFullZoom && nativeRegion.current && !calculateROI()) requestHiFiZoom.flush();
       }
     }
     return () => {
@@ -1134,6 +1137,7 @@ export function useImageProcessing(
     selectedImage?.isDecoded,
     isSliderDragging,
     requestHiFiZoom,
+    calculateROI,
     originalSize,
     currentResRef,
     hasGrain

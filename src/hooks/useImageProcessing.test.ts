@@ -1169,6 +1169,44 @@ it('refreshes a native region after a pan beyond its margin even before the prev
   expect(calls()).toHaveLength(2);
 });
 
+it('supersedes an outstanding native pan immediately on return to Fit', async () => {
+  vi.stubGlobal('devicePixelRatio', 2);
+  try {
+    useSettingsStore.setState({ osPlatform: 'windows' });
+    const fit = { width: 800, height: 533 };
+    useEditorStore.setState({
+      originalSize: { width: 6000, height: 4000 },
+      displaySize: { width: 3000, height: 2000 },
+      browserFullZoom: true,
+      baseRenderSize: { ...fit, offsetX: 0, offsetY: 0, containerWidth: 800, containerHeight: 533, margin: 0 }
+    });
+    const transform = { scale: 3.75, positionX: -800, positionY: -500 };
+    const viewer = { current: { instance: { targetTransformState: transform } } };
+    const refs = {
+      previewJobIdRef: { current: 0 },
+      latestRenderedJobIdRef: { current: 0 },
+      currentResRef: { current: 0 }
+    };
+    renderHook(() => useImageProcessing(viewer as never, { current: null }, refs));
+    await finish();
+    transform.positionX -= 400;
+    act(() => useEditorStore.setState((s) => ({ viewSettled: s.viewSettled + 1 })));
+    expect(calls()[1][1]).toMatchObject({ browserFullZoom: true, targetResolution: 6000 });
+    Object.assign(transform, { scale: 1, positionX: 0, positionY: 0 });
+    act(() => useEditorStore.setState({ displaySize: fit, browserFullZoom: false }));
+    // No debounce or pan reply before the worker can discard the region.
+    expect(calls()).toHaveLength(3);
+    expect(calls()[2][1]).toMatchObject({ targetResolution: 1024, roi: null, isInteractive: false });
+    expect(args(2)).not.toHaveProperty('browserFullZoom');
+    expect(args(2).sequence).toBeGreaterThan(args(1).sequence);
+    await finish();
+    act(() => vi.advanceTimersByTime(500));
+    expect(calls()).toHaveLength(3);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('uses the crop as the source size at actual pixels', () => {
   vi.stubGlobal('devicePixelRatio', 2);
   try {
