@@ -203,6 +203,47 @@ it.each(['luma', 'rgb', 'parade'] as const)('shows the %s waveform PNG on the la
   expect(onScreen()!.getAttribute('src')).toBe(`rawtonic-scope://localhost/${ids[mode]}`);
 });
 
+it.each(['luma', 'rgb', 'parade', 'vectorscope'] as const)(
+  'shows the %s plot when its first PNG arrives after mount',
+  (mode) => {
+    useEditorStore.setState({ waveform: null, activeWaveformChannel: mode });
+    const { container } = render(<StudioScopes />);
+    const layers = () => [...container.querySelectorAll<HTMLImageElement>('.studio-scope-plot > img')];
+    expect(layers()).toHaveLength(0);
+
+    act(() => useEditorStore.setState({ waveform: { ...data, [mode]: data.luma } }));
+    const loading = layers().find((layer) => layer.hasAttribute('src'))!;
+    expect(loading.getAttribute('src')).toBe(scopeImage({ ...data, [mode]: data.luma }, mode));
+    expect(loading.style.visibility).toBe('hidden');
+
+    fireEvent.load(loading);
+    expect(loading.style.visibility).toBe('visible');
+  }
+);
+
+it.each(['luma', 'rgb', 'parade'] as const)('shows the %s waveform PNG on the layer that is on screen', (mode) => {
+  const ids = {
+    luma: '0b5f2c1e-8d3a-4f6b-9c2d-7e1a3b5c9d0f',
+    rgb: '1b5f2c1e-8d3a-4f6b-9c2d-7e1a3b5c9d0f',
+    parade: '2b5f2c1e-8d3a-4f6b-9c2d-7e1a3b5c9d0f'
+  };
+  useEditorStore.setState({
+    waveform: { ...data, ...ids, generation: 1 },
+    activeWaveformChannel: mode,
+    scopesGeneration: 1
+  });
+  const { container } = render(<StudioScopes />);
+  const layers = () => [...container.querySelectorAll<HTMLImageElement>('.studio-scope-plot > img')];
+  const onScreen = () => layers().find((layer) => layer.style.visibility !== 'hidden');
+  const offScreen = () => layers().find((layer) => layer.style.visibility === 'hidden')!;
+  // The PNG goes into the layer that is not on screen …
+  expect(offScreen().getAttribute('src')).toBe(`rawtonic-scope://localhost/${ids[mode]}`);
+  expect(onScreen()?.getAttribute('src') ?? null).toBeNull();
+  // … and the decoded PNG is what the plot shows, in every mode, not only the vectorscope.
+  fireEvent.load(offScreen());
+  expect(onScreen()!.getAttribute('src')).toBe(`rawtonic-scope://localhost/${ids[mode]}`);
+});
+
 it('switches the skin range and the 2× zoom, kept in the settings', async () => {
   useSettingsStore.setState({ appSettings: { lastRootPath: null } as AppSettings });
   useEditorStore.setState({ waveform: vector, activeWaveformChannel: 'vectorscope' });
