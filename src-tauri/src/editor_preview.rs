@@ -156,7 +156,7 @@ fn split_render_key(
     (Arc::as_ptr(source) as usize).hash(&mut hasher);
     load_generation.hash(&mut hasher);
     preview_dim.hash(&mut hasher);
-    adjustments.to_string().hash(&mut hasher);
+    crate::cache_utils::hash_render_value(adjustments, &mut hasher);
     interim.hash(&mut hasher);
     hasher.finish()
 }

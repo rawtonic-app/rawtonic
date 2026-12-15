@@ -323,10 +323,10 @@ export function useAppContextMenus(props: UseAppContextMenusProps) {
     [t]
   );
 
-  const getCommonTags = useCallback((paths: string[]): { tag: string; isUser: boolean }[] => {
+  const getCommonTags = useCallback((paths: ReadonlySet<string>): { tag: string; isUser: boolean }[] => {
     const { imageList } = useLibraryStore.getState();
-    if (paths.length === 0) return [];
-    const imageFiles = imageList.filter((img) => paths.includes(img.path));
+    if (paths.size === 0) return [];
+    const imageFiles = imageList.filter((img) => paths.has(img.path));
     if (imageFiles.length === 0) return [];
 
     const allTagsSets = imageFiles.map((img) => {
@@ -436,7 +436,7 @@ export function useAppContextMenus(props: UseAppContextMenusProps) {
 
       if (!selectedImage) return;
 
-      const commonTags = getCommonTags([selectedImage.path]);
+      const commonTags = getCommonTags(new Set([selectedImage.path]));
 
       // Reset goes back to the photo's develop defaults, Reset to neutral
       // without them; the photo keeps the frame it was edited in
@@ -748,7 +748,8 @@ export function useAppContextMenus(props: UseAppContextMenusProps) {
         finalSelection = multiSelectedPaths;
       }
 
-      const commonTags = getCommonTags(finalSelection);
+      const selectedPaths = new Set(finalSelection);
+      const commonTags = getCommonTags(selectedPaths);
 
       const selectionCount = finalSelection.length;
       const isSingleSelection = selectionCount === 1;
@@ -837,7 +838,7 @@ export function useAppContextMenus(props: UseAppContextMenusProps) {
 
       const handleApplyAutoAdjustmentsToSelection = () => {
         if (finalSelection.length === 0) return;
-        if (selectedImage && !selectedImage.isReady && finalSelection.includes(selectedImage.path)) return;
+        if (selectedImage && !selectedImage.isReady && selectedPaths.has(selectedImage.path)) return;
         finalSelection.forEach((p) => globalImageCache.delete(p));
 
         // A long command (a decode per photo): it reports each photo's write,
@@ -932,7 +933,8 @@ export function useAppContextMenus(props: UseAppContextMenusProps) {
           };
           const albumObj = find(sortedTree);
           if (albumObj) {
-            setLibrary({ imageList: imageList.filter((i) => albumObj.images.includes(i.path)) });
+            const albumPaths = new Set(albumObj.images);
+            setLibrary({ imageList: imageList.filter((i) => albumPaths.has(i.path)) });
           }
         } catch (e) {
           notify.error(t('contextMenus.toasts.failedRemoveImages', { err: e }));
@@ -943,7 +945,7 @@ export function useAppContextMenus(props: UseAppContextMenusProps) {
       // missing-photo "!" leads to Locate), then the usual entries.
       const offlineItems = offlineMenu(t, {
         directory: sessionDirectory,
-        selection: imageList.filter((image) => finalSelection.includes(image.path)),
+        selection: imageList.filter((image) => selectedPaths.has(image.path)),
         onRelinked: (report) =>
           void (props.handleRelinked ? props.handleRelinked(report) : props.handleLibraryRefresh()),
         onShowMissing: props.handleShowMissing
@@ -993,7 +995,7 @@ export function useAppContextMenus(props: UseAppContextMenusProps) {
           onClick: () => {
             const candidates =
               activeView === 'editor' ? [selectedImage?.path, libraryActivePath, path] : [libraryActivePath, path];
-            const reference = candidates.find((p) => p && finalSelection.includes(p)) ?? finalSelection[0];
+            const reference = candidates.find((p) => p && selectedPaths.has(p)) ?? finalSelection[0];
             useSeriesMatchDialog.getState().open({ paths: finalSelection, references: [reference] });
           }
         },
@@ -1017,7 +1019,7 @@ export function useAppContextMenus(props: UseAppContextMenusProps) {
               icon: LayoutTemplate,
               label: collageLabel,
               onClick: () => {
-                const imagesForCollage = imageList.filter((img) => finalSelection.includes(img.path));
+                const imagesForCollage = imageList.filter((img) => selectedPaths.has(img.path));
                 setUI({ collageModalState: { isOpen: true, sourceImages: imagesForCollage } });
               },
               disabled: selectionCount === 0 || selectionCount > 9

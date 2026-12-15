@@ -77,7 +77,7 @@ export const cachedBitmapRef = (bitmap: string): string => `${CACHED_BITMAP}:${b
  * redo across it) goes whole again. */
 const lastSent = new Map<string, { bitmap: unknown; ref?: string }>();
 
-/** In `subMasks` (a copy about to be sent to the native side), refers to
+/** In the request-owned `subMasks` array, replaces entries to refer to
  * each mask bitmap already `sent` under its component's id by its content
  * instead of sending it again, unless the bitmap changed under that id
  * since it was sent; returns the ids carrying their bitmap whole, to be
@@ -91,7 +91,7 @@ export function referToSentMaskBitmaps(subMasks: SubMask[] | undefined, sent: Se
   if (lastSent.size > 2 * sent.size + 64) {
     for (const id of lastSent.keys()) if (!sent.has(id)) lastSent.delete(id);
   }
-  for (const sub of subMasks) {
+  for (const [index, sub] of subMasks.entries()) {
     const parameters = sub.parameters as Record<string, unknown> | undefined;
     if (!sub.id || !parameters) continue;
     const keys = MASK_DATA_KEYS.filter((key) => key in parameters);
@@ -104,7 +104,9 @@ export function referToSentMaskBitmaps(subMasks: SubMask[] | undefined, sent: Se
     } else if (typeof bitmap === 'string' && sent.has(sub.id) && (!last || last.bitmap === bitmap)) {
       const ref = last?.ref ?? cachedBitmapRef(bitmap);
       if (last) last.ref = ref;
-      for (const key of keys) if (parameters[key] != null) parameters[key] = ref;
+      const updated = { ...parameters };
+      for (const key of keys) if (updated[key] != null) updated[key] = ref;
+      subMasks[index] = { ...sub, parameters: updated as SubMask['parameters'] };
     } else {
       lastSent.set(sub.id, { bitmap });
       newlySent.push(sub.id);
