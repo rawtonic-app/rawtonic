@@ -1891,11 +1891,29 @@ mod tests {
         clamp_luma(&mut on, &mut y, w, h, blend, &|| false).unwrap();
         smooth_fine_grain(&mut on, &y, w, h, &|| false).unwrap();
 
+        // Exercise the production stage order on the same fixture. Allow GPU
+        // rounding differences if a device is registered.
+        let entry = demosaic(&mosaic, w, h, &cfa);
+        assert_eq!(entry.len(), on.len());
+        let mean_difference = entry
+            .iter()
+            .flatten()
+            .zip(on.iter().flatten())
+            .map(|(actual, expected)| f64::from((actual - expected).abs()))
+            .sum::<f64>()
+            / (on.len() * 3) as f64;
+        assert!(
+            mean_difference < 1e-6,
+            "normal demosaic entry differs from the CPU stages by {mean_difference:e} on average"
+        );
+
         let mut off = xtrans_cpu(&mosaic, w, h, &cfa, &tables);
         let y: Vec<_> = off.iter().map(luma).collect();
         smooth_fine_grain(&mut off, &y, w, h, &|| false).unwrap();
 
         // Measure contrast in square-root luminance against the same sky region in each render.
+        // The sloping trail and its six-row footprint reach row 110. Start
+        // the sky window at row 126 to keep trail pixels out of the median.
         let sky = |image: &[[f32; 3]]| {
             median(&mut image[126 * w..134 * w].iter().map(luma).collect::<Vec<_>>())
         };

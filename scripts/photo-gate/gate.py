@@ -1058,12 +1058,11 @@ def holdout_verdict(photos, ids, results, baseline, release, split, commit):
                   if k.endswith("/def")}
     for s in validation.values():
         logic.normalize_distances(s)
-    vd = list(validation.values())
     warnings += logic.missing_distance_warnings({}, validation)
     h_med = logic.median([r["median"] for r in hd if r.get("median") is not None])
-    v_med = logic.median([s["median"] for s in vd if s.get("median") is not None])
+    v_med = logic.median([s["median"] for s in validation.values() if s.get("median") is not None])
     h_par = sum(logic.parity(r) for r in hd) / max(1, len(hd))
-    v_par = sum(logic.parity(s) for s in vd) / max(1, len(vd))
+    v_par = sum(logic.parity(s) for s in validation.values()) / max(1, len(validation))
     notes.append(f"default edit: median dE00 holdout {fmt(h_med)} vs validation {fmt(v_med)}; parity share "
                  f"{h_par:.0%} vs {v_par:.0%}. The verdict covers default renders; the edits of the CORP1 photos "
                  "are reported in the tables, without a budget (no baseline exists for a photo scored once)")
