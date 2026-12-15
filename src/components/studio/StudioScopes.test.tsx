@@ -203,6 +203,38 @@ it.each(['luma', 'rgb', 'parade'] as const)('shows the %s waveform PNG on the la
   expect(onScreen()!.getAttribute('src')).toBe(`rawtonic-scope://localhost/${ids[mode]}`);
 });
 
+it.each(['luma', 'rgb', 'parade', 'vectorscope'] as const)(
+  'shows the %s plot when its first PNG arrives after mount',
+  (mode) => {
+    useEditorStore.setState({ waveform: null, activeWaveformChannel: mode });
+    const { container } = render(<StudioScopes />);
+    const layers = () => [...container.querySelectorAll<HTMLImageElement>('.studio-scope-plot > img')];
+    expect(layers()).toHaveLength(0);
+
+    act(() => useEditorStore.setState({ waveform: { ...data, [mode]: data.luma } }));
+    const loading = layers().find((layer) => layer.hasAttribute('src'))!;
+    expect(loading.getAttribute('src')).toBe(scopeImage({ ...data, [mode]: data.luma }, mode));
+    expect(loading.style.visibility).toBe('hidden');
+
+    fireEvent.load(loading);
+    expect(loading.style.visibility).toBe('visible');
+  }
+);
+
+it('shows the new plot after switching between modes with PNGs available', () => {
+  useEditorStore.setState({ waveform: { ...vector, luma: data.luma }, activeWaveformChannel: 'luma' });
+  const { container } = render(<StudioScopes />);
+  const loading = () => container.querySelector<HTMLImageElement>('.studio-scope-plot > img[src]')!;
+  fireEvent.load(loading());
+
+  fireEvent.click(screen.getByRole('button', { name: 'Vector' }));
+  const next = loading();
+  expect(next.getAttribute('src')).toBe(scopeImage(vector, 'vectorscope'));
+  expect(next.style.visibility).toBe('hidden');
+  fireEvent.load(next);
+  expect(next.style.visibility).toBe('visible');
+});
+
 it('switches the skin range and the 2× zoom, kept in the settings', async () => {
   useSettingsStore.setState({ appSettings: { lastRootPath: null } as AppSettings });
   useEditorStore.setState({ waveform: vector, activeWaveformChannel: 'vectorscope' });
