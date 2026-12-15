@@ -172,7 +172,10 @@ pub(super) fn reduce(
         );
         finish_texture_readback_with(device, pending, Some(&pool), |mapped, padded, used| {
             for line in mapped.chunks_exact(padded) {
-                for pixel in bytemuck::cast_slice::<_, f32>(&line[..used]).as_chunks::<4>().0 {
+                for pixel in bytemuck::cast_slice::<_, f32>(&line[..used])
+                    .as_chunks::<4>()
+                    .0
+                {
                     pixels.extend_from_slice(&pixel[..3]);
                 }
             }
