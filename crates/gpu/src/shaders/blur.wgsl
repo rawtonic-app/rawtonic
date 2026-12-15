@@ -135,3 +135,90 @@ fn vertical_blur(@builtin(global_invocation_id) id: vec3<u32>) {
     let alpha = select(1.0, stored_log(total_log / total_weight, final_color), (params.flags & 1u) != 0u);
     textureStore(output_texture, id.xy, vec4<f32>(final_color, alpha));
 }
+
+// Integrate the original truncated Gaussian over a block centred
+// at 8*i. The two end samples are shared between adjacent blocks.
+fn grid_radius() -> u32 {
+    return (params.radius + 4u) / 8u;
+}
+
+fn kernel_value(i: u32) -> f32 {
+    let sigma = f32(params.radius) / 2.0;
+    var sum = 0.0;
+    for (var j = -4; j <= 4; j++) {
+        let x = i32(i * 8u) + j;
+        if (abs(x) <= i32(params.radius)) {
+            sum += gaussian(f32(x), sigma) * select(1.0, 0.5, abs(j) == 4);
+        }
+    }
+    return sum;
+}
+
+// The wide colour blur for Dehaze and Glow. Keep block centres fixed
+// relative to the photo, even on windows and tiles with odd origins.
+// Each side includes the convolution halo and one bilinear neighbour.
+fn grid_origin() -> vec2<i32> {
+    let tile = vec2<u32>(params.tile_offset_x, params.tile_offset_y);
+    return vec2<i32>(tile / 8u) - vec2<i32>(i32(grid_radius()) + 1);
+}
+
+@compute @workgroup_size(8, 8)
+fn reduce_colour(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (any(id.xy >= textureDimensions(output_texture))) {
+        return;
+    }
+    let top = (grid_origin() + vec2<i32>(id.xy)) * 8
+        - vec2<i32>(i32(params.source_x), i32(params.source_y));
+    let last = vec2<i32>(textureDimensions(input_texture)) - vec2<i32>(1);
+    var sum = vec3<f32>(0.0);
+    for (var y = 0; y < 8; y++) {
+        for (var x = 0; x < 8; x++) {
+            let p = clamp(top + vec2<i32>(x, y), vec2<i32>(0), last);
+            sum += sample_range(textureLoad(input_texture, p, 0).rgb);
+        }
+    }
+    textureStore(output_texture, id.xy, vec4<f32>(sum / 64.0, 1.0));
+}
+
+fn grid_blur(id: vec2<u32>, axis: vec2<i32>) {
+    let size = textureDimensions(input_texture);
+    if (any(id >= size)) {
+        return;
+    }
+    let radius = i32(grid_radius());
+    var sum = vec3<f32>(0.0);
+    var norm = 0.0;
+    for (var i = -radius; i <= radius; i++) {
+        let p = clamp(vec2<i32>(id) + axis * i, vec2<i32>(0), vec2<i32>(size) - vec2<i32>(1));
+        let w = kernel_value(u32(abs(i)));
+        sum += textureLoad(input_texture, p, 0).rgb * w;
+        norm += w;
+    }
+    textureStore(output_texture, id, vec4<f32>(sum / norm, 1.0));
+}
+
+@compute @workgroup_size(8, 8)
+fn grid_horizontal(@builtin(global_invocation_id) id: vec3<u32>) {
+    grid_blur(id.xy, vec2<i32>(1, 0));
+}
+
+@compute @workgroup_size(8, 8)
+fn grid_vertical(@builtin(global_invocation_id) id: vec3<u32>) {
+    grid_blur(id.xy, vec2<i32>(0, 1));
+}
+
+@compute @workgroup_size(16, 16)
+fn expand_colour(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x >= params.input_width || id.y >= params.input_height) {
+        return;
+    }
+    let p = id.xy + vec2<u32>(params.tile_offset_x, params.tile_offset_y);
+    let u = (vec2<f32>(p) + vec2<f32>(0.5)) / 8.0 - vec2<f32>(0.5);
+    let b = vec2<i32>(floor(u)) - grid_origin();
+    let t = fract(u);
+    let c00 = textureLoad(input_texture, b, 0);
+    let c10 = textureLoad(input_texture, b + vec2<i32>(1, 0), 0);
+    let c01 = textureLoad(input_texture, b + vec2<i32>(0, 1), 0);
+    let c11 = textureLoad(input_texture, b + vec2<i32>(1, 1), 0);
+    textureStore(output_texture, id.xy, mix(mix(c00, c10, t.x), mix(c01, c11, t.x), t.y));
+}
