@@ -2,6 +2,72 @@
 
 ## Unreleased
 
+## 0.1.0-beta.3 — 2026-12-15
+
+The third beta opens large albums faster and remembers the thumbnail size you choose. You can open Sony ILX-LR1 RAW files. Noisy X-Trans photos show fewer isolated specks. Until version 1.0, saved edits can look slightly different after an update. See Changes to existing edits below.
+
+### Highlights
+
+The timings below compare individual changes with their own baselines. The Bayer figures are medians from eight alternating runs per build, with the file already in memory. Rotation uses the best of seven runs. The export comparison in the Refine Edge test covers that change alone.
+
+- Full-resolution Bayer decoding took 9 to 12 percent less time on two 24 MP photos on an Apple M5 Pro. Turning a 24 MP portrait upright took 12 ms, down from 53 ms.
+
+- The native preview now counts histogram levels, clipping and scope values on the GPU, reducing the data copied back while you adjust a photo.
+
+- Opening folders and albums and sorting by capture time are faster in large edited libraries. The thumbnail cache also writes new tiles faster.
+
+- Refine Edge, preview preparation and large selections need less CPU time. On Linux, Refine Edge at a 16-pixel radius took 57 ms before and 31 ms after on the same test photos and compiler settings. In focused tests, preparing an edit with 28 MB of AI bitmap and depth data went from 16 ms to under 0.01 ms, and filtering 12,000 library rows for 5,000 selected paths went from 116 ms to 0.70 ms. All 13 full-resolution test exports and their mask bitmaps matched byte for byte.
+
+- On a MacBook Pro with M5 Pro, reopening a 2,100-photo album took 98 ms from click to updated grid count, down from 164 ms (median of five warm runs per build). The first cached thumbnails now appear while the rest of the grid is still loading.
+
+- The Library builds new thumbnails faster for RAW files with large embedded camera previews.
+
+- Open Sony ILX-LR1 RAW files. Rawtonic now shows the camera names for Ricoh GR, GR II, GR III, GR IIIx and GR IV Monochrome DNGs and for Sigma fp and fp L DNGs.
+
+- Fit previews prepare the filtered image faster when colour noise reduction is active.
+
+- On a Mac mini with M4 Pro, the GPU steps for raising Shadows, removing haze and adding glow ran faster in a 24 MP test. Older edits with Dehaze or Glow may look slightly different.
+
+### Fixes
+
+The black preview and missing scope plots were found and fixed during this beta cycle.
+
+- Fixed a black first preview when fitting a RAW photo to the window on some graphics cards.
+
+- Scope plots now appear as soon as their first image has loaded.
+
+- The Library grid remembers its thumbnail size after restarting Rawtonic.
+
+- Reduced isolated bright and dark specks in noisy X-Trans photos. Very narrow stars can look dimmer at high ISO. Older edits may look slightly different.
+
+- The Develop Adjust panel has aligned headers and value fields, tighter tool spacing and tooltips that stay in the window. Negative conversion now sits at the end of the default tool order, above Snapshots and History.
+
+### Changes to existing edits
+
+Check strongly brightened, noisy X-Trans photos first. They can look smoother, with fewer stray specks and sometimes dimmer fine stars. Dehaze and Glow can also look slightly different. Updated lens profiles can change corrections on photos using those profiles.
+
+We compared the release command-line builds of beta.2 (`cb8e5654d`) and `314708016` on the same Mac mini using Metal. All 2,138 photo gate pairs differed at the reference size, including all 126 default pairs. At default settings the median share of pixels differing by more than one 8-bit step in any channel was 0.033%. The largest share across all edits was 31.52% on a noisy Fujifilm X70 photo at Exposure +2. This measures pixel differences on the validation and check sets. It does not measure visibility or cover every saved recipe. Glow and the affected Vulkan hardware were tested separately.
+
+- Standard sharpening now uses the intended smaller neighbourhood on affected Vulkan GPUs. Existing edits may look slightly different around bright edges on those GPUs.
+
+- Colour fringe correction and colour noise reduction now blend gradually near their cutoffs. Individual pixels in saturated detail such as backlit leaves may look different in existing edits.
+
+### Known gaps
+
+- Setting Highlights to −100 can leave a milky veil on some photos. Ease the slider back if the bright areas lose detail.
+- Very saturated deep blues can shift towards petrol, especially in stage lighting. There is no general fix yet. Strong Vibrance or Exposure adjustments can also leave blue fringes around bright lights.
+- On high-resolution screens the 100% preview can look softer than the export. Try turning on High-DPI Rendering in Settings to check fine detail.
+- Raising Shadows all the way can lift dark areas too much or leave a halo beside blown highlights. Try a smaller adjustment or a mask.
+- Relight from the opposite side can leave a grey patch on the lit cheek. Try turning Original light all the way up. Lower Strength if a peach rim appears along hair or the jaw.
+- On a Windows laptop with Radeon 680M graphics at 200% scaling, the second window could stay black. Use the main window for side-by-side views.
+- On Windows, Select Subject can be slow when the processor has to prepare a new mask. Opening Layers early can help. On slower laptops, selecting an object during export can slow both jobs.
+- Batch edits from alpha.12 or earlier can retain the older colour noise treatment in saturated blue light. Reset the noise reduction tool to use the current treatment.
+- Unsupported files include Nikon HE and HE\*, Sigma X3F, GoPro GPR, Sony pixel-shift ARQ, some lossy Blackmagic DNGs and some action camera RAWs. Convert them first.
+- Rawtonic keeps imported Lightroom HDR settings but displays and exports in standard dynamic range.
+- Printing and proof sheets lack printer and paper profiles. For colour-critical prints, export to your print software.
+- Some Intel graphics users have reported startup failures on Linux and Windows. Editing on older Intel graphics on Linux has had limited testing.
+- The signed Intel Mac build is experimental. It has not been tested on an Intel Mac.
+
 ## 0.1.0-beta.2 — 2026-12-13
 
 The second beta. New since beta.1: lowering Clarity now softens the photo like Camera Raw instead of barely changing it, raised Shadows lifts deep shadows more like Camera Raw with a much weaker dark band along the edges of dark subjects, Texture works at a fixed pixel scale, and luminance noise reduction leaves far fewer lone bright pixels in calm areas. Develop has its own Dynamic range section and lets you arrange its sections and sliders, more compact cameras get their lens corrected by default, and Sony raws in the M and S sizes open with the camera's white balance. Until version 1.0, edits saved with an earlier version may look slightly different (see Changes to existing edits).
