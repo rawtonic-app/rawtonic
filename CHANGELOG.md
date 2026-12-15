@@ -8,6 +8,8 @@ The third beta opens large albums faster and remembers the thumbnail size you ch
 
 ### Highlights
 
+The timings below compare individual changes with their own baselines. The Bayer figures are medians from eight alternating runs per build, with the file already in memory. Rotation uses the best of seven runs. The export comparison in the Refine Edge test covers that change alone.
+
 - Full-resolution Bayer decoding took 9 to 12 percent less time on two 24 MP photos on an Apple M5 Pro. Turning a 24 MP portrait upright took 12 ms, down from 53 ms.
 
 - The native preview now counts histogram levels, clipping and scope values on the GPU, reducing the data copied back while you adjust a photo.
@@ -28,6 +30,8 @@ The third beta opens large albums faster and remembers the thumbnail size you ch
 
 ### Fixes
 
+The black preview and missing scope plots were found and fixed during this beta cycle.
+
 - Fixed a black first preview when fitting a RAW photo to the window on some graphics cards.
 
 - Scope plots now appear as soon as their first image has loaded.
@@ -40,9 +44,28 @@ The third beta opens large albums faster and remembers the thumbnail size you ch
 
 ### Changes to existing edits
 
+Check strongly brightened, noisy X-Trans photos first. They can look smoother, with fewer stray specks and sometimes dimmer fine stars. Dehaze and Glow can also look slightly different. Updated lens profiles can change corrections on photos using those profiles.
+
+We compared the release command-line builds of beta.2 (`cb8e5654d`) and `314708016` on the same Mac mini using Metal. All 2,138 photo gate pairs differed at the reference size, including all 126 default pairs. At default settings the median share of pixels differing by more than one 8-bit step in any channel was 0.033%. The largest share across all edits was 31.52% on a noisy Fujifilm X70 photo at Exposure +2. This measures pixel differences on the validation and check sets. It does not measure visibility or cover every saved recipe. Glow and the affected Vulkan hardware were tested separately.
+
 - Standard sharpening now uses the intended smaller neighbourhood on affected Vulkan GPUs. Existing edits may look slightly different around bright edges on those GPUs.
 
 - Colour fringe correction and colour noise reduction now blend gradually near their cutoffs. Individual pixels in saturated detail such as backlit leaves may look different in existing edits.
+
+### Known gaps
+
+- Setting Highlights to −100 can leave a milky veil on some photos. Ease the slider back if the bright areas lose detail.
+- Very saturated deep blues can shift towards petrol, especially in stage lighting. We are working on a fix. Strong Vibrance or Exposure adjustments can also leave blue fringes around bright lights.
+- Raising Shadows all the way can lift dark areas too much or leave a halo beside blown highlights. Try a smaller adjustment or a mask.
+- Relight from the opposite side can leave a grey patch on the lit cheek. Try turning Original light all the way up. Lower Strength if a peach rim appears along hair or the jaw.
+- On a Windows laptop with Radeon 680M graphics at 200% scaling, the second window stayed black. Use the main window for side-by-side views.
+- On Windows, Select Subject can be slow when the processor has to prepare a new mask. Opening Layers early can help. On slower laptops, selecting an object during export can slow both jobs.
+- Batch edits from alpha.12 or earlier can retain the older colour noise treatment in saturated blue light. Reset the noise reduction tool to use the current treatment.
+- Unsupported files include Nikon HE and HE\*, Sigma X3F, GoPro GPR, Sony pixel-shift ARQ, some lossy Blackmagic DNGs and some action camera RAWs. Convert them first.
+- Rawtonic keeps imported Lightroom HDR settings but displays and exports in standard dynamic range.
+- Printing and proof sheets lack printer and paper profiles. For colour-critical prints, export to your print software.
+- Some Intel graphics users have reported startup failures on Linux and Windows. Editing on older Intel graphics on Linux has had limited testing.
+- The signed Intel Mac build is experimental. It has not been tested on an Intel Mac.
 
 ## 0.1.0-beta.2 — 2026-12-13
 
