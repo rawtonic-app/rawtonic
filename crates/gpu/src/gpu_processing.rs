@@ -10514,6 +10514,13 @@ impl GpuProcessor {
         Ok(processor)
     }
 
+    /// Whether this processor has a compiled RAW default display pipeline.
+    pub fn first_display_variant_compiled(&self) -> bool {
+        self.preview_pipelines[RAW_DEFAULT_PREVIEW_FEATURES]
+            .get()
+            .is_some()
+    }
+
     /// For a warm-up run (`rawtonic-app --warm-gpu-cache`): whether every
     /// pipeline a start compiles ahead has settled (compiled or failed) —
     /// the RAW default display variant, the variants after it, the general
