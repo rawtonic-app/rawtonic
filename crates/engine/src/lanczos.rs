@@ -13,9 +13,9 @@ use image::{DynamicImage, ImageBuffer, Pixel};
 use rayon::prelude::*;
 
 /// The source positions an output position reads and their weights.
-struct Taps {
-    first: usize,
-    weights: Vec<f32>,
+pub struct Taps {
+    pub first: usize,
+    pub weights: Vec<f32>,
 }
 
 fn sinc(t: f32) -> f32 {
@@ -33,7 +33,7 @@ fn lanczos3(x: f32) -> f32 {
 
 /// The taps of each of `to` positions resampled from `from` (the image
 /// crate's `vertical_sample`/`horizontal_sample` weights).
-fn taps(from: u32, to: u32) -> Vec<Taps> {
+pub fn taps(from: u32, to: u32) -> Vec<Taps> {
     let ratio = from as f32 / to as f32;
     let sratio = if ratio < 1.0 { 1.0 } else { ratio };
     let support = 3.0 * sratio;

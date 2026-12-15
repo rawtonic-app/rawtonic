@@ -16,11 +16,10 @@
 //! colour noise code is the image-processing shader's own
 //! (`shaders/color_noise_view.wgsl` plus that section of `shader.wgsl`)
 //! writes the filtered pixel band by band (the input pixel at Color 0).
-//! Each band is read back and fed to a streaming Lanczos3
-//! ([`rawtonic_engine::lanczos::SignedRowStream::wide_gamut`], the values of
-//! `lanczos::resize_wide_gamut`: colours beyond sRGB keep their negative
-//! channels, ringing is cut at 0), so the full-resolution result never exists
-//! whole on the CPU. Measured: notes:
+//! Reduced views use the engine's Lanczos weights in two GPU passes over
+//! overlapping stripes. Only the reduced rows are read back. Same-size
+//! copies and kernels larger than a stripe use the CPU row stream.
+//! Both paths filter positive and negative channels separately. See notes:
 //! benchmark-results/tpx5-gpu-chroma-2026-11-15/REPORT.md (the filter),
 //! benchmark-results/tpx7-2026-11-17/REPORT.md (the render input).
 
@@ -131,6 +130,7 @@ struct ViewPipelines {
     band: wgpu::ComputePipeline,
     /// `band` with colour noise version 12's code (`COLOR_NR_V12`).
     band_v12: wgpu::ComputePipeline,
+    resize: fit_lanczos::Pipelines,
     /// Stands in for the luminance noise reduction's blur (never read).
     blur: wgpu::TextureView,
 }
@@ -176,6 +176,7 @@ fn pipelines(context: &GpuContext) -> Result<Arc<ViewPipelines>, String> {
         chroma: ChromaPipelines::new(device)?,
         band,
         band_v12,
+        resize: fit_lanczos::Pipelines::new(device)?,
         blur,
     });
     *slot = Some(Arc::clone(&made));
@@ -499,7 +500,9 @@ pub fn reduced_render_input(
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba32Float,
-        usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+        usage: wgpu::TextureUsages::STORAGE_BINDING
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
     });
     let output_view = output.create_view(&Default::default());
@@ -508,19 +511,10 @@ pub fn reduced_render_input(
         // Never read without the filter.
         None => (&pipelines.blur, &pipelines.blur),
     };
-    let mut stream = Some(SignedRowStream::wide_gamut(
-        source_width,
-        source_height,
-        width,
-        height,
-    ));
-    let mut rgb = Vec::new();
-    let mut top = 0;
-    while top < source_height {
+    let render = |top: u32, rows: u32| {
         if !wait_for_compiles(stop) {
-            return Ok(None);
+            return false;
         }
-        let rows = band_rows.min(source_height - top);
         let buffer = create_buffer_init(
             device,
             &wgpu::util::BufferInitDescriptor {
@@ -567,6 +561,38 @@ pub fn reduced_render_input(
             pass.dispatch_workgroups(source_width.div_ceil(16), rows.div_ceil(16), 1);
         }
         context.queue.submit(Some(encoder.finish()));
+        true
+    };
+    // Same-size requests are copies. A very tall reduction kernel can
+    // exceed a source band; the streaming resize handles that case.
+    if width < source_width
+        && height < source_height
+        && u64::from(source_height.div_ceil(height)) * 6 + 2 <= u64::from(band_rows)
+    {
+        let reduced = fit_lanczos::reduce(
+            context,
+            &pipelines.resize,
+            &output_view,
+            [source_width, source_height],
+            [width, height],
+            band_rows,
+            render,
+        )?;
+        return Ok(if stop() { None } else { reduced });
+    }
+    let mut stream = Some(SignedRowStream::wide_gamut(
+        source_width,
+        source_height,
+        width,
+        height,
+    ));
+    let mut rgb = Vec::new();
+    let mut top = 0;
+    while top < source_height {
+        let rows = band_rows.min(source_height - top);
+        if !render(top, rows) {
+            return Ok(None);
+        }
         let pending = begin_texture_readback(
             device,
             &context.queue,

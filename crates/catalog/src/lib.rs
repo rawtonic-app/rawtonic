@@ -812,6 +812,36 @@ impl Library {
         }).map_err(Into::into)
     }
 
+    /// Removed photographs among resolved, online paths. A session-relative
+    /// path needs just one indexed flag, not a full asset and its metadata.
+    /// External roots retain asset_at's spelling and root precedence.
+    pub fn removed_in_listing<'a>(
+        &self,
+        paths: impl Iterator<Item = &'a Path>,
+    ) -> Result<HashSet<PathBuf>, CatalogError> {
+        let tx = self.conn.unchecked_transaction()?;
+        let mut local =
+            tx.prepare_cached("SELECT removed FROM assets WHERE root_id='session' AND rel_path=?")?;
+        let mut removed = HashSet::new();
+        for path in paths {
+            let hidden = if let Ok(relative) = path.strip_prefix(&self.directory) {
+                let Ok(stored) = portable_relative(relative) else {
+                    continue;
+                };
+                local
+                    .query_row([stored], |row| row.get::<_, bool>(0))
+                    .optional()?
+                    .unwrap_or(false)
+            } else {
+                self.asset_at(path)?.is_some_and(|asset| asset.removed)
+            };
+            if hidden {
+                removed.insert(path.to_owned());
+            }
+        }
+        Ok(removed)
+    }
+
     /// The asset registered at `path`; also when its file is missing (the
     /// path is resolved through its nearest existing folder).
     pub fn asset_at(&self, path: &Path) -> Result<Option<Asset>, CatalogError> {

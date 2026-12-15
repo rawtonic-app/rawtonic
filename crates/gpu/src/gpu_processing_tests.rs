@@ -25692,6 +25692,10 @@ fn fit_view_render_input_is_the_exports() {
     // input texture there; here read back, `apply_for_recipe`), in f16.
     let fringe = json!({ "colorNoiseReduction": 0, "colorNoiseVersion": 11, "fringeVersion": 6 });
     let full = input(&fringe, (2300, 300), &|| false).expect("a render input");
+    // Odd dimensions cross a GPU resize stripe and end in partial workgroups.
+    let striped = input(&fringe, (801, 173), &|| false).unwrap();
+    let expected = rawtonic_engine::lanczos::resize_wide_gamut(&full, 801, 173);
+    assert_eq!(striped.as_raw(), expected.as_raw());
     rawtonic_engine::edge_fringe::gpu::register(
         Arc::clone(&context.device),
         Arc::clone(&context.queue),
