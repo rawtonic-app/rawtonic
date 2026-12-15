@@ -56,3 +56,7 @@ No full val, chk, fresh or fresh-check run was eligible. The next attempt would 
 After both synthetic tests, run only `--split fresh --photos f15 --against . --against-cli <main> --cli <candidate>` for the preselected d = 0.25. Both release CLIs use the same merged checkout and recipe data, with main's shader for the control. CLI SHA-256 prefixes are `74f3a85ce7be` and `2fc1ecab0f17`. The log labels both as the candidate checkout. Only documentation was pending. The 17 edits use the frozen Camera Raw references.
 
 The default median ΔE00 improved from 12.56 to 0.86 (BLUE2 measured 1.11). The worst default window went from 12.51 to 12.26. This single-photo run failed with 2 failures and 32 warnings. Exposure +2 produced a 101-pixel spot up to 9.3 ΔE00 farther from Camera Raw's change, with 8.48 extra Lab units of local contrast. The shadows and blacks combination (`shbl`) reduced the effect ratio from 0.727 to 0.667. This ratio is computed on one image here. The registration check flagged a 0.89 pixel difference and used separate registration. These numbers cannot establish generalisation.
+
+### Full project check
+
+`scripts/check.sh --brief` failed. The GPU artefact test reproduced the same 90 cells. The standard nextest run passed 4,620 tests with 562 skipped. A separate check failure came from Python 3.9 missing `TestCase.enterContext`. Running the affected script tests with Python 3.12 passed all 74 decision tests and 39 geometry tests. The remaining 17 dependency report tests and ShellCheck passed separately. The branch is for evidence only.
