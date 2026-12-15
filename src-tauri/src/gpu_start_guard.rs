@@ -766,17 +766,12 @@ pub(crate) fn at_start(
 ) -> (Decision, Vec<String>) {
     let flag = config_dir.join(FLAG_FILE);
     let state_file = state_path(config_dir);
-    let _lock = match lock_state(&state_file) {
-        Ok(lock) => lock,
-        Err(error) => {
-            return (
-                for_headless_run(config_dir, usable),
-                vec![format!("Could not lock the GPU start state: {error}")],
-            );
-        }
-    };
+    let lock = lock_state(&state_file);
     let state = read_state(&state_file);
     let mut log = Vec::new();
+    if let Err(error) = &lock {
+        log.push(format!("Could not lock the GPU start state: {error}"));
+    }
     let decision = match check_flag(&flag, alive) {
         FlagCheck::InProgressElsewhere => {
             log.push(
@@ -793,7 +788,11 @@ pub(crate) fn at_start(
         }
         FlagCheck::Clean => decide(&state, None, preference, gl_compiled, usable, today),
         FlagCheck::Crashed(crash) => {
-            let _ = std::fs::remove_file(&flag);
+            // Still use the crash for this start if locking failed. Leave
+            // the flag in place when we cannot persist the decision.
+            if lock.is_ok() {
+                let _ = std::fs::remove_file(&flag);
+            }
             log.push(format!(
                 "The previous run ended while {} ({} step, backends: {}).",
                 if crash.stage == LATER_COMPILE_STAGE {
@@ -811,7 +810,8 @@ pub(crate) fn at_start(
             decide(&state, Some(&crash), preference, gl_compiled, usable, today)
         }
     };
-    if decision.next != state
+    if lock.is_ok()
+        && decision.next != state
         && let Err(error) = write_state(&state_file, &decision.next)
     {
         log.push(format!("Could not save the GPU start state: {error}"));
@@ -915,6 +915,24 @@ mod tests {
         let state = read_state(&path);
         assert_eq!(parse(&state.avoid), WINDOWS);
         assert_eq!(state.crashed, "dx12");
+    }
+
+    #[test]
+    fn a_lock_error_still_protects_the_current_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = state_path(dir.path());
+        std::fs::create_dir(path.with_extension("json.lock")).unwrap();
+        let flag = dir.path().join(FLAG_FILE);
+        rawtonic_fs::atomic_write(
+            &flag,
+            r#"{"pid":4242,"backends":"vulkan","stage":"compile"}"#,
+        )
+        .unwrap();
+        let (decision, log) = at_start(dir.path(), None, false, WINDOWS, TODAY, |_| false);
+        assert_eq!(decision.avoid, Backends::VULKAN);
+        assert!(log[0].contains("Could not lock"));
+        assert!(flag.exists());
+        assert!(!path.exists());
     }
 
     #[test]
