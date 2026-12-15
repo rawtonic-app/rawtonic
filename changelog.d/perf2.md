@@ -1,3 +1,3 @@
-### Performance
+### Highlights
 
-- Develop reduces the full-resolution colour noise result on the GPU when preparing a Fit preview.
+- Fit previews prepare the filtered image faster when colour noise reduction is active.
