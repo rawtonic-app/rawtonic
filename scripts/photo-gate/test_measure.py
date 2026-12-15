@@ -48,6 +48,32 @@ def textured(noise_seed, dx=0.0):
     return _frame(y + _noise(noise_seed, 0.003))
 
 
+@unittest.skipIf(measure is None, "needs numpy and OpenCV")
+class CaptureOneTest(unittest.TestCase):
+    def test_tiff(self):
+        import importlib
+        import tempfile
+        from unittest.mock import patch
+
+        compare = importlib.import_module("compare-capture-one")
+        photo = {"ref_h": "3", "ref_w": "4"}
+        with tempfile.TemporaryDirectory() as folder, patch.object(compare.subprocess, "run") as sips:
+            path = Path(folder) / "test.tif"
+            sips.return_value.stdout = "  profile: sRGB IEC61966-2.1\n"
+            for pixels in (np.zeros((3, 4, 3), np.uint8), np.zeros((4, 3, 3), np.uint16),
+                           np.zeros((3, 4), np.uint16)):
+                self.assertTrue(cv2.imwrite(str(path), pixels))
+                with self.assertRaisesRegex(ValueError, "RGB16"):
+                    compare.capture_one_image(path, photo)
+            bgr = np.full((3, 4, 3), [0, 256, 65535], np.uint16)
+            self.assertTrue(cv2.imwrite(str(path), bgr))
+            np.testing.assert_array_equal(compare.capture_one_image(path, photo), bgr[..., ::-1])
+            for profile in ("Display P3", "sRGB modified", ""):
+                sips.return_value.stdout = f"  profile: {profile}\n"
+                with self.assertRaisesRegex(ValueError, "embedded sRGB"):
+                    compare.capture_one_image(path, photo)
+
+
 @unittest.skipIf(measure is None, "numpy / OpenCV not installed")
 class SeriesFrames(unittest.TestCase):
     def test_round_trip_and_one_bright_tile(self):
