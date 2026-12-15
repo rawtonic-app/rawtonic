@@ -116,4 +116,6 @@ For native preview analytics, run the ignored `scope_reduction_matches_cpu` test
 
 The photo gate exercises the wide colour grid through Dehaze and Clarity with Dehaze. Check Glow separately on full-size images. The grid starts at radius 64 (short side above 1701 px). `wide_colour_grid_matches_export` covers cached preview changes and `clarity_version_4_windows_match_whole_renders` checks windows with unaligned origins.
 
+On a return from a native region to Fit, check for a second `preview_job` with a null sequence after `color_noise_view_build`. This is a background Fit correction. A pan or a zoom from the webview carries a sequence. Compare the first Fit pixels with the settled image before zoom and the last pixels after return.
+
 For 100% preview checks, compare the device-pixel width of the displayed crop with the crop in image pixels before applying preview quality settings. For a native region, `wgpu_preview` reports the whole photo dimensions. Check the actual upload in `gpu_resources` and the output area in `display_region`. Pan beyond the margin and check the new region after `viewSettled`. Join `display_frame_bound` and `display_present` by frame number and verify sharpness on a backing-pixel capture. Presentation logs measure submission to the window server only.

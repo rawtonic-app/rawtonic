@@ -3301,6 +3301,10 @@ fn process_preview_job(
     // A final fit frame of the full decode shows the export's render input
     // reduced (warp, edge-fringe pass and colour noise reduction at full
     // resolution), rendered at Color 0 (`color_noise_view`).
+    let frame_number = develop.color_noise_view.note_frame();
+    if native_region && pixel_roi.is_some() && !is_interactive {
+        develop.color_noise_view.note_native_region(frame_number);
+    }
     let corrected_base = fit_color_noise_base(
         develop,
         &loaded_image,
@@ -3310,7 +3314,7 @@ fn process_preview_job(
             base: &final_preview_base,
             base_dim,
             full_dims,
-            number: Some(develop.color_noise_view.note_frame()),
+            number: Some(frame_number),
             eligible: !is_interactive
                 && roi.is_none()
                 && !crop_edit
@@ -3433,6 +3437,15 @@ fn process_preview_job(
         );
     }
     if native_region && region_frame {
+        // Fit can arrive during CPU base preparation or the whole-photo
+        // noise measurement. Give way before the next GPU submission.
+        let check_region = || {
+            if !is_interactive && gpu_processing::frame_superseded() {
+                return Err(CommandError::cancelled("Superseded native region"));
+            }
+            Ok(())
+        };
+        check_region()?;
         prepare_native_region(
             context,
             gpu,
@@ -3441,6 +3454,7 @@ fn process_preview_job(
             &mut final_adjustments,
             is_interactive && effective_scale < 1.0,
         )?;
+        check_region()?;
     }
     final_adjustments.drag_effects = drag_effects(is_interactive, live_quality, grain_drag);
     let final_processed_image_result =

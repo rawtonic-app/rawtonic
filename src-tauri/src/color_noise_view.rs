@@ -147,6 +147,16 @@ struct RenderInput {
     input: Arc<Rgb32FImage>,
 }
 
+/// An uncorrected Fit view that a native zoom may have to restore.
+/// No pixels or upload are kept alive across a memory release.
+struct FitFallback {
+    source: Weak<DynamicImage>,
+    path: String,
+    key: Key,
+    dims: (u32, u32),
+    restore_at: Option<u64>,
+}
+
 /// A fit view's base made from a render input, for the base it replaces.
 struct CorrectedBase {
     base: Weak<DynamicImage>,
@@ -209,6 +219,7 @@ pub(crate) struct SplitBeforeRequest {
 #[derive(Default)]
 pub struct ColorNoiseView {
     inputs: Mutex<Vec<RenderInput>>,
+    fallback: Mutex<Option<FitFallback>>,
     corrected: Mutex<Vec<CorrectedBase>>,
     builds: Mutex<Builds>,
     /// Preview frames rendered so far (`note_frame`): a render input's frame
@@ -315,6 +326,14 @@ impl ColorNoiseView {
     /// a render input comes in.
     pub(crate) fn note_split_before(&self, request: SplitBeforeRequest) {
         *lock_recover(&self.split_before) = Some(request);
+    }
+
+    /// Only a direct return from a native region restores the previous Fit.
+    /// A drag, an edit in Fit or another view consumes the next frame number.
+    pub(crate) fn note_native_region(&self, number: u64) {
+        if let Some(fallback) = lock_recover(&self.fallback).as_mut() {
+            fallback.restore_at = number.checked_add(1);
+        }
     }
 
     /// Counts a preview frame of the open photograph (every frame, a drag's
@@ -504,6 +523,34 @@ pub(crate) fn corrected_base(
             .find(|c| c.key == key && c.input.width() >= dims.0 && c.input.height() >= dims.1)
             .map(|c| Arc::clone(&c.input))
     };
+    // Returning from a native region needs a whole frame even without an
+    // edit. If Fit had settled on its own base, do not use that return as
+    // a retry of the same speculative full-photo upload. It can replace
+    // the restored image seconds later and compete with the first drag.
+    // An available correction always wins. Split befores have no number.
+    if let Some(number) = frame.number {
+        let mut fallback = lock_recover(&view.fallback);
+        if input.is_none()
+            && fallback.as_ref().is_some_and(|old| {
+                old.restore_at == Some(number)
+                    && old.source.ptr_eq(&source)
+                    && old.path == frame.path
+                    && old.key == key
+                    && old.dims == dims
+            })
+        {
+            #[cfg(feature = "performance-profiling")]
+            log::info!("Colour noise view: restored Fit without retrying the full upload");
+            return None;
+        }
+        *fallback = input.is_none().then(|| FitFallback {
+            source: source.clone(),
+            path: frame.path.to_owned(),
+            key,
+            dims,
+            restore_at: None,
+        });
+    }
     let Some(input) = input else {
         let recipe = match frame.recipe.as_object() {
             Some(recipe) => serde_json::Value::Object(
@@ -1462,6 +1509,53 @@ mod tests {
         let other = image(600, 400);
         assert!(frame_of(&other, (300, 200), 25).is_none());
         assert!(lock_recover(&view.inputs).is_empty());
+    }
+
+    #[test]
+    fn returning_from_a_native_region_does_not_retry_the_same_missing_fit_input() {
+        let view = ColorNoiseView::default();
+        let (source, base) = (image(600, 400), image(200, 133));
+        let fit = |amount| {
+            corrected_base(
+                &view,
+                &global(amount),
+                FitFrame {
+                    number: Some(view.note_frame()),
+                    source: &source,
+                    path: "a.raw",
+                    recipe: &recipe(amount),
+                    is_raw: true,
+                    base: &base,
+                    reduced_dims: (300, 200),
+                },
+                |_| Ok(image(200, 133)),
+                refresh,
+            )
+        };
+        // The first Fit settled on its own base (e.g. no memory for a
+        // full upload). Zoom, release and pan. Fit should stay as it was.
+        assert!(fit(25).is_none());
+        let initial = lock_recover(&view.builds).wanted.pop().unwrap();
+        for _ in 0..3 {
+            view.note_native_region(view.note_frame());
+        }
+        assert!(fit(25).is_none());
+        assert!(!view.has_wanted(), "no second correction after Fit settles");
+
+        // An ordinary edit in Fit may try again. A ready input always wins.
+        assert!(fit(25).is_none());
+        assert!(lock_recover(&view.builds).wanted.pop().is_some());
+        view.note_native_region(view.note_frame());
+        view.store(&initial, Rgb32FImage::new(300, 200));
+        assert!(fit(25).is_some());
+        assert!(!view.has_wanted());
+
+        // A change at actual pixels needs its own correction.
+        assert!(fit(50).is_none());
+        assert!(lock_recover(&view.builds).wanted.pop().is_some());
+        view.note_native_region(view.note_frame());
+        assert!(fit(60).is_none());
+        assert!(view.has_wanted());
     }
 
     /// The Levels pickers sample the base a settled fit frame showed, for

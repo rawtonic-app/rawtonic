@@ -61,7 +61,9 @@ mod tone_split;
 pub(crate) use tone_split::ToneSplitParts;
 #[path = "frame_supersession.rs"]
 mod frame_supersession;
-pub use frame_supersession::{FRAME_SUPERSEDED, is_superseded, supersedable};
+pub use frame_supersession::{
+    FRAME_SUPERSEDED, is_superseded, supersedable, superseded as frame_superseded,
+};
 #[path = "idle_compile_child.rs"]
 mod idle_compile_child;
 #[path = "idle_compiles.rs"]
