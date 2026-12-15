@@ -45,7 +45,8 @@ const photo = (path: string, isReady = true) => ({
 let complete: ((value: ArrayBuffer) => void)[];
 let fail: ((reason: unknown) => void)[];
 const calls = () => vi.mocked(invoke).mock.calls.filter(([name]) => name === Invokes.ApplyAdjustments);
-const args = (index: number) => calls()[index][1] as { sequence: number; jsAdjustments: { exposure: number } };
+const args = (index: number) =>
+  calls()[index][1] as { sequence: number; roi?: number[]; jsAdjustments: { exposure: number } };
 const finish = async () => {
   await act(async () => {
     complete.shift()!(new ArrayBuffer(0));
@@ -1112,9 +1113,9 @@ it.each([true, false])('requests the full visible region on zoom and slider rele
     expect(calls()[0][1]).toMatchObject({ targetResolution: dynamic ? 1536 : 1920, roi: null });
     await finish();
     transform.scale = 2.5;
-    act(() => useEditorStore.setState({ displaySize: actual }));
+    act(() => useEditorStore.setState({ displaySize: actual, browserFullZoom: true }));
     act(() => vi.advanceTimersByTime(60));
-    const settled = { targetResolution: 6000, isInteractive: false, regionFirst: true, roi: expect.any(Array) };
+    const settled = { targetResolution: 6000, isInteractive: false, browserFullZoom: true, roi: expect.any(Array) };
     expect(calls()[1][1]).toMatchObject(settled);
     await finish();
     act(() => useEditorStore.setState({ isSliderDragging: true }));
@@ -1129,6 +1130,43 @@ it.each([true, false])('requests the full visible region on zoom and slider rele
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it('refreshes a native region after a pan beyond its margin even before the previous reply', async () => {
+  useEditorStore.setState({
+    originalSize: { width: 6000, height: 4000 },
+    displaySize: { width: 6000, height: 4000 },
+    browserFullZoom: true,
+    baseRenderSize: {
+      width: 1200,
+      height: 800,
+      offsetX: 0,
+      offsetY: 0,
+      containerWidth: 1200,
+      containerHeight: 800,
+      margin: 0
+    }
+  });
+  const transform = { scale: 5, positionX: -2000, positionY: -1500 };
+  const viewer = { current: { instance: { targetTransformState: transform } } };
+  const refs = {
+    previewJobIdRef: { current: 0 },
+    latestRenderedJobIdRef: { current: 0 },
+    currentResRef: { current: 0 }
+  };
+  renderHook(() => useImageProcessing(viewer as never, { current: null }, refs));
+  const settle = () => act(() => useEditorStore.setState((s) => ({ viewSettled: s.viewSettled + 1 })));
+  expect(calls()).toHaveLength(1);
+  transform.positionX -= 50;
+  settle();
+  expect(calls()).toHaveLength(1);
+  transform.positionX -= 400;
+  settle();
+  expect(calls()).toHaveLength(2);
+  expect(calls()[1][1]).toMatchObject({ targetResolution: 6000, browserFullZoom: true });
+  expect(args(1).roi).not.toEqual(args(0).roi);
+  settle();
+  expect(calls()).toHaveLength(2);
 });
 
 it('uses the crop as the source size at actual pixels', () => {

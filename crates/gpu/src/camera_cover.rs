@@ -75,6 +75,7 @@ pub fn cover_transform(
         pixelated: 0.0,
         rotation: 0.0,
         overlay_mode: [0.0; 4],
+        region: [0.0; 4],
         box_rect: [0.0; 4],
         split: [0.0; 4],
         ..*base
@@ -98,6 +99,7 @@ mod tests {
             bg_secondary: [0.2, 0.2, 0.2, 1.0],
             overlay_color: [1.0, 0.0, 0.0, 0.5],
             overlay_mode: [1.0, 0.0, 0.0, 0.0],
+            region: [0.0; 4],
             box_rect: [1.0, 2.0, 3.0, 4.0],
             split: [1.0, 300.0, 0.0, 0.0],
         }

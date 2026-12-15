@@ -152,8 +152,11 @@ export function useImageProcessing(
   const isWaveformVisible = useEditorStore((state) => state.isWaveformVisible);
   const activeWaveformChannel = useEditorStore((state) => state.activeWaveformChannel);
   const displaySize = useEditorStore((state) => state.displaySize);
-  const browserFullZoom = useEditorStore((state) => os === 'linux' && state.browserFullZoom);
+  const browserFullZoom = useEditorStore((state) => state.browserFullZoom);
   const submittedFullZoom = useRef(false);
+  const nativeRegion = useRef<{ path: string; normX: number; normY: number; normW: number; normH: number } | null>(
+    null
+  );
   const baseRenderSize = useEditorStore((state) => state.baseRenderSize);
   const originalSize = useEditorStore((state) => state.originalSize);
   // The recipe being rendered: a hovered preset's grain too.
@@ -308,10 +311,24 @@ export function useImageProcessing(
       const framing = placementSignature(
         cropEdit ? { ...currentAdjustments, crop: null, rotation: 0 } : currentAdjustments
       );
-      const fullZoom = os === 'linux' && useEditorStore.getState().browserFullZoom;
+      const fullZoom = useEditorStore.getState().browserFullZoom;
       if (!dragging) submittedFullZoom.current = fullZoom;
       const jobId = ++previewJobIdRef.current;
-      const roi = cropEdit ? null : calculateROI();
+      let roi = cropEdit ? null : calculateROI();
+      if (!dragging && !live && os !== 'linux') {
+        nativeRegion.current = null;
+        if (fullZoom && roi) {
+          // Keep a little room for a pan. Only the settled native frame
+          // gets the extra pixels, never a drag or a Fit preview.
+          const [x, y, w, h] = roi;
+          const normX = Math.max(0, x - w / 8);
+          const normY = Math.max(0, y - h / 8);
+          const normW = Math.min(1, x + w + w / 8) - normX;
+          const normH = Math.min(1, y + h + h / 8) - normY;
+          roi = [normX, normY, normW, normH];
+          nativeRegion.current = { path: currentPath, normX, normY, normW, normH };
+        }
+      }
       const performanceStart = performanceDiagnosticsEnabled ? performance.now() : 0;
 
       try {
@@ -1122,7 +1139,7 @@ export function useImageProcessing(
     hasGrain
   ]);
 
-  // Linux at 100 % and closer: a zoom, pan or viewer resize that leaves the
+  // At 100 % and closer a zoom, pan or viewer resize that leaves the
   // region frame shown asks for the new visible region (the last whole frame
   // shows around it meanwhile).
   const viewSettled = useEditorStore((state) => state.viewSettled);
@@ -1130,10 +1147,9 @@ export function useImageProcessing(
   const finalRegionUrl = useEditorStore((state) => state.finalRegion?.url);
   useEffect(() => {
     const state = useEditorStore.getState();
-    const region = state.finalRegion;
+    const region = os === 'linux' ? state.finalRegion : nativeRegion.current;
     const image = state.selectedImage;
     if (
-      os !== 'linux' ||
       !state.browserFullZoom ||
       !region ||
       !canRenderSource(image) ||
@@ -1168,7 +1184,7 @@ export function useImageProcessing(
       currentResRef.current = targetRes;
 
       // Zoomed in, a settled frame (an edit, a held before, a hovered style)
-      // shows its visible region first, then the whole frame for panning:
+      // shows its visible region first. Below 100 % a whole frame follows:
       // at 100 % on a Radeon 680M the whole 3840 px frame took 277 ms on
       // the GPU, its visible region 27 ms; settle 384 -> 113 ms (notes:
       // benchmark-results/mwd1-2026-11-25). Native display only (backend).

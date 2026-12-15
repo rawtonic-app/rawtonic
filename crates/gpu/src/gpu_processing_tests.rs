@@ -9109,6 +9109,132 @@ fn version_5_exports_render_their_specialized_variant_within_rounding() {
 }
 
 #[test]
+fn native_region_targets_cover_the_output_only() {
+    let roi = Roi {
+        x: 2727,
+        y: 1409,
+        width: 2216,
+        height: 1374,
+    };
+    let mut request = RenderRequest {
+        adjustments: get_all_adjustments_from_json(&json!({}), true, Some(1)),
+        mask_bitmaps: &[],
+        lut: None,
+        roi: Some(roi),
+    };
+    let photo = Roi {
+        x: 0,
+        y: 0,
+        width: 9504,
+        height: 6336,
+    };
+    // The existing partial updates keep their whole-frame coordinate system.
+    assert_eq!(display_extent(photo.width, photo.height, &request), photo);
+    request.adjustments.photo_placement = Some(crate::image_processing::PhotoPlacement {
+        photo_width: photo.width,
+        photo_height: photo.height,
+        x: 0,
+        y: 0,
+    });
+    assert_eq!(display_extent(photo.width, photo.height, &request), roi);
+}
+
+#[test]
+#[ignore = "requires a native GPU; compact native region vs whole display"]
+fn native_region_matches_the_whole_display_with_a_smaller_upload() {
+    let context = context();
+    let slot = ProcessorSlot::new(None);
+    let cache = Mutex::new(None);
+    let (width, height) = (2400, 1800);
+    let photo = ramped_chroma_noise_frame(width, height);
+    let mut recipe = get_all_adjustments_from_json(
+        &json!({
+            "dehaze":50, "dehazeVersion":6, "sharpness":40,
+            "colorNoiseReduction":25, "colorNoiseVersion":12, "lumaNoiseReduction":15
+        }),
+        true,
+        Some(1),
+    );
+    recipe.color_noise_measurement = measure_color_noise(&context, &slot, &photo, &recipe, "test")
+        .unwrap()
+        .map(Box::new);
+    let render = |roi: Option<Roi>| {
+        let mut adjustments = recipe.clone();
+        adjustments.photo_placement = roi.map(|_| crate::image_processing::PhotoPlacement {
+            photo_width: width,
+            photo_height: height,
+            x: 0,
+            y: 0,
+        });
+        process_and_get_dynamic_image_inner(
+            &context,
+            &slot,
+            &cache,
+            RenderSource::Image {
+                image: &photo,
+                transform_hash: 1,
+            },
+            RenderRequest {
+                adjustments,
+                mask_bitmaps: &[],
+                lut: None,
+                roi,
+            },
+            "apply_adjustments",
+            RenderOutputPrecision::EightBit,
+            true,
+            None,
+            None,
+            ReadbackShader::Export,
+        )
+        .unwrap();
+        let targets = slot
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .processor
+            .display_targets
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap();
+        let (w, h) = roi.map_or((width, height), |r| (r.width, r.height));
+        assert_eq!((targets.width, targets.height), (w, h));
+        if roi.is_some() {
+            let cache = cache.lock().unwrap();
+            let source = cache.as_ref().unwrap();
+            assert!(source.width < width && source.height < height);
+        }
+        let pixels = read_texture_data_roi(
+            &context.device,
+            &context.queue,
+            &targets.working_texture,
+            wgpu::Origin3d::ZERO,
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            4,
+        )
+        .unwrap();
+        image::RgbaImage::from_raw(w, h, pixels).unwrap()
+    };
+    let whole = render(None);
+    for (x, y) in [(531, 343), (1810, 1380)] {
+        let frame = render(Some(Roi {
+            x,
+            y,
+            width: 590,
+            height: 420,
+        }));
+        let stats = region_difference_stats(&whole, &frame, (x, y), 0);
+        assert!(stats.1 <= 1 + unorm8_store_slack(&context), "{stats:?}");
+    }
+}
+
+#[test]
 #[ignore = "requires a native GPU; verifies display allocation resizing and pixels"]
 fn display_targets_follow_current_image_without_retaining_peak() {
     let context = context();
@@ -9483,6 +9609,7 @@ fn display_color_sample_uses_developed_output_and_clamps_edges() {
         },
     );
     *processor.display_frame.lock().unwrap() = Some(DisplayFrame {
+        region: None,
         identity: DisplayFrameIdentity {
             path: "source.raw".into(),
             source: Arc::downgrade(&source),
@@ -9617,6 +9744,7 @@ fn display_patch_matches_the_colour_picker_sample() {
     );
     let set_roi = |roi: Roi| {
         *processor.display_frame.lock().unwrap() = Some(DisplayFrame {
+            region: None,
             identity: DisplayFrameIdentity {
                 path: "source.raw".into(),
                 source: Arc::downgrade(&source),
@@ -9665,6 +9793,38 @@ fn display_patch_matches_the_colour_picker_sample() {
         );
         assert_eq!(patch.frame, [40, 30]);
     }
+    // The same texture can be a compact region of a larger photograph.
+    // The readout still returns photo coordinates, but reads local texels.
+    set_roi(Roi {
+        x: 20,
+        y: 15,
+        width: 40,
+        height: 30,
+    });
+    processor
+        .display_frame
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .region = Some((80, 60));
+    let compact = processor
+        .sample_display_patch("source.raw", &source, 1, 2, 0.5, 0.5)
+        .unwrap()
+        .unwrap();
+    assert_eq!(compact.frame, [80, 60]);
+    let (cx, cy) = sample_center(80, 60, 0.5, 0.5);
+    let index = ((compact.center[1] * compact.width + compact.center[0]) * 3) as usize;
+    assert_eq!(
+        &compact.pixels[index..index + 3],
+        &to_srgb(cx - 20, cy - 15)
+    );
+    assert!(
+        processor
+            .sample_display_patch("source.raw", &source, 1, 2, 0.1, 0.5)
+            .unwrap()
+            .is_none()
+    );
     // A zoomed frame rendered only the left half: a point near its edge
     // still shows the rendered cells, without a picker value.
     set_roi(Roi {
@@ -20570,6 +20730,7 @@ fn display_at_own_size_shows_whole_texels_between_device_pixels() {
             bg_secondary: [0.0, 0.0, 0.0, 1.0],
             overlay_color: [0.0; 4],
             overlay_mode: [0.0; 4],
+            region: [0.0; 4],
             box_rect: [0.0; 4],
             split,
         };
@@ -20599,6 +20760,10 @@ fn display_at_own_size_shows_whole_texels_between_device_pixels() {
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&overlay),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
                     resource: wgpu::BindingResource::TextureView(&overlay),
                 },
             ],
@@ -20747,6 +20912,7 @@ fn display_split_shows_the_before_left_of_the_divider() {
             bg_secondary: bg,
             overlay_color: [0.0; 4],
             overlay_mode: [0.0; 4],
+            region: [0.0; 4],
             box_rect: [0.0; 4],
             split,
         };
@@ -20776,6 +20942,10 @@ fn display_split_shows_the_before_left_of_the_divider() {
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&overlay),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
                     resource: wgpu::BindingResource::TextureView(&overlay),
                 },
             ],

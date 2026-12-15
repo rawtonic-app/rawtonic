@@ -136,6 +136,8 @@ pub struct DevelopSession {
     pub cached_preview: Mutex<Option<CachedPreview>>,
     /// Preview bases of recently shown photographs (weak source identity).
     pub(crate) reusable_previews: Mutex<crate::preview_cache::PreviewBaseCache>,
+    /// Noise statistics shared by all native regions of one preview base.
+    pub(crate) region_noise: Mutex<Option<crate::editor_preview::RegionNoise>>,
     /// The preview base's GPU upload.
     pub gpu_image_cache: Mutex<Option<GpuImageCache>>,
     /// Mask bitmaps for the preview.
@@ -190,6 +192,7 @@ impl Default for DevelopSession {
             decoded_image_cache: Mutex::new(DecodedImageCache::new(5)),
             cached_preview: Mutex::new(None),
             reusable_previews: Mutex::new(Default::default()),
+            region_noise: Mutex::new(None),
             gpu_image_cache: Mutex::new(None),
             mask_cache: Mutex::new(Default::default()),
             mask_thumbnail_cache: Mutex::new(Default::default()),

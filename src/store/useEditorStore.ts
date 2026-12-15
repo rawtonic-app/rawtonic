@@ -73,7 +73,7 @@ interface EditorState {
   /** Counts the zoom commands (Fit, 100 %, zoom in/out, from the keys or the
    * toolbar), also one that asks for the zoom the viewer already shows. */
   zoomRequests: number;
-  /** Linux preview target at one device pixel per photo pixel or closer. */
+  /** Preview target at one device pixel per photo pixel or closer. */
   browserFullZoom: boolean;
   /** Counts finished (not dragged) preview frames, native or JPEG. */
   previewFrames: number;
