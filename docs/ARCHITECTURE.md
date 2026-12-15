@@ -984,6 +984,15 @@ retain their existing LRU/offline protection and separate 1:1 expiry policy. Suc
 validated opaque cache keys. Preview clearing and size limits live only in Storage; Preview settings link there, and the
 all/1:1 clear choices share one confirmed native action.
 
+For a never-edited RAW without a proxy or defaults, `file_management::thumbnails::scaled_camera_preview`
+decodes the large camera JPEG from the same mapping used for the camera crop. Unlike import, the Library
+keeps the full preview track on CR3. Scaled DCT decoding retains at least 5/8 of each dimension and at
+least twice the larger tile's long side for the linear-light reduction. Crops, rounded aspect ratios,
+small previews and rejected JPEGs use the existing decoder. Existing cached tiles remain valid because
+the source JPEG, framing and orientation are unchanged. To time a cold grid, include JPEG decode and the
+shared Rayon pool used by resizing. A benchmark starting with decoded RGB misses both the decode cost
+and its effect on concurrent work.
+
 Cached thumbnail images recover an expired asset URL on demand without replacing the viewport queue; decoder work for
 recovery is admitted through one additional slot before entering the blocking pool; the shared file URLs are refreshed
 after recovery, and failed recovery shows a placeholder with no retry loop.
