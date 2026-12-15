@@ -98,9 +98,17 @@ pub fn start_early(app_handle: &tauri::AppHandle) {
                     // compiles after it keep the flag while they run
                     // (`gpu_start_guard::set_flag_path`).
                     after_first_display_variant();
-                    if let Some(flag) = &flag {
-                        crate::gpu_start_guard::clear_flag(flag);
-                    }
+                    finish_gpu_start(
+                        flag.as_deref(),
+                        context.device.adapter_info().backend,
+                        wait_for_first_display_variant,
+                        || {
+                            lock_recover(&gpu.processor).as_ref().is_some_and(|state| {
+                                state.processor.first_display_variant_compiled()
+                            })
+                        },
+                        || is_current(&gpu, &context),
+                    );
                 }
                 Err(error) => {
                     log::error!(
@@ -124,6 +132,31 @@ pub fn start_early(app_handle: &tauri::AppHandle) {
         });
     if let Err(error) = spawned {
         log::warn!("GPU start thread unavailable: {error}");
+    }
+}
+
+/// Completes the window's start after the initial display-variant wait.
+fn finish_gpu_start(
+    flag: Option<&std::path::Path>,
+    backend: wgpu::Backend,
+    wait: impl FnOnce(std::time::Duration) -> bool,
+    compiled: impl FnOnce() -> bool,
+    current: impl FnOnce() -> bool,
+) {
+    let Some(flag) = flag else {
+        return;
+    };
+    crate::gpu_start_guard::clear_flag(flag);
+    let Some(config_dir) = flag.parent() else {
+        return;
+    };
+    let path = crate::gpu_start_guard::state_path(config_dir);
+    match crate::gpu_start_guard::note_backend_started(&path, backend, || {
+        wait(std::time::Duration::from_secs(15 * 60)) && compiled() && current()
+    }) {
+        Ok(true) => log::info!("GPU fallback cleared for Vulkan after a successful start."),
+        Ok(false) => {}
+        Err(error) => log::warn!("Could not save the GPU start state: {error}"),
     }
 }
 
@@ -235,11 +268,7 @@ pub async fn gpu_backend_use_automatic(app_handle: tauri::AppHandle) -> Result<(
             .app_config_dir()
             .map_err(|e| e.to_string())?;
         let path = crate::gpu_start_guard::state_path(&config_dir);
-        let state = crate::gpu_start_guard::GuardState {
-            gl_checked: true,
-            ..Default::default()
-        };
-        crate::gpu_start_guard::write_state(&path, &state)?;
+        crate::gpu_start_guard::reset_state(&path)?;
         log::info!("GPU backends left out after a crash: cleared (Use automatic again).");
         Ok(())
     })
@@ -1418,8 +1447,59 @@ mod surface_change_tests {
 
 #[cfg(test)]
 mod context_start_tests {
-    use super::start_with_initial_verdict;
+    use super::{finish_gpu_start, start_with_initial_verdict};
+    use crate::gpu_start_guard::{self as guard, FLAG_FILE};
     use std::sync::OnceLock;
+    use wgpu::{Backend, Backends};
+
+    #[test]
+    fn a_vulkan_retry_clears_the_exclusion_only_after_a_usable_display_compile() {
+        let dir = tempfile::tempdir().unwrap();
+        let flag = dir.path().join(FLAG_FILE);
+        let state = guard::state_path(dir.path());
+        rawtonic_fs::atomic_write(
+            &flag,
+            r#"{"pid":4242,"backends":"vulkan","stage":"compile"}"#,
+        )
+        .unwrap();
+        let start = || {
+            guard::at_start(
+                dir.path(),
+                None,
+                false,
+                Backends::VULKAN | Backends::DX12,
+                "2026-12-15",
+                |_| false,
+            )
+            .0
+        };
+
+        assert_eq!(start().avoid, Backends::VULKAN);
+        // DX12 could not start, so the next startup is allowed to try Vulkan.
+        guard::note_fallback_failed(dir.path());
+        assert_eq!(start().avoid, Backends::empty());
+        assert_eq!(guard::read_state(&state).avoid, "vulkan");
+
+        let wait = |timeout| {
+            assert_eq!(timeout, std::time::Duration::from_secs(15 * 60));
+            true
+        };
+        let unexpected = || panic!("checked the context before the shader was ready");
+        finish_gpu_start(
+            Some(&flag),
+            Backend::Vulkan,
+            |_| false,
+            unexpected,
+            unexpected,
+        );
+        assert_eq!(guard::read_state(&state).avoid, "vulkan");
+        finish_gpu_start(Some(&flag), Backend::Vulkan, wait, || false, unexpected);
+        assert_eq!(guard::read_state(&state).avoid, "vulkan");
+        finish_gpu_start(Some(&flag), Backend::Vulkan, wait, || true, || false);
+        assert_eq!(guard::read_state(&state).avoid, "vulkan");
+        finish_gpu_start(Some(&flag), Backend::Vulkan, wait, || true, || true);
+        assert!(guard::read_state(&state).avoid.is_empty());
+    }
 
     #[test]
     fn later_preview_jobs_do_not_retry_failed_initial_device_selection() {
