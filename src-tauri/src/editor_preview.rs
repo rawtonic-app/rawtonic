@@ -3888,11 +3888,37 @@ pub(crate) fn start_analytics_worker(app_handle: tauri::AppHandle) {
     *state.preview.analytics_worker_tx.lock().unwrap() = Some(sender);
 }
 
+/// Webview requests may arrive out of order. Native Fit corrections
+/// (color_noise_view) instead retain the generation of the frame that
+/// requested them. A correction can pass its last check while the worker
+/// is already preparing a zoom. It must neither interrupt that render
+/// after its region pass nor replace the whole frame afterwards.
+#[derive(Clone, Copy, Default)]
+struct PreviewOrder {
+    sequence: Option<u64>,
+    generation: usize,
+}
+
+impl PreviewOrder {
+    fn stale(self, job: &PreviewJob) -> bool {
+        if job.sequence.is_none() {
+            job.generation < self.generation
+        } else {
+            crate::state::preview::preview_job_is_stale(job.sequence, self.sequence)
+        }
+    }
+
+    fn started(&mut self, job: &PreviewJob) {
+        self.sequence = job.sequence.or(self.sequence);
+        self.generation = job.generation;
+    }
+}
+
 pub(crate) fn start_preview_worker(app_handle: tauri::AppHandle) {
     // Named for thread lists and profiles.
     let spawned = rawtonic_runtime::render_thread("preview-worker").spawn(move || {
         let jobs = &app_handle.state::<AppState>().inner().preview.preview_jobs;
-        let mut newest_sequence = None;
+        let mut newest = PreviewOrder::default();
         let mut waiting: Option<PreviewJob> = None;
         let mut live = crate::preview_slot::LiveCells::default();
         let live_step = || crate::multi_view::live_step(&app_handle);
@@ -3904,7 +3930,7 @@ pub(crate) fn start_preview_worker(app_handle: tauri::AppHandle) {
                 None => live.next_job(jobs, crate::multi_view::live_pending, &live_step),
             };
             // Dropping the responder rejects the superseded invoke.
-            if crate::state::preview::preview_job_is_stale(job.sequence, newest_sequence) {
+            if newest.stale(&job) {
                 #[cfg(feature = "performance-profiling")]
                 log::info!(
                     "[PERF] {}",
@@ -3912,7 +3938,7 @@ pub(crate) fn start_preview_worker(app_handle: tauri::AppHandle) {
                 );
                 continue;
             }
-            newest_sequence = job.sequence.or(newest_sequence);
+            newest.started(&job);
 
             let state = app_handle.state::<AppState>();
             let develop = app_handle.state::<DevelopSession>();
@@ -3977,7 +4003,7 @@ pub(crate) fn start_preview_worker(app_handle: tauri::AppHandle) {
             // whole frame, unless a newer request waits by then.
             // One baseline for both passes: a load begun during the region
             // pass supersedes the whole frame too.
-            let newer = Arc::new(newer_request_waits(&app_handle, newest_sequence));
+            let newer = Arc::new(newer_request_waits(&app_handle, newest));
             if region_first {
                 let check = Arc::clone(&newer);
                 let region = gpu_processing::supersedable(
@@ -4087,16 +4113,11 @@ pub(crate) fn start_preview_worker(app_handle: tauri::AppHandle) {
                 // A late request older than this frame is dropped (as the
                 // loop would), and the pass stays.
                 match jobs.take_timeout(ANALYTICS_PASS_IDLE) {
-                    Some(next)
-                        if !crate::state::preview::preview_job_is_stale(
-                            next.sequence,
-                            newest_sequence,
-                        ) =>
-                    {
+                    Some(next) if !newest.stale(&next) => {
                         waiting = Some(next);
                         continue;
                     }
-                    _ => run_analytics_pass(&app_handle, pass, newest_sequence),
+                    _ => run_analytics_pass(&app_handle, pass, newest),
                 }
             }
             if let Some(warm) = warm.filter(|_| rendered && !crate::multi_view::live_pending()) {
@@ -4136,7 +4157,7 @@ pub(crate) fn start_preview_worker(app_handle: tauri::AppHandle) {
 
 /// Whether the frame the preview worker renders now is replaced: a request
 /// waits that the worker will render after it (`newest`: the newest
-/// sequence it rendered, this frame's included; a late older one it drops
+/// frame it started, this frame's included; a late older one it drops
 /// does not count, so the waiting frame never gives way to nothing), or
 /// another photo started loading since (`load_image_generation`): a step to
 /// the next photo sends its frame only once its decode is in, and until
@@ -4144,7 +4165,7 @@ pub(crate) fn start_preview_worker(app_handle: tauri::AppHandle) {
 /// variant, 27 s on a cold Radeon 680M (G76/WSUPS run B).
 fn newer_request_waits(
     app_handle: &tauri::AppHandle,
-    newest: Option<u64>,
+    newest: PreviewOrder,
 ) -> impl Fn() -> bool + 'static {
     let app_handle = app_handle.clone();
     let loads = Arc::clone(&app_handle.state::<AppState>().source.load_image_generation);
@@ -4155,9 +4176,7 @@ fn newer_request_waits(
                 .state::<AppState>()
                 .preview
                 .preview_jobs
-                .waiting_one(|job| {
-                    !crate::state::preview::preview_job_is_stale(job.sequence, newest)
-                })
+                .waiting_one(|job| !newest.stale(job))
     }
 }
 
@@ -4202,7 +4221,7 @@ fn analytics_pass_of(job: &PreviewJob, load_generation: usize) -> Option<Analyti
 
 /// Renders `pass` unless a newer request waits (once started, it gives way
 /// to one only while it waits for a shader).
-fn run_analytics_pass(app_handle: &tauri::AppHandle, pass: AnalyticsPass, newest: Option<u64>) {
+fn run_analytics_pass(app_handle: &tauri::AppHandle, pass: AnalyticsPass, newest: PreviewOrder) {
     let loads = Arc::clone(&app_handle.state::<AppState>().source.load_image_generation);
     let load = pass.load_generation;
     let newer = newer_request_waits(app_handle, newest);
@@ -4321,7 +4340,8 @@ fn warm_draft_source(app_handle: &tauri::AppHandle, warm: DraftWarmup) {
     let result = develop.color_noise_view.render_unseen(|| {
         let state = app_handle.state::<AppState>();
         let develop = app_handle.state::<DevelopSession>();
-        gpu_processing::supersedable(newer_request_waits(app_handle, None), || {
+        let newer = newer_request_waits(app_handle, PreviewOrder::default());
+        gpu_processing::supersedable(newer, || {
             process_editor_preview_job(
                 app_handle,
                 state,
@@ -6058,6 +6078,38 @@ mod preview_memory_tests {
     }
 
     #[test]
+    fn late_fit_correction_cannot_displace_a_zoom_or_slider_release() {
+        let job = |sequence, generation, target| PreviewJob {
+            generation,
+            sequence,
+            adjustments: serde_json::Value::Null,
+            is_interactive: false,
+            grain_drag: false,
+            browser_full_zoom: false,
+            target_resolution: Some(target),
+            roi: None,
+            request_analytics: false,
+            compute_waveform: false,
+            active_waveform_channel: None,
+            mask_overlay: None,
+            crop_edit: false,
+            region_first: false,
+            responder: tokio::sync::oneshot::channel().0,
+        };
+        let mut order = PreviewOrder::default();
+        order.started(&job(Some(1), 1, 1536));
+        let correction = job(None, 1, 1536);
+        assert!(!order.stale(&correction));
+        order.started(&job(Some(3), 2, 6000));
+        assert!(order.stale(&correction));
+        // The webview sequence wins over native arrival order. A fresh
+        // activation or an explicit return to Fit may still be smaller.
+        assert!(order.stale(&job(Some(2), 3, 3840)));
+        assert!(!order.stale(&job(None, 4, 1536)));
+        assert!(!order.stale(&job(Some(4), 4, 1536)));
+    }
+
+    #[test]
     fn only_final_fit_frames_warm_the_drag_draft_source() {
         let job =
             |is_interactive: bool, roi: Option<(f32, f32, f32, f32)>, crop_edit: bool| PreviewJob {
@@ -6120,7 +6172,7 @@ mod preview_memory_tests {
     }
 
     #[test]
-    fn only_a_held_previews_zoomed_final_frame_shows_its_region_first() {
+    fn only_a_zoomed_final_frame_can_show_its_region_first() {
         let job = |region_first: bool,
                    is_interactive: bool,
                    roi: Option<(f32, f32, f32, f32)>,
