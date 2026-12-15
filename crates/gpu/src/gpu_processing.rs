@@ -46,6 +46,8 @@ pub mod color_noise_view;
 mod edge_gate;
 #[path = "effect_passes.rs"]
 mod effect_passes;
+#[path = "fit_lanczos.rs"]
+mod fit_lanczos;
 #[path = "tone_split.rs"]
 mod tone_split;
 pub(crate) use tone_split::ToneSplitParts;
