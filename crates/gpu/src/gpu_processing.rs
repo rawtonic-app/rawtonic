@@ -5428,7 +5428,6 @@ pub struct GpuProcessor {
     unprepared_layer_pipelines: VariantTable<std::sync::OnceLock<wgpu::ComputePipeline>>,
     #[cfg(test)]
     legacy_curve_pipelines: VariantTable<std::sync::OnceLock<wgpu::ComputePipeline>>,
-    cached_lut: Mutex<Option<(std::sync::Weak<Lut>, wgpu::TextureView)>>,
     dummy_lut_view: wgpu::TextureView,
     dummy_lut_sampler: wgpu::Sampler,
     /// The shaper stage's buffer for LUTs without one (no curve).
@@ -9300,52 +9299,6 @@ const EXPORT_TILE_SIZE: u32 = 1024;
 const TILE_OVERLAP: u32 = 128;
 
 impl GpuProcessor {
-    fn lut_view(&self, lut: &Arc<Lut>) -> wgpu::TextureView {
-        let key = Arc::downgrade(lut);
-        let mut cache = self
-            .cached_lut
-            .lock()
-            .unwrap_or_else(|err| err.into_inner());
-        if let Some((previous, view)) = cache.as_ref()
-            && previous.ptr_eq(&key)
-        {
-            return view.clone();
-        }
-        let device = &self.context.device;
-        let queue = &self.context.queue;
-        let lut_data = &lut.data;
-        let size = lut.size;
-        let mut rgba_lut_data_f16 = Vec::with_capacity(lut_data.len() / 3 * 4);
-        for chunk in lut_data.as_chunks::<3>().0 {
-            rgba_lut_data_f16.push(f16::from_f32(chunk[0]));
-            rgba_lut_data_f16.push(f16::from_f32(chunk[1]));
-            rgba_lut_data_f16.push(f16::from_f32(chunk[2]));
-            rgba_lut_data_f16.push(f16::ONE);
-        }
-        let lut_texture = device.create_texture_with_data(
-            queue,
-            &wgpu::TextureDescriptor {
-                label: Some("LUT 3D Texture"),
-                size: wgpu::Extent3d {
-                    width: size,
-                    height: size,
-                    depth_or_array_layers: size,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D3,
-                format: wgpu::TextureFormat::Rgba16Float,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            },
-            TextureDataOrder::MipMajor,
-            bytemuck::cast_slice(&rgba_lut_data_f16),
-        );
-        let view = lut_texture.create_view(&Default::default());
-        *cache = Some((key, view.clone()));
-        view
-    }
-
     /// Whether this processor was made on `context`'s device.
     pub fn uses(&self, context: &GpuContext) -> bool {
         Arc::ptr_eq(&self.context.device, &context.device)
@@ -10459,7 +10412,6 @@ impl GpuProcessor {
             unprepared_layer_pipelines: variant_table(),
             #[cfg(test)]
             legacy_curve_pipelines: variant_table(),
-            cached_lut: Mutex::new(None),
             dummy_lut_view,
             dummy_lut_sampler,
             no_lut_shaper,
@@ -13270,9 +13222,47 @@ impl GpuProcessor {
             );
         }
 
-        let lut_texture_view = match &request.lut {
-            Some(lut) => self.lut_view(lut),
-            None => self.dummy_lut_view.clone(),
+        let (lut_texture_view, lut_sampler) = if let Some(lut_arc) = &request.lut {
+            let lut_data = &lut_arc.data;
+            let size = lut_arc.size;
+            let mut rgba_lut_data_f16 = Vec::with_capacity(lut_data.len() / 3 * 4);
+            for chunk in lut_data.as_chunks::<3>().0 {
+                rgba_lut_data_f16.push(f16::from_f32(chunk[0]));
+                rgba_lut_data_f16.push(f16::from_f32(chunk[1]));
+                rgba_lut_data_f16.push(f16::from_f32(chunk[2]));
+                rgba_lut_data_f16.push(f16::ONE);
+            }
+            let lut_texture = device.create_texture_with_data(
+                queue,
+                &wgpu::TextureDescriptor {
+                    label: Some("LUT 3D Texture"),
+                    size: wgpu::Extent3d {
+                        width: size,
+                        height: size,
+                        depth_or_array_layers: size,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D3,
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                },
+                TextureDataOrder::MipMajor,
+                bytemuck::cast_slice(&rgba_lut_data_f16),
+            );
+            let view = lut_texture.create_view(&Default::default());
+            let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+                address_mode_u: wgpu::AddressMode::ClampToEdge,
+                address_mode_v: wgpu::AddressMode::ClampToEdge,
+                address_mode_w: wgpu::AddressMode::ClampToEdge,
+                mag_filter: wgpu::FilterMode::Nearest,
+                min_filter: wgpu::FilterMode::Nearest,
+                ..Default::default()
+            });
+            (view, sampler)
+        } else {
+            (self.dummy_lut_view.clone(), self.dummy_lut_sampler.clone())
         };
         let lut_shaper = request
             .lut
@@ -14497,7 +14487,7 @@ impl GpuProcessor {
                 });
                 bind_group_entries.push(wgpu::BindGroupEntry {
                     binding: 4 + MAX_MASK_BINDINGS,
-                    resource: wgpu::BindingResource::Sampler(&self.dummy_lut_sampler),
+                    resource: wgpu::BindingResource::Sampler(&lut_sampler),
                 });
 
                 bind_group_entries.push(wgpu::BindGroupEntry {
