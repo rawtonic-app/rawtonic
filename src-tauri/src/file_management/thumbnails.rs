@@ -1130,23 +1130,75 @@ fn retouched_base<'a>(
     }
 }
 
-/// A RAW's embedded preview (`safe_embedded_preview_fallback_shared`) and
+/// A RAW's embedded preview (scaled where possible) and
 /// the mapping it was read from, for the steps after it
 /// (`embedded_in_camera_crop`) to read the same file through it instead of
 /// opening it again. The preview's byte ranges are read ahead of the
 /// mapping in a few large reads (`preview_ranges`: a share's mapping waits
 /// for the network fault by fault).
-fn embedded_raw_preview_and_file(source_path: &Path) -> Option<(DynamicImage, MappedRaw)> {
+fn embedded_raw_preview_and_file(
+    source_path: &Path,
+    settings: &AppSettings,
+) -> Option<(DynamicImage, MappedRaw)> {
     let (mmap, metadata) =
         rawtonic_engine::file_io::read_preview_mapped_with_metadata(source_path).ok()?;
     // The mapped file's own size and time (`camera_crop::crops_in`).
     let stamp = metadata.modified().ok().map(|time| (metadata.len(), time));
     let file: image_loader::SharedBytes = Arc::new(mmap);
-    let preview = image_loader::safe_embedded_preview_fallback_shared(
-        file.clone(),
-        &source_path.to_string_lossy(),
-    )?;
-    Some((preview, MappedRaw { file, stamp }))
+    let raw = MappedRaw { file, stamp };
+    let path = source_path.to_string_lossy();
+    let large = settings.medium_thumbnail_resolution.unwrap_or(1280);
+    let small = settings.small_thumbnail_resolution.unwrap_or(480);
+    let preview = std::panic::catch_unwind(|| {
+        // Zero leaves the corresponding tile at its original size.
+        if large == 0 || small == 0 {
+            return None;
+        }
+        scaled_camera_preview(&raw, &path, large.max(small))
+    })
+    .ok()
+    .flatten()
+    .or_else(|| image_loader::safe_embedded_preview_fallback_shared(raw.file.clone(), &path))?;
+    Some((preview, raw))
+}
+
+/// Use the same first camera JPEG and orientation as the full read. If it
+/// needs a crop, keep the original pixel grid for the crop's rounding. The
+/// ORF helper likewise returns only uncropped maker-note previews.
+fn scaled_camera_preview(raw: &MappedRaw, path: &str, size: u32) -> Option<DynamicImage> {
+    let bytes: &[u8] = (*raw.file).as_ref();
+    let (jpeg, orientation) = if let Some(jpeg) = image_loader::raf_embedded_jpeg(bytes) {
+        (jpeg, image_loader::exif_orientation(jpeg))
+    } else if let Some(jpeg) = image_loader::tiff_jpeg_previews(bytes).and_then(|mut j| j.next()) {
+        (jpeg, image_loader::exif_orientation(bytes))
+    } else if let Some(pair) = image_loader::orf_embedded_jpeg(bytes) {
+        pair
+    } else {
+        let (jpeg, orientation) = rawtonic_engine::preview_ranges::mapped_cr3_preview(bytes)?;
+        (jpeg, Some(orientation))
+    };
+    // Keep two samples per output pixel for the final linear-light
+    // Lanczos reduction. Keep the old decoder for smaller previews.
+    let header = turbojpeg::read_header(jpeg).ok()?;
+    let want = size.checked_mul(2)?;
+    if header.width.max(header.height) <= want as usize {
+        return None;
+    }
+    let crops = rawtonic_engine::camera_crop::crops_in(path, &raw.file, raw.stamp);
+    if rawtonic_engine::camera_crop::initial_crop(&serde_json::Value::Null, &crops).is_some() {
+        return None;
+    }
+    // Reductions to half size or below lose more colour on fine detail.
+    // Keep at least 5/8, the next DCT step, even for a small grid.
+    let minimum = (header.width.max(header.height) as u32 * 5).div_ceil(8);
+    let image = decode_tile_jpeg(jpeg, &header, want.max(minimum), true)?;
+    Some(match orientation {
+        Some(o) if o > 1 => rawtonic_rawdecode::orientation::apply_orientation(
+            image,
+            rawler::Orientation::from_u16(o),
+        ),
+        _ => image,
+    })
 }
 
 /// A RAW's mapping and the `camera_crop::FileStamp` of the file mapped.
@@ -1685,7 +1737,7 @@ fn develop_thumbnail_with_options(
         && adjustments.is_null()
         && preloaded_image.is_none()
         && !always_decode_raw
-        && let Some((preview, file)) = embedded_raw_preview_and_file(&source_path)
+        && let Some((preview, file)) = embedded_raw_preview_and_file(&source_path, &settings)
     {
         *embedded = true;
         return Ok(embedded_in_camera_crop(
@@ -2303,7 +2355,16 @@ fn single_scan(jpeg: &[u8]) -> bool {
 /// (`decodes_as_tile`, `single_scan`).
 fn decode_jpeg_covering(jpeg: &[u8], size: u32) -> Option<DynamicImage> {
     let header = turbojpeg::read_header(jpeg).ok()?;
-    if !decodes_as_tile(&header) || !single_scan(jpeg) {
+    decode_tile_jpeg(jpeg, &header, size, false)
+}
+
+fn decode_tile_jpeg(
+    jpeg: &[u8],
+    header: &turbojpeg::DecompressHeader,
+    size: u32,
+    exact_aspect: bool,
+) -> Option<DynamicImage> {
+    if !decodes_as_tile(header) || !single_scan(jpeg) {
         return None;
     }
     let (width, height) = (header.width as f64, header.height as f64);
@@ -2312,6 +2373,11 @@ fn decode_jpeg_covering(jpeg: &[u8], size: u32) -> Option<DynamicImage> {
     let factor =
         crate::embedded_still::decode_scale((header.width as u32, header.height as u32), want);
     let scaled = header.scaled(factor);
+    // Rounding a partial DCT block up can change the final tile by one
+    // pixel. Library cache entries must keep their original dimensions.
+    if exact_aspect && scaled.width * header.height != scaled.height * header.width {
+        return None;
+    }
     let mut decompressor = turbojpeg::Decompressor::new().ok()?;
     decompressor.set_scaling_factor(factor).ok()?;
     let mut pixels = vec![0u8; 3 * scaled.width * scaled.height];
@@ -5371,6 +5437,59 @@ mod source_preview_tests {
         assert!(read_import_source(&card.join("GONE.DNG")).is_none());
     }
 
+    #[test]
+    fn scaled_library_tiles_keep_the_camera_orientation_and_colours() {
+        let directory = tempfile::tempdir().unwrap();
+        let raw = directory.path().join("rotated.DNG");
+        let bytes = raw_with_embedded_jpeg(&jpeg_bytes(2400, 1600), 6);
+        fs::write(&raw, &bytes).unwrap();
+        let settings = AppSettings {
+            small_thumbnail_resolution: Some(240),
+            medium_thumbnail_resolution: Some(600),
+            ..Default::default()
+        };
+        let (tile, _) = embedded_raw_preview_and_file(&raw, &settings).unwrap();
+        assert_eq!(tile.dimensions(), (1000, 1500));
+        let full =
+            image_loader::safe_embedded_preview_fallback(&bytes, &raw.to_string_lossy()).unwrap();
+        assert_eq!(full.dimensions(), (1600, 2400));
+        for size in [240, 600] {
+            let pixels = |image| {
+                image::load_from_memory(&encode_thumbnail(image, size).unwrap())
+                    .unwrap()
+                    .to_rgb8()
+            };
+            let (a, b) = (pixels(&tile), pixels(&full));
+            assert_eq!(a.dimensions(), b.dimensions());
+            let delta = a
+                .iter()
+                .zip(b.iter())
+                .map(|(&x, &y)| u64::from(x.abs_diff(y)))
+                .sum::<u64>();
+            assert!(delta < 3 * a.len() as u64);
+        }
+        assert_eq!(fs::read(&raw).unwrap(), bytes);
+    }
+
+    #[test]
+    fn library_tiles_keep_the_full_decode_when_dct_rounding_changes_the_shape() {
+        let directory = tempfile::tempdir().unwrap();
+        let raw = directory.path().join("odd.DNG");
+        fs::write(&raw, raw_with_embedded_jpeg(&jpeg_bytes(1601, 1200), 1)).unwrap();
+        let settings = AppSettings {
+            small_thumbnail_resolution: Some(200),
+            medium_thumbnail_resolution: Some(400),
+            ..Default::default()
+        };
+        assert_eq!(
+            embedded_raw_preview_and_file(&raw, &settings)
+                .unwrap()
+                .0
+                .dimensions(),
+            (1601, 1200)
+        );
+    }
+
     /// The import grid's tile of a RAW on a card is made from the embedded
     /// JPEG's byte ranges alone (`import_tile_image`), decoded at a DCT
     /// scale: the same photograph, turned and sized as the full read made
@@ -6094,7 +6213,9 @@ mod thumbnail_queue_tests {
             if !is_raw_file(&name) {
                 continue;
             }
-            let Some((preview, stamped)) = embedded_raw_preview_and_file(&path) else {
+            let Some((preview, stamped)) =
+                embedded_raw_preview_and_file(&path, &AppSettings::default())
+            else {
                 continue;
             };
             let unstamped = MappedRaw {
