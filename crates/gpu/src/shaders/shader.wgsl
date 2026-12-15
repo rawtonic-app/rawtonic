@@ -4908,7 +4908,7 @@ fn lower_highlights(
     color: vec3<f32>, pixel_luma: f32, coords: vec2<i32>, scale: f32, is_raw: u32, adj: f32
 ) -> vec3<f32> {
     let level = log2(pixel_luma) + adjustments.global.baseline_exposure;
-    if (level <= -2.75) {
+    if (level <= -3.25) {
         return color;
     }
 
@@ -4947,11 +4947,13 @@ fn lower_highlights(
     let detail = -sum / weights * smoothstep(0.65, 0.95, support / 32.0);
     let base = level - detail;
     let z = detail / HL_RANGE_EV;
-    let gain = 0.30 * detail * exp(-z * z);
-    let weight = smoothstep(-2.75, 0.0, base);
-    let pull = weight * (0.85 - gain) + 0.70 * max(base, 0.0);
+    let gain = 0.80 * detail * exp(-z * z);
+    let weight = smoothstep(-3.25, -0.25, base);
+    // The shoulder keeps compressing above white, where the display
+    // curve would otherwise discard recoverable texture.
+    let pull = weight * (1.05 - gain) + 0.70 * max(base, 0.0);
     let amount = pow(min(-adj / HL_K100, 1.0), HL_V2_AMOUNT_EXPONENT);
-    let ratio = exp2(-amount * pull * smoothstep(-2.75, -2.25, level));
+    let ratio = exp2(-amount * pull * smoothstep(-3.25, -2.75, level));
     let blowout = smoothstep(CR_HIGHLIGHTS_DESAT_START, CR_HIGHLIGHTS_DESAT_END, pixel_luma)
         * (-adj) * CR_HIGHLIGHTS_DESAT;
     return mix(color * ratio, vec3<f32>(pixel_luma * ratio), blowout);
