@@ -4,6 +4,12 @@ Park after two rounds. The final candidate meets the contrast target on val.
 It raises Halo90 on chk by 0.269 L*, darkens chk by 1.32 L* beyond the
 reference and reduces skin contrast retention on both sets.
 
+This is an experimental branch only. Do not merge it. Saved edits with
+negative Highlights from tone version 24 onwards can change on this branch.
+Under the pre-1.0 rendering rule in AGENTS.md, an intended pixel change
+replaces the existing behaviour only after passing and blessing the photo
+gate. No new recipe version is introduced.
+
 ## Highlights −100
 
 Medians across photos, measured on the Mac mini with Metal. Drop and Halo90
