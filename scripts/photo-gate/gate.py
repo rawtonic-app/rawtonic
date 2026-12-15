@@ -14,6 +14,7 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+from functools import cache
 from pathlib import Path
 
 import detail
@@ -295,23 +296,23 @@ def ref_png(refs, pid, name):
     return refs / "refs" / pid / f"{name}.png"
 
 
-def _metrics_cached(rdir, pid, reg_key, edits, refs, reg, bases, mask=None, store=True, alternate=None):
+def _metrics_cached(rdir, pid, reg_key, edits, refs, reg, bases, *, sources, aligned_sources, mask=None, store=True):
     """Window arrays and summaries of every edit of one rendered photo under registration `reg`; the cache is
     used only while every render and reference it was made from is unchanged. bases: edit -> the Camera Raw
     default render its change is measured from (`def`, or a default of the edit's own reference batch).
-    mask: measure only these reference pixels too (`reg_key` must name it); store=False: no cache."""
+    mask: measure only these reference pixels too (`reg_key` must name it); store=False: no cache.
+    sources supplies hashes for cache validation; aligned_sources loads pixels only when needed."""
     import numpy as np
     import measure
-    alternate = alternate or {}
 
     def reference_hash(edit):
-        return alternate[edit].source.sha256 if edit in alternate else sha256_file(ref_png(refs, pid, edit))
+        return sources[edit].sha256 if edit in sources else sha256_file(ref_png(refs, pid, edit))
 
     def base_hash(edit):
-        return (alternate[edit].source.base_sha256 if edit in alternate
+        return (sources[edit].base_sha256 if edit in sources
                 else sha256_file(ref_png(refs, pid, bases[edit])))
 
-    if alternate:
+    if sources:
         reg_key += f"-source-reg{measure.REG_VERSION}"
     # a cache made without the optional FLIP package lacks its column: it is named apart, so installing FLIP fills it
     cache = rdir / pid / f"metrics-v{measure.METRIC_VERSION}-{reg_key}{'' if measure._flip else '-noflip'}.npz"
@@ -328,6 +329,7 @@ def _metrics_cached(rdir, pid, reg_key, edits, refs, reg, bases, mask=None, stor
             d = np.load(cache)
             wins = {e: {k.split("__", 1)[1]: d[k] for k in d.files if k.split("__", 1)[0] == e} for e in summ}
             return summ, wins
+    alternate = aligned_sources() if sources else {}
     mx, my, valid = measure.maps(reg)
     reg_valid = valid
     if mask is not None:
@@ -385,21 +387,26 @@ def measure_photo(job):
     refs, new_dir = Path(refs), Path(new_dir)
     base_dir = Path(base_dir) if base_dir else None
     out = {"id": pid, "results": {}, "base": {}, "crops": []}
+
+    @cache
+    def aligned_sources():
+        return reference_sources.align(source_root, photo, sources, measure.load16(ref_png(refs, pid, "def")))
+
     try:
-        alternate = reference_sources.align(
-            source_root, photo, sources, measure.load16(ref_png(refs, pid, "def"))) if sources else {}
         # a baseline from before an edit was added has no render of it: the edits it has are compared as usual,
         # the new ones are measured without a baseline (decide() fails an ordinary run on them, a bless records them)
         if base_dir is not None and not own and not (base_dir / pid / "def.png").exists():
             own = True
         if base_dir is None or own:
             new_reg = registration(new_dir, pid, refs)
-            summ, wins = _metrics_cached(new_dir, pid, "own", edits, refs, new_reg, bases, alternate=alternate)
+            summ, wins = _metrics_cached(new_dir, pid, "own", edits, refs, new_reg, bases,
+                                        sources=sources, aligned_sources=aligned_sources)
             out["results"] = {e: dict(s, worse_windows=[], **_unregistered(new_reg)) for e, s in summ.items()}
             return out
         known = [e for e in edits if (base_dir / pid / f"{e}.png").exists()]
         base_reg = registration(base_dir, pid, refs)
-        bsum, bwin = _metrics_cached(base_dir, pid, "own", known, refs, base_reg, bases, alternate=alternate)
+        bsum, bwin = _metrics_cached(base_dir, pid, "own", known, refs, base_reg, bases,
+                                     sources=sources, aligned_sources=aligned_sources)
         out["base"] = bsum
         same = len(known) == len(edits) and all(
             sha256_file(new_dir / pid / f"{e}.png") == bsum[e]["render_sha256"] for e in edits)
@@ -424,7 +431,8 @@ def measure_photo(job):
         bmx, bmy, bvalid = measure.maps(base_reg)
         nmx, nmy, nvalid = measure.maps(reg)
         valid = nvalid & bvalid   # where both renders were registered (without a move both masks are the same)
-        nsum, nwin = _metrics_cached(new_dir, pid, key, edits, refs, reg, bases, alternate=alternate)
+        nsum, nwin = _metrics_cached(new_dir, pid, key, edits, refs, reg, bases,
+                                     sources=sources, aligned_sources=aligned_sources)
         standalone = None
         if moved:
             # the comparison measures both renders on the reference pixels both cover: a reframed render that covers
@@ -432,9 +440,9 @@ def measure_photo(job):
             # and read as worse there. The render's own numbers (its whole coverage) are what a bless records.
             standalone = nsum
             nsum, nwin = _metrics_cached(new_dir, pid, f"{key}-shared-" + bsum["def"]["render_sha256"][:12], edits,
-                                         refs, reg, bases, mask=bvalid, alternate=alternate)
+                                         refs, reg, bases, mask=bvalid, sources=sources, aligned_sources=aligned_sources)
             bsum, bwin = _metrics_cached(base_dir, pid, "shared", known, refs, base_reg, bases, mask=nvalid,
-                                         store=False, alternate=alternate)
+                                         store=False, sources=sources, aligned_sources=aligned_sources)
             out["base"] = bsum
         win, ys, xs = measure.window_grid(base_reg["ref"][1], base_reg["ref"][0])
         def_unchanged = nsum["def"]["render_sha256"] == bsum["def"]["render_sha256"]
@@ -472,7 +480,7 @@ def measure_photo(job):
             out["results"][e] = s
             if s["unchanged"] and (def_unchanged or not prefix):
                 continue
-            selected = alternate.get(e)
+            selected = aligned_sources()[e] if e in sources else None
             ref = selected.edit if selected else (
                 ref_def if e == "def" else measure.Reference(measure.load16(ref_png(refs, pid, e))))
             overlap = valid & selected.valid if selected else valid
@@ -822,6 +830,8 @@ def main():
         ids, partial = sorted(want), True
     source_root = Path(a.refs).resolve()
     try:
+        if a.holdout and (source_root / f"{split}-reference-sources.tsv").exists():
+            raise ValueError(f"{split}-reference-sources.tsv is forbidden for holdouts (Camera Raw only)")
         sources, source_hash = reference_sources.load_sources(
             source_root, split, {(e["id"], e["edit"]) for e in edits if photos[e["id"]]["split"] == split})
         for (pid, edit), source in sources.items():
@@ -831,6 +841,7 @@ def main():
             for path, digest in ((target, source.sha256), (neutral, source.base_sha256)):
                 if sha256_file(path) != digest:
                     raise ValueError(f"{pid}/{edit}: {source.source} {path.name} SHA-256 mismatch")
+                reference_sources.check_srgb(path)
     except (OSError, ValueError) as error:
         sys.exit(f"photo-gate: FAIL: reference sources: {error}")
     run_edits = [e for e in edits if e["id"] in ids]
