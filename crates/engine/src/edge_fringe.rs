@@ -1877,6 +1877,67 @@ mod tests {
     }
 
     #[test]
+    fn both_stages_use_the_original_fringe_weight() {
+        let (w, h) = (67, 50);
+        // Force the CPU path while retaining luminance preservation and colour lines.
+        let plan = Plan {
+            gpu: false,
+            axial: None,
+            ..plan_of(VERSION, 0.0, 1.0)
+        };
+        let input = misregistered_patches(w as u32, h as u32, 0).into_raw();
+        let mut first = input.clone();
+        suppress_with_fades(&mut first, w, h, 3, plan.radius, plan.keep_luminance);
+        let mut combined = input.clone();
+        apply(&mut combined, w, h, 3, plan).unwrap();
+
+        let luminance = suppress_tile(&input, w, h, 3, plan.radius, 0..h, 0..w);
+        let lines = colour_line_tile(
+            &first,
+            w,
+            h,
+            3,
+            plan.radius,
+            0..h,
+            0..w,
+            &mut LineScratch::default(),
+        );
+        let pixel = |data: &[f32], i: usize| [data[i * 3], data[i * 3 + 1], data[i * 3 + 2]];
+        let mut shared_pixels = 0;
+        for (i, red, blue) in luminance {
+            let before = pixel(&input, i);
+            let weight = fringe_weight(before);
+            if !(0.0..1.0).contains(&weight) || weight == 0.0 {
+                continue;
+            }
+            let target = [red, before[1].max(0.0), blue];
+            let intermediate = pixel(&first, i);
+            assert_eq!(
+                intermediate,
+                fringe_result(before, target, plan.keep_luminance, weight),
+                "luminance stage at pixel {i}"
+            );
+            if let Some(&(_, target)) = lines.iter().find(|&&(index, _)| index == i) {
+                let expected = fringe_result(intermediate, target, plan.keep_luminance, weight);
+                let reweighted = fringe_result(
+                    intermediate,
+                    target,
+                    plan.keep_luminance,
+                    fringe_weight(intermediate),
+                );
+                assert_eq!(pixel(&combined, i), expected, "colour lines at pixel {i}");
+                if expected != reweighted && expected != intermediate {
+                    shared_pixels += 1;
+                }
+            }
+        }
+        assert!(
+            shared_pixels > 0,
+            "fixture must distinguish the two weights"
+        );
+    }
+
+    #[test]
     fn the_stages_match_the_reference_bit_for_bit() {
         // The tiles of `w`-wide rows `rows` of `tile` columns each, their
         // changes in pixel order.
