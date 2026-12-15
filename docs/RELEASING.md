@@ -10,7 +10,32 @@ scripts/release.sh --publish 0.1.0-alpha.12   # only on the user's word: publish
 
 The release run never publishes a release, pushes a tag or deploys the website: it stops at a draft prerelease (`gh release create --draft --prerelease`) and a website branch. Read the summary table, the generated notes and the website branch, edit the draft on GitHub where needed; `--publish` follows only on the user's word. Do not publish while parity or benchmark gates are open (AGENTS.md).
 
-Before running it, prepare the release introduction and any curated notes under `## Unreleased` in `CHANGELOG.md` and merge them. The bump turns that text into `## VERSION — DATE`, adds the `changelog.d/<ticket>.md` fragments to their matching subsections in ticket filename order, and removes the consumed fragments in the same commit. The combined section is bundled into the app (What's new). Use both sources when drafting the release introduction and website summary. Use the publish day as the date (`--date`). In the same task write the website's What's new: in the website clone (`RAWTONIC_WEBSITE_DIR`), on a branch `release-VERSION` from its `origin/main`, `release.json` `whatsNew` = `{"version": VERSION, "en": {…}, "de": {…}}`, each language with a one-line `summary`, three `items` (`title`, `text`, plain text) and a `note` (how to update; what changes for existing edits), from the CHANGELOG section; German as on the rest of the site (du, the app's German labels). Bring the docs pages of the tools the release changes up to date in the same task, en and de, on a website branch `docs-*` (or on `release-VERSION`): the `docs` stage refuses the run otherwise. Also read every sentence on the site that names the previous release: `node scripts/build.mjs --strict` refuses an older version outside an element marked `data-history` (website README, Release). Commit on that branch (push it if the release runs on another machine) and switch the clone back to `main` (`git switch main`): the `site` stage checks the branch out in its own worktree, which Git refuses while the clone has it. `preflight` refuses a run, before the builds, while the branch is missing, checked out elsewhere, or without this version's `whatsNew`; the `site` stage only adds the facts and checks.
+## Preview after each merge
+
+The **Release preview** workflow writes a read-only summary on each push to main. It groups committed `changelog.d` fragments as the version bump will, includes Unreleased text and keeps any bumped section visible until publication. Check the listed English and German pages as changes land. The report uses the release check's tool groups, paths and terms, comparing the public website's main and open `docs-*` branches with the last published release. A pending page is a prompt to review the wording. Only the release's `docs` stage checks the actual release branch and enforces coverage. Invalid fragments and unavailable comparisons fail the preview job.
+
+To reproduce with an up-to-date website clone and the latest published tag, run
+
+```sh
+python3 scripts/release/preview.py --prev-tag v0.1.0-beta.2 --website "$RAWTONIC_WEBSITE_DIR"
+```
+
+The local command reads HEAD and also considers local website `docs-*` branches. It does not consume fragments or change either checkout.
+
+## One PR for the introduction and version bump
+
+Prepare the introduction as UTF-8 Markdown prose without headings outside the worktree. After preparing the website as described below, run these steps with the intended publication date and version.
+
+```sh
+scripts/release.sh --only preflight 0.1.0-beta.3
+scripts/release.sh --only bump --intro /path/to/intro.md --date 2026-12-20 0.1.0-beta.3
+# Copy the full merge SHA from the resume command in the summary.
+scripts/release.sh --no-bump --sha MERGE_SHA 0.1.0-beta.3
+```
+
+The bump prepends the introduction to any existing Unreleased text. Before calling `ship.sh`, it reconstructs the exact CHANGELOG from the PR base, the introduction and each original fragment. The deleted files must match the consumed fragments exactly. Only those paths get individual `--allow-revert` entries. Keep the same intro and date for retries. The joint PR goes through one full check and independent review. Keep main stable during the release merge. Each invocation reports preparation through `source` and the main run from `prev` separately in wall seconds. Time manual writing separately.
+
+The bump turns that text into `## VERSION — DATE`, adds the `changelog.d/<ticket>.md` fragments to their matching subsections in ticket filename order, and removes the consumed fragments in the same commit. The combined section is bundled into the app (What's new). Use both sources when drafting the release introduction and website summary. Use the publish day as the date (`--date`). In the same task write the website's What's new: in the website clone (`RAWTONIC_WEBSITE_DIR`), on a branch `release-VERSION` from its `origin/main`, `release.json` `whatsNew` = `{"version": VERSION, "en": {…}, "de": {…}}`, each language with a one-line `summary`, three `items` (`title`, `text`, plain text) and a `note` (how to update; what changes for existing edits), from the CHANGELOG section; German as on the rest of the site (du, the app's German labels). Bring the docs pages of the tools the release changes up to date in the same task, en and de, on a website branch `docs-*` (or on `release-VERSION`): the `docs` stage refuses the run otherwise. Also read every sentence on the site that names the previous release: `node scripts/build.mjs --strict` refuses an older version outside an element marked `data-history` (website README, Release). Commit on that branch (push it if the release runs on another machine) and switch the clone back to `main` (`git switch main`): the `site` stage checks the branch out in its own worktree, which Git refuses while the clone has it. `preflight` refuses a run, before the builds, while the branch is missing, checked out elsewhere, or without this version's `whatsNew`; the `site` stage only adds the facts and checks.
 
 ## What it does
 
@@ -51,11 +76,27 @@ After `prev`, three chains run in parallel: the Mac chain (Apple Silicon build �
 
 Announcements stay by hand.
 
+## Verified candidate on the signing Mac
+
+After the joint PR, use its full merge SHA and the intended version. The first command replaces the immediate draft step above. Run it early with the usual release inputs, including the documentation demo. Repeat any comparison or documentation options on both runs.
+
+```sh
+scripts/release.sh --no-bump --sha MERGE_SHA --no-draft 0.1.0-beta.3
+# Review the local results, notes and website branch. Leave the work folder intact.
+scripts/release.sh --no-bump --sha MERGE_SHA 0.1.0-beta.3
+```
+
+The first run builds, signs and notarizes as usual, runs the full comparisons and smokes (including `ident`, `linux-smoke`, GUI and `docs-shots`), prepares the website locally and scans credentials after generating notes. It records no `draft.ok`. Keep the private `WORK/state/candidate.json` and the trusted checksum beside the version directory (`WORK.candidate.sha256`) on this Mac. These protect against changed or missing files under WORK. They assume the local account, scripts and checksum are trusted. Never attach them to a release.
+
+On resume, the Mac needs the same inputs, GitHub access, the website clone and the Linux host. It verifies the selected previous release, tool versions, scripts, worktrees, Windows run, stage results and logs, test inputs and the complete asset directory against the record and SHA256SUMS. A matching run scans credentials again and creates only the draft. Review and edit the draft text on GitHub before publishing. Publication still requires the user's word and a separate `--publish`.
+
+Changed inputs rerun their checks and dependent steps. For example, a changed recipe reruns identity and the credential scan, and new website docs rerun docs, screenshots, the website build and the scan. A refresh stops for review, so repeat the second command for the draft. Changed build inputs (including SHA, previous release, tools or scripts), incomplete prebuilds and altered evidence stop reuse. Investigate and rebuild with a fresh `RAWTONIC_RELEASE_WORK` parent. Free the website release branch first if the old worktree still holds it. Keep the prebuild and release-day timings separate. No speedup is assumed.
+
 ## Reruns
 
 A full run takes about an hour, most of it the Windows runner: start it where it survives a closed terminal (`tmux`, `nohup … &`). An interrupted run keeps its markers; a step already running on the Linux host finishes there, and the rerun waits for it (build lock, smoke lock); a remembered Windows run is waited for again. Only one run per version at a time (`WORK/run.lock`).
 
-A rerun with the same version skips every stage that passed. `--from STAGE` redoes that stage and all after it, `--only STAGE` runs one stage (its inputs must exist), e.g. `--only gui` after fixing the QA machine. A failed Windows run is not waited for again: the rerun starts a new one.
+Outside a verified candidate, a rerun with the same version skips every stage that passed. A candidate requires a full pinned run and refuses partial reruns before the draft. `--from STAGE` redoes that stage and all after it, `--only STAGE` runs one stage (its inputs must exist), e.g. `--only gui` after fixing the QA machine. A failed Windows run is not waited for again: the rerun starts a new one.
 
 Other options: `--no-bump` builds `--sha` (default `origin/main`), which must already carry the version and its CHANGELOG section (a hotfix branch, or a rebuild); `--no-draft` stops before `gh release create`; `--prev VERSION` sets the release the identity checks compare with; `--accept-ident-diff` lists identity differences instead of failing — only for an export change the CHANGELOG states; `--docs-reviewed "WHY"` lets `docs` pass with a changed tool's page untouched (after a failed `docs`, run the same command again with it); `--docs-branch B` names the website docs branches to carry.
 

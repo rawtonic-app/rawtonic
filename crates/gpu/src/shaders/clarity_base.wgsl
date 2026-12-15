@@ -180,7 +180,7 @@ fn field_at(p: vec2<i32>) -> f32 {
 
 // One tile's large blur for version 4: the field in alpha (absolute mean
 // log2 luminance, as blur.wgsl stores index 3's), the colour from the
-// full-resolution blur when a tool reads it.
+// colour blur when a tool reads it.
 @compute @workgroup_size(16, 16, 1)
 fn upsample(@builtin(global_invocation_id) id: vec3<u32>) {
     let dims = textureDimensions(tile_out);

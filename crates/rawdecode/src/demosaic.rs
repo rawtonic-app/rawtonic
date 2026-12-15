@@ -1833,7 +1833,7 @@ mod tests {
 
     #[test]
     fn xtrans_point_clamp_preserves_star_peaks_and_trail_contrast() {
-        let (w, h) = (180, 120);
+        let (w, h) = (180, 144);
         let cfa = xtrans();
         let widths = [1.0_f32, 1.3, 1.8, 2.5, 3.5];
         let snrs = [6.0, 9.0, 14.0, 24.0, 45.0];
@@ -1882,16 +1882,22 @@ mod tests {
             *sample = (*sample + normal * noise_sigma(*sample)).max(0.0);
         }
 
-        assert_eq!(noise_blend(&mosaic, w, h, &cfa), 1.0);
-        let on = demosaic(&mosaic, w, h, &cfa);
-        // The CPU control keeps the usual fine-grain smoothing and omits both clamp stages.
-        let mut off = xtrans_cpu(&mosaic, w, h, &cfa, &DirectionalTables::new(&cfa));
+        let blend = noise_blend(&mosaic, w, h, &cfa);
+        assert_eq!(blend, 1.0);
+        let tables = DirectionalTables::new(&cfa);
+        let cleaned = clamp_mosaic(&mosaic, w, h, &cfa, blend, &|| false).unwrap();
+        let mut on = xtrans_cpu(&cleaned, w, h, &cfa, &tables);
+        let mut y: Vec<_> = on.iter().map(luma).collect();
+        clamp_luma(&mut on, &mut y, w, h, blend, &|| false).unwrap();
+        smooth_fine_grain(&mut on, &y, w, h, &|| false).unwrap();
+
+        let mut off = xtrans_cpu(&mosaic, w, h, &cfa, &tables);
         let y: Vec<_> = off.iter().map(luma).collect();
         smooth_fine_grain(&mut off, &y, w, h, &|| false).unwrap();
 
         // Measure contrast in square-root luminance against the same sky region in each render.
         let sky = |image: &[[f32; 3]]| {
-            median(&mut image[106 * w..114 * w].iter().map(luma).collect::<Vec<_>>())
+            median(&mut image[126 * w..134 * w].iter().map(luma).collect::<Vec<_>>())
         };
         let (sky_on, sky_off) = (sky(&on), sky(&off));
         for (row, fwhm) in widths.into_iter().enumerate() {

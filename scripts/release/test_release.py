@@ -16,9 +16,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bump  # noqa: E402
+from test_candidate import Candidate  # noqa: E402,F401
 import docs_check  # noqa: E402
 import gui_smoke  # noqa: E402
 import notes  # noqa: E402
+import preview  # noqa: E402
 import updater_manifest  # noqa: E402
 import website  # noqa: E402
 
@@ -187,6 +189,48 @@ class Bump(unittest.TestCase):
         log = (root / "CHANGELOG.md").read_text()
         self.assertIn("Text.\n\n### Highlights\n\n- x\n\n- Earlier.\n\n- Later.\n\n### Fixes\n\n- Fixed.", log)
         self.assertEqual(list(folder.iterdir()), [])
+
+    def test_joint_release_replays_committed_fragments_before_allowing_deletions(self):
+        root = self.tree()
+        folder = root / "changelog.d"
+        folder.mkdir()
+        paths = ["changelog.d/A.md", "changelog.d/B.md"]
+        for path in paths:
+            (root / path).write_text("### Fixes\n\n- Same text.\n")
+        other = root / "unrelated"
+        other.touch()
+
+        def git(*args):
+            subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                            "-c", "commit.gpgsign=false", *args], cwd=root, check=True, capture_output=True)
+
+        git("init")
+        git("add", ".")
+        git("commit", "-m", "base")
+        git("update-ref", "refs/remotes/origin/main", "HEAD")
+        intro = root / "intro file"
+        intro.write_text("Prepared intro.\n")
+        cmd = [sys.executable, bump.__file__, "0.2.0", "2026-11-02", "--root", str(root), "--intro", str(intro)]
+        subprocess.run(cmd, check=True, capture_output=True)
+        git("commit", "-am", "release")
+        log = root / "CHANGELOG.md"
+        self.assertIn("Prepared intro.\n\nText.", log.read_text())
+        result = subprocess.run([*cmd, "--verify"], check=True, capture_output=True, text=True)
+        self.assertEqual(result.stdout.splitlines(), paths)
+        other.unlink()
+        git("commit", "-am", "foreign deletion")
+        with self.assertRaisesRegex(ValueError, "unrelated"):
+            bump.verify(root, "0.2.0", "2026-11-02", "Prepared intro.")
+        other.touch()
+        git("add", "unrelated")
+        log.write_text(log.read_text().replace("- Same text.", "", 1))
+        git("commit", "-am", "one missing bullet")
+        with self.assertRaisesRegex(ValueError, "CHANGELOG"):
+            bump.verify(root, "0.2.0", "2026-11-02", "Prepared intro.")
+
+    def test_intro_cannot_add_a_release_heading(self):
+        with self.assertRaisesRegex(ValueError, "headings"):
+            bump.bump(self.tree(), "0.2.0", "2026-11-02", "Hello\n## 9.0")
 
     def test_fragments_can_supply_the_whole_unreleased_section(self):
         root = self.tree(unreleased="")
@@ -547,6 +591,42 @@ class DocsCheck(unittest.TestCase):
             rc = docs_check.main(["--app", str(app), "--prev-tag", "v1.0.0", "--head", "HEAD", "--version", "1.1.0",
                                   "--website", str(site), "--site-ref", "docs-2", "--site-ref", "main", *extra])
         return rc, out.getvalue()
+
+    def test_preview_reads_only_committed_fragments_and_keeps_unpublished_sections(self):
+        with tempfile.TemporaryDirectory() as d:
+            app, site, run, write = self.repos(d)
+            run(site, "update-ref", "refs/remotes/origin/main", "main")
+            log = "## Unreleased\n\nIntroduction.\n\n" + (app / "CHANGELOG.md").read_text()
+            write(app, {"CHANGELOG.md": log, "changelog.d/Z.md": "### Fixes\n\n- Last.",
+                        "changelog.d/A.md": "### Fixes\n\n- Shadows and Whites."}, "next")
+            (app / "changelog.d/Z.md").write_text("uncommitted")
+            write(site, {"pages/docs/basic-tone.html": page("exposure", "en", "New.")}, "English only")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                preview.preview(app, "HEAD", "v1.0.0", site)
+            report = out.getvalue()
+            self.assertIn("Pending changelog (2 fragments)", report)
+            self.assertLess(report.index("    - Shadows"), report.index("    - Last."))
+            self.assertIn("CHANGELOG: Shadows and Whites.", report)
+            self.assertIn("exposure: NOT updated: de pages/de/docs/basic-tone.html", report)
+            self.assertIn("Included docs-2", report)
+            self.assertIn("CHANGELOG: AI Denoise is faster.", report)
+            self.assertNotIn("- old", report)
+            self.assertEqual((app / "CHANGELOG.md").read_text(), log)
+            self.assertEqual((app / "changelog.d/Z.md").read_text(), "uncommitted")
+
+    def test_preview_empty_and_invalid_fragments(self):
+        with tempfile.TemporaryDirectory() as d:
+            app, site, run, write = self.repos(d)
+            run(site, "update-ref", "refs/remotes/origin/main", "main")
+            write(app, {"CHANGELOG.md": "## Unreleased\n\n## 1.0.0 — 2026-01-01\n"}, "empty")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                preview.preview(app, "HEAD", "v1.0.0", site)
+            self.assertIn("No pending entries.", out.getvalue())
+            write(app, {"changelog.d/B.md": "bad"}, "invalid fragment")
+            with self.assertRaisesRegex(ValueError, "changelog.d/B.md"):
+                preview.preview(app, "HEAD", "v1.0.0", site)
 
     def test_changed_tools_need_their_pages_updated_in_both_languages(self):
         with tempfile.TemporaryDirectory() as d:

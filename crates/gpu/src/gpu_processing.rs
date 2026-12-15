@@ -5227,6 +5227,7 @@ struct DisplayTargets {
 pub struct GpuProcessor {
     context: GpuContext,
     blur_bgl: wgpu::BindGroupLayout,
+    colour_grid: [wgpu::ComputePipeline; 4],
     h_blur_pipeline: wgpu::ComputePipeline,
     v_blur_pipeline: wgpu::ComputePipeline,
     blur_params_buffer: wgpu::Buffer,
@@ -6330,14 +6331,14 @@ struct BlurTile {
     bytes: usize,
 }
 
-/// What a tile's large blur holds: the full-resolution blur (Clarity up to
-/// version 3, Dehaze, Glow), or Clarity version 4's block field (version 5:
-/// its level fields read at each pixel's level) in alpha (`clarity_base`),
-/// with the full-resolution colour when Dehaze or Glow read it.
+/// Without a field, distinguish grid colour from the full blur used by
+/// legacy Clarity, even if the photo and tile are the same. With a field
+/// in alpha, the photo dimensions already determine the colour grid step.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum LargeBlur {
     #[default]
     Full,
+    ColourGrid,
     Field,
     FieldAndColour,
     LevelField,
@@ -9868,31 +9869,28 @@ impl GpuProcessor {
             immediate_size: 0,
         });
 
-        let h_blur_pipeline = create_compute_pipeline(
-            device,
-            &wgpu::ComputePipelineDescriptor {
-                label: Some("Horizontal Blur Pipeline"),
-                layout: Some(&blur_pipeline_layout),
-                module: &blur_shader_module,
-                entry_point: Some("horizontal_blur"),
-                compilation_options: Default::default(),
-                cache: None,
-            },
-            CompileWeight::Tiny,
-        )?;
-
-        let v_blur_pipeline = create_compute_pipeline(
-            device,
-            &wgpu::ComputePipelineDescriptor {
-                label: Some("Vertical Blur Pipeline"),
-                layout: Some(&blur_pipeline_layout),
-                module: &blur_shader_module,
-                entry_point: Some("vertical_blur"),
-                compilation_options: Default::default(),
-                cache: None,
-            },
-            CompileWeight::Tiny,
-        )?;
+        let blur_pipeline = |entry| {
+            create_compute_pipeline(
+                device,
+                &wgpu::ComputePipelineDescriptor {
+                    label: Some(entry),
+                    layout: Some(&blur_pipeline_layout),
+                    module: &blur_shader_module,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    cache: None,
+                },
+                CompileWeight::Tiny,
+            )
+        };
+        let h_blur_pipeline = blur_pipeline("horizontal_blur")?;
+        let v_blur_pipeline = blur_pipeline("vertical_blur")?;
+        let colour_grid = [
+            blur_pipeline("reduce_colour")?,
+            blur_pipeline("grid_horizontal")?,
+            blur_pipeline("grid_vertical")?,
+            blur_pipeline("expand_colour")?,
+        ];
 
         let blur_params_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Blur Params Buffer"),
@@ -10322,6 +10320,7 @@ impl GpuProcessor {
         let processor = Self {
             context,
             blur_bgl,
+            colour_grid,
             h_blur_pipeline,
             v_blur_pipeline,
             blur_params_buffer,
@@ -13755,7 +13754,7 @@ impl GpuProcessor {
             .saturating_sub(TILE_OVERLAP);
         // Clarity version 4 reads its base from the block field, made once
         // for the input and kept with the blurs (`clarity_base`); Dehaze and
-        // Glow still need the large blur's colour at full resolution.
+        // Glow also need the large blur's colour at every pixel.
         let large_colour = large_blur_colour(adjustments);
         let clarity_passes = if (clarity_v4(adjustments) || dehaze_level_field(adjustments))
             && blur_requirements[3]
@@ -13993,7 +13992,20 @@ impl GpuProcessor {
         // The tonal blur before that pass replaces its alpha, as large as a
         // tile's input region.
         let mut tonal_target: Option<wgpu::TextureView> = None;
+        // At least four blocks per sigma. Legacy Clarity can read
+        // the large blur itself (colour or log), so keep it full size.
+        let wide_radius = (40.0 * scale).ceil() as u32;
+        let grid_colour = wide_radius >= 64
+            && large_colour
+            && (clarity_field.is_some()
+                || (adjustments.global.clarity == 0.0
+                    && adjustments
+                        .mask_adjustments
+                        .iter()
+                        .take(adjustments.mask_count as usize)
+                        .all(|m| m.clarity == 0.0)));
         let wanted_large = match (&clarity_field, large_colour, clarity_levels.is_some()) {
+            (None, _, _) if grid_colour => LargeBlur::ColourGrid,
             (None, _, _) => LargeBlur::Full,
             (Some(_), false, false) => LargeBlur::Field,
             (Some(_), true, false) => LargeBlur::FieldAndColour,
@@ -14278,7 +14290,9 @@ impl GpuProcessor {
                         blur_rows_beyond(index, radius, whole_blur_radius, reach, small_reach);
                     let rows_above = beyond.min(input_y_start);
                     let blurred_rows = input_height + rows_above + beyond.min(height - input_y_end);
-                    let ping_pong_view = if blurred_rows > self.tile_output_size.height {
+                    let ping_pong_view = if !(large && grid_colour)
+                        && blurred_rows > self.tile_output_size.height
+                    {
                         &*tall_ping_pong.get_or_insert_with(|| {
                             device
                                 .create_texture(&wgpu::TextureDescriptor {
@@ -14328,63 +14342,86 @@ impl GpuProcessor {
 
                     let mut blur_encoder = device.create_command_encoder(&Default::default());
 
-                    let h_blur_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                        label: Some("H-Blur BG"),
-                        layout: &self.blur_bgl,
-                        entries: &[
-                            wgpu::BindGroupEntry {
-                                binding: 0,
-                                resource: wgpu::BindingResource::TextureView(input_texture_view),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 1,
-                                resource: wgpu::BindingResource::TextureView(ping_pong_view),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 2,
-                                resource: self.blur_params_buffer.as_entire_binding(),
-                            },
-                        ],
-                    });
-
-                    {
-                        let mut cpass = blur_encoder.begin_compute_pass(&Default::default());
-                        cpass.set_pipeline(&self.h_blur_pipeline);
-                        cpass.set_bind_group(0, &h_blur_bg, &[]);
-                        cpass.dispatch_workgroups(
-                            input_width.div_ceil(16),
-                            blurred_rows.div_ceil(16),
-                            1,
-                        );
-                    }
-
-                    let v_blur_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                        label: Some("V-Blur BG"),
-                        layout: &self.blur_bgl,
-                        entries: &[
-                            wgpu::BindGroupEntry {
-                                binding: 0,
-                                resource: wgpu::BindingResource::TextureView(ping_pong_view),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 1,
-                                resource: wgpu::BindingResource::TextureView(&blur_target),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 2,
-                                resource: self.blur_params_buffer.as_entire_binding(),
-                            },
-                        ],
-                    });
-
-                    {
-                        let mut cpass = blur_encoder.begin_compute_pass(&Default::default());
-                        cpass.set_pipeline(&self.v_blur_pipeline);
-                        cpass.set_bind_group(0, &v_blur_bg, &[]);
-                        cpass.dispatch_workgroups(
+                    let mut dispatch = |pipeline: &wgpu::ComputePipeline,
+                                        input: &wgpu::TextureView,
+                                        output: &wgpu::TextureView,
+                                        x,
+                                        y| {
+                        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                            label: Some("Blur"),
+                            layout: &self.blur_bgl,
+                            entries: &[
+                                wgpu::BindGroupEntry {
+                                    binding: 0,
+                                    resource: wgpu::BindingResource::TextureView(input),
+                                },
+                                wgpu::BindGroupEntry {
+                                    binding: 1,
+                                    resource: wgpu::BindingResource::TextureView(output),
+                                },
+                                wgpu::BindGroupEntry {
+                                    binding: 2,
+                                    resource: self.blur_params_buffer.as_entire_binding(),
+                                },
+                            ],
+                        });
+                        let mut pass = blur_encoder.begin_compute_pass(&Default::default());
+                        pass.set_pipeline(pipeline);
+                        pass.set_bind_group(0, &group, &[]);
+                        pass.dispatch_workgroups(x, y, 1);
+                    };
+                    if large && grid_colour {
+                        // Photo-aligned blocks, the radius on the grid and
+                        // one extra neighbour for interpolation (blur.wgsl).
+                        let pad = (radius + 4) / 8 + 1;
+                        let w = (input_x_start % 8 + input_width).div_ceil(8) + 2 * pad;
+                        let h = (input_y_start % 8 + input_height).div_ceil(8) + 2 * pad;
+                        let buffer = || {
+                            device
+                                .create_texture(&wgpu::TextureDescriptor {
+                                    label: Some("Wide colour grid"),
+                                    size: wgpu::Extent3d {
+                                        width: w,
+                                        height: h,
+                                        depth_or_array_layers: 1,
+                                    },
+                                    mip_level_count: 1,
+                                    sample_count: 1,
+                                    dimension: wgpu::TextureDimension::D2,
+                                    format: wgpu::TextureFormat::Rgba16Float,
+                                    usage: wgpu::TextureUsages::TEXTURE_BINDING
+                                        | wgpu::TextureUsages::STORAGE_BINDING,
+                                    view_formats: &[],
+                                })
+                                .create_view(&Default::default())
+                        };
+                        let (a, b) = (buffer(), buffer());
+                        let (x, y) = (w.div_ceil(8), h.div_ceil(8));
+                        let [reduce, horizontal, vertical, expand] = &self.colour_grid;
+                        dispatch(reduce, input_texture_view, &a, x, y);
+                        dispatch(horizontal, &a, &b, x, y);
+                        dispatch(vertical, &b, &a, x, y);
+                        dispatch(
+                            expand,
+                            &a,
+                            &blur_target,
                             input_width.div_ceil(16),
                             input_height.div_ceil(16),
-                            1,
+                        );
+                    } else {
+                        dispatch(
+                            &self.h_blur_pipeline,
+                            input_texture_view,
+                            ping_pong_view,
+                            input_width.div_ceil(16),
+                            blurred_rows.div_ceil(16),
+                        );
+                        dispatch(
+                            &self.v_blur_pipeline,
+                            ping_pong_view,
+                            &blur_target,
+                            input_width.div_ceil(16),
+                            input_height.div_ceil(16),
                         );
                     }
 

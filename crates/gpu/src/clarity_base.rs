@@ -6,8 +6,8 @@
 //! blocks of F × F pixels and interpolates it into each tile's large blur,
 //! where the main shader reads it unchanged (37-ARW batch: −37 % JPEG,
 //! −21 % TIFF export wall time, notes: benchmark-results/clr4-2026-11-27).
-//! Dehaze and Glow read the large blur's colour, which stays the
-//! full-resolution blur.
+//! Dehaze and Glow read the large blur's colour, expanded from an
+//! 8-pixel grid for wide radii (blur.wgsl).
 //!
 //! Version 5 makes level fields from the same blocks (`level_field`,
 //! `shaders/clarity_levels.wgsl`): for reference levels every `LEVEL_STEP`

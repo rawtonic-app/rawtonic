@@ -26,14 +26,21 @@ def parse(text):
 
 
 def collect(root: Path, unreleased: str):
+    return assemble(unreleased, (
+        (path.relative_to(root).as_posix(), path.read_text(encoding="utf-8"))
+        for path in sorted((root / "changelog.d").glob("*.md"))
+    ))
+
+
+def assemble(unreleased, entries):
+    """Use the same ordering and validation on disk and on committed blobs."""
     fragments = []
     additions = {}
-    for path in sorted((root / "changelog.d").glob("*.md")):
-        rel = path.relative_to(root).as_posix()
+    for rel, content in entries:
         if not FRAGMENT.fullmatch(rel):
             raise ValueError(f"{rel}: expected changelog.d/<ticket>.md")
         try:
-            heading, body = parse(path.read_text(encoding="utf-8"))
+            heading, body = parse(content)
         except ValueError as exc:
             raise ValueError(f"{rel}: {exc}") from exc
         additions.setdefault(heading, []).append(body)

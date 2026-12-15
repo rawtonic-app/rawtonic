@@ -185,7 +185,7 @@ fn level_at(p: vec2<i32>, k: i32) -> f32 {
 
 // One tile's large blur for version 5: D(p) (the blurred clipped offsets
 // at the pixel's own level, `source` its input) in alpha, the colour from
-// the full-resolution blur when Dehaze or Glow read it.
+// the colour blur when Dehaze or Glow read it.
 @compute @workgroup_size(16, 16, 1)
 fn upsample_levels(@builtin(global_invocation_id) id: vec3<u32>) {
     let dims = textureDimensions(tile_out);

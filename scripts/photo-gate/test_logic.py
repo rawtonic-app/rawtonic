@@ -10,7 +10,89 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import logic  # noqa: E402
 import detail
 import gate
+import reference_sources
 import series  # noqa: E402
+
+
+class ReferenceSourceTests(unittest.TestCase):
+    def test_private_selection_is_scoped_and_pinned(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            edits = {("photo", "exp+2"), ("photo", "def"), ("other", "exp+2")}
+            self.assertEqual(reference_sources.load_sources(root, "fresh", edits), ({}, None))
+            path = root / "fresh-reference-sources.tsv"
+            header = "id\tedit\tsource\tversion\tsha256\tbase_sha256\n"
+            row = f"photo\texp+2\tcapture-one\t16.6.6.9\t{'a' * 64}\t{'b' * 64}\n"
+            path.write_text(header + row)
+            sources, digest = reference_sources.load_sources(root, "fresh", edits)
+            self.assertEqual(digest, gate.sha256_file(path))
+            self.assertEqual(set(sources), {("photo", "exp+2")})
+            source = sources["photo", "exp+2"]
+            self.assertEqual(source.sha256, "a" * 64)
+            self.assertEqual(source.base_sha256, "b" * 64)
+            self.assertEqual(source.paths(root, "photo", "exp+2"), (
+                root / "capture-one/16.6.6.9/photo/exp+2.tif",
+                root / "capture-one/16.6.6.9/photo/def.tif",
+            ))
+            self.assertEqual(reference_sources.load_sources(root, "fresh-check", edits), ({}, None))
+            for invalid in (row + row, row.replace("exp+2", "def"), row.replace("16.6.6.9", "../refs"),
+                            row.replace("a" * 64, "z" * 64)):
+                path.write_text(header + invalid)
+                with self.assertRaises(ValueError):
+                    reference_sources.load_sources(root, "fresh", edits)
+
+
+class ReferenceSourceGuardTests(unittest.TestCase):
+    def setUp(self):
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.root = Path(folder)
+        (self.root / "refs").mkdir()
+        self.photos = {"photo": {"id": "photo", "split": "val"}}
+        edits = [{"id": "photo", "edit": edit, "cr_base": "def"} for edit in ("def", "exp+2")]
+        self.enterContext(patch.object(logic, "load_set", return_value=(self.photos, edits)))
+        self.enterContext(patch.object(logic, "check_set", return_value=[]))
+        self.enterContext(patch.object(gate, "git", side_effect=["test-commit", ""]))
+        self.cli = self.enterContext(patch.object(gate, "build_cli"))
+        private = self.root / "capture-one/16.6.6.9/photo"
+        private.mkdir(parents=True)
+        target, neutral = private / "exp+2.tif", private / "def.tif"
+        target.write_bytes(b"target")
+        neutral.write_bytes(b"neutral")
+        self.manifest = self.root / "val-reference-sources.tsv"
+        self.manifest.write_text(
+            "id\tedit\tsource\tversion\tsha256\tbase_sha256\n"
+            f"photo\texp+2\tcapture-one\t16.6.6.9\t"
+            f"{gate.sha256_file(target)}\t{gate.sha256_file(neutral)}\n"
+        )
+        self.target = target
+
+    def assert_gate_exit(self, message, *args):
+        with patch.object(sys, "argv", ["gate.py", "--refs", str(self.root), *args]):
+            with self.assertRaisesRegex(SystemExit, message):
+                gate.main()
+        self.cli.assert_not_called()
+
+    def test_sha256_mismatch(self):
+        self.target.write_bytes(b"changed")
+        self.assert_gate_exit(r"FAIL: reference sources: photo/exp\+2: capture-one exp\+2.tif SHA-256 mismatch",
+                              "--photos", "photo")
+
+    def test_manifest_differs_from_blessed_baseline(self):
+        baseline = self.root / "baseline.json"
+        baseline.write_text(json.dumps({"reference_sources_sha256": "a" * 64}))
+        with (patch.object(logic, "baseline_path", return_value=baseline),
+              patch.object(reference_sources, "check_srgb"),
+              patch.object(gate, "verify_refs", return_value=[]),
+              patch.object(gate, "fetch_raws", return_value=[])):
+            self.assert_gate_exit("FAIL: val-reference-sources.tsv differs from the blessed baseline",
+                                  "--photos", "photo")
+
+    def test_holdout_rejects_even_an_empty_manifest(self):
+        self.photos["photo"]["split"] = "hold1"
+        (self.root / "hold1-reference-sources.tsv").touch()
+        with patch.object(logic, "active_holdout", return_value="hold1"):
+            self.assert_gate_exit("FAIL: reference sources: hold1-reference-sources.tsv is forbidden for holdouts",
+                                  "--holdout", "--release", "v1")
 
 
 class MissingDistances(unittest.TestCase):
