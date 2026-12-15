@@ -3408,18 +3408,15 @@ fn process_preview_job(
         rewarm_mask_source(app, state, develop, &loaded_image, adjustments_clone);
     }
     if use_wgpu_renderer && let Some(app) = app_handle {
-        {
-            #[cfg(feature = "performance-profiling")]
-            let _stage = crate::performance::PerformanceStage::new("preview_gpu_wait");
-            let _ = context.device.poll(wgpu::PollType::Wait {
-                submission_index: None,
-                timeout: Some(std::time::Duration::from_millis(500)),
+        let app = app.clone();
+        let path = loaded_image.path.clone();
+        state
+            .preview
+            .frame_completions
+            .get_or_init(Default::default)
+            .after_submission(context, move || {
+                let _ = app.emit("wgpu-frame-ready", serde_json::json!({ "path": path }));
             });
-        }
-        let _ = app.emit(
-            "wgpu-frame-ready",
-            serde_json::json!({ "path": loaded_image.path }),
-        );
         #[cfg(feature = "performance-profiling")]
         log::info!(
             "[PERF] {}",
@@ -3760,8 +3757,24 @@ pub(crate) fn start_analytics_worker(app_handle: tauri::AppHandle) {
         // without its mask at the frame's size, the whole photo.
         let compute = |options: &crate::scope_view::ScopeOptions,
                        layer_weights: &mut crate::scope_view::LayerWeights| {
-            let weights =
-                layer_weights.of(&job.layer_masks, options.mask_layer.as_deref(), &job.image);
+            let reduced = job.image.counts.as_ref().filter(|(_, counts)| {
+                options.mask_layer.is_none()
+                    && (counts.vectorscope.is_empty() || options.view().zoom() == 1)
+            });
+            let image = if reduced.is_none() {
+                match job.image.pixels() {
+                    Ok(image) => Some(image.as_ref()),
+                    Err(error) => {
+                        log::warn!("Scope frame readback failed: {error}");
+                        return None;
+                    }
+                }
+            } else {
+                None
+            };
+            let weights = image.and_then(|image| {
+                layer_weights.of(&job.layer_masks, options.mask_layer.as_deref(), image)
+            });
             let weights = weights.as_deref();
             // A mask over the whole frame keeps every mark (with a zoomed
             // drag's block extremes, `also_clipped`). A partial mask reads
@@ -3777,19 +3790,24 @@ pub(crate) fn start_analytics_worker(app_handle: tauri::AppHandle) {
                         .find(|(id, _)| Some(id.as_str()) == options.mask_layer.as_deref())
                         .map(|(_, marks)| *marks)
                         .unwrap_or_default();
-                    scopes::clipped_within(&job.image, w)
+                    image
+                        .and_then(|image| scopes::clipped_within(image, w))
                         .unwrap_or(job.clipped)
                         .union(extremes)
                 }
                 _ => job.clipped,
             };
-            let histogram = scopes::calculate_histogram_within(
-                &job.image,
-                scopes::ScopeSpace::of(job.space),
-                clipped,
-                weights,
-            )
-            .ok();
+            let histogram = if let Some((counts, _)) = reduced {
+                Some(scopes::histogram_from_counts(counts, clipped))
+            } else {
+                scopes::calculate_histogram_within(
+                    image?,
+                    scopes::ScopeSpace::of(job.space),
+                    clipped,
+                    weights,
+                )
+                .ok()
+            };
             let (waveform, ref_revision) = if job.compute_waveform {
                 let reference = crate::scope_view::current_reference_counts(
                     preview,
@@ -3801,33 +3819,45 @@ pub(crate) fn start_analytics_worker(app_handle: tauri::AppHandle) {
                 if let Some(rerender) = reference.rerender {
                     crate::scope_view::spawn_reference_rerender(&worker_app, rerender);
                 }
-                let waveform = scopes::calculate_waveform_with_reference(
-                    &job.image,
-                    job.space,
-                    job.active_waveform_channel.as_deref(),
-                    drag_scope_row_step(job.interactive),
-                    options.view(),
-                    weights,
-                    reference.counts.as_deref(),
-                )
+                let waveform = if let Some((_, counts)) = reduced {
+                    scopes::waveform_from_counts(
+                        counts,
+                        job.space,
+                        options.view(),
+                        reference.counts.as_deref(),
+                        job.image.pixel_count(),
+                    )
+                } else {
+                    scopes::calculate_waveform_with_reference(
+                        image?,
+                        job.space,
+                        job.active_waveform_channel.as_deref(),
+                        drag_scope_row_step(job.interactive),
+                        options.view(),
+                        weights,
+                        reference.counts.as_deref(),
+                    )
+                }
                 .ok();
                 (waveform, reference.revision)
             } else {
                 (None, 0)
             };
             let layer = weights.and(options.mask_layer.clone());
-            (histogram, waveform, layer, ref_revision)
+            Some((histogram, waveform, layer, ref_revision))
         };
         // Counted again when the options or pinned reference changed meanwhile:
         // their own recount of the frame kept before this one is dropped as
         // older, so this frame must carry the new ones.
         let mut options = crate::scope_view::current_options(preview);
         let (histogram_data, waveform_data, layer) = loop {
-            let (histogram, waveform, layer, ref_revision) = match &drag_pool {
+            let Some((histogram, waveform, layer, ref_revision)) = (match &drag_pool {
                 Some(pool) if job.interactive => {
                     pool.install(|| compute(&options, &mut layer_weights))
                 }
                 _ => compute(&options, &mut layer_weights),
+            }) else {
+                return;
             };
             // The frame stays for the samples and for counting again at
             // another view (scope_view.rs); kept only now, as its scopes go
