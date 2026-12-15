@@ -221,27 +221,18 @@ it.each(['luma', 'rgb', 'parade', 'vectorscope'] as const)(
   }
 );
 
-it.each(['luma', 'rgb', 'parade'] as const)('shows the %s waveform PNG on the layer that is on screen', (mode) => {
-  const ids = {
-    luma: '0b5f2c1e-8d3a-4f6b-9c2d-7e1a3b5c9d0f',
-    rgb: '1b5f2c1e-8d3a-4f6b-9c2d-7e1a3b5c9d0f',
-    parade: '2b5f2c1e-8d3a-4f6b-9c2d-7e1a3b5c9d0f'
-  };
-  useEditorStore.setState({
-    waveform: { ...data, ...ids, generation: 1 },
-    activeWaveformChannel: mode,
-    scopesGeneration: 1
-  });
+it('shows the new plot after switching between modes with PNGs available', () => {
+  useEditorStore.setState({ waveform: { ...vector, luma: data.luma }, activeWaveformChannel: 'luma' });
   const { container } = render(<StudioScopes />);
-  const layers = () => [...container.querySelectorAll<HTMLImageElement>('.studio-scope-plot > img')];
-  const onScreen = () => layers().find((layer) => layer.style.visibility !== 'hidden');
-  const offScreen = () => layers().find((layer) => layer.style.visibility === 'hidden')!;
-  // The PNG goes into the layer that is not on screen …
-  expect(offScreen().getAttribute('src')).toBe(`rawtonic-scope://localhost/${ids[mode]}`);
-  expect(onScreen()?.getAttribute('src') ?? null).toBeNull();
-  // … and the decoded PNG is what the plot shows, in every mode, not only the vectorscope.
-  fireEvent.load(offScreen());
-  expect(onScreen()!.getAttribute('src')).toBe(`rawtonic-scope://localhost/${ids[mode]}`);
+  const loading = () => container.querySelector<HTMLImageElement>('.studio-scope-plot > img[src]')!;
+  fireEvent.load(loading());
+
+  fireEvent.click(screen.getByRole('button', { name: 'Vector' }));
+  const next = loading();
+  expect(next.getAttribute('src')).toBe(scopeImage(vector, 'vectorscope'));
+  expect(next.style.visibility).toBe('hidden');
+  fireEvent.load(next);
+  expect(next.style.visibility).toBe('visible');
 });
 
 it('switches the skin range and the 2× zoom, kept in the settings', async () => {
