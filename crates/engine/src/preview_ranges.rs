@@ -431,6 +431,20 @@ fn probe_cr3(probe: &Probe) -> Option<rawler::formats::bmff::Bmff> {
     rawler::formats::bmff::Bmff::new(ProbeReader { probe, at: 0 }).ok()
 }
 
+/// Borrow the full-size CR3 camera JPEG from a mapping. This is the track
+/// used by rawler's full_image, with the CMT1 orientation used for import.
+/// Leave unusual files (including missing orientation) to the full decoder.
+pub fn mapped_cr3_preview(bytes: &[u8]) -> Option<(&[u8], u16)> {
+    if bytes.get(4..12)? != b"ftypcrx " || std::env::var_os("RAWLER_IGNORE_PREVIEWS").is_some() {
+        return None;
+    }
+    let bmff = rawler::formats::bmff::Bmff::new_buf(bytes).ok()?;
+    let (offset, len) = cr3_preview_track(&bmff)?;
+    let jpeg = bytes
+        .get(usize::try_from(offset).ok()?..usize::try_from(offset.checked_add(len)?).ok()?)?;
+    Some((jpeg, cr3_orientation(&bmff)?))
+}
+
 fn cr3_preview_track(bmff: &rawler::formats::bmff::Bmff) -> Option<Range> {
     let stbl = &bmff.filebox.moov.traks.first()?.mdia.minf.stbl;
     Some((
@@ -1383,6 +1397,8 @@ mod tests {
         // rawler reads the same boxes from the whole file.
         let bmff = rawler::formats::bmff::Bmff::new_buf(&cr3).unwrap();
         assert_eq!(bmff.filebox.moov.traks.len(), 2);
+        // A track alone gives no orientation. Let rawler check metadata.
+        assert!(mapped_cr3_preview(&cr3).is_none());
 
         let done = read_ahead_of(&cr3);
         assert_eq!(
