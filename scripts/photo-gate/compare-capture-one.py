@@ -10,7 +10,6 @@ import argparse
 import csv
 import hashlib
 from pathlib import Path
-import re
 import subprocess
 import sys
 
@@ -20,27 +19,10 @@ import numpy as np
 import gate
 import logic
 import measure
+from reference_sources import capture_one_image, image
 
 
 EDITS = ("def", "exp+2", "hl-100", "sh+100")
-
-
-def image(path, photo):
-    pixels = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
-    shape = (int(photo["ref_h"]), int(photo["ref_w"]), 3)
-    if pixels is None or pixels.dtype != np.uint16 or pixels.shape != shape:
-        raise ValueError(f"{path.name}: expected RGB16 at {shape[1]}x{shape[0]}")
-    return np.ascontiguousarray(pixels[..., ::-1])
-
-
-def capture_one_image(path, photo):
-    pixels = image(path, photo)
-    result = subprocess.run(["sips", "-g", "profile", str(path)], check=True,
-                            capture_output=True, text=True)
-    if not re.search(r"^\s*profile:\s+sRGB(?: IEC61966-2\.1)?\s*$",
-                     result.stdout, re.MULTILINE):
-        raise ValueError(f"{path.name}: expected an embedded sRGB profile")
-    return pixels
 
 
 def main():

@@ -10,7 +10,36 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import logic  # noqa: E402
 import detail
 import gate
+import reference_sources
 import series  # noqa: E402
+
+
+class ReferenceSourceTests(unittest.TestCase):
+    def test_private_selection_is_scoped_and_pinned(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            edits = {("photo", "exp+2"), ("photo", "def"), ("other", "exp+2")}
+            self.assertEqual(reference_sources.load_sources(root, "fresh", edits), ({}, None))
+            path = root / "fresh-reference-sources.tsv"
+            header = "id\tedit\tsource\tversion\tsha256\tbase_sha256\n"
+            row = f"photo\texp+2\tcapture-one\t16.6.6.9\t{'a' * 64}\t{'b' * 64}\n"
+            path.write_text(header + row)
+            sources, digest = reference_sources.load_sources(root, "fresh", edits)
+            self.assertEqual(digest, gate.sha256_file(path))
+            self.assertEqual(set(sources), {("photo", "exp+2")})
+            source = sources["photo", "exp+2"]
+            self.assertEqual(source.sha256, "a" * 64)
+            self.assertEqual(source.base_sha256, "b" * 64)
+            self.assertEqual(source.paths(root, "photo", "exp+2"), (
+                root / "capture-one/16.6.6.9/photo/exp+2.tif",
+                root / "capture-one/16.6.6.9/photo/def.tif",
+            ))
+            self.assertEqual(reference_sources.load_sources(root, "fresh-check", edits), ({}, None))
+            for invalid in (row + row, row.replace("exp+2", "def"), row.replace("16.6.6.9", "../refs"),
+                            row.replace("a" * 64, "z" * 64)):
+                path.write_text(header + invalid)
+                with self.assertRaises(ValueError):
+                    reference_sources.load_sources(root, "fresh", edits)
 
 
 class MissingDistances(unittest.TestCase):
