@@ -19,6 +19,7 @@ from pathlib import Path
 import detail
 import logic
 import portrait
+import reference_sources
 import series
 
 REPO = logic.HERE.parent.parent
@@ -294,13 +295,24 @@ def ref_png(refs, pid, name):
     return refs / "refs" / pid / f"{name}.png"
 
 
-def _metrics_cached(rdir, pid, reg_key, edits, refs, reg, bases, mask=None, store=True):
+def _metrics_cached(rdir, pid, reg_key, edits, refs, reg, bases, mask=None, store=True, alternate=None):
     """Window arrays and summaries of every edit of one rendered photo under registration `reg`; the cache is
     used only while every render and reference it was made from is unchanged. bases: edit -> the Camera Raw
     default render its change is measured from (`def`, or a default of the edit's own reference batch).
     mask: measure only these reference pixels too (`reg_key` must name it); store=False: no cache."""
     import numpy as np
     import measure
+    alternate = alternate or {}
+
+    def reference_hash(edit):
+        return alternate[edit].source.sha256 if edit in alternate else sha256_file(ref_png(refs, pid, edit))
+
+    def base_hash(edit):
+        return (alternate[edit].source.base_sha256 if edit in alternate
+                else sha256_file(ref_png(refs, pid, bases[edit])))
+
+    if alternate:
+        reg_key += f"-source-reg{measure.REG_VERSION}"
     # a cache made without the optional FLIP package lacks its column: it is named apart, so installing FLIP fills it
     cache = rdir / pid / f"metrics-v{measure.METRIC_VERSION}-{reg_key}{'' if measure._flip else '-noflip'}.npz"
     meta = cache.with_suffix(".json")
@@ -308,8 +320,8 @@ def _metrics_cached(rdir, pid, reg_key, edits, refs, reg, bases, mask=None, stor
         summ = json.loads(meta.read_text())
         if set(summ) == set(edits) and all(
                 summ[e].get("render_sha256") == sha256_file(rdir / pid / f"{e}.png")
-                and summ[e].get("ref_sha256") == sha256_file(ref_png(refs, pid, e))
-                and summ[e].get("base_sha256", "") == ("" if e == "def" else sha256_file(ref_png(refs, pid, bases[e])))
+                and summ[e].get("ref_sha256") == reference_hash(e)
+                and summ[e].get("base_sha256", "") == ("" if e == "def" else base_hash(e))
                 for e in edits):
             for summary in summ.values():
                 logic.normalize_distances(summary)
@@ -320,7 +332,7 @@ def _metrics_cached(rdir, pid, reg_key, edits, refs, reg, bases, mask=None, stor
     reg_valid = valid
     if mask is not None:
         valid = valid & mask
-    names = set(edits) | {bases[e] for e in edits}
+    names = (set(edits) - alternate.keys()) | {bases[e] for e in edits if e not in alternate}
     crs = {e: measure.Reference(measure.load16(ref_png(refs, pid, e))) for e in names}
     summ, wins = {}, {}
     def_lab = None
@@ -332,12 +344,16 @@ def _metrics_cached(rdir, pid, reg_key, edits, refs, reg, bases, mask=None, stor
             # framing is the registration's own business, so it is measured on its whole coverage, not a shared mask
             s.update(measure.frame(ours16, crs[e].rgb16, mx, my, reg_valid))
         else:
-            b = crs[bases[e]]
-            prof = measure.edge_profiles(b.lab[..., 0], valid, measure.halo_seed(pid))
-            s, w, _ = measure.measure(crs[e], ours, valid, b, def_lab, prof)
-            s["base_sha256"] = sha256_file(ref_png(refs, pid, bases[e]))
+            selected = alternate.get(e)
+            ref, b, overlap = ((selected.edit, selected.base, valid & selected.valid) if selected
+                               else (crs[e], crs[bases[e]], valid))
+            if selected and not overlap.any():
+                raise ValueError(f"{pid}/{e}: no common reference and render coverage")
+            prof = measure.edge_profiles(b.lab[..., 0], overlap, measure.halo_seed(pid))
+            s, w, _ = measure.measure(ref, ours, overlap, b, def_lab, prof)
+            s["base_sha256"] = base_hash(e)
         s["render_sha256"] = sha256_file(rdir / pid / f"{e}.png")
-        s["ref_sha256"] = sha256_file(ref_png(refs, pid, e))
+        s["ref_sha256"] = reference_hash(e)
         summ[e], wins[e] = s, w
     if store:
         np.savez_compressed(cache.with_suffix(".part.npz"),
@@ -365,23 +381,25 @@ def measure_photo(job):
     """One photo: new renders vs the references, on the baseline's registration; crops of its worst windows."""
     import cv2
     import measure
-    pid, edits, bases, refs, new_dir, base_dir, crops_dir, own = job
+    pid, edits, bases, refs, new_dir, base_dir, crops_dir, own, photo, sources, source_root = job
     refs, new_dir = Path(refs), Path(new_dir)
     base_dir = Path(base_dir) if base_dir else None
     out = {"id": pid, "results": {}, "base": {}, "crops": []}
     try:
+        alternate = reference_sources.align(
+            source_root, photo, sources, measure.load16(ref_png(refs, pid, "def"))) if sources else {}
         # a baseline from before an edit was added has no render of it: the edits it has are compared as usual,
         # the new ones are measured without a baseline (decide() fails an ordinary run on them, a bless records them)
         if base_dir is not None and not own and not (base_dir / pid / "def.png").exists():
             own = True
         if base_dir is None or own:
             new_reg = registration(new_dir, pid, refs)
-            summ, wins = _metrics_cached(new_dir, pid, "own", edits, refs, new_reg, bases)
+            summ, wins = _metrics_cached(new_dir, pid, "own", edits, refs, new_reg, bases, alternate=alternate)
             out["results"] = {e: dict(s, worse_windows=[], **_unregistered(new_reg)) for e, s in summ.items()}
             return out
         known = [e for e in edits if (base_dir / pid / f"{e}.png").exists()]
         base_reg = registration(base_dir, pid, refs)
-        bsum, bwin = _metrics_cached(base_dir, pid, "own", known, refs, base_reg, bases)
+        bsum, bwin = _metrics_cached(base_dir, pid, "own", known, refs, base_reg, bases, alternate=alternate)
         out["base"] = bsum
         same = len(known) == len(edits) and all(
             sha256_file(new_dir / pid / f"{e}.png") == bsum[e]["render_sha256"] for e in edits)
@@ -406,7 +424,7 @@ def measure_photo(job):
         bmx, bmy, bvalid = measure.maps(base_reg)
         nmx, nmy, nvalid = measure.maps(reg)
         valid = nvalid & bvalid   # where both renders were registered (without a move both masks are the same)
-        nsum, nwin = _metrics_cached(new_dir, pid, key, edits, refs, reg, bases)
+        nsum, nwin = _metrics_cached(new_dir, pid, key, edits, refs, reg, bases, alternate=alternate)
         standalone = None
         if moved:
             # the comparison measures both renders on the reference pixels both cover: a reframed render that covers
@@ -414,9 +432,9 @@ def measure_photo(job):
             # and read as worse there. The render's own numbers (its whole coverage) are what a bless records.
             standalone = nsum
             nsum, nwin = _metrics_cached(new_dir, pid, f"{key}-shared-" + bsum["def"]["render_sha256"][:12], edits,
-                                         refs, reg, bases, mask=bvalid)
+                                         refs, reg, bases, mask=bvalid, alternate=alternate)
             bsum, bwin = _metrics_cached(base_dir, pid, "shared", known, refs, base_reg, bases, mask=nvalid,
-                                         store=False)
+                                         store=False, alternate=alternate)
             out["base"] = bsum
         win, ys, xs = measure.window_grid(base_reg["ref"][1], base_reg["ref"][0])
         def_unchanged = nsum["def"]["render_sha256"] == bsum["def"]["render_sha256"]
@@ -429,7 +447,7 @@ def measure_photo(job):
                 continue
             s["unchanged"] = s["render_sha256"] == bsum[e]["render_sha256"]
             # the neutral render is judged absolutely, every edit on the change measure (its change from our
-            # default against Camera Raw's change from its default, GATED1); the absolute windows of an edit
+            # default against the reference editor's change from its default, GATED1); the absolute windows of an edit
             # are kept as information
             prefix = "" if e == "def" else "chg_"
             ww = measure.worse_windows(bwin[e], nwin[e], prefix=prefix)
@@ -454,7 +472,10 @@ def measure_photo(job):
             out["results"][e] = s
             if s["unchanged"] and (def_unchanged or not prefix):
                 continue
-            ref = ref_def if e == "def" else measure.Reference(measure.load16(refs / "refs" / pid / f"{e}.png"))
+            selected = alternate.get(e)
+            ref = selected.edit if selected else (
+                ref_def if e == "def" else measure.Reference(measure.load16(ref_png(refs, pid, e))))
+            overlap = valid & selected.valid if selected else valid
             cr = measure.f32(ref.rgb16)
             nw = measure.warp(measure.load16(new_dir / pid / f"{e}.png"), nmx, nmy)
             bw = measure.warp(measure.load16(base_dir / pid / f"{e}.png"), bmx, bmy)
@@ -463,13 +484,13 @@ def measure_photo(job):
                 if def_labs is None:
                     def_labs = (measure.to_lab(measure.warp(measure.load16(new_dir / pid / "def.png"), nmx, nmy)),
                                 measure.to_lab(measure.warp(measure.load16(base_dir / pid / "def.png"), bmx, bmy)))
-                base_ref = ref_def if bases[e] == "def" else measure.Reference(
-                    measure.load16(ref_png(refs, pid, bases[e])))
+                base_ref = selected.base if selected else (ref_def if bases[e] == "def" else measure.Reference(
+                    measure.load16(ref_png(refs, pid, bases[e]))))
                 change = (base_ref, *def_labs)
-                s["abs_worse_spots"] = sum(1 for x in measure.spots(ref, nw, bw, valid)
+                s["abs_worse_spots"] = sum(1 for x in measure.spots(ref, nw, bw, overlap)
                                            if x["kind"] == "worse" and x["area"] >= logic.SPOT_FAIL_PX
                                            and not x["ref_clipped"])
-            sp = measure.spots(ref, nw, bw, valid, change)
+            sp = measure.spots(ref, nw, bw, overlap, change)
             # every worse spot is judged; better ones are counted and the largest 20 listed
             s["spots"] = [x for x in sp if x["kind"] == "worse"] + [x for x in sp if x["kind"] == "better"][:20]
             s["better_spots"] = sum(x["kind"] == "better" for x in sp)
@@ -483,7 +504,8 @@ def measure_photo(job):
                 tag = " (change measure)" if prefix else ""
                 labels = ([f"this change {vn:.1f}{tag}", f"baseline {vb:.1f}"] if vn is not None
                           else [f"this change (spot {item['area']} px, +{item['peak']:.0f})", "baseline"])
-                strip = measure.crop_strip([nw, bw, cr], labels + ["Camera Raw"], max(0, y0), max(0, x0), size)
+                source_label = f"{selected.source.source} {selected.source.version}" if selected else "Camera Raw"
+                strip = measure.crop_strip([nw, bw, cr], labels + [source_label], max(0, y0), max(0, x0), size)
                 cv2.imwrite(str(Path(crops_dir) / name), strip)
                 item["crop"] = name
     except Exception as ex:  # one photo's failure is reported, the run goes on
@@ -528,7 +550,7 @@ def write_report(path, head, verdict, failures, warnings, notes, results, base, 
         lines.append(f"| +{d:.2f} | {k[0]} / {k[1]} | {kind} | {w.get('py')}, {w.get('px')} | {w['base']:.2f} | "
                      f"{w['new']:.2f} | {'yes' if w['ref_clipped'] else ''} | {crop} |")
     sp = [(k, x) for k, r in results.items() for x in r.get("spots", [])]
-    lines += ["", "## Spots (connected areas >= 25 px whose dE00 to Camera Raw, smoothed 1.5 px, moved >= 5 from the baseline's)", "",
+    lines += ["", "## Spots (connected areas >= 25 px whose dE00 to the reference, smoothed 1.5 px, moved >= 5 from the baseline's)", "",
               f"Worse: {sum(x['kind'] == 'worse' for _, x in sp)}, better: {sum(r.get('better_spots', 0) for r in results.values())}.", "",
               "| kind | photo / edit | area px | peak dE00 | at (row, col px) | ref. clipped | crop |", "|---|---|---|---|---|---|---|"]
     for k, x in sorted(sp, key=lambda t: (t[1]["kind"] != "worse", -t[1]["area"]))[:40]:
@@ -537,7 +559,7 @@ def write_report(path, head, verdict, failures, warnings, notes, results, base, 
                      f"{'yes' if x['ref_clipped'] else ''} | {crop} |")
     lines += ["", "## Per edit (medians over the photos; baseline → now)", "",
               "Change measure (edits are judged on it): dE00 between our edit's change from our default render, put on "
-              "Camera Raw's default, and Camera Raw's edit. Absolute: our edit against Camera Raw's edit.", "",
+              "the reference editor's default, and the reference editor's edit. Absolute: our edit against the reference editor's edit.", "",
               "| edit | photos | changed | change median | change worst window | median dE00 | worst window | "
               "highlights | shadows | clip pp | parity | effect |",
               "|---|---|---|---|---|---|---|---|---|---|---|---|"]
@@ -558,9 +580,9 @@ def write_report(path, head, verdict, failures, warnings, notes, results, base, 
                      f"{pair('effect', 3) if edit != 'def' else ''} |")
     lines += ["", "## Highlight clipping by kind (MESS1; medians over the photos, percent of pixels, baseline → now)", "",
               "Neutral: all three channels clipped (white). Partial: one or two (the colour shifts). \"more\": ours of "
-              "that kind where Camera Raw is not of that kind; photos: how many have more than "
+              "that kind where the reference is not of that kind; photos: how many have more than "
               f"{L.CLIP_KIND_PP} pp of it.", "",
-              "| edit | neutral ours | neutral CR | partial ours | partial CR | neutral more | partial more | "
+              "| edit | neutral ours | neutral ref. | partial ours | partial ref. | neutral more | partial more | "
               "photos neutral more | photos partial more |", "|---|---|---|---|---|---|---|---|---|"]
     for edit in sorted({k[1] for k in results if "clipn_ours" in results[k]}, key=lambda e: (e != "def", e)):
         ks = [k for k in results if k[1] == edit and "clipn_ours" in results[k]]
@@ -576,9 +598,9 @@ def write_report(path, head, verdict, failures, warnings, notes, results, base, 
         lines.append(f"| {edit} | {pc('clipn_ours')} | {fmt(mc('clipn_cr'))} | {pc('clipp_ours')} | {fmt(mc('clipp_cr'))} | "
                      f"{pc('clipn_more')} | {pc('clipp_more')} | {nn} | {np_} |")
     lines += ["", "## Halo90 (MESS1; L* band along strong edges, medians over the photos)", "",
-              "Ours: our edit's L* change from our default; Camera Raw: its own. Excess = ours - Camera Raw. Photos above: "
-              f"ours more than {L.HALO_SLACK} L* above Camera Raw's.", "",
-              "| edit | photos | Halo90 ours | Halo90 CR | excess (baseline → now) | photos above |", "|---|---|---|---|---|---|"]
+              "Ours: our edit's L* change from our default; reference: its own. Excess = ours - reference. Photos above: "
+              f"ours more than {L.HALO_SLACK} L* above the reference editor's.", "",
+              "| edit | photos | Halo90 ours | Halo90 ref. | excess (baseline → now) | photos above |", "|---|---|---|---|---|---|"]
     for edit in sorted({k[1] for k in results if results[k].get("halo") is not None}):
         ks = [k for k in results if k[1] == edit and L.halo_excess(results[k]) is not None]
         ex_b = L.median([L.halo_excess(base[k]) for k in ks if k in base and L.halo_excess(base[k]) is not None])
@@ -594,16 +616,16 @@ def write_report(path, head, verdict, failures, warnings, notes, results, base, 
     n_abs = sum(r.get("abs_worse_count", 0) for r in results.values())
     n_abs_spots = sum(r.get("abs_worse_spots", 0) for r in results.values())
     lines += ["", "## Absolute measure of edits (information, not judged)", "",
-              "The gate before GATED1 judged edits on these numbers: our edit against Camera Raw's edit, so a "
+              "The gate before GATED1 judged edits on these numbers: our edit against the reference editor's edit, so a "
               "base-image error of our default render counts too.", "",
-              f"Windows more than {L.WINDOW_REGRESSION} dE00 further from Camera Raw than in the baseline (not reference "
+              f"Windows more than {L.WINDOW_REGRESSION} dE00 further from the reference than in the baseline (not reference "
               f"clipped): {n_abs} in {sum(1 for r in results.values() if r.get('abs_worse_count'))} photo x edits; "
               f"spots >= {L.SPOT_FAIL_PX} px: {n_abs_spots}.", "",
               "| Δ | photo / edit | kind | window (row, col px) | baseline | now |", "|---|---|---|---|---|---|"]
     for d, k, w in absw[:20]:
         lines.append(f"| +{d:.2f} | {k[0]} / {k[1]} | {w['kind']} | {w.get('py')}, {w.get('px')} | {w['base']:.2f} | "
                      f"{w['new']:.2f} |")
-    lines += ["", "## Signed L* difference to Camera Raw per 10-L* band (median over the photos, now)", "",
+    lines += ["", "## Signed L* difference to the reference per 10-L* band (median over the photos, now)", "",
               "| edit | " + " | ".join(f"{10 * b}–{10 * b + 10}" for b in range(10)) + " |", "|---" * 11 + "|"]
     for edit in sorted({k[1] for k in results}, key=lambda e: (e != "def", e)):
         ks = [k for k in results if k[1] == edit and not results[k].get("error")]
@@ -619,7 +641,7 @@ def write_report(path, head, verdict, failures, warnings, notes, results, base, 
         n = sum(1 for m in members if m in usable)
         lines.append(f"| {name} | {n} |")
     lines += ["", "Not covered: masks and local adjustments, crops and geometry tools, AI tools, export formats other "
-              "than 16-bit sRGB TIFF, colours beyond sRGB (Camera Raw's references are sRGB; such windows are marked "
+              "than 16-bit sRGB TIFF, colours beyond sRGB (the references are sRGB; such windows are marked "
               "reference clipped and only warned about), other GPUs than the baseline's host."]
     path.write_text("\n".join(lines) + "\n")
 
@@ -640,11 +662,11 @@ def directed_lines(results, base):
             return f"{fmt(med(base, ks, f), n)} → {new}"
         return new
     out = ["", "## Directed columns (MESSBAU1; medians over the photos, baseline → now)", "",
-           "Against Camera Raw, with a direction: ratios ours / Camera Raw (1 = Camera Raw, < 1 paler or flatter), L* "
-           "differences ours − Camera Raw. Chroma C* > 30: our mean C* over Camera Raw's on its saturated colours; top "
-           "tenth: on its most colourful tenth; paler: photos below 0.95. Highlight detail: gradient of L* in Camera Raw's "
-           "L* ≥ 80. FLIP: LDR-FLIP mean (information). Fails (against the baseline): a photo's shortfall below Camera "
-           f"Raw on C* > 30 (1 − ratio, 0 when as colourful or more) grows by more than {L.CHROMA_DROP} and ends above "
+           "Against the selected reference, with a direction: ratios ours / reference (1 = reference, < 1 paler or flatter), L* "
+           "differences ours − reference. Chroma C* > 30: our mean C* over the reference's on its saturated colours; top "
+           "tenth: on its most colourful tenth; paler: photos below 0.95. Highlight detail: gradient of L* in the reference editor's "
+           "L* ≥ 80. FLIP: LDR-FLIP mean (information). Fails (against the baseline): a photo's shortfall below the reference "
+           f"on C* > 30 (1 − ratio, 0 when as colourful or more) grows by more than {L.CHROMA_DROP} and ends above "
            f"{L.CHROMA_SLACK}, an edit's median growth over its registered photos exceeds {L.CHROMA_MEDIAN_DROP} "
            "(edits: the smaller growth on the absolute and change measure).", "",
            "| edit | photos | chroma C* > 30 | paler (< 0.95) | chroma top tenth | highlight detail | FLIP |",
@@ -654,8 +676,8 @@ def directed_lines(results, base):
         paler = sum(1 for k in ks if results[k].get("chroma_sat") is not None and results[k]["chroma_sat"] < 0.95)
         out.append(f"| {e} | {len(ks)} | {pair(ks, 'chroma_sat')} | {paler} | {pair(ks, 'chroma_top')} | "
                    f"{pair(ks, 'hi_detail')} | {pair(ks, 'flip')} |")
-    out += ["", "Tone per band of Camera Raw's L* (shadows < 20, mid 20–70, highlights ≥ 70; medians, now). `def`: signed "
-            "L* error ours − Camera Raw. Edits: the edit's mean L* lift from its default render, ours / Camera Raw's "
+    out += ["", "Tone per band of reference L* (shadows < 20, mid 20–70, highlights ≥ 70; medians, now). `def`: signed "
+            "L* error ours − reference. Edits: the edit's mean L* lift from its default render, ours / the reference editor's "
             "(too strong, too weak or the wrong way).", "",
             "| edit | shadows | mid tones | highlights |", "|---|---|---|---|"]
     for e in edits:
@@ -798,9 +820,23 @@ def main():
         if unknown:
             sys.exit(f"photo-gate: not in the {split} set: {sorted(unknown)}")
         ids, partial = sorted(want), True
+    source_root = Path(a.refs).resolve()
+    try:
+        sources, source_hash = reference_sources.load_sources(
+            source_root, split, {(e["id"], e["edit"]) for e in edits if photos[e["id"]]["split"] == split})
+        for (pid, edit), source in sources.items():
+            if pid not in ids:
+                continue
+            target, neutral = source.paths(source_root, pid, edit)
+            for path, digest in ((target, source.sha256), (neutral, source.base_sha256)):
+                if sha256_file(path) != digest:
+                    raise ValueError(f"{pid}/{edit}: {source.source} {path.name} SHA-256 mismatch")
+    except (OSError, ValueError) as error:
+        sys.exit(f"photo-gate: FAIL: reference sources: {error}")
     run_edits = [e for e in edits if e["id"] in ids]
-    used_bases = {(e["id"], e["cr_base"]) for e in run_edits if e["cr_base"] != "def"}
-    bad = verify_refs(refs, run_edits + [dict(b, edit=b["name"]) for b in logic.load_bases()
+    camera_raw_edits = [e for e in run_edits if (e["id"], e["edit"]) not in sources]
+    used_bases = {(e["id"], e["cr_base"]) for e in camera_raw_edits if e["cr_base"] != "def"}
+    bad = verify_refs(refs, camera_raw_edits + [dict(b, edit=b["name"]) for b in logic.load_bases()
                                          if (b["id"], b["name"]) in used_bases])
     if bad:
         print("photo-gate: FAIL: references incomplete:\n  " + "\n  ".join(bad[:20]))
@@ -819,6 +855,9 @@ def main():
     baseline = json.loads(baseline_p.read_text()) if baseline_p.exists() and not a.holdout else None
     if a.holdout:
         baseline = json.loads(logic.BASELINE.read_text()) if logic.BASELINE.exists() else None
+    if (baseline and not a.bless and not a.against and not a.holdout
+            and baseline.get("reference_sources_sha256") != source_hash):
+        sys.exit(f"photo-gate: FAIL: {split}-reference-sources.tsv differs from the blessed baseline")
     if a.rebuild_baseline:
         if not baseline:
             sys.exit(f"photo-gate: no {baseline_p.name} to rebuild")
@@ -873,7 +912,9 @@ def main():
         f"{', uncommitted changes' if dirty else ''}); baseline {baseline['commit'][:10] if baseline else 'none'}")
     t0 = time.time()
     outs = {}
-    edits_of, bases_of = {}, {}
+    edits_of, bases_of, sources_of = {}, {}, {}
+    for (pid, edit), source in sources.items():
+        sources_of.setdefault(pid, {})[edit] = source
     for e in run_edits:
         edits_of.setdefault(e["id"], []).append(e["edit"])
         bases_of.setdefault(e["id"], {})[e["edit"]] = e["cr_base"]
@@ -883,7 +924,8 @@ def main():
 
         def submit(pid):
             futs[pid] = pool.submit(measure_photo, (pid, edits_of[pid], bases_of[pid], str(refs), str(rdir),
-                                                    str(base_dir) if base_dir else None, str(run / "crops"), own))
+                                                    str(base_dir) if base_dir else None, str(run / "crops"), own,
+                                                    photos[pid], sources_of.get(pid, {}), source_root))
         errors = render_all(refs, cli, src, photos, run_edits, rdir, submit)
         for pid, f in futs.items():
             outs[pid] = f.result()
@@ -952,6 +994,8 @@ def main():
         if baseline is None or a.bless:
             verdict = logic.PARTIAL if not a.bless else verdict
             notes.append("no baseline compared: absolute numbers only" if not a.bless else "blessed as the new baseline")
+    notes += [f"{pid}/{edit}: reference {source.source} {source.version}"
+              for (pid, edit), source in sorted(sources.items()) if pid in ids]
     warnings += logic.missing_distance_warnings(results, base)
     notes += suite_notes
     if suite_failures:
@@ -962,7 +1006,7 @@ def main():
     (run / "metrics.json").write_text(json.dumps({"head": head, "verdict": verdict,
                                                   "results": {f"{k[0]}/{k[1]}": v for k, v in results.items()}}))
     if a.bless and not suite_failures and not any(r.get("error") for r in results.values()):
-        bless(refs, rdir, commit, cli_sha, results, baseline_p, pres, manifest)
+        bless(refs, rdir, commit, cli_sha, results, baseline_p, pres, manifest, source_hash)
         log(f"against the previous baseline this run was {verdict}; say in the PR what moved (report below)")
         verdict, shown = logic.PASS, "BLESSED"
     elif a.bless:
@@ -1052,7 +1096,7 @@ BLESS_FIELDS = ("median", "p95", "mean_hi", "mean_sh", "worst_window", "clip_pp"
                 "frame_scale", "frame_cover", "black_edge", "black_edge_cr", "corner", "corner_cr")
 
 
-def bless(refs, rdir, commit, cli_sha, results, path, portrait_results=None, manifest=logic.HERE):
+def bless(refs, rdir, commit, cli_sha, results, path, portrait_results=None, manifest=logic.HERE, source_hash=None):
     # a geometry-moved render was compared on the pixels it shares with the old baseline; the baseline records its
     # own numbers over its whole coverage (`standalone`), as every other render's
     set_sha, edits_sha = manifest_hashes(manifest)
@@ -1062,6 +1106,8 @@ def bless(refs, rdir, commit, cli_sha, results, path, portrait_results=None, man
             "renders": {f"{k[0]}/{k[1]}": {f: (round(v[f], 4) if isinstance(v.get(f), float) else v.get(f))
                                            for f in BLESS_FIELDS if f in v}
                         for k, r in sorted(results.items()) for v in [r.get("standalone", r)]}}
+    if source_hash:
+        data["reference_sources_sha256"] = source_hash
     if portrait_results:
         data["portrait"] = portrait_results
     tmp = path.with_suffix(".part")

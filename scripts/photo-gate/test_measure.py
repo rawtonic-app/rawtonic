@@ -51,27 +51,63 @@ def textured(noise_seed, dx=0.0):
 @unittest.skipIf(measure is None, "needs numpy and OpenCV")
 class CaptureOneTest(unittest.TestCase):
     def test_tiff(self):
-        import importlib
+        import reference_sources
         import tempfile
         from unittest.mock import patch
 
-        compare = importlib.import_module("compare-capture-one")
         photo = {"ref_h": "3", "ref_w": "4"}
-        with tempfile.TemporaryDirectory() as folder, patch.object(compare.subprocess, "run") as sips:
+        with tempfile.TemporaryDirectory() as folder, patch.object(reference_sources.subprocess, "run") as sips:
             path = Path(folder) / "test.tif"
             sips.return_value.stdout = "  profile: sRGB IEC61966-2.1\n"
             for pixels in (np.zeros((3, 4, 3), np.uint8), np.zeros((4, 3, 3), np.uint16),
                            np.zeros((3, 4), np.uint16)):
                 self.assertTrue(cv2.imwrite(str(path), pixels))
                 with self.assertRaisesRegex(ValueError, "RGB16"):
-                    compare.capture_one_image(path, photo)
+                    reference_sources.capture_one_image(path, photo)
             bgr = np.full((3, 4, 3), [0, 256, 65535], np.uint16)
             self.assertTrue(cv2.imwrite(str(path), bgr))
-            np.testing.assert_array_equal(compare.capture_one_image(path, photo), bgr[..., ::-1])
+            np.testing.assert_array_equal(reference_sources.capture_one_image(path, photo), bgr[..., ::-1])
             for profile in ("Display P3", "sRGB modified", ""):
                 sips.return_value.stdout = f"  profile: {profile}\n"
                 with self.assertRaisesRegex(ValueError, "embedded sRGB"):
-                    compare.capture_one_image(path, photo)
+                    reference_sources.capture_one_image(path, photo)
+
+    def test_gate_uses_target_and_its_own_neutral_for_one_edit(self):
+        import tempfile
+
+        import gate
+        import reference_sources
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            neutral = textured(1)
+            camera_default = neutral // 2
+            edited = 32768 + neutral // 2
+            for directory, images in (
+                ("refs/photo", {"def.png": camera_default, "exp+2.png": camera_default, "hl-100.png": neutral}),
+                ("renders/photo", {"def.png": neutral, "exp+2.png": edited, "hl-100.png": neutral}),
+                ("capture-one/16.6.6.9/photo", {"def.tif": neutral, "exp+2.tif": edited}),
+            ):
+                (root / directory).mkdir(parents=True)
+                for filename, rgb in images.items():
+                    self.assertTrue(cv2.imwrite(str(root / directory / filename), rgb[..., ::-1]))
+            private = root / "capture-one/16.6.6.9/photo"
+            source = reference_sources.Source("capture-one", "16.6.6.9", gate.sha256_file(private / "exp+2.tif"),
+                                              gate.sha256_file(private / "def.tif"))
+            photo = {"id": "photo", "ref_w": W, "ref_h": H}
+            edits = ["def", "exp+2", "hl-100"]
+            job = ("photo", edits, dict.fromkeys(edits, "def"), root, root / "renders",
+                   None, root, True, photo)
+            legacy = gate.measure_photo((*job, {}, root))
+            mixed = gate.measure_photo((*job, {"exp+2": source}, root))
+            self.assertNotIn("error", legacy)
+            self.assertNotIn("error", mixed)
+            for edit in ("def", "hl-100"):
+                self.assertEqual(mixed["results"][edit], legacy["results"][edit])
+            measured = mixed["results"]["exp+2"]
+            self.assertEqual(measured["ref_sha256"], source.sha256)
+            self.assertEqual(measured["base_sha256"], source.base_sha256)
+            self.assertLess(measured["chg_median"], legacy["results"]["exp+2"]["chg_median"])
 
 
 @unittest.skipIf(measure is None, "numpy / OpenCV not installed")
@@ -425,7 +461,7 @@ class ChainRegistration(unittest.TestCase):
             measure.save16(t / d / "def.png", im)
         (t / "crops").mkdir(exist_ok=True)
         o = gate.measure_photo(("p", ["def"], {"def": "def"}, str(t), str(t / "new"), str(t / "base"),
-                                str(t / "crops"), False))
+                                str(t / "crops"), False, {}, {}, t))
         self.assertNotIn("error", o)
         r = o["results"]["def"]
         verdict, failures, warnings, _ = logic.decide({}, ["p"], {("p", "def"): r}, {("p", "def"): o["base"]["def"]},
