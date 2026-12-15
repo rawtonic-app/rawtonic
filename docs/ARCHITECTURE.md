@@ -685,7 +685,8 @@ Windows Vulkan driver; also a `fellBack` state an earlier version saved after su
 on the kept backend and can differ slightly from Vulkan's, DXF1), and a start where the fallback cannot start releases
 it for the next start (`fallbackFailed`, said in the notice and Preferences); it never leaves
 out every usable backend (then only the newest crash's); headless runs follow it read-only and write no flag; state in
-the config folder's `gpu-start.json`, the processing backend preference is never changed silently; when no backend
+the config folder's `gpu-start.json`. A successful windowed start on Vulkan clears Vulkan's saved exclusion.
+The processing backend preference is never changed silently; when no backend
 starts the window offers Reset graphics settings and retry; `RAWTONIC_TEST_CRASH` in `qa_crash.rs`, `qa-control`
 builds only); `pipeline_cache`: the app's own Vulkan pipeline cache file, keyed by adapter, driver and app version,
 filled by the first start (shown as "Preparing graphics" in the activity centre) or ahead by

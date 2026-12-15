@@ -8244,16 +8244,37 @@ pub fn short_submissions() -> bool {
 /// Sets the limit for the device just started (`None`: no limit); the
 /// environment variable overrides it.
 pub fn set_compile_limit(limit: Option<usize>) {
-    let limit = env_compile_limit().unwrap_or(limit);
-    if let Some(n) = limit {
-        log::info!("GPU shader compiles run at most {n} at once");
-    }
     let mut state = COMPILE_LIMIT
         .state
         .lock()
         .unwrap_or_else(|e| e.into_inner());
+    #[cfg(test)]
+    let limit = limit
+        .into_iter()
+        .chain(TEST_DRIVER_COMPILE_LIMIT.get().copied())
+        .min();
+    let limit = env_compile_limit().unwrap_or(limit);
+    if let Some(n) = limit {
+        log::info!("GPU shader compiles run at most {n} at once");
+    }
     state.1 = limit;
     COMPILE_LIMIT.freed.notify_all();
+}
+
+// Test contexts share the process-wide limiter. Explicit test limits may
+// tighten the driver's limit, and resetting one must leave the driver protected.
+#[cfg(test)]
+static TEST_DRIVER_COMPILE_LIMIT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+
+#[cfg(test)]
+fn set_test_driver_compile_limit(info: &wgpu::AdapterInfo) {
+    let driver_limit = crate::device_start::compile_limit(info, cfg!(windows));
+    if let Some(limit) = driver_limit {
+        TEST_DRIVER_COMPILE_LIMIT.get_or_init(|| limit);
+    }
+    if driver_limit.is_some() || env_compile_limit().is_some() {
+        set_compile_limit(driver_limit);
+    }
 }
 
 /// Compiles waiting for a compile slot (`compile_slot`): an idle compile in
@@ -10491,6 +10512,13 @@ impl GpuProcessor {
             }
         }
         Ok(processor)
+    }
+
+    /// Whether this processor has a compiled RAW default display pipeline.
+    pub fn first_display_variant_compiled(&self) -> bool {
+        self.preview_pipelines[RAW_DEFAULT_PREVIEW_FEATURES]
+            .get()
+            .is_some()
     }
 
     /// For a warm-up run (`rawtonic-app --warm-gpu-cache`): whether every

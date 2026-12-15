@@ -82,6 +82,8 @@ Gotcha: workspace `default-members` excludes `src-tauri`, `rawtonic-denoise`, `r
 
 For GPU submission and tile-size benchmarks, start the device through the app or CLI, or use `GpuContext::headless()`. The preview equivalence tests’ `context()` creates its own device without timestamp queries and bypasses the adapter’s short-submission policy. Their render timings cannot measure the cost of those production settings.
 
+The preview tests' shared device helpers apply the app's driver-specific shader compile limit. The limit is process-wide, so tests that reset a temporary compile limit must preserve the driver's limit.
+
 For Fit readback validation use `WGPU_VALIDATION=1 cargo test --workspace --locked --test fit_readback -- --ignored`. The integration test builds the GPU library with production texture usages. Unit tests alone can hide missing copy permissions because `float_texture` adds `COPY_SRC` under `cfg(test)`.
 
 The full ignored GPU suite includes the manual `relight_real_photo_and_timing` probe. Set `RELIGHT_PHOTO` to a test image and `RELIGHT_OUT` to a fresh scratch folder containing its `depth16.png`. The probe writes images there. The exposure test above needs no fixtures. It caps wgpu buffer limits only, so repeat it on the affected GPU to check driver behaviour.

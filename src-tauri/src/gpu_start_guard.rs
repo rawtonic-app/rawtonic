@@ -19,7 +19,9 @@
 //! compile; notes: parity-gaps/
 //! G76-windows-installer-feedback.md). The flag only says where the run
 //! ended: a kill in that step (Task Manager) counts the same. A state an
-//! earlier version saved after such a crash is kept the same way.
+//! earlier version saved after such a crash is kept the same way. If a
+//! later windowed start does succeed on Vulkan, that backend is cleared
+//! from the saved fallback.
 //!
 //! After the device started, the flag names the compile step whenever a
 //! driver compile runs in the window's process (`FlagKeeper`), not only the
@@ -685,6 +687,37 @@ pub(crate) fn write_state(path: &Path, state: &GuardState) -> Result<(), String>
     rawtonic_fs::atomic_write(path, bytes).map_err(|e| e.to_string())
 }
 
+/// A usable Vulkan processor at window startup supersedes its crash record.
+/// Keep exclusions for other backends if they have not recovered.
+pub(crate) fn note_backend_started(
+    path: &Path,
+    backend: wgpu::Backend,
+    ready: impl FnOnce() -> bool,
+) -> Result<bool, String> {
+    if backend != wgpu::Backend::Vulkan {
+        return Ok(false);
+    }
+    let state = read_state(path);
+    let mut avoided = parse(&state.avoid);
+    if !avoided.contains(Backends::VULKAN) || !ready() || read_state(path) != state {
+        return Ok(false);
+    }
+    avoided.remove(Backends::VULKAN);
+    let next = if avoided.is_empty() {
+        GuardState {
+            gl_checked: state.gl_checked,
+            ..GuardState::default()
+        }
+    } else {
+        GuardState {
+            avoid: names(avoided),
+            ..state
+        }
+    };
+    write_state(path, &next)?;
+    Ok(true)
+}
+
 /// The guard at this start: reads the flag and the state, decides, saves
 /// and clears the flag. Returns the decision and what to log once the
 /// logger exists.
@@ -773,6 +806,40 @@ pub(crate) fn at_start(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_usable_vulkan_processor_clears_its_saved_exclusion() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = state_path(dir.path());
+        let clean = GuardState {
+            gl_checked: true,
+            ..GuardState::default()
+        };
+        let state = GuardState {
+            step: Step::Kept,
+            avoid: "vulkan,dx12".into(),
+            crashed: "vulkan".into(),
+            ..clean.clone()
+        };
+        write_state(&path, &state).unwrap();
+        assert!(!note_backend_started(&path, wgpu::Backend::Dx12, || true).unwrap());
+        assert!(!note_backend_started(&path, wgpu::Backend::Vulkan, || false).unwrap());
+        assert_eq!(read_state(&path), state);
+        assert!(note_backend_started(&path, wgpu::Backend::Vulkan, || true).unwrap());
+        assert_eq!(current_avoid(&read_state(&path)), Backends::DX12);
+        assert!(!note_backend_started(&path, wgpu::Backend::Vulkan, || true).unwrap());
+
+        write_state(
+            &path,
+            &GuardState {
+                avoid: "vulkan".into(),
+                ..state
+            },
+        )
+        .unwrap();
+        assert!(note_backend_started(&path, wgpu::Backend::Vulkan, || true).unwrap());
+        assert_eq!(read_state(&path), clean);
+    }
 
     const TODAY: &str = "2026-11-06";
 

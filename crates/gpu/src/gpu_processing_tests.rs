@@ -5525,6 +5525,7 @@ fn context_with_limits(
         ..Default::default()
     }))
     .unwrap();
+    set_test_driver_compile_limit(&adapter.get_info());
     GpuContext {
         device: Arc::new(device),
         queue: Arc::new(queue),
@@ -12077,34 +12078,17 @@ fn effect_pass_profiles() -> Vec<serde_json::Value> {
     ]
 }
 
-/// The compile limit the app sets for this device (`device_start::
-/// compile_limit`: one compile at a time on AMD's Windows Vulkan driver)
-/// while it lives, for tests that compile many variants: without it each
-/// test processor compiles its pipelines ahead and at once, which took a
-/// Radeon 680M's driver to 13–30 GB (G76/WEFX2). Processors made under it
-/// by `effect_pass_processor` compile only what a test asks for.
-struct DeviceCompileLimit;
+/// Drains background shader compiles for tests that compile many variants.
+struct DrainCompiles;
 
-impl DeviceCompileLimit {
-    fn set(context: &GpuContext) -> Self {
-        set_compile_limit(crate::device_start::compile_limit(
-            &context.device.adapter_info(),
-            cfg!(windows),
-        ));
-        Self
-    }
-}
-
-impl Drop for DeviceCompileLimit {
+impl Drop for DrainCompiles {
     fn drop(&mut self) {
-        // The test's processors compile pipelines in the background (ahead,
-        // without a limit): a process that ends while a driver compiles
-        // crashed at exit (NVIDIA on Linux).
+        // A process that ends while a driver compiles crashed at exit
+        // (NVIDIA on Linux).
         let deadline = Instant::now() + std::time::Duration::from_secs(600);
         while compiles_pending() && Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        set_compile_limit(None);
     }
 }
 
@@ -12135,7 +12119,7 @@ fn effect_passes_render_the_one_pass_frames() {
     // processor per profile, so no pipeline outlives its profile. The
     // raster input and the export only for three profiles.
     let context = context();
-    let _limit = DeviceCompileLimit::set(&context);
+    let _drain = DrainCompiles;
     let (width, height) = (517, 389);
     let view = input(&context, width, height, 31);
     let profiles = effect_pass_profiles();
@@ -12387,7 +12371,7 @@ fn effect_passes_frame_cost_probe() {
     // has finished the frame. The two modes take turns, five frames each,
     // so a laptop's clock and temperature drift falls on both.
     let context = context();
-    let _limit = DeviceCompileLimit::set(&context);
+    let _drain = DrainCompiles;
     let (width, height) = (2560, 1440);
     let view = input(&context, width, height, 31);
     let basic = json!({"exposure":0.3,"contrast":20,"shadows":25,"whites":-10,"vibrance":20,
@@ -12483,7 +12467,7 @@ fn grain_frame_cost_probe() {
     // `RAWTONIC_GRAIN_PROBE_SIZES=WxH,...` picks other sizes,
     // `RAWTONIC_GRAIN_PROBE_VERSION=4` the film grain's version.
     let context = context();
-    let _limit = DeviceCompileLimit::set(&context);
+    let _drain = DrainCompiles;
     let sizes: Vec<(u32, u32)> = std::env::var("RAWTONIC_GRAIN_PROBE_SIZES")
         .ok()
         .map(|sizes| {
@@ -12628,7 +12612,7 @@ fn tone_split_drag_render_time() {
     // Halation. Each time runs until the GPU has finished the frame; the
     // modes take turns, ten frames each.
     let context = context();
-    let _limit = DeviceCompileLimit::set(&context);
+    let _drain = DrainCompiles;
     let (width, height) = (2560, 1440);
     let view = input(&context, width, height, 31);
     let basic = json!({"exposure":0.3,"contrast":20,"highlights":-30,"shadows":25,"whites":-10,
@@ -12721,7 +12705,7 @@ fn display_tone_stage_matches_exports_for_every_tone_version() {
     let context = context();
     // One compile at a time on AMD's Windows Vulkan driver, and nothing
     // compiled ahead (G76/WEFX, WSHRIM).
-    let _limit = DeviceCompileLimit::set(&context);
+    let _drain = DrainCompiles;
     let (width, height) = (193, 131);
     let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
     let view = input(&context, width, height, 23);
@@ -18098,7 +18082,7 @@ fn tone_version_14_highlights_no_light_rim() {
     // compiled ahead: `GpuProcessor::new` without the limit compiled the
     // start variants (every feature at once among them) together, which took
     // a Radeon 680M's driver beyond 50 GB (G76/WEFX, WSHRIM).
-    let _limit = DeviceCompileLimit::set(&context);
+    let _drain = DrainCompiles;
     let processor = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
     let edges = grey_texture(
         &context,
@@ -18262,7 +18246,7 @@ fn tone_version_24_highlights_no_rim_in_bright_shapes() {
     let context = context();
     // 1080 rows: the base's samples at their reference size.
     let (width, height) = (1024u32, 1080u32);
-    let _limit = DeviceCompileLimit::set(&context);
+    let _drain = DrainCompiles;
     let processor = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
     let strokes = grey_texture(
         &context,
@@ -18384,7 +18368,7 @@ fn tone_version_25_blacks_and_whites_keep_no_line_beside_strong_edges() {
     let context = context();
     // 1080 rows: the rings at their reference size.
     let (width, height) = (1280u32, 1080u32);
-    let _limit = DeviceCompileLimit::set(&context);
+    let _drain = DrainCompiles;
     let processor = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
     let bars = grey_texture(&context, width, height, &edge_level_v25_bars(width, height));
     let with = |recipe: &serde_json::Value, version: u64| {
@@ -18637,7 +18621,7 @@ fn tone_version_25_edge_gate_keeps_every_pixel() {
     // in exports and display frames, at reference size and at sizes where
     // the rings are smaller and larger than at 1080 rows.
     let context = context();
-    let _limit = DeviceCompileLimit::set(&context);
+    let _drain = DrainCompiles;
     let with_gate = |on: bool| edge_gate::OFF.with(|off| off.set(!on));
     for (width, height) in [(1280u32, 1080u32), (640, 427), (2592, 1728)] {
         let processor = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
@@ -18729,7 +18713,7 @@ fn tone_version_25_renders_without_an_edge_gate_that_failed_to_compile() {
     // The placeholder leaves every side level open: a processor whose gate
     // passes failed renders, with the pixels of one that has them.
     let context = context();
-    let _limit = DeviceCompileLimit::set(&context);
+    let _drain = DrainCompiles;
     let (width, height) = (640u32, 427u32);
     let view = grey_texture(&context, width, height, &edge_gate_scene(width, height));
     let recipe = json!({ "blacks": 100, "whites": -60, "toneVersion": 25 });
@@ -18775,7 +18759,7 @@ fn tone_version_19_shadows_no_light_rim() {
     // compiled ahead: `GpuProcessor::new` without the limit compiled the
     // start variants (every feature at once among them) together, which took
     // a Radeon 680M's driver beyond 50 GB (G76/WEFX, WSHRIM).
-    let _limit = DeviceCompileLimit::set(&context);
+    let _drain = DrainCompiles;
     let processor = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
     let edges = grey_texture(&context, width, height, &shadows_v19_edges(width, height));
     let textured = grey_texture(
@@ -18901,7 +18885,7 @@ fn tone_version_23_anchor_keeps_deep_and_bright_texture() {
     let context = context();
     // 1080 rows: the blurs at their reference size.
     let (width, height) = (1024u32, 1080u32);
-    let _limit = DeviceCompileLimit::set(&context);
+    let _drain = DrainCompiles;
     let processor = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
     // −9 … +1 EV left to right, textured (±0.4 EV along each column) and
     // smooth.
@@ -19125,7 +19109,7 @@ fn tone_version_22_whites_less_light_rim() {
     let context = context();
     // 1080 rows: the blurs at their reference size.
     let (width, height) = (1024u32, 1080u32);
-    let _limit = DeviceCompileLimit::set(&context);
+    let _drain = DrainCompiles;
     let processor = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
     let edges = grey_texture(&context, width, height, &whites_v22_edges(width, height));
     let textured = grey_texture(
@@ -19252,7 +19236,7 @@ fn tone_version_20_shadows_no_bright_gap_lift() {
     // 1080 rows: the blurs at their reference size.
     let (width, height) = (1024u32, 1080u32);
     // One compile at a time and nothing compiled ahead (as version 19's test).
-    let _limit = DeviceCompileLimit::set(&context);
+    let _drain = DrainCompiles;
     let processor = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
     let grating = grey_texture(&context, width, height, &shadows_v20_grating(width, height));
     let ramp = grey_texture(
@@ -19496,7 +19480,7 @@ const SHADOWS_V20_DIM_KEY: [f64; 3] = [0.024, 0.096, 0.06];
 #[ignore = "requires a native GPU; raising Shadows of tone version 20 with Blacks raised does not darken a light line inside a dark stroke"]
 fn tone_version_20_shadows_with_blacks_keeps_light_lines() {
     let context = context();
-    let _limit = DeviceCompileLimit::set(&context);
+    let _drain = DrainCompiles;
     let render_version = new_edit_render_version();
     let look = (3, 2.0);
     // A flat tone of such a dim photo (0.08) with Blacks +50: raising
@@ -19756,7 +19740,7 @@ fn shadows_v20_lines(width: u32, height: u32) -> (Vec<f32>, Vec<(usize, usize, u
 #[ignore = "requires a native GPU; raised Shadows of tone version 20 keeps fine detail in tonal order: a brighter thin line never renders darker"]
 fn tone_version_20_shadows_keeps_fine_detail_in_order() {
     let context = context();
-    let _limit = DeviceCompileLimit::set(&context);
+    let _drain = DrainCompiles;
     let render_version = new_edit_render_version();
     let mut worst_19 = 0.0f64;
     let mut failures = Vec::new();
@@ -19900,7 +19884,7 @@ fn shadows_render_time(base: u64, shader: ReadbackShader) {
     // compiled ahead: `GpuProcessor::new` without the limit compiled the
     // start variants (every feature at once among them) together, which took
     // a Radeon 680M's driver beyond 50 GB (G76/WEFX, WSHRIM).
-    let _limit = DeviceCompileLimit::set(&context);
+    let _drain = DrainCompiles;
     let processor = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
     let view = grey_texture(
         &context,
@@ -19949,7 +19933,7 @@ fn tone_version_22_whites_drag_render_time() {
     // and 22 under the Camera Raw look, where the cap runs.
     let context = context();
     let (width, height) = (2560u32, 1707u32);
-    let _limit = DeviceCompileLimit::set(&context);
+    let _drain = DrainCompiles;
     let processor = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
     let view = grey_texture(
         &context,
@@ -20000,7 +19984,7 @@ fn tone_version_25_side_level_drag_render_time() {
     // gate open in every pixel).
     let context = context();
     let (width, height) = (2560u32, 1707u32);
-    let _limit = DeviceCompileLimit::set(&context);
+    let _drain = DrainCompiles;
     let processor = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
     let ramp = whites_v10_levels(width, height, true);
     let bright: Vec<f32> = ramp
@@ -20066,7 +20050,7 @@ fn tone_version_23_anchor_drag_render_time() {
     // Highlights drag.
     let context = context();
     let (width, height) = (2560u32, 1707u32);
-    let _limit = DeviceCompileLimit::set(&context);
+    let _drain = DrainCompiles;
     let processor = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
     let view = grey_texture(
         &context,
@@ -34147,7 +34131,7 @@ fn tone_version_21_shadows_moves_at_camera_raws_pace() {
     let context = context();
     // 1080 rows: the blurs at their reference size.
     let (width, height) = (1024u32, 1080u32);
-    let _limit = DeviceCompileLimit::set(&context);
+    let _drain = DrainCompiles;
     let processor = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
     let grating = grey_texture(&context, width, height, &shadows_v20_grating(width, height));
     let ramp = grey_texture(
