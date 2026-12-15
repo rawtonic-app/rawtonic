@@ -3753,9 +3753,10 @@ pub(crate) fn start_analytics_worker(app_handle: tauri::AppHandle) {
         if let Some((counts, _)) = &job.image.counts
             && let Some((before, now)) = black_frames.note(&job.path, &counts.luma)
         {
-            log::warn!(
-                "Preview frame check: {:.0} % of the frame is pure black, {:.0} % in the \
-                 previous frame of this photo; a GPU fault may have left it incomplete",
+            log::info!(
+                "Preview frame check: {:.0} % of the frame has luma code 0 (near black), \
+                 {:.0} % in the previous frame of this photo; if no edit darkened it, it may \
+                 be incomplete",
                 now * 100.0,
                 before * 100.0
             );

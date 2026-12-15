@@ -141,15 +141,17 @@ impl AnalyticsOrder {
     }
 }
 
-/// A frame whose share of pure black pixels (luma code 0) rose by at least
-/// [`BLACK_JUMP`] over the previous frame of the same photograph to at least
-/// [`BLACK_MIN`] is logged: a GPU fault that leaves a frame half written
-/// shows as black there (BUG46: an 8 GB M1 showed black frames with 8 x 4
-/// blocks of the photograph after an Exposure change, where no edit made
-/// them dark). Read from the counters the GPU scope pass already made; no
-/// extra readback. A log line only, kept on the machine. Not covered: values
-/// that are not finite are already 0 in the 8-bit frame these counters read,
-/// and a black share that rises slowly or stays put.
+/// A frame whose share of near-black pixels (luma rounded to code 0 of 255)
+/// rose by at least [`BLACK_JUMP`] over the previous frame of the same
+/// photograph to at least [`BLACK_MIN`] is logged at info level: a GPU fault
+/// that leaves a frame half written shows as black there (BUG46: an 8 GB M1
+/// showed black frames with 8 x 4 blocks of the photograph after an Exposure
+/// change, where no edit made them dark). An edit that darkens the photo that
+/// much (Exposure down by several stops) is logged too, so the line is a hint
+/// to read beside the Metal error lines, not a fault on its own. Read from
+/// the counters the GPU scope pass already made; no extra readback. A log
+/// line only, kept on the machine. Not covered: a near-black share that rises
+/// slowly or stays put.
 #[derive(Default)]
 pub(crate) struct BlackFrameWatch {
     previous: Option<(String, f64)>,

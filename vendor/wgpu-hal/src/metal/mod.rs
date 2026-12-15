@@ -733,6 +733,7 @@ impl crate::Queue for Queue {
                             .fetch_add(1, atomic::Ordering::AcqRel);
                         wait_cb.encodeSignalEvent_value(relay.event.as_ref(), release);
                     }
+                    rawtonic_diagnostics::watch(&wait_cb);
                     wait_cb.commit();
                 }
             }
@@ -820,6 +821,7 @@ impl crate::Queue for Queue {
                 command_buffer.presentDrawable(&texture.drawable);
             }
 
+            rawtonic_diagnostics::watch(&command_buffer);
             command_buffer.commit();
 
             if texture.present_with_transaction {
@@ -838,6 +840,7 @@ impl crate::Queue for Queue {
         autoreleasepool(|_| {
             let command_buffer = self.shared.raw.commandBuffer().unwrap();
             command_buffer.setLabel(Some(ns_string!("(wgpu internal) wait_for_idle")));
+            rawtonic_diagnostics::watch(&command_buffer);
             command_buffer.commit();
             command_buffer.waitUntilCompleted();
         });

@@ -149,13 +149,13 @@ where
     last.write_timestamp(&queries, 1);
     last.resolve_query_set(&queries, 0..2, &resolved, 0);
     last.copy_buffer_to_buffer(&resolved, 0, &read, 0, 16);
+    let failed_before = failed_command_buffers();
     let index = queue.submit(
         std::iter::once(first.finish())
             .chain(buffers)
             .chain(std::iter::once(last.finish())),
     );
     let mapped = read.clone();
-    let failed_before = failed_command_buffers();
     read.slice(..)
         .map_async(wgpu::MapMode::Read, move |result| {
             log_failed(label, pixels, failed_before);
@@ -206,10 +206,12 @@ pub fn failed_command_buffers() -> u64 {
     }
 }
 
-/// Names the submission `label` that was on the GPU when command buffers
-/// failed (`failed_before`: the count when it was queued): its frame or
-/// render may be incomplete. The first [`FAILURES_NAMED`] failures only, so a
-/// device failing every frame does not fill the log.
+/// Names the submission `label` if command buffers failed between its
+/// queuing (`failed_before`: the count just before) and its completion. That
+/// is a correlation, not proof: the failed buffer may be this submission's or
+/// one queued before or beside it (the Metal log line names the buffer). The
+/// first [`FAILURES_NAMED`] failures only, so a device failing every frame
+/// does not fill the log.
 fn log_failed(label: &str, pixels: u64, failed_before: u64) {
     let now = failed_command_buffers();
     if let Some(message) = failure_message(label, pixels, failed_before, now) {
@@ -224,8 +226,9 @@ fn failure_message(label: &str, pixels: u64, before: u64, now: u64) -> Option<St
     let failed = now.saturating_sub(before);
     (failed > 0 && before < FAILURES_NAMED).then(|| {
         format!(
-            "GPU work failed: {label}, {pixels} px: {failed} command buffer(s) ended with an \
-             error while it was queued (incl. earlier queued work); its output may be incomplete"
+            "GPU work may be incomplete: {label}, {pixels} px: {failed} command buffer(s) \
+             ended with an error between its queuing and its completion (its own or other \
+             queued work)"
         )
     })
 }
@@ -243,7 +246,10 @@ mod tests {
     fn a_submission_names_only_failures_while_it_ran() {
         assert_eq!(failure_message("tile passes", 4, 3, 3), None);
         let message = failure_message("tile passes", 4, 3, 5).expect("two failed");
-        assert!(message.starts_with("GPU work failed: tile passes, 4 px: 2 command buffer(s)"));
+        assert!(
+            message
+                .starts_with("GPU work may be incomplete: tile passes, 4 px: 2 command buffer(s)")
+        );
         assert_eq!(
             failure_message("tile passes", 4, FAILURES_NAMED, FAILURES_NAMED + 1),
             None

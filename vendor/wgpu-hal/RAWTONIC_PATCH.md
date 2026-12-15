@@ -56,8 +56,9 @@ context.
 Only the Metal backend (`src/metal/`) changes, in a file of its own,
 `rawtonic_diagnostics.rs`, and three calls to it:
 
-1. `mod.rs` `Queue::submit`: every command buffer it commits gets a
-   completed handler (`watch`). A buffer whose status is
+1. `mod.rs`: every command buffer the backend commits (`Queue::submit`'s
+   own, wait and signal buffers, `Queue::present`, `wait_for_idle`) gets a
+   completed handler (`watch`) just before `commit`. A buffer whose status is
    `MTLCommandBufferStatus::Error` is counted, and the first 20 (then every
    100th) are logged at error level with the buffer's label and the
    `NSError` code and description. `metal::command_buffer_errors()` returns
@@ -73,9 +74,11 @@ long), the textures it was writing stay half written without any trace in
 the log. Three problem reports from an 8 GB M1 (BUG46) showed Develop
 frames and thumbnails black with 8 x 4 blocks of the photograph after an
 Exposure change, which an M5 Pro and an M4 Pro did not reproduce, also with
-the memory of an 8 GB Mac held (notes `docs/QUEUE.md`, BUG46). The next
-report's log tells an aborted buffer from a shader that computes wrongly on
-that GPU.
+the memory of an 8 GB Mac held (notes `docs/QUEUE.md`, BUG46). With this
+part a report's log shows whether Metal ended any command buffer with an
+error around a broken frame. An error line there points at aborted work; no
+error line makes an abort less likely but does not prove a shader fault:
+the log shows only what Metal reports as a command buffer error.
 
 Nothing is rendered differently: the handler only reads the buffer's status.
 No unit test here: the workspace cannot test this crate (it is not a member
