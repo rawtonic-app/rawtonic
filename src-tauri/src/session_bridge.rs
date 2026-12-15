@@ -486,24 +486,34 @@ pub(crate) fn visit_editor_sidecars(
         let Some(lib) = open_kept_library(&directory) else {
             continue;
         };
-        let mut pending: HashSet<_> = aliases.keys().cloned().collect();
-        let paths = pending.clone();
-        let mut publish = |canonical: &Path, state: Option<Value>| {
-            for source in &aliases[canonical] {
-                let sidecar = source.with_file_name(sidecar_name(source, None));
-                visit(source, &sidecar, state.clone());
-            }
-        };
-        let result = lib.visit_editor_states(&paths, |path, state| {
-            pending.remove(path);
-            publish(path, state);
+        visit_resolved_sidecars(&lib, aliases, |source, state| {
+            let sidecar = source.with_file_name(sidecar_name(source, None));
+            visit(source, &sidecar, state);
         });
-        if result.is_ok() {
-            // Unregistered paths have no database state. They still read their
-            // real sidecars, without reopening the same database per photo.
-            for path in pending {
-                publish(&path, None);
-            }
+    }
+}
+
+fn visit_resolved_sidecars(
+    lib: &Library,
+    aliases: HashMap<PathBuf, Vec<PathBuf>>,
+    mut visit: impl FnMut(&Path, Option<Value>),
+) {
+    let mut pending: HashSet<_> = aliases.keys().cloned().collect();
+    let paths = pending.clone();
+    let mut publish = |canonical: &Path, state: Option<Value>| {
+        for source in &aliases[canonical] {
+            visit(source, state.clone());
+        }
+    };
+    let result = lib.visit_editor_states(&paths, |path, state| {
+        pending.remove(path);
+        publish(path, state);
+    });
+    if result.is_ok() {
+        // Unregistered paths have no database state. They still read their
+        // real sidecars, without reopening the same database per photo.
+        for path in pending {
+            publish(&path, None);
         }
     }
 }
@@ -2800,31 +2810,61 @@ pub(crate) fn removed_in_folder(folder: &Path) -> HashSet<PathBuf> {
         .collect()
 }
 
-/// Which of `sources` (photograph files) were removed from the library
-/// managing them (files kept): path-based listings (albums, saved lists)
-/// leave them out.
-pub(crate) fn removed_photos(sources: &[PathBuf]) -> HashSet<PathBuf> {
-    let mut by_library: HashMap<PathBuf, Vec<&PathBuf>> = HashMap::new();
-    for source in sources {
-        if let Some(dir) = library_for(source) {
-            by_library.entry(dir).or_default().push(source);
+/// Resolve removal and primary edits together for an album. Only a containing
+/// library is a property of the parent. Outside-folder ownership may depend
+/// on the target of an individual link, even among siblings.
+pub(crate) fn visit_album_sidecars<'a>(
+    sources: impl Iterator<Item = (&'a Path, Option<&'a Path>, bool)>,
+    mut visit: impl FnMut(&Path, Option<Value>),
+) -> HashSet<PathBuf> {
+    let mut directories = HashMap::new();
+    let mut groups = HashMap::<PathBuf, Vec<_>>::new();
+    let forced = WRITE_LIBRARY.with(|target| target.borrow().clone());
+    for (source, canonical, primary) in sources {
+        let owner = match &forced {
+            Some(owner) => owner.clone(),
+            None => directories
+                .entry(source.parent())
+                .or_insert_with(|| session_for(source))
+                .clone()
+                .or_else(|| library_for(source)),
+        };
+        if let Some(dir) = owner {
+            groups
+                .entry(dir)
+                .or_default()
+                .push((source, canonical, primary));
         }
     }
     let mut removed = HashSet::new();
-    for (dir, sources) in by_library {
-        let Some(lib) = open_kept_library(&dir) else {
+    for (directory, photos) in groups {
+        let Some(lib) = open_kept_library(&directory) else {
             continue;
         };
-        for source in sources {
-            if lib
-                .asset_at(source)
-                .ok()
-                .flatten()
-                .is_some_and(|asset| asset.removed)
-            {
-                removed.insert(source.clone());
+        let hidden = lib
+            .removed_in_listing(photos.iter().filter_map(|&(_, path, _)| path))
+            .ok();
+        let mut aliases = HashMap::<PathBuf, Vec<PathBuf>>::new();
+        for (source, canonical, primary) in photos {
+            // Offline files need asset_at's nearest-existing-ancestor rule.
+            let is_removed = match (canonical, &hidden) {
+                (Some(path), Some(hidden)) => hidden.contains(path),
+                _ => lib
+                    .asset_at(source)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|a| a.removed),
+            };
+            if is_removed {
+                removed.insert(source.to_owned());
+            } else if primary {
+                let path = canonical
+                    .map(Path::to_owned)
+                    .unwrap_or_else(|| registered_form(source));
+                aliases.entry(path).or_default().push(source.to_owned());
             }
         }
+        visit_resolved_sidecars(&lib, aliases, &mut visit);
     }
     removed
 }

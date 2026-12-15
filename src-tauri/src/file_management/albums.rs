@@ -8,6 +8,7 @@ use super::is_cloud_placeholder;
 use super::parse_virtual_path;
 use super::resolve_image_metadata;
 use super::resolve_xmp_path;
+use rawtonic_fs::Canonical;
 use rawtonic_metadata::photo_ref::{self, PhotoRef};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -380,6 +381,100 @@ mod followup_regressions {
     }
 
     #[test]
+    fn moved_session_album_keeps_offline_ratings_and_hides_removed_copies() {
+        use rawtonic_catalog::{Library, Mode};
+        let tmp = tempfile::tempdir().unwrap();
+        let old = tmp.path().join("old");
+        let moved = tmp.path().join("moved");
+        let lib = Library::create(&old, "Album", Mode::Session).unwrap();
+        for (name, rating) in [("here", 2), ("away", 4), ("removed", 5)] {
+            let path = lib.directory.join(format!("Capture/{name}.arw"));
+            rawtonic_fs::atomic_write(&path, name).unwrap();
+            let asset = lib.add_asset(&path).unwrap();
+            lib.save_editor_state(
+                &asset.id,
+                &serde_json::json!({
+                    "version":1, "rating":rating, "adjustments":{}
+                }),
+            )
+            .unwrap();
+            if name == "removed" {
+                lib.set_removed(&[asset.id], true).unwrap();
+            }
+            if name == "away" {
+                fs::rename(path, tmp.path().join("away.arw")).unwrap();
+            }
+        }
+        lib.verify_paths().unwrap();
+        drop(lib);
+        fs::rename(old, &moved).unwrap();
+        let moved = moved.canonical().unwrap();
+        let paths = [
+            "here.arw",
+            "removed.arw?vc=abcdef",
+            "away.arw",
+            "unknown.arw",
+        ]
+        .map(|name| {
+            moved
+                .join("Capture")
+                .join(name)
+                .to_string_lossy()
+                .into_owned()
+        });
+        let album = album_images(
+            paths.to_vec(),
+            &crate::AppSettings::default(),
+            |_, _, _| panic!(),
+        )
+        .unwrap();
+        assert_eq!(
+            album
+                .iter()
+                .map(|f| (&f.path, f.rating, f.is_offline))
+                .collect::<Vec<_>>(),
+            [(&paths[0], 2, false), (&paths[2], 4, true)]
+        );
+    }
+
+    #[test]
+    fn linked_album_members_with_the_same_name_keep_their_own_removal_and_rating() {
+        use rawtonic_catalog::{Library, Mode};
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = Library::create(&tmp.path().join("catalog"), "Album", Mode::Catalog).unwrap();
+        let mut paths = Vec::new();
+        for (folder, rating) in [("one", 1), ("two", 4)] {
+            let dir = tmp.path().join(folder);
+            fs::create_dir(&dir).unwrap();
+            let path = dir.join("same.arw");
+            rawtonic_fs::atomic_write(&path, folder).unwrap();
+            let asset = lib.add_asset(&path).unwrap();
+            lib.save_editor_state(
+                &asset.id,
+                &serde_json::json!({
+                    "version":1, "rating":rating, "adjustments":{}
+                }),
+            )
+            .unwrap();
+            if folder == "one" {
+                lib.set_removed(&[asset.id], true).unwrap();
+            }
+            paths.push(asset.path.to_string_lossy().into_owned());
+        }
+        let album = crate::session_bridge::with_culling_owner(lib.directory.to_str(), || {
+            album_images(
+                paths.clone(),
+                &crate::AppSettings::default(),
+                |_, _, _| panic!(),
+            )
+            .unwrap()
+        });
+        assert_eq!(album.len(), 1);
+        assert_eq!(album[0].path, paths[1]);
+        assert_eq!(album[0].rating, 4);
+    }
+
+    #[test]
     fn adding_existing_members_is_successful_without_a_write() {
         let mut tree: Vec<AlbumItem> = serde_json::from_value(serde_json::json!([
             {"type":"album", "id":"album", "name":"Album", "images":["photo.dng"]}
@@ -610,39 +705,58 @@ fn album_images(
     queue: impl Fn(String, PathBuf, PathBuf) + Sync,
 ) -> Result<Vec<ImageFile>, String> {
     let enable_xmp_sync = settings.enable_xmp_sync.unwrap_or(false);
-    // All catalog work runs on this thread. Drop the connections before
-    // the parallel filesystem reads for copies and unmanaged files.
-    let (paths, offline, snapshot) = crate::session_bridge::with_libraries_kept(|| {
-        // Photographs removed from the library (files kept), with their
-        // virtual copies, are no longer listed (RFL1).
-        let sources: Vec<PathBuf> = paths
-            .iter()
-            .map(|path| parse_virtual_path(path).0)
-            .collect();
-        let removed = crate::session_bridge::removed_photos(&sources);
-        let paths: Vec<String> = if removed.is_empty() {
-            paths
-        } else {
-            paths
-                .into_iter()
-                .filter(|path| !removed.contains(&parse_virtual_path(path).0))
-                .collect()
-        };
-
-        // Photographs a library holds whose file is offline stay in their
-        // albums (and make up the Missing Photographs view).
-        // Virtual copies of offline photographs stay too (listed from the
-        // library with their photograph).
-        let mut gone = Vec::new();
-        let mut online = Vec::new();
-        for path in &paths {
-            let source = parse_virtual_path(path).0;
-            if !source.exists() {
-                gone.push(source);
-            } else if !photo_ref::is_copy(path) {
-                online.push(source);
+    struct Entry {
+        path: String,
+        source: PathBuf,
+        sidecar: PathBuf,
+        copy: bool,
+        metadata: Option<fs::Metadata>,
+        canonical: Option<PathBuf>,
+    }
+    let entries: Vec<_> = paths
+        .into_par_iter()
+        .map(|path| {
+            let (source, sidecar) = parse_virtual_path(&path);
+            let metadata = fs::metadata(&source).ok();
+            let canonical = metadata.as_ref().and_then(|_| source.canonical().ok());
+            Entry {
+                copy: photo_ref::is_copy(&path),
+                path,
+                source,
+                sidecar,
+                metadata,
+                canonical,
             }
-        }
+        })
+        .collect();
+    // Read SQLite on one thread and retain only the fields shown in the
+    // listing. A managed file without a recipe still owns its XMP policy.
+    let (removed, offline, snapshot) = crate::session_bridge::with_libraries_kept(|| {
+        let mut snapshot = HashMap::new();
+        let removed = crate::session_bridge::visit_album_sidecars(
+            entries.iter().map(|e| {
+                (
+                    e.source.as_path(),
+                    e.canonical.as_deref(),
+                    e.metadata.is_some() && !e.copy,
+                )
+            }),
+            |source, state| {
+                let fields = state.filter(|v| v.is_object()).map(|v| {
+                    super::image_file_metadata(
+                        source,
+                        rawtonic_export::sidecars::deserialize_editor_state(&v),
+                        settings,
+                    )
+                });
+                snapshot.insert(source.to_owned(), fields);
+            },
+        );
+        let mut gone: Vec<_> = entries
+            .iter()
+            .filter(|e| e.metadata.is_none() && !removed.contains(&e.source))
+            .map(|e| e.source.clone())
+            .collect();
         gone.sort();
         gone.dedup();
         let offline: HashMap<String, ImageFile> = if gone.is_empty() {
@@ -657,26 +771,34 @@ fn album_images(
                 .collect()
         };
 
-        let snapshot = super::listing_metadata_snapshot(&online, settings);
-        (paths, offline, snapshot)
+        (removed, offline, snapshot)
     });
-    let mut result_list: Vec<ImageFile> = paths
+    let mut result_list: Vec<ImageFile> = entries
         .into_par_iter()
-        .filter_map(|virtual_path| {
-            let (source_path, sidecar_path) = parse_virtual_path(&virtual_path);
-            if !source_path.exists() {
-                return offline.get(&virtual_path).cloned();
+        .filter_map(|entry| {
+            let Entry {
+                path: virtual_path,
+                source: source_path,
+                sidecar: sidecar_path,
+                metadata,
+                copy: is_virtual_copy,
+                ..
+            } = entry;
+            if removed.contains(&source_path) {
+                return None;
             }
-
-            let modified = fs::metadata(&source_path)
+            let Some(stat) = metadata else {
+                return offline.get(&virtual_path).cloned();
+            };
+            let modified = stat
+                .modified()
                 .ok()
-                .and_then(|m| m.modified().ok())
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
 
-            let is_virtual_copy = photo_ref::is_copy(&virtual_path);
-            let is_cloud_placeholder = is_cloud_placeholder(&source_path);
+            let is_cloud_placeholder = rawtonic_fs::is_cloud_placeholder_metadata(&stat)
+                || (cfg!(test) && is_cloud_placeholder(&source_path));
 
             let xmp_is_placeholder = enable_xmp_sync
                 && resolve_xmp_path(&source_path)
@@ -696,15 +818,20 @@ fn album_images(
                     rating: 0,
                     is_raw: crate::formats::is_raw_file(&source_path),
                 }
-            } else if let Some(metadata) = snapshot.get(&sidecar_path) {
-                metadata.clone()
+            } else if !is_virtual_copy && let Some(fields) = snapshot.get(&source_path) {
+                fields.clone().unwrap_or_else(|| {
+                    let metadata = rawtonic_export::sidecars::with_sidecars_read_fresh(|| {
+                        crate::exif_processing::load_sidecar_file(&sidecar_path)
+                    });
+                    super::image_file_metadata(&source_path, metadata, settings)
+                })
             } else {
                 resolve_image_metadata(&source_path, &sidecar_path, enable_xmp_sync, settings)
             };
 
             Some(ImageFile {
                 content_type: crate::formats::raster_content_type(&source_path).map(str::to_owned),
-                path: virtual_path.clone(),
+                path: virtual_path,
                 modified,
                 is_edited: metadata.is_edited,
                 tags: metadata.tags,

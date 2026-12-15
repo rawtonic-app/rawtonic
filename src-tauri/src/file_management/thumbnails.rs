@@ -3205,37 +3205,20 @@ fn lut_missing_hash(developed: &str) -> String {
 /// A photo's cached thumbnails: small path, medium path, rating, edited.
 pub(crate) type CachedThumbnails = (String, String, Option<u8>, Option<bool>);
 
-impl ThumbnailCacheEntry {
-    fn of(
-        path_str: &str,
-        thumb_cache_dir: &Path,
-        app_handle: &AppHandle,
-        settings: &AppSettings,
-    ) -> Option<Self> {
-        Self::lookup(path_str, thumb_cache_dir, settings, |source, sidecar| {
-            enqueue_metadata(app_handle, path_str.to_string(), source, sidecar);
-        })
-    }
+struct ThumbnailInputs {
+    source_path: PathBuf,
+    rating: Option<u8>,
+    is_edited: Option<bool>,
+    lut: Option<String>,
+    adjustments_bytes: Vec<u8>,
+}
 
-    fn lookup(
+impl ThumbnailInputs {
+    fn read(
         path_str: &str,
-        thumb_cache_dir: &Path,
         settings: &AppSettings,
         queue_metadata: impl FnOnce(PathBuf, PathBuf),
-    ) -> Option<Self> {
-        with_lookup_facts(|| {
-            crate::preview_proxy::with_availability_kept(|| {
-                Self::lookup_keys(path_str, thumb_cache_dir, settings, queue_metadata)
-            })
-        })
-    }
-
-    fn lookup_keys(
-        path_str: &str,
-        thumb_cache_dir: &Path,
-        settings: &AppSettings,
-        queue_metadata: impl FnOnce(PathBuf, PathBuf),
-    ) -> Option<Self> {
+    ) -> Self {
         let (source_path, sidecar_path) = parse_virtual_path(path_str);
 
         // Rating and edit state only when a sidecar was read: without one they
@@ -3266,6 +3249,98 @@ impl ThumbnailCacheEntry {
             (None, None, Vec::new())
         };
 
+        Self {
+            source_path,
+            rating,
+            is_edited,
+            lut,
+            adjustments_bytes,
+        }
+    }
+    // A cached camera preview wins even over an existing developed tile.
+    // A read-only hit needs none of the historical developed keys. A save
+    // still computes them, since a decode can fall back to developed pixels.
+    fn cached(self, path: &str, dir: &Path, settings: &AppSettings) -> Option<CachedThumbnails> {
+        if (self.adjustments_bytes.is_empty() || self.adjustments_bytes == b"null")
+            && let Some(hash) = embedded_thumbnail_hash(path)
+            && thumbnail_files_exist(dir, &hash)
+            && embedded_thumbnail_allowed(path, &self.adjustments_bytes, settings)
+        {
+            return cached_pair(
+                &dir.join(format!("{hash}_small.jpg")),
+                &dir.join(format!("{hash}_medium.jpg")),
+                self.rating,
+                self.is_edited,
+            );
+        }
+        ThumbnailCacheEntry::lookup_keys(path, dir, settings, self)?.cached()
+    }
+}
+
+fn cached_pair(
+    small: &Path,
+    medium: &Path,
+    rating: Option<u8>,
+    edited: Option<bool>,
+) -> Option<CachedThumbnails> {
+    let _small_use = crate::storage_fs::pin_file(small);
+    let _medium_use = crate::storage_fs::pin_file(medium);
+    if !(small.exists() && medium.exists()) {
+        return None;
+    }
+    crate::storage_fs::mark_used(small);
+    crate::storage_fs::mark_used(medium);
+    Some((
+        small.to_string_lossy().into_owned(),
+        medium.to_string_lossy().into_owned(),
+        rating,
+        edited,
+    ))
+}
+
+impl ThumbnailCacheEntry {
+    fn of(
+        path_str: &str,
+        thumb_cache_dir: &Path,
+        app_handle: &AppHandle,
+        settings: &AppSettings,
+    ) -> Option<Self> {
+        Self::lookup(path_str, thumb_cache_dir, settings, |source, sidecar| {
+            enqueue_metadata(app_handle, path_str.to_string(), source, sidecar);
+        })
+    }
+
+    fn lookup(
+        path_str: &str,
+        thumb_cache_dir: &Path,
+        settings: &AppSettings,
+        queue_metadata: impl FnOnce(PathBuf, PathBuf),
+    ) -> Option<Self> {
+        with_lookup_facts(|| {
+            crate::preview_proxy::with_availability_kept(|| {
+                Self::lookup_keys(
+                    path_str,
+                    thumb_cache_dir,
+                    settings,
+                    ThumbnailInputs::read(path_str, settings, queue_metadata),
+                )
+            })
+        })
+    }
+
+    fn lookup_keys(
+        path_str: &str,
+        thumb_cache_dir: &Path,
+        settings: &AppSettings,
+        inputs: ThumbnailInputs,
+    ) -> Option<Self> {
+        let ThumbnailInputs {
+            source_path,
+            rating,
+            is_edited,
+            lut,
+            adjustments_bytes,
+        } = inputs;
         let cache_hash = compute_thumbnail_cache_hash(path_str, &adjustments_bytes)?;
         let recipe: serde_json::Value =
             serde_json::from_slice(&adjustments_bytes).unwrap_or_default();
@@ -3385,14 +3460,7 @@ impl ThumbnailCacheEntry {
 
     /// Both files, marked used, if the cache has them.
     fn cached(&self) -> Option<CachedThumbnails> {
-        let _small_use = crate::storage_fs::pin_file(&self.small);
-        let _medium_use = crate::storage_fs::pin_file(&self.medium);
-        if !(self.small.exists() && self.medium.exists()) {
-            return None;
-        }
-        crate::storage_fs::mark_used(&self.small);
-        crate::storage_fs::mark_used(&self.medium);
-        Some(self.paths())
+        cached_pair(&self.small, &self.medium, self.rating, self.is_edited)
     }
 
     fn paths(&self) -> CachedThumbnails {
@@ -3415,7 +3483,14 @@ pub(crate) fn cached_thumbnails(
 ) -> Option<CachedThumbnails> {
     // One read of each sidecar and library recipe for the whole lookup (CRD6).
     with_tile_job(|| {
-        ThumbnailCacheEntry::of(path_str, thumb_cache_dir, app_handle, settings)?.cached()
+        with_lookup_facts(|| {
+            crate::preview_proxy::with_availability_kept(|| {
+                ThumbnailInputs::read(path_str, settings, |source, sidecar| {
+                    enqueue_metadata(app_handle, path_str.to_string(), source, sidecar);
+                })
+                .cached(path_str, thumb_cache_dir, settings)
+            })
+        })
     })
 }
 
@@ -3585,6 +3660,31 @@ pub(crate) fn take_next_thumbnail_job(
     queue.take(work)
 }
 
+// Publish the first result immediately, then amortize IPC over small groups.
+// A replaced viewport stops at the next boundary, before scanning its tail.
+fn stream_lookups<T>(
+    paths: Vec<String>,
+    mut lookup: impl FnMut(&str) -> Option<T>,
+    mut publish: impl FnMut(&[(String, T)], Vec<String>) -> bool,
+) {
+    let mut paths = paths.into_iter();
+    let mut batch = 1;
+    while paths.len() != 0 {
+        let mut hits = Vec::new();
+        let mut misses = Vec::new();
+        for path in paths.by_ref().take(batch) {
+            match lookup(&path) {
+                Some(hit) => hits.push((path, hit)),
+                None => misses.push(path),
+            }
+        }
+        if !publish(&hits, misses) {
+            break;
+        }
+        batch = 8;
+    }
+}
+
 pub fn start_thumbnail_workers(app_handle: tauri::AppHandle) {
     let manager = app_handle.state::<ThumbnailState>().manager.clone();
     let settings = crate::state::settings::current(&app_handle);
@@ -3637,37 +3737,36 @@ pub fn start_thumbnail_workers(app_handle: tauri::AppHandle) {
                 match job {
                     ThumbnailJob::Lookup { paths, generation } => {
                         let Ok(cache_dir) = cache_dir else { continue };
-                        let mut found = Vec::new();
-                        let mut misses = Vec::new();
-                        // One library open for the whole viewport batch.
                         crate::session_bridge::with_libraries_kept(|| {
-                            for path in paths {
-                                match cached_thumbnails(
-                                    &path,
-                                    &cache_dir,
-                                    &app_clone,
-                                    &current_settings,
-                                ) {
-                                    Some(cached) => found.push((path, cached)),
-                                    None => misses.push(path),
-                                }
-                            }
+                            stream_lookups(
+                                paths,
+                                |path| {
+                                    cached_thumbnails(
+                                        path,
+                                        &cache_dir,
+                                        &app_clone,
+                                        &current_settings,
+                                    )
+                                },
+                                |found, misses| {
+                                    let wake = !misses.is_empty();
+                                    let current = lock_recover(&manager_clone.queue)
+                                        .queue_misses(generation, misses);
+                                    if current && wake {
+                                        manager_clone.cvar.notify_all();
+                                    }
+                                    emit_thumbnails_generated(&app_clone, found);
+                                    if current && !found.is_empty() {
+                                        complete_thumbnail_progress(
+                                            &app_clone.state::<ThumbnailState>(),
+                                            found.len(),
+                                            &app_clone,
+                                        );
+                                    }
+                                    current
+                                },
+                            )
                         });
-                        let current =
-                            lock_recover(&manager_clone.queue).queue_misses(generation, misses);
-                        if current {
-                            manager_clone.cvar.notify_all();
-                        }
-                        // An older viewport's thumbnails are shown too (they
-                        // are made), but count only toward their own progress.
-                        emit_thumbnails_generated(&app_clone, &found);
-                        if current && !found.is_empty() {
-                            complete_thumbnail_progress(
-                                &app_clone.state::<ThumbnailState>(),
-                                found.len(),
-                                &app_clone,
-                            );
-                        }
                     }
                     ThumbnailJob::Decode(path_to_process) => {
                         if let Ok(cache_dir) = cache_dir {
@@ -6379,6 +6478,69 @@ mod thumbnail_queue_tests {
 
     fn names(paths: &[&str]) -> Vec<String> {
         paths.iter().map(|path| path.to_string()).collect()
+    }
+
+    #[test]
+    fn lookup_publishes_before_the_tail_and_stops_on_replacement() {
+        let seen = std::cell::Cell::new(0);
+        let mut batches = Vec::new();
+        stream_lookups(
+            (0..20).map(|n| n.to_string()).collect(),
+            |path| {
+                seen.set(seen.get() + 1);
+                (path != "2").then_some(())
+            },
+            |hits, misses| {
+                batches.push((seen.get(), hits.len(), misses));
+                batches.len() < 2
+            },
+        );
+        assert_eq!(batches, [(1, 1, vec![]), (9, 7, names(&["2"]))]);
+        stream_lookups(
+            names(&["miss", "later"]),
+            |_| None::<()>,
+            |hits, misses| {
+                assert!(hits.is_empty());
+                assert_eq!(misses, names(&["miss"]));
+                false
+            },
+        );
+    }
+
+    #[test]
+    fn cached_camera_pair_matches_full_lookup_and_respects_edits_and_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("a.arw");
+        rawtonic_fs::atomic_write(&source, b"fixture").unwrap();
+        let path = source.to_str().unwrap();
+        let camera = embedded_thumbnail_hash(path).unwrap();
+        let pair = |size| dir.path().join(format!("{camera}_{size}.jpg"));
+        let mut settings = AppSettings::default();
+        let read = |settings: &AppSettings| {
+            let fast = ThumbnailInputs::read(path, settings, |_, _| panic!()).cached(
+                path,
+                dir.path(),
+                settings,
+            );
+            let full = ThumbnailCacheEntry::lookup(path, dir.path(), settings, |_, _| panic!())
+                .unwrap()
+                .cached();
+            assert_eq!(fast, full);
+            fast
+        };
+        rawtonic_fs::atomic_write(&pair("small"), b"small").unwrap();
+        assert!(read(&settings).is_none());
+        rawtonic_fs::atomic_write(&pair("medium"), b"medium").unwrap();
+        assert!(read(&settings).is_some());
+        settings.always_decode_raw_thumbnails = Some(true);
+        assert!(read(&settings).is_none());
+        settings.always_decode_raw_thumbnails = Some(false);
+        rawtonic_fs::atomic_write(
+            &parse_virtual_path(path).1,
+            br#"{"version":1,"rating":3,"adjustments":{"exposure":1}}"#,
+        )
+        .unwrap();
+        assert!(read(&settings).is_none());
     }
 
     #[test]
