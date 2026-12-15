@@ -100,6 +100,26 @@ pub fn start_early(app_handle: &tauri::AppHandle) {
                     after_first_display_variant();
                     if let Some(flag) = &flag {
                         crate::gpu_start_guard::clear_flag(flag);
+                        if let Some(config_dir) = flag.parent() {
+                            let path = crate::gpu_start_guard::state_path(config_dir);
+                            let result = crate::gpu_start_guard::note_backend_started(
+                                &path,
+                                context.device.adapter_info().backend,
+                                || {
+                                    wait_for_first_display_variant(std::time::Duration::from_secs(
+                                        15 * 60,
+                                    )) && is_current(&gpu, &context)
+                                        && lock_recover(&gpu.processor).is_some()
+                                },
+                            );
+                            match result {
+                                Ok(true) => log::info!(
+                                    "GPU fallback cleared for Vulkan after a successful start."
+                                ),
+                                Ok(false) => {}
+                                Err(error) => log::warn!("Could not save the GPU start state: {error}"),
+                            }
+                        }
                     }
                 }
                 Err(error) => {
