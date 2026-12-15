@@ -68,19 +68,30 @@ pub(super) fn reduce(
     let ys = table(device, &vertical);
     let xs = table(device, &rawtonic_engine::lanczos::taps(sw, w));
     let stripe_height = h.min(128).min(band_rows);
-    let texture = |label, width| {
-        float_texture(
-            context,
-            label,
-            width as usize,
-            stripe_height as usize,
-            wgpu::TextureFormat::Rgba32Float,
-            None,
-        )
+    // Each stripe is written by a compute pass. The horizontal pass reads
+    // the two intermediate textures and the CPU reads its result by copy.
+    let texture = |label, width, read_usage| {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d {
+                width,
+                height: stripe_height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | read_usage,
+            view_formats: &[],
+        })
     };
-    let positive = texture("Fit positive", sw).create_view(&Default::default());
-    let negative = texture("Fit negative", sw).create_view(&Default::default());
-    let output = texture("Fit reduced", w);
+    let intermediate = |label| {
+        texture(label, sw, wgpu::TextureUsages::TEXTURE_BINDING).create_view(&Default::default())
+    };
+    let positive = intermediate("Fit positive");
+    let negative = intermediate("Fit negative");
+    let output = texture("Fit reduced", w, wgpu::TextureUsages::COPY_SRC);
     let view = output.create_view(&Default::default());
     let pool = ReadbackPool::default();
     let mut pixels = Vec::with_capacity(w as usize * h as usize * 3);
