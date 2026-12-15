@@ -158,17 +158,40 @@ fn hist_norm() -> f32 {
     return params.edge * 2.5066283 / params.level_step;
 }
 
-// Every level's field at a photo pixel, bilinear between block centres.
-fn gather(p: vec2<i32>) {
-    let f = f32(params.step);
+// At step 16 a 16 × 16 group crosses at most one block boundary
+// per axis, even with a tile offset. Include the bilinear neighbour.
+// Finer fields (small previews) can span many more blocks.
+var<workgroup> blocks: array<f32, 9 * MAX_LEVELS>;
+var<workgroup> patch_log: array<f32, 400>;
+
+fn block_coord(p: vec2<i32>) -> vec2<f32> {
     let origin = vec2<f32>(f32(params.origin_x), f32(params.origin_y));
-    let u = (vec2<f32>(p) + vec2<f32>(0.5)) / f - vec2<f32>(0.5) - origin;
+    return (vec2<f32>(p) + vec2<f32>(0.5)) / f32(params.step) - vec2<f32>(0.5) - origin;
+}
+
+fn bounded_block(b: vec2<i32>) -> vec2<i32> {
+    let last = vec2<i32>(i32(params.blocks_x), i32(params.blocks_y)) - vec2<i32>(1);
+    return clamp(b, vec2<i32>(0), last);
+}
+
+// Every level's field at a photo pixel, bilinear between block centres.
+fn gather(p: vec2<i32>, first: vec2<i32>) {
+    let u = block_coord(p);
     let b = floor(u);
     let t = u - b;
-    let last = vec2<i32>(i32(params.blocks_x), i32(params.blocks_y)) - vec2<i32>(1);
-    let b0 = clamp(vec2<i32>(b), vec2<i32>(0), last);
-    let b1 = clamp(vec2<i32>(b) + vec2<i32>(1), vec2<i32>(0), last);
     let norm = hist_norm();
+    if (params.step >= 16u) {
+        let offset = vec2<i32>(b) - first;
+        let start = offset.y * 3 + offset.x;
+        for (var k = 0; k < i32(params.levels); k = k + 1) {
+            let i = 9 * k + start;
+            hist[k] = mix(mix(blocks[i], blocks[i+1], t.x),
+                          mix(blocks[i+3], blocks[i+4], t.x), t.y) / norm;
+        }
+        return;
+    }
+    let b0 = bounded_block(vec2<i32>(b));
+    let b1 = bounded_block(vec2<i32>(b) + vec2<i32>(1));
     for (var k = 0; k < i32(params.levels); k = k + 1) {
         let v00 = textureLoad(levels_in, b0, k, 0).r;
         let v10 = textureLoad(levels_in, vec2<i32>(b1.x, b0.y), k, 0).r;
@@ -228,14 +251,32 @@ fn mean_log(s: vec4<f32>) -> f32 {
 }
 
 @compute @workgroup_size(16, 16, 1)
-fn shadows_level(@builtin(global_invocation_id) id: vec3<u32>) {
+fn shadows_level(@builtin(global_invocation_id) id: vec3<u32>,
+                 @builtin(local_invocation_id) local: vec3<u32>,
+                 @builtin(local_invocation_index) lane: u32) {
     let dims = textureDimensions(tile_out);
-    if (id.x >= dims.x || id.y >= dims.y) {
-        return;
-    }
     let p = vec2<i32>(id.xy) + vec2<i32>(i32(params.tile_x), i32(params.tile_y));
     let lo = vec2<i32>(i32(params.window_x), i32(params.window_y));
     let hi = lo + vec2<i32>(i32(params.window_width), i32(params.window_height)) - vec2<i32>(1);
+    // Populate both neighbourhoods before even the partial edge groups
+    // return. Clamp sample positions, never the interpolation weights.
+    let corner = p - vec2<i32>(local.xy);
+    let first_block = vec2<i32>(floor(block_coord(corner)));
+    if (params.step >= 16u) {
+        for (var i = lane; i < 9u * params.levels; i += 256u) {
+            let b = first_block + vec2<i32>(i32(i % 3u), i32(i / 3u % 3u));
+            blocks[i] = textureLoad(levels_in, bounded_block(b), i32(i / 9u), 0).r;
+        }
+    }
+    for (var i = lane; i < 400u; i += 256u) {
+        let pixel = corner + vec2<i32>(i32(i % 20u), i32(i / 20u)) - vec2<i32>(2);
+        let c = sample_range(textureLoad(source, clamp(pixel, lo, hi) - lo, 0).rgb);
+        patch_log[i] = log2(luma(c) + params.floor);
+    }
+    workgroupBarrier();
+    if (id.x >= dims.x || id.y >= dims.y) {
+        return;
+    }
     // Version 19's level: the small blur's mean log luminance, not below the
     // tonal blur's (shader.wgsl `shadows_v19_level`).
     let tonal = textureLoad(tonal_texture, id.xy, 0);
@@ -254,11 +295,11 @@ fn shadows_level(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var dy = -2; dy <= 2; dy = dy + 1) {
         for (var dx = -2; dx <= 2; dx = dx + 1) {
             let w = binomial[abs(dx)] * binomial[abs(dy)] / 256.0;
-            let c = sample_range(textureLoad(source, clamp(p + vec2<i32>(dx, dy), lo, hi) - lo, 0).rgb);
-            own_level += w * log2(luma(c) + params.floor);
+            let i = (i32(local.y) + 2 + dy) * 20 + i32(local.x) + 2 + dx;
+            own_level += w * patch_log[i];
         }
     }
-    gather(p);
+    gather(p, first_block);
     let majority = smoothstep(MAJORITY_FROM, MAJORITY_TO, share_below(own_level + MARGIN));
     // The fine level moves up freely and down (a larger lift) only where a
     // good share of the surroundings is as dark as it: inside thin dark
