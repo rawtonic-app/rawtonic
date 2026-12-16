@@ -47,14 +47,14 @@ fn cr_whites_gain(x: f32, amount: f32) -> f32 {
     var rise = 0.0;
     var n = 1u;
     if (amount > 0.0) {
-        let peak = cr_curve_level(CR_WHITES_RAISE_PEAK_DISPLAY);
+        let peak = cr_curve_level_black(CR_WHITES_RAISE_PEAK_DISPLAY, camera_raw_black_one_to_one());
         if (x > peak) {
             level[1] = peak;
             rise = CR_ORDER_RISE_WHITES_RAISE;
             n = 2u;
         }
     } else {
-        let knee = cr_knee_level();
+        let knee = cr_knee_level_black(camera_raw_black_one_to_one());
         if (amount < 0.0 && knee > 0.0 && x > knee) {
             level[1] = knee;
             rise = CR_ORDER_RISE_SHOULDER;

@@ -2211,20 +2211,22 @@ fn cr_key_offset() -> vec2<f32> {
     return cr_key_offset_at(0.0);
 }
 
-// `cr_key_offset` with `exposure` EV added to the key. Lowered Shadows
-// reads the key after Exposure, as Camera Raw does (the same final
+// `cr_key_offset` with `exposure` EV added to the limited key. Lowered
+// Shadows reads the key after Exposure, as Camera Raw does (the same final
 // brightness from the camera or the slider darkens alike, CRSER1): without
 // it Shadows −50 at Exposure +2 darkened the shadows by 2 L*, Camera Raw
-// by 11 (notes: benchmark-results/tonepost1-2026-12-16).
+// by 11. Added before the limit, a frame already at it gained nothing:
+// Shadows −100 at +2.7 EV darkened the midtones by 12 L*, after it 17
+// (Camera Raw 22; notes: benchmark-results/tonepost1-2026-12-16).
 fn cr_key_offset_at(exposure: f32) -> vec2<f32> {
     let key = adjustments.global.image_key;
     if (key <= 0.0) {
         return vec2<f32>(0.0);
     }
-    let k = log2(key) + adjustments.global.baseline_exposure + exposure - log2(CAMERA_RAW_BLACK_NEUTRAL);
+    let k = log2(key) + adjustments.global.baseline_exposure - log2(CAMERA_RAW_BLACK_NEUTRAL);
     let r = log2(key / max(adjustments.global.image_key_low, CR_RANGE_FLOOR));
     return vec2<f32>(
-        clamp(k - CR_KEY0, -CR_KEY_RANGE, CR_KEY_RANGE),
+        clamp(k - CR_KEY0, -CR_KEY_RANGE, CR_KEY_RANGE) + exposure,
         clamp(r - CR_RANGE0, -CR_RANGE_LOW, CR_RANGE_RANGE));
 }
 
@@ -2375,12 +2377,17 @@ fn cr_toe_top_level() -> f32 {
 }
 
 fn cr_knee_level() -> f32 {
-    let black = camera_raw_black();
+    return cr_knee_level_black(camera_raw_black());
+}
+
+fn cr_knee_level_black(black: f32) -> f32 {
     return (black + CR_ROLLOFF_KNEE * (1.0 - black)) / exp2(adjustments.global.baseline_exposure);
 }
 
+// Whites reads its tables by the black following Exposure 1:1
+// (`camera_raw_black_one_to_one`).
 fn cr_whites_gain_unordered(x: f32, amount: f32) -> f32 {
-    let ls = camera_raw_level_slope(x);
+    let ls = camera_raw_level_slope_black(x, camera_raw_black_one_to_one());
     return cr_gain(cr_whites_delta(amount, cr_grid(ls.x)), ls.y);
 }
 
@@ -2402,13 +2409,13 @@ const CR_ORDER_RISE_WHITES_RAISE: f32 = 0.2;
 fn cr_whites_gain(x: f32, amount: f32) -> f32 {
     let gain = cr_whites_gain_unordered(x, amount);
     if (amount > 0.0) {
-        let peak = cr_curve_level(CR_WHITES_RAISE_PEAK_DISPLAY);
+        let peak = cr_curve_level_black(CR_WHITES_RAISE_PEAK_DISPLAY, camera_raw_black_one_to_one());
         if (x <= peak) {
             return gain;
         }
         return max(gain, cr_order_gain(x, peak, cr_whites_gain_unordered(peak, amount), CR_ORDER_RISE_WHITES_RAISE));
     }
-    let knee = cr_knee_level();
+    let knee = cr_knee_level_black(camera_raw_black_one_to_one());
     if (amount >= 0.0 || knee <= 0.0 || x <= knee) {
         return gain;
     }
@@ -2731,7 +2738,7 @@ fn whites_v12_lower(rgb: vec3<f32>, amount: f32, offset_log: f32) -> vec3<f32> {
     let r = exp2(offset_log);
     let base = max(rgb / r, vec3<f32>(1e-6));
     let gain = max(cr_whites(base, amount), vec3<f32>(1e-9)) / base;
-    let level = lstar_of_luma(exp2(camera_raw_level_slope(get_luma(base)).x));
+    let level = lstar_of_luma(exp2(camera_raw_level_slope_black(get_luma(base), camera_raw_black_one_to_one()).x));
     let u = clamp((level - WHITES_V12_FROM) / (100.0 - WHITES_V12_FROM), 0.0, 1.0);
     let over = max(u - WHITES_V12_KNEE, 0.0);
     let h = u - over * over / (2.0 * (1.0 - WHITES_V12_KNEE));
@@ -2964,6 +2971,11 @@ const CR_RAISE_PEAK_DISPLAY: f32 = -7.0;
 // (default or own) shows at `display` EV, for levels above the black ramp's
 // toe and below the roll-off.
 fn cr_curve_level(display: f32) -> f32 {
+    return cr_curve_level_black(display, camera_raw_black());
+}
+
+// `cr_curve_level` with the black level given.
+fn cr_curve_level_black(display: f32, black: f32) -> f32 {
     let flag = adjustments.global.profile_curve[15].w;
     let own_curve = (flag > 0.5 && flag < 1.5) || (flag > 2.5 && flag < 4.5);
     var ev = default_tone_curve_inverse(display);
@@ -2979,7 +2991,6 @@ fn cr_curve_level(display: f32) -> f32 {
         let b = profile_curve_value(i + 1u);
         ev = DEFAULT_TONE_CURVE_START_EV + (f32(i) + clamp((display - a) / max(b - a, 1e-6), 0.0, 1.0)) * 0.25;
     }
-    let black = camera_raw_black();
     return (exp2(ev) * (1.0 - black) + black) / exp2(adjustments.global.baseline_exposure);
 }
 
@@ -3027,7 +3038,8 @@ fn camera_raw_shadows_blacks_gain_unordered(level_luma: f32, sh: f32, bl: f32) -
         // Lowering Shadows: the measured response, made image-adaptive,
         // and corrected where it darkened more than Camera Raw.
         let q = cr_wide_position(level_luma);
-        let adapted = -cr_wide(q, 1u) * pow(-shadows, CR_KEY_LOWER_EXPONENT) * cr_key_offset_at(adjustments.global.exposure).x
+        let exposed = select(0.0, adjustments.global.exposure, tone_sliders_read_exposed_tones());
+        let adapted = -cr_wide(q, 1u) * pow(-shadows, CR_KEY_LOWER_EXPONENT) * cr_key_offset_at(exposed).x
             + cr_two_point(cr_wide(q, 7u), cr_wide(q, 8u), shadows);
         // Lowering keeps at least a quarter of its darkening (a low-key
         // frame would otherwise turn it into a lift).
@@ -3310,14 +3322,14 @@ const CR_SHADOWS_V28_MED_RAISE = array<f32, 17>(0.06, 0.07, 0.08, 0.09, 0.09, 0.
 const CR_SHADOWS_V28_RANGE_RAISE = array<f32, 17>(0.04, 0.06, 0.12, 0.20, 0.16, 0.12, 0.11, 0.09, 0.10, 0.07, 0.04, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
 const CR_TOE_SHADOWS_V28_EXTRA = array<f32, 13>(0.85, 0.72, 0.48, 0.20, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
 
-// `cr_key_offset_at` for the median: `exposure` EV added before the limit.
+// `cr_key_offset_at` for the median: `exposure` EV added to the limited one.
 fn cr_med_offset_at(exposure: f32) -> f32 {
     let m = adjustments.global.image_key_median;
     if (m <= 0.0) {
         return 0.0;
     }
-    let km = log2(max(m, 1e-6)) + adjustments.global.baseline_exposure + exposure - log2(CAMERA_RAW_BLACK_NEUTRAL);
-    return clamp(km - CR_MED0, -CR_MED_LOW, CR_MED_HIGH);
+    let km = log2(max(m, 1e-6)) + adjustments.global.baseline_exposure - log2(CAMERA_RAW_BLACK_NEUTRAL);
+    return clamp(km - CR_MED0, -CR_MED_LOW, CR_MED_HIGH) + exposure;
 }
 
 fn cr_shadows_v28_reach(i: u32, f: f32, shadows: f32) -> f32 {
@@ -3530,18 +3542,18 @@ const ANCHOR_V23_SEGMENTS: u32 = 49u;
 // curve's scene EV at `display`; a file's own curve reads the anchor's
 // segment, the same level as the scan's.
 fn anchor_v23_level(display: f32, scene: f32, slot: u32) -> f32 {
+    // Slots 3 and 4 are Highlights' (`camera_raw_black_one_to_one`).
+    let black = select(camera_raw_black(), camera_raw_black_one_to_one(), slot >= 3u);
     let flag = adjustments.global.profile_curve[15].w;
     if ((flag > 0.5 && flag < 1.5) || (flag > 2.5 && flag < 4.5)) {
         let i = min(u32(profile_curve_value(ANCHOR_V23_SEGMENTS + slot)), 47u);
         let a = profile_curve_value(i);
         let b = profile_curve_value(i + 1u);
         let ev = DEFAULT_TONE_CURVE_START_EV + (f32(i) + clamp((display - a) / max(b - a, 1e-6), 0.0, 1.0)) * 0.25;
-        let black = camera_raw_black();
         return (exp2(ev) * (1.0 - black) + black) / exp2(adjustments.global.baseline_exposure);
     }
     // Kept apart from the branch above: `exp2(scene)` of the constant
     // folds, as before the segments (exports byte-identical).
-    let black = camera_raw_black();
     return (exp2(scene) * (1.0 - black) + black) / exp2(adjustments.global.baseline_exposure);
 }
 
@@ -11610,16 +11622,40 @@ fn camera_raw_scene_black() -> bool {
 // `camera_raw_tone_sliders_keep_tones_in_order`; notes: benchmark-results/
 // slide1-2026-12-15, tonepost1-2026-12-16).
 fn camera_raw_black() -> f32 {
+    var ev = adjustments.global.exposure;
+    if (camera_raw_scene_black() && ev > 0.0 && tone_sliders_read_exposed_tones()) {
+        ev *= CR_SCENE_BLACK_FOLLOW;
+    }
+    return camera_raw_black_at(ev);
+}
+
+// From tone version 9 (lowered Blacks at the display black point,
+// `blacks_v9_active`) the tone sliders read the tones after Exposure:
+// the black above and the key of lowered Shadows (`cr_key_offset_at`).
+// Versions 4, 5 and 7, whose lowered Blacks is a scene gain, then turned
+// tones over with every slider at −100 and Exposure +2 by up to 1.2× the
+// limit (`tone_sliders_keep_tones_in_order_at_every_step`), so they keep
+// reading the tones before it.
+fn tone_sliders_read_exposed_tones() -> bool {
+    return adjustments.global.tone_version > 8.5;
+}
+
+// `camera_raw_black` following Exposure 1:1 at every Exposure: Highlights'
+// anchors (`anchor_v23_level` slots 3 and 4) and Whites keep it. With the
+// quarter they moved too: Highlights −100 at +2 EV ringed 15 % more at the
+// artefact gate's blue LED wall (rim 14.0 against 12.2), and with Whites
+// −50 crossed the rim limit at the sign letters.
+fn camera_raw_black_one_to_one() -> f32 {
+    return camera_raw_black_at(adjustments.global.exposure);
+}
+
+fn camera_raw_black_at(exposure: f32) -> f32 {
     // DNG DefaultBlackRender = None: no black subtraction.
     if (adjustments.global.profile_curve[15].z > 0.5) {
         return 0.0;
     }
     if (adjustments.global.profile_curve[15].w > 1.5) {
-        var ev = adjustments.global.exposure;
-        if (camera_raw_scene_black() && ev > 0.0) {
-            ev *= CR_SCENE_BLACK_FOLLOW;
-        }
-        return min(CAMERA_RAW_BLACK_NEUTRAL * exp2(ev), 0.05);
+        return min(CAMERA_RAW_BLACK_NEUTRAL * exp2(exposure), 0.05);
     }
     return CAMERA_RAW_BLACK;
 }

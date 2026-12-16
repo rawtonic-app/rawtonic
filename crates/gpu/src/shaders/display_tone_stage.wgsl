@@ -61,7 +61,7 @@ fn apply_tonal_adjustments(
             let gain = max(whited, vec3<f32>(1e-9)) / base;
             if (whites_v12) {
                 // `whites_v12_lower`
-                let level = lstar_of_luma(exp2(camera_raw_level_slope(get_luma(base)).x));
+                let level = lstar_of_luma(exp2(camera_raw_level_slope_black(get_luma(base), camera_raw_black_one_to_one()).x));
                 let u = clamp((level - WHITES_V12_FROM) / (100.0 - WHITES_V12_FROM), 0.0, 1.0);
                 let over = max(u - WHITES_V12_KNEE, 0.0);
                 let h = u - over * over / (2.0 * (1.0 - WHITES_V12_KNEE));
