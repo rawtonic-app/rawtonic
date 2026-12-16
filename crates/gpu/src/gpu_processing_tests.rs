@@ -949,9 +949,11 @@ fn camera_raw_tone_sliders_read_the_exposed_tones() {
             .map(|p| lstar_of_codes(&[p[0], p[1], p[2]]))
             .collect()
     };
-    // The slider's change at each column, by the column's L* without it.
+    // The slider's change at each column, by the column's L* without it
+    // (current tone tables; before version 9 the sliders read the tones
+    // before Exposure, `tone_sliders_read_exposed_tones`).
     let change = |exposure: f64, slider: &str, amount: f64| -> Vec<(f64, f64)> {
-        let mut recipe = json!({"exposure": exposure, "imageKey": 0.37, "imageKeyLow": 0.02});
+        let mut recipe = json!({"exposure": exposure, "imageKey": 0.37, "imageKeyLow": 0.02, "toneVersion": 28});
         let base = lstar(recipe.clone());
         recipe[slider] = json!(amount);
         let moved = lstar(recipe);
