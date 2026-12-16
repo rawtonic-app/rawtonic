@@ -157,11 +157,11 @@ struct FitFallback {
     restore_at: Option<u64>,
 }
 
-/// The photograph and render input size of the last Fit frame. A settled
+/// The photograph and render input size of the last Fit frame, also one of
+/// a proxy shown while the photograph decodes (`note_fit_view`). A settled
 /// native region builds that input ahead (`want_ahead_of_fit`), so the first
 /// Fit frame after it is final (PRV100D).
 struct FitView {
-    source: Weak<DynamicImage>,
     path: String,
     dims: (u32, u32),
     /// A build ahead failed for this setting while its region was current
@@ -367,7 +367,7 @@ impl ColorNoiseView {
             // A build ahead of Fit: the return to Fit may still find room.
             if let Some(fit) = lock_recover(&self.fit_view)
                 .as_mut()
-                .filter(|fit| fit.source.ptr_eq(&wanted.source) && fit.path == wanted.path)
+                .filter(|fit| fit.path == wanted.path)
             {
                 fit.ahead_failed = Some(wanted.key);
             }
@@ -383,6 +383,18 @@ impl ColorNoiseView {
                 restore_at: None,
             });
         }
+    }
+
+    /// A Fit frame of `path` (of its full decode or a proxy) whose full
+    /// decode renders from a render input reduced to `dims`; None when it
+    /// renders from none (`reduced_preview_scale`, `MAX_PIXELS`). A settled
+    /// native region builds it ahead (`want_ahead_of_fit`) and may try again.
+    pub(crate) fn note_fit_view(&self, path: &str, dims: Option<(u32, u32)>) {
+        *lock_recover(&self.fit_view) = dims.and_then(build_dims).map(|dims| FitView {
+            path: path.to_owned(),
+            dims,
+            ahead_failed: None,
+        });
     }
 
     /// Only a direct return from a native region restores the previous Fit.
@@ -586,12 +598,6 @@ pub(crate) fn corrected_base(
     // the restored image seconds later and compete with the first drag.
     // An available correction always wins. Split befores have no number.
     if let Some(number) = frame.number {
-        *lock_recover(&view.fit_view) = Some(FitView {
-            source: source.clone(),
-            path: frame.path.to_owned(),
-            dims,
-            ahead_failed: None,
-        });
         let mut fallback = lock_recover(&view.fallback);
         if input.is_none()
             && fallback.as_ref().is_some_and(|old| {
@@ -672,16 +678,17 @@ fn build_recipe(recipe: &serde_json::Value) -> serde_json::Value {
     }
 }
 
-/// A settled native region (100 % and closer) of the photograph the last
-/// Fit frame showed wants that Fit view's render input for its own colour
-/// noise setting, with no frame to render again. The return to Fit then
-/// finds it, and its first frame is final; before, the input was built
-/// only after that frame and replaced it 1.9-2.1 s later (WINQA10, 24 MP on
-/// a Radeon 680M). It builds once the region stayed settled for
-/// [`BUILD_IDLE`], as speculative work in the memory budget; a pan or a
-/// drag stops it like any newer frame, and the next settled region wants
-/// it again. Not after a Fit build or a build ahead found no memory
-/// (`FitFallback`, `FitView::ahead_failed`).
+/// A settled native region (100 % and closer) of the full decode of the
+/// photograph the last Fit frame showed (`note_fit_view`, a proxy's too)
+/// wants that Fit view's render input for its own colour noise setting,
+/// with no frame to render again. The return to Fit then finds it, and its
+/// first frame is final; before, the input was built only after that frame
+/// and replaced it 1.9-2.1 s later (WINQA10, 24 MP on a Radeon 680M). It
+/// builds once the region stayed settled for [`BUILD_IDLE`], as speculative
+/// work in the memory budget; a pan or a drag stops it like any newer
+/// frame, and the next settled region wants it again. Not after a Fit build
+/// or a build ahead found no memory (`FitFallback`, `FitView::ahead_failed`),
+/// and not for photographs only seen at 100 % (stepping through a series).
 pub(crate) fn want_ahead_of_fit(
     view: &ColorNoiseView,
     global: &GlobalAdjustments,
@@ -695,8 +702,7 @@ pub(crate) fn want_ahead_of_fit(
     let key = Key::of(global, recipe, is_raw);
     let Some(dims) = lock_recover(&view.fit_view)
         .as_ref()
-        .filter(|fit| fit.source.ptr_eq(&source) && fit.path == path)
-        .filter(|fit| fit.ahead_failed != Some(key))
+        .filter(|fit| fit.path == path && fit.ahead_failed != Some(key))
         .map(|fit| fit.dims)
     else {
         return;
@@ -1641,11 +1647,13 @@ mod tests {
         base: &Arc<DynamicImage>,
         amount: u32,
     ) -> Option<Arc<DynamicImage>> {
+        let number = Some(view.note_frame());
+        view.note_fit_view("a.raw", Some((300, 200)));
         corrected_base(
             view,
             &global(amount),
             FitFrame {
-                number: Some(view.note_frame()),
+                number,
                 source,
                 path: "a.raw",
                 recipe: &recipe(amount),
@@ -1756,9 +1764,45 @@ mod tests {
         region_frame(&view, &source, 60);
         assert!(view.has_wanted());
 
-        // Another photograph's region wants nothing for this Fit view.
+        // Another photograph's region wants nothing for this Fit view, as
+        // when stepping through a series at 100 %.
         lock_recover(&view.builds).wanted.clear();
-        region_frame(&view, &image(600, 400), 70);
+        let number = view.note_frame();
+        want_ahead_of_fit(
+            &view,
+            &global(70),
+            &recipe(70),
+            true,
+            &image(600, 400),
+            "b.raw",
+            number,
+        );
+        assert!(!view.has_wanted());
+    }
+
+    /// A zoom to 100 % from the proxy shown while the photograph decodes:
+    /// the full decode's first frame is a region, and the return to Fit
+    /// still finds the full decode's input.
+    #[test]
+    fn a_region_after_a_proxy_fit_builds_the_full_decodes_input() {
+        let view = ColorNoiseView::default();
+        let (full, base) = (image(600, 400), image(200, 133));
+        view.note_frame();
+        view.note_fit_view("a.raw", Some((300, 200)));
+        assert!(!view.has_wanted(), "a proxy's frame wants no input");
+        region_frame(&view, &full, 25);
+        let wanted = lock_recover(&view.builds)
+            .wanted
+            .pop()
+            .expect("built ahead");
+        assert_eq!(wanted.dims, (300, 200));
+        view.store(&wanted, Rgb32FImage::new(300, 200));
+        assert!(fit_frame(&view, &full, &base, 25).is_some());
+        assert!(!view.has_wanted());
+
+        // A Fit view that renders from no input (full resolution needed).
+        view.note_fit_view("a.raw", None);
+        region_frame(&view, &full, 40);
         assert!(!view.has_wanted());
     }
 

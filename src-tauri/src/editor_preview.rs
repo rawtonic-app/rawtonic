@@ -3329,6 +3329,15 @@ fn process_preview_job(
     // reduced (warp, edge-fringe pass and colour noise reduction at full
     // resolution), rendered at Color 0 (`color_noise_view`).
     let frame_number = develop.color_noise_view.note_frame();
+    if !is_interactive && roi.is_none() && !crop_edit && draft_dim.is_none() && !base_draft {
+        // Also a proxy's frame: a zoom to 100 % can come before the full
+        // decode, and the full decode's first frame is then a region.
+        develop.color_noise_view.note_fit_view(
+            &loaded_image.path,
+            reduced_preview_scale(full_dims.0, full_dims.1, &adjustments_clone, base_dim)
+                .map(|scale| reduced_base_dims(full_dims, scale.min(1.0))),
+        );
+    }
     if native_region && pixel_roi.is_some() && !is_interactive {
         develop.color_noise_view.note_native_region(frame_number);
         if !crop_edit && source_scale >= 1.0 && !interim && draft_dim.is_none() && !base_draft {
