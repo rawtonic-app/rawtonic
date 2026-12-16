@@ -3733,6 +3733,7 @@ pub(crate) fn start_analytics_worker(app_handle: tauri::AppHandle) {
     let worker_app = app_handle.clone();
     let mut order = crate::scope_analytics::AnalyticsOrder::default();
     let mut layer_weights = crate::scope_view::LayerWeights::default();
+    let mut black_frames = crate::scope_analytics::BlackFrameWatch::default();
     // A drag's scopes (about ten a second) on a few threads below the
     // editor's priority: on every core they took what the drag's next frames
     // need (shared caches, memory bandwidth, the webview's thread): with
@@ -3748,6 +3749,17 @@ pub(crate) fn start_analytics_worker(app_handle: tauri::AppHandle) {
     let sender = gpu_processing::start_latest_job_worker(move |job: AnalyticsJob| {
         if !order.admits(job.generation) {
             return;
+        }
+        if let Some((counts, _)) = &job.image.counts
+            && let Some((before, now)) = black_frames.note(&job.path, &counts.luma)
+        {
+            log::info!(
+                "Preview frame check: {:.0} % of the frame has luma code 0 (near black), \
+                 {:.0} % in the previous frame of this photo; if no edit darkened it, it may \
+                 be incomplete",
+                now * 100.0,
+                before * 100.0
+            );
         }
         #[cfg(feature = "performance-profiling")]
         let _stage = crate::performance::PerformanceStage::new("analytics_compute");

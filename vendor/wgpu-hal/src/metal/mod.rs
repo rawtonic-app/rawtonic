@@ -25,8 +25,11 @@ mod command;
 mod conv;
 mod device;
 mod library_from_metallib;
+mod rawtonic_diagnostics;
 mod surface;
 mod time;
+
+pub use rawtonic_diagnostics::command_buffer_errors;
 
 use alloc::{
     string::{String, ToString as _},
@@ -730,6 +733,7 @@ impl crate::Queue for Queue {
                             .fetch_add(1, atomic::Ordering::AcqRel);
                         wait_cb.encodeSignalEvent_value(relay.event.as_ref(), release);
                     }
+                    rawtonic_diagnostics::watch(&wait_cb);
                     wait_cb.commit();
                 }
             }
@@ -782,6 +786,7 @@ impl crate::Queue for Queue {
             };
 
             for cmd_buffer in command_buffers {
+                rawtonic_diagnostics::watch(&cmd_buffer.raw);
                 cmd_buffer.raw.commit();
                 // One command buffer per `end_encoding` call moves from the
                 // "created but not yet submitted" bucket into the submitted
@@ -794,6 +799,7 @@ impl crate::Queue for Queue {
             }
 
             if let Some(raw) = extra_command_buffer {
+                rawtonic_diagnostics::watch(&raw);
                 raw.commit();
             }
             Ok(())
@@ -815,6 +821,7 @@ impl crate::Queue for Queue {
                 command_buffer.presentDrawable(&texture.drawable);
             }
 
+            rawtonic_diagnostics::watch(&command_buffer);
             command_buffer.commit();
 
             if texture.present_with_transaction {
@@ -833,6 +840,7 @@ impl crate::Queue for Queue {
         autoreleasepool(|_| {
             let command_buffer = self.shared.raw.commandBuffer().unwrap();
             command_buffer.setLabel(Some(ns_string!("(wgpu internal) wait_for_idle")));
+            rawtonic_diagnostics::watch(&command_buffer);
             command_buffer.commit();
             command_buffer.waitUntilCompleted();
         });

@@ -94,8 +94,10 @@ where
         return submit_timed(device, queue, period, label, pixels, buffers);
     }
     let submitted = Instant::now();
+    let failed_before = failed_command_buffers();
     let index = queue.submit(buffers);
     queue.on_submitted_work_done(move || {
+        log_failed(label, pixels, failed_before);
         if let Some(took) = slow(submitted.elapsed()) {
             log::warn!(
                 "Slow GPU submission: {label}, {pixels} px, done {:.0} ms after queuing (incl. earlier queued work; budget {} ms)",
@@ -147,6 +149,7 @@ where
     last.write_timestamp(&queries, 1);
     last.resolve_query_set(&queries, 0..2, &resolved, 0);
     last.copy_buffer_to_buffer(&resolved, 0, &read, 0, 16);
+    let failed_before = failed_command_buffers();
     let index = queue.submit(
         std::iter::once(first.finish())
             .chain(buffers)
@@ -155,6 +158,7 @@ where
     let mapped = read.clone();
     read.slice(..)
         .map_async(wgpu::MapMode::Read, move |result| {
+            log_failed(label, pixels, failed_before);
             if result.is_err() {
                 return;
             }
@@ -187,6 +191,49 @@ where
     index
 }
 
+/// Metal command buffers of this process that the driver ended with an
+/// error so far: the patched wgpu-hal counts and logs them, as wgpu reports
+/// them nowhere (vendor/wgpu-hal/RAWTONIC_PATCH.md, BUG46). Always 0 on
+/// other backends.
+pub fn failed_command_buffers() -> u64 {
+    #[cfg(target_os = "macos")]
+    {
+        wgpu::hal::metal::command_buffer_errors()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        0
+    }
+}
+
+/// Names the submission `label` if command buffers failed between its
+/// queuing (`failed_before`: the count just before) and the delivery of its
+/// completion callback, which wgpu runs on a later poll. That is a
+/// correlation, not proof: the failed buffer may be this submission's or one
+/// queued before, beside or after it (the Metal log line names the buffer). The
+/// first [`FAILURES_NAMED`] failures only, so a device failing every frame
+/// does not fill the log.
+fn log_failed(label: &str, pixels: u64, failed_before: u64) {
+    let now = failed_command_buffers();
+    if let Some(message) = failure_message(label, pixels, failed_before, now) {
+        log::error!("{message}");
+    }
+}
+
+/// Failures named by [`log_failed`].
+const FAILURES_NAMED: u64 = 50;
+
+fn failure_message(label: &str, pixels: u64, before: u64, now: u64) -> Option<String> {
+    let failed = now.saturating_sub(before);
+    (failed > 0 && before < FAILURES_NAMED).then(|| {
+        format!(
+            "GPU work may be incomplete: {label}, {pixels} px: {failed} command buffer(s) \
+             ended with an error between its queuing and its completion callback (its own or \
+             other work)"
+        )
+    })
+}
+
 /// `took` when it is over [`SLOW_SUBMISSION`].
 fn slow(took: Duration) -> Option<Duration> {
     (took > SLOW_SUBMISSION).then_some(took)
@@ -195,6 +242,20 @@ fn slow(took: Duration) -> Option<Duration> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_submission_names_only_failures_while_it_ran() {
+        assert_eq!(failure_message("tile passes", 4, 3, 3), None);
+        let message = failure_message("tile passes", 4, 3, 5).expect("two failed");
+        assert!(
+            message
+                .starts_with("GPU work may be incomplete: tile passes, 4 px: 2 command buffer(s)")
+        );
+        assert_eq!(
+            failure_message("tile passes", 4, FAILURES_NAMED, FAILURES_NAMED + 1),
+            None
+        );
+    }
 
     #[test]
     fn only_submissions_over_the_budget_are_logged() {

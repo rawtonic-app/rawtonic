@@ -71,6 +71,7 @@ impl crate::Adapter for super::Adapter {
         limits: &wgt::Limits,
         _memory_hints: &wgt::MemoryHints,
     ) -> Result<crate::OpenDevice<super::Api>, crate::DeviceError> {
+        super::rawtonic_diagnostics::log_families_once(&self.shared.device);
         autoreleasepool(|_| {
             let queue = self
                 .shared

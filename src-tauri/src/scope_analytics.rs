@@ -141,6 +141,44 @@ impl AnalyticsOrder {
     }
 }
 
+/// A frame whose share of near-black pixels (luma rounded to code 0 of 255)
+/// rose by at least [`BLACK_JUMP`] over the previous frame of the same
+/// photograph to at least [`BLACK_MIN`] is logged at info level: a GPU fault
+/// that leaves a frame half written shows as black there (BUG46: an 8 GB M1
+/// showed black frames with 8 x 4 blocks of the photograph after an Exposure
+/// change, where no edit made them dark). An edit that darkens the photo that
+/// much (Exposure down by several stops) is logged too, so the line is a hint
+/// to read beside the Metal error lines, not a fault on its own. Read from
+/// the counters the GPU scope pass already made; no extra readback. A log
+/// line only, kept on the machine. Not covered: a near-black share that rises
+/// slowly or stays put.
+#[derive(Default)]
+pub(crate) struct BlackFrameWatch {
+    previous: Option<(String, f64)>,
+}
+
+/// See [`BlackFrameWatch`].
+const BLACK_JUMP: f64 = 0.15;
+const BLACK_MIN: f64 = 0.2;
+
+impl BlackFrameWatch {
+    /// Notes the frame of `path` with `luma` counts per code; the previous
+    /// frame's share when this one jumped to black.
+    pub(crate) fn note(&mut self, path: &str, luma: &[u32; 256]) -> Option<(f64, f64)> {
+        let total: u64 = luma.iter().map(|&n| u64::from(n)).sum();
+        if total == 0 {
+            return None;
+        }
+        let share = f64::from(luma[0]) / total as f64;
+        let previous = self
+            .previous
+            .replace((path.to_string(), share))
+            .filter(|(last, _)| last == path)
+            .map(|(_, last)| last)?;
+        (share >= BLACK_MIN && share - previous >= BLACK_JUMP).then_some((previous, share))
+    }
+}
+
 /// The next generation of analytics requests (`AnalyticsConfig::generation`).
 pub(crate) fn next_generation(preview: &PreviewState) -> u64 {
     preview.analytics_generation.fetch_add(1, Ordering::SeqCst) + 1
@@ -505,6 +543,37 @@ impl Clone for ScopeProxy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn luma(black: u32, other: u32) -> [u32; 256] {
+        let mut counts = [0; 256];
+        counts[0] = black;
+        counts[128] = other;
+        counts
+    }
+
+    #[test]
+    fn a_frame_that_jumps_to_black_is_noted_once() {
+        let mut watch = BlackFrameWatch::default();
+        assert_eq!(watch.note("a", &luma(5, 95)), None, "no previous frame");
+        assert_eq!(watch.note("a", &luma(10, 90)), None, "small rise");
+        assert_eq!(watch.note("a", &luma(90, 10)), Some((0.1, 0.9)));
+        assert_eq!(watch.note("a", &luma(92, 8)), None, "stays black");
+        // Another photograph's frame is no jump, however dark.
+        assert_eq!(watch.note("b", &luma(5, 95)), None);
+        assert_eq!(watch.note("c", &luma(95, 5)), None);
+        assert_eq!(watch.note("c", &[0; 256]), None, "an empty frame");
+    }
+
+    #[test]
+    fn a_dark_photo_that_stays_dark_is_not_noted() {
+        let mut watch = BlackFrameWatch::default();
+        assert_eq!(watch.note("night", &luma(60, 40)), None);
+        assert_eq!(watch.note("night", &luma(70, 30)), None);
+        // Below the floor a rise is not noted either.
+        let mut low = BlackFrameWatch::default();
+        assert_eq!(low.note("a", &luma(0, 100)), None);
+        assert_eq!(low.note("a", &luma(19, 81)), None);
+    }
 
     #[test]
     fn the_copy_keeps_the_aspect_within_the_long_edge() {

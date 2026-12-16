@@ -19,6 +19,22 @@ impl Raw9Options {
     }
 }
 
+/// The largest linear value kept from Apple's RAW 9 output.
+const MAX_LINEAR_VALUE: f32 = 10000.0;
+
+/// A channel of Apple's RAW 9 output as it is kept: within
+/// 0..=[`MAX_LINEAR_VALUE`], and 0 where it is not a number. `f32::clamp`
+/// returns NaN for NaN, and one NaN pixel turns every blur, pyramid level and
+/// average that reads it into NaN as well (BUG46 hardening).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn bounded_linear(value: f32) -> f32 {
+    if value.is_nan() {
+        0.0
+    } else {
+        value.clamp(0.0, MAX_LINEAR_VALUE)
+    }
+}
+
 #[cfg(not(target_os = "macos"))]
 pub fn develop_raw9(_bytes: &[u8], _path: &str, _opts: &Raw9Options) -> Result<DynamicImage> {
     Err(anyhow::anyhow!("Apple RAW 9 is only available on macOS"))
@@ -29,7 +45,7 @@ pub use imp::develop_raw9;
 
 #[cfg(target_os = "macos")]
 mod imp {
-    use super::Raw9Options;
+    use super::{Raw9Options, bounded_linear};
     use anyhow::{Result, anyhow};
     use image::{DynamicImage, ImageBuffer, Rgba};
     use objc2::rc::{Retained, autoreleasepool};
@@ -45,7 +61,6 @@ mod imp {
 
     const RAW9_EXPOSURE_GAIN: f32 = 1.0;
     const FLIP_ROWS: bool = false;
-    const MAX_LINEAR_VALUE: f32 = 10000.0;
 
     fn core_image_raw_available() -> bool {
         AnyClass::get(c"CIRAWFilter").is_some()
@@ -178,9 +193,9 @@ mod imp {
             }
 
             for px in buf.as_chunks_mut::<4>().0 {
-                px[0] = (px[0] * RAW9_EXPOSURE_GAIN).clamp(0.0, MAX_LINEAR_VALUE);
-                px[1] = (px[1] * RAW9_EXPOSURE_GAIN).clamp(0.0, MAX_LINEAR_VALUE);
-                px[2] = (px[2] * RAW9_EXPOSURE_GAIN).clamp(0.0, MAX_LINEAR_VALUE);
+                px[0] = bounded_linear(px[0] * RAW9_EXPOSURE_GAIN);
+                px[1] = bounded_linear(px[1] * RAW9_EXPOSURE_GAIN);
+                px[2] = bounded_linear(px[2] * RAW9_EXPOSURE_GAIN);
                 px[3] = 1.0;
             }
 
@@ -223,5 +238,28 @@ mod imp {
             );
             Ok(image)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn values_that_are_not_numbers_become_black() {
+        assert_eq!(bounded_linear(f32::NAN), 0.0);
+        assert_eq!(bounded_linear(-f32::NAN), 0.0);
+        assert_eq!(bounded_linear(f32::INFINITY), MAX_LINEAR_VALUE);
+        assert_eq!(bounded_linear(f32::NEG_INFINITY), 0.0);
+    }
+
+    #[test]
+    fn numbers_are_bounded_as_before() {
+        for value in [-1.0, 0.0, 1e-9, 0.25, 1.0, 37.5, 9999.0, 10000.0, 2e5] {
+            assert_eq!(
+                bounded_linear(value).to_bits(),
+                value.clamp(0.0, MAX_LINEAR_VALUE).to_bits()
+            );
+        }
     }
 }
