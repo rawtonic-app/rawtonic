@@ -1496,6 +1496,15 @@ pub(crate) mod tests {
         assert_eq!(split_bindings(&before), [36]);
         assert_eq!(split_bindings(&tone), [37, 38]);
         assert_eq!(split_bindings(&main), [39]);
+        // The scene shoulder and the post-look shoulder need the same
+        // slider strength on opposite sides of the second split.
+        for pass in [
+            &[("SPLIT_LOAD1", 1.0), ("SPLIT_STORE2", 1.0)][..],
+            &[("SPLIT_LOAD2", 1.0)][..],
+        ] {
+            let part = with(&[pass, &[("HIGHLIGHTS_V14", 1.0)]].concat());
+            assert!(has_function(&part, "highlight_shoulder"));
+        }
         let sizes = [&one, &before, &tone, &main].map(inlined_size);
         println!(
             "one pass {}, parts {} + {} + {}",
