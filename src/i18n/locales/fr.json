@@ -6374,7 +6374,7 @@
       "export": {
         "button": "Exporter",
         "buttonCount": "Exporter {{n}}",
-        "close": "Fermer les outils",
+        "close": "Fermer l’export",
         "progress": "Export {{current}} / {{total}}",
         "progressDenoising": "Export {{current}} / {{total}} · débruitage IA…",
         "progressSelecting": "Export {{current}} / {{total}} · sélections IA…",

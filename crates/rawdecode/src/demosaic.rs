@@ -1891,8 +1891,9 @@ mod tests {
         clamp_luma(&mut on, &mut y, w, h, blend, &|| false).unwrap();
         smooth_fine_grain(&mut on, &y, w, h, &|| false).unwrap();
 
-        // Exercise the production stage order on the same fixture. Allow GPU
-        // rounding differences if a device is registered.
+        // Exercise the production stage order on the same fixture. On CPU the
+        // expected difference is zero; the 1e-6 bound allows GPU rounding
+        // differences if a device is registered.
         let entry = demosaic(&mosaic, w, h, &cfa);
         assert_eq!(entry.len(), on.len());
         let mean_difference = entry
