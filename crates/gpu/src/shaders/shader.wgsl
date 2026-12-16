@@ -4965,7 +4965,16 @@ fn highlights_v24_recovered(
 fn lifted_midtone_weight(shift: f32, ev: f32) -> f32 {
     let median = adjustments.global.image_key_median * exp2(adjustments.global.baseline_exposure + ev);
     let raised = smoothstep(0.09, 0.18, median);
-    return smoothstep(0.0, 1.0, ev * max(shift, 0.0) * raised);
+    // Only soften the onset below a sixteenth of a stop. A small blend
+    // weight can still release substantial compression on a dark frame.
+    // Measure the key change in EV before fading it, so those lifts stay
+    // intact as the scene gets brighter.
+    let weight = smoothstep(0.0, 1.0, ev * max(shift, 0.0) * raised);
+    let released = shift - exposed_highlight_shift(shift, ev, weight);
+    // Fade on squared displacement so the first derivative stays small
+    // across the start of the transition, where series noise dominates.
+    let threshold = 1.0 / 16.0;
+    return weight * smoothstep(0.0, threshold * threshold, released * released);
 }
 
 fn exposed_highlight_shift(shift: f32, ev: f32, weight: f32) -> f32 {
@@ -5289,6 +5298,55 @@ fn apply_highlights_adjustment_v14(
         // Ease in from the same zero response as the early return there.
         let coverage = smoothstep(l_pivot, 2.0 * l_pivot, pixel_luma);
         final_color = highlight_shoulder(base, 0.5, 1.0, shoulder_amount * coverage) * detail / gain;
+    }
+
+    // A bright scene can already have flat whites without any dark-key
+    // boost to release. Read the detail in the original input, before
+    // the base look flattens it. Only restore a darker feature between
+    // two brighter samples: a single bright edge must cast no shadow.
+    let gain = exp2(adjustments.global.baseline_exposure);
+    let scene = pixel_luma * gain;
+    if (v24 && lifted_ev > 0.0 && scene > 1.0 && local_share > 0.0) {
+        // Reuse the directions and inner/outer ratio at the scale of
+        // Structure. Six opposing pairs, four axial and two diagonal.
+        var strongest = 0.0;
+        var second = 0.0;
+        var descent = 0.0;
+        var power = 1.0;
+        var weights = 1.0;
+        for (var k = 0u; k < 6u; k = k + 1u) {
+            let i = select(2u * k, k + 4u, k >= 4u);
+            let offset = vec2<i32>(round(vec2<f32>(offsets[i]) * (40.0 * scale / f32(r_outer))));
+            let a = max(get_luma(load_input(clamp(coords_i + offset, vec2<i32>(0), max_idx)).rgb), 1e-6);
+            let b = max(get_luma(load_input(clamp(coords_i - offset, vec2<i32>(0), max_idx)).rgb), 1e-6);
+            let da = log2(a / center_tex_luma);
+            let db = log2(b / center_tex_luma);
+            let wa = 1.0 - smoothstep(HL_V24_STEP.x, HL_V24_STEP.y, abs(da));
+            let wb = 1.0 - smoothstep(HL_V24_STEP.x, HL_V24_STEP.y, abs(db));
+            let rise = min(da, db) * wa * wb;
+            second = max(second, min(rise, strongest));
+            strongest = max(strongest, rise);
+            // A far side across a hard edge is background, not a
+            // slope of the feature. Use the same range cut as for rises.
+            descent = max(descent, -min(da * wa, db * wb));
+            // Fourth-power mean favours broad lights over single peaks.
+            // Beyond the range cut the weight is zero. Bound the power
+            // there too so even extreme scene values remain finite.
+            power += wa * exp2(4.0 * min(da, HL_V24_STEP.y)) + wb * exp2(4.0 * min(db, HL_V24_STEP.y));
+            weights += wa + wb;
+        }
+        // A single bright pair can straddle an unrelated line. Require
+        // corroboration from another pair. At a saddle, the centre is
+        // also brighter than its surroundings in another direction.
+        // Only the part of the rise beyond that descent is a valley.
+        let support = max(second - descent, 0.0);
+        let detail_ev = min(max(log2(power / weights) * 0.25, 0.0), support);
+        let base = max(get_luma(final_color), 1e-6) * gain * exp2(detail_ev);
+        // Roll off the brighter base and apply its gain to the pixel.
+        // Equal neighbours and flat plateaus keep the original result.
+        let restore = smoothstep(1.0, 4.0, scene) * local_share * smoothstep(0.0, 1.0, detail_ev)
+            * clamp(-highlights_adj / HL_K100, 0.0, 1.0);
+        final_color *= mix(1.0, inverseSqrt(1.0 + base * base), restore);
     }
     return final_color;
 }

@@ -18534,6 +18534,43 @@ fn lifted_midtone_survives_highlight_recovery() {
     assert!(lowered[3] < 100.0, "{lowered:?}");
 }
 
+#[test]
+#[ignore = "requires a native GPU; detail between two bright regions without a one-sided rim"]
+fn highlights_keep_enclosed_detail_in_raised_whites() {
+    let context = context();
+    let (width, height) = (512, 512);
+    let _drain = DrainCompiles;
+    let processor = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
+    // A step and a stripe of identical luminance. Both probes are beyond
+    // the small ring's reach. Only the stripe has light on both sides.
+    // At a crossing the centre is darker along one axis but brighter
+    // than the other. Do not turn that saddle into another dark stripe.
+    let levels: Vec<f32> = (0..width * height)
+        .map(|i| match i % width {
+            378..=390 if (250..=262).contains(&(i / width)) => 0.5,
+            378..=390 => 0.25,
+            0..=127 | 250..=262 => 0.5,
+            _ => 1.0,
+        })
+        .collect();
+    let view = grey_texture(&context, width, height, &levels);
+    let render = |highlights: i32| {
+        let recipe = with_image_key(
+            &json!({"toneVersion": 28, "exposure": 4.0, "highlights": highlights}),
+            [0.012, 0.35, 0.1],
+        );
+        let rgb = render_raw_look(&processor, &view, (width, height), &recipe, (3, 2.0));
+        [64, 121, 256, 320, 384].map(|x| lstar_of_codes(&rgb[256 * width as usize + x]))
+    };
+    let neutral = render(0);
+    let lowered = render(-100);
+    assert!((neutral[0] - neutral[2]).abs() < 0.01, "{neutral:?}");
+    assert!((lowered[0] - lowered[1]).abs() < 0.01, "{lowered:?}");
+    assert!(lowered[0] - lowered[2] > 2.0, "{lowered:?}");
+    assert!((lowered[0] - lowered[4]).abs() < 0.01, "{lowered:?}");
+    assert!(lowered[3] >= lowered[0], "{lowered:?}");
+}
+
 /// Bright bars on a dark ground (SHBW1): bars 160 px wide every 320 px at
 /// −0.5 EV (white once displayed) on a ground at −5.5 EV, both with a faint
 /// texture, their edges in focus (a logistic over about 1 px). The ground
