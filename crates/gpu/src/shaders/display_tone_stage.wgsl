@@ -19,11 +19,13 @@ fn apply_tonal_adjustments(
     is_raw: u32,
     con: f32,
     sh: f32,
-    wh: f32,
+    wh_in: f32,
     bl_in: f32,
     exposure_gain: f32
 ) -> vec3<f32> {
     var rgb = color;
+    // Tone version 28 raises Whites after the tone map (whites_cr_curve).
+    let wh = select(wh_in, 0.0, whites_cr_curve_active(wh_in, is_raw));
     // The tone versions shader.wgsl gives functions of their own
     // (`apply_tonal_adjustments_v12`, `_v13`), chosen as its callers did.
     let shadows_v13 = SHADOWS_V13 && adjustments.global.tone_version > 12.5;

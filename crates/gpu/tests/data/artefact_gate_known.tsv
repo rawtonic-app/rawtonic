@@ -219,16 +219,9 @@ ARTG1-RAW	saturation +50	raw: LED blue wall / blur 4	outline	bottom background 7
 ARTG1-RAW	saturation +50	raw: LED blue wall / blur 4	outline	bottom background 784-984 right edge	2.0338
 ARTG1-RAW	saturation -100	raw: LED blue wall / blur 4	rim	top bar/block 100-112 left edge	1.7580
 ARTG1-RAW	saturation -100	raw: LED blue wall / blur 4	rim	top bar/block 100-112 right edge	1.6843
-ARTG1-RAW	whites +100	raw: LED blue wall / blur 4	rim	bottom background 0-100 right edge	1.2011
-ARTG1-RAW	whites +100	raw: LED blue wall / blur 4	rim	bottom background 112-252 left edge	1.2064
-ARTG1-RAW	whites +100	raw: LED blue wall / blur 4	rim	bottom background 112-252 right edge	1.2082
 ARTG1-RAW	whites +100	raw: LED blue wall / blur 4	rim	bottom background 1384-1620 left edge	1.2378
 ARTG1-RAW	whites +100	raw: LED blue wall / blur 4	rim	bottom background 276-416 left edge	1.2388
-ARTG1-RAW	whites +100	raw: LED blue wall / blur 4	rim	bottom background 276-416 right edge	1.2227
-ARTG1-RAW	whites +100	raw: LED blue wall / blur 4	rim	bottom background 464-624 left edge	1.2063
-ARTG1-RAW	whites +100	raw: LED blue wall / blur 4	rim	bottom background 464-624 right edge	1.1905
 ARTG1-RAW	whites +100	raw: LED blue wall / blur 4	rim	bottom background 784-984 left edge	1.2242
-ARTG1-RAW	whites +100	raw: LED blue wall / blur 4	rim	bottom background 784-984 right edge	1.2151
 ARTG1-SH	exposure -2, shadows +100	LED red / cyan wall / blur 1	rim	bottom background 0-100 right edge	10.5419
 ARTG1-SH	exposure -2, shadows +100	LED red / cyan wall / blur 1	rim	bottom background 112-252 left edge	10.5294
 ARTG1-SH	exposure -2, shadows +100	LED red / cyan wall / blur 1	rim	bottom background 112-252 right edge	10.5396

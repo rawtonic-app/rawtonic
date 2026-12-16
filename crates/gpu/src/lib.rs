@@ -9,6 +9,7 @@ pub mod dx12_compiler;
 pub mod gpu_processing;
 pub mod memory_turns;
 pub mod pipeline_cache;
+pub mod tone_proxy;
 
 use rawtonic_engine::{
     base_colour, camera_profile, image_processing, lut, mask_generation, scopes,

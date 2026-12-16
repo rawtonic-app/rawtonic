@@ -32,7 +32,9 @@ fn global_adjustments_match_recorded_main_bytes() {
         // with its padding (2026-11-12; 0 = unknown, no photo here), and
         // B&W Toning's flag in the padding and its table (2026-11-24; off),
         // then the luminance noise reduction's own level and its block-level
-        // flag with their padding (2026-11-29; 0 for these keyless recipes).
+        // flag with their padding (2026-11-29; 0 for these keyless recipes),
+        // and the tone-proxy statistic `[y99, y005, valid, 0]` at the end
+        // (2026-12-16; 0 = unmeasured without a photo).
         let recorded = case["uniformHex"].as_str().unwrap();
         let at = 2 * std::mem::offset_of!(GlobalAdjustments, temperature_version);
         let mut expected_added = String::new();
@@ -40,6 +42,7 @@ fn global_adjustments_match_recorded_main_bytes() {
             write!(expected_added, "{byte:02x}").unwrap();
         }
         expected_added.push_str(&"00".repeat(16 * crate::bw_toning::BW_TONING_LUT_SIZE));
+        expected_added.push_str(&"00".repeat(16));
         let mut expected = format!(
             "{}{}{}{}",
             &recorded[..at],

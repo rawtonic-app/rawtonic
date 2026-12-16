@@ -26,7 +26,7 @@ mod measures_reference;
 pub mod mosaic_denoise;
 pub mod multi_exposure;
 pub mod noise_level;
-mod order_statistic;
+pub mod order_statistic;
 pub mod orientation;
 pub mod pixel_aspect;
 pub mod raw_processing;

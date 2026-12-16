@@ -2882,6 +2882,85 @@ pub(crate) struct RegionNoise {
     measured: rawtonic_engine::color_noise::NoiseMeasurement,
 }
 
+/// Cached 512 px tone-proxy quantiles (`Y99`, `Y0.05`) for one preview base,
+/// shared across fit view, interactive drag drafts, and 100 % native regions.
+pub(crate) struct ToneProxySessionCache {
+    base: std::sync::Weak<DynamicImage>,
+    preparation_key: u64,
+    proxy_image: Arc<DynamicImage>,
+    entries: Vec<(u64, [f32; 2])>,
+}
+
+fn ensure_preview_tone_proxy(
+    context: &gpu_processing::GpuContext,
+    gpu: &crate::state::gpu::GpuState,
+    develop: &DevelopSession,
+    base_image: &Arc<DynamicImage>,
+    preparation_key: u64,
+    adjustments: &mut rawtonic_engine::image_processing::PreparedAdjustments,
+) -> Result<(), CommandError> {
+    if !rawtonic_gpu::tone_proxy::needs_proxy(&adjustments.uniforms) {
+        return Ok(());
+    }
+    let upstream_key = rawtonic_gpu::tone_proxy::upstream_recipe_key(&adjustments.uniforms);
+    let base_weak = Arc::downgrade(base_image);
+    let existing_proxy = {
+        let mut guard = develop
+            .tone_proxy_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(cache) = guard.as_mut()
+            && cache.preparation_key == preparation_key
+            && cache.base.ptr_eq(&base_weak)
+        {
+            if let Some(pos) = cache.entries.iter().position(|(k, _)| *k == upstream_key) {
+                let entry = cache.entries.remove(pos);
+                cache.entries.insert(0, entry);
+                adjustments.uniforms.global.tone_proxy = [entry.1[0], entry.1[1], 1.0, 0.0];
+                return Ok(());
+            }
+            Some(Arc::clone(&cache.proxy_image))
+        } else {
+            None
+        }
+    };
+    let proxy_image = existing_proxy
+        .unwrap_or_else(|| Arc::new(rawtonic_gpu::tone_proxy::area_downsample_cpu(base_image)));
+    let stats = gpu_processing::measure_tone_proxy_for_image(
+        context,
+        &gpu.processor,
+        &proxy_image,
+        adjustments,
+        "apply_adjustments",
+    )
+    .map_err(preview_render_error)?;
+    let mut guard = develop
+        .tone_proxy_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    match guard.as_mut() {
+        Some(cache)
+            if cache.preparation_key == preparation_key && cache.base.ptr_eq(&base_weak) =>
+        {
+            if let Some(pos) = cache.entries.iter().position(|(k, _)| *k == upstream_key) {
+                cache.entries.remove(pos);
+            }
+            cache.entries.insert(0, (upstream_key, stats));
+            cache.entries.truncate(8);
+        }
+        _ => {
+            *guard = Some(ToneProxySessionCache {
+                base: base_weak,
+                preparation_key,
+                proxy_image,
+                entries: vec![(upstream_key, stats)],
+            });
+        }
+    }
+    adjustments.uniforms.global.tone_proxy = [stats[0], stats[1], 1.0, 0.0];
+    Ok(())
+}
+
 fn prepare_native_region(
     context: &gpu_processing::GpuContext,
     gpu: &crate::state::gpu::GpuState,
@@ -3441,6 +3520,14 @@ fn process_preview_job(
     } else {
         None
     };
+    ensure_preview_tone_proxy(
+        context,
+        gpu,
+        develop,
+        &final_preview_base,
+        base_preparation_key,
+        &mut final_adjustments,
+    )?;
     let (analytics_config, scope_analytics) = if region_frame {
         let scope_job = analytics_config.and_then(|analytics| {
             crate::scope_analytics::sender(&state.preview).map(|sender| {

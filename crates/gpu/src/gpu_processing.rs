@@ -280,6 +280,9 @@ pub struct GpuImageCache {
     /// memory (the first draft of every drag took 70–150 ms on the Linux PC;
     /// notes: parity-gaps/G55-performance.md). Cleared with this cache.
     spare: Option<Box<GpuImageCache>>,
+    /// Cached 512 px area-downsampled input and upstream `(Y99, Y0.05)`
+    /// quantiles for toneVersion 28 raised Whites and lowered Blacks.
+    tone_proxy: Option<Box<crate::tone_proxy::ToneProxyCache>>,
 }
 
 /// Sources up to this size (Rgba16Float) are kept as the spare.
@@ -5406,6 +5409,8 @@ pub struct GpuProcessor {
     /// The multi-scale colour noise reduction's passes (None if they failed
     /// to compile: the cross-bilateral filter runs).
     chroma_pipelines: Option<ChromaPipelines>,
+    /// Exact area-downsample pass for the 512 px tone-proxy statistic.
+    tone_proxy_downsample: std::sync::OnceLock<crate::tone_proxy::DownsamplePipeline>,
     /// Its slot is background-only: CPU-readback renders pause between
     /// their tiles while foreground renders run (`processor_turns`). Set
     /// each time the slot is locked.
@@ -10455,6 +10460,7 @@ impl GpuProcessor {
             blur_cache: Mutex::new(BlurCache::default()),
             readback_pool: ReadbackPool::default(),
             chroma_pipelines,
+            tone_proxy_downsample: std::sync::OnceLock::new(),
             pauses_for_foreground: false,
             #[cfg(test)]
             tile_pauses: std::sync::atomic::AtomicUsize::new(0),
@@ -12929,6 +12935,132 @@ impl GpuProcessor {
         Ok((pixels.remove(0), out_width, out_height, x, y))
     }
 
+    /// Measures the fixed 512 px exposed display-linear proxy quantiles
+    /// `[Y99, Y0.05]` on an already-downsampled `(pw, ph)` texture view.
+    fn measure_tone_proxy_on_proxy_view(
+        &self,
+        proxy_view: &wgpu::TextureView,
+        pw: u32,
+        ph: u32,
+        adjustments: &crate::image_processing::PreparedAdjustments,
+    ) -> Result<[f32; 2], String> {
+        let proxy_adj = crate::tone_proxy::build_proxy_adjustments(adjustments);
+        let (pixels, ..) = self.run_in_window(
+            proxy_view,
+            pw,
+            ph,
+            Roi {
+                x: 0,
+                y: 0,
+                width: pw,
+                height: ph,
+            },
+            RenderRequest {
+                adjustments: proxy_adj,
+                mask_bitmaps: &[],
+                lut: None,
+                roi: None,
+            },
+            false,
+            RenderOutputPrecision::SixteenBit,
+            ReadbackShader::Export,
+            None,
+            None,
+            None,
+        )?;
+        let RenderedPixels::U16(pixels) = pixels else {
+            return Err("Tone proxy readback did not return 16-bit pixels.".to_string());
+        };
+        Ok(crate::tone_proxy::extract_quantiles_from_u16_rgba(&pixels))
+    }
+
+    /// Area-downsamples a CPU `DynamicImage` to 512 px long edge and measures
+    /// `[Y99, Y0.05]` using this already-locked processor (no nested turn).
+    fn measure_tone_proxy_on_cpu_image(
+        &self,
+        image: &DynamicImage,
+        adjustments: &crate::image_processing::PreparedAdjustments,
+    ) -> Result<[f32; 2], String> {
+        let proxy_img = crate::tone_proxy::area_downsample_cpu(image);
+        let (pw, ph) = proxy_img.dimensions();
+        let texture = create_input_texture(
+            &self.context.device,
+            &self.context.queue,
+            &proxy_img,
+            INPUT_UPLOAD_BAND_ROWS,
+        )?;
+        let view = texture.create_view(&Default::default());
+        self.measure_tone_proxy_on_proxy_view(&view, pw, ph, adjustments)
+    }
+
+    /// Area-downsamples `input_view` (`width × height`) to 512 px long edge if
+    /// larger and measures `[Y99, Y0.05]`.
+    fn measure_tone_proxy_from_view(
+        &self,
+        input_view: &wgpu::TextureView,
+        width: u32,
+        height: u32,
+        adjustments: &crate::image_processing::PreparedAdjustments,
+    ) -> Result<[f32; 2], String> {
+        let (pw, ph) = crate::tone_proxy::dims(width, height);
+        if (pw, ph) == (width, height) {
+            return self.measure_tone_proxy_on_proxy_view(input_view, pw, ph, adjustments);
+        }
+        let downsample = self
+            .tone_proxy_downsample
+            .get_or_init(|| crate::tone_proxy::DownsamplePipeline::new(&self.context.device));
+        let proxy_input = downsample.run(&self.context, input_view, width, height);
+        self.measure_tone_proxy_on_proxy_view(
+            &proxy_input.view,
+            proxy_input.width,
+            proxy_input.height,
+            adjustments,
+        )
+    }
+
+    /// Populates `adjustments.uniforms.global.tone_proxy` from `cache`'s
+    /// per-upstream-recipe LRU (0 ms on hit), computing and caching on miss.
+    fn ensure_tone_proxy_cached(
+        &self,
+        cache: &mut GpuImageCache,
+        adjustments: &mut crate::image_processing::PreparedAdjustments,
+    ) -> Result<(), String> {
+        if !crate::tone_proxy::needs_proxy(&adjustments.uniforms) {
+            return Ok(());
+        }
+        let key = crate::tone_proxy::upstream_recipe_key(&adjustments.uniforms);
+        let proxy_cache = cache.tone_proxy.get_or_insert_default();
+        if let Some([y99, y005]) = proxy_cache.get(key) {
+            adjustments.uniforms.global.tone_proxy = [y99, y005, 1.0, 0.0];
+            return Ok(());
+        }
+        let (pw, ph) = crate::tone_proxy::dims(cache.width, cache.height);
+        let stats = if (pw, ph) == (cache.width, cache.height) {
+            self.measure_tone_proxy_on_proxy_view(&cache.texture_view, pw, ph, adjustments)?
+        } else {
+            let downsample = self
+                .tone_proxy_downsample
+                .get_or_init(|| crate::tone_proxy::DownsamplePipeline::new(&self.context.device));
+            let input = proxy_cache.input.get_or_insert_with(|| {
+                downsample.run(
+                    &self.context,
+                    &cache.texture_view,
+                    cache.width,
+                    cache.height,
+                )
+            });
+            self.measure_tone_proxy_on_proxy_view(
+                &input.view,
+                input.width,
+                input.height,
+                adjustments,
+            )?
+        };
+        proxy_cache.insert(key, stats);
+        adjustments.uniforms.global.tone_proxy = [stats[0], stats[1], 1.0, 0.0];
+        Ok(())
+    }
+
     /// [`Self::run_in_window`], or with `outputs` an export render that runs
     /// the main pass once (`DEFER_OUTPUT`) and encodes it for each output
     /// (`encode_deferred`); then `output_precision` and the request's output
@@ -12983,6 +13115,17 @@ impl GpuProcessor {
             };
         if !whole_photo && request.roi.is_none() {
             return Err("A render from a photo window needs a region.".to_string());
+        }
+        // Direct GpuProcessor callers (e.g. unit tests calling `run` directly)
+        // still get the exact 512 px proxy statistic if not pre-populated.
+        if whole_photo && crate::tone_proxy::needs_proxy(&request.adjustments.uniforms) {
+            let [y99, y005] = self.measure_tone_proxy_from_view(
+                input_texture_view,
+                width,
+                height,
+                &request.adjustments,
+            )?;
+            request.adjustments.uniforms.global.tone_proxy = [y99, y005, 1.0, 0.0];
         }
         // The flare map reads the whole photo: windows bring its samples.
         let flare_source = if whole_photo {
@@ -13094,6 +13237,8 @@ impl GpuProcessor {
             && !output_to_display
             && readback_shader == ReadbackShader::Export
             && !export_display
+            && request.adjustments.global.output_space[3]
+                != crate::image_processing::TONE_PROXY_PROBE
         {
             own_output = [RenderOutput {
                 precision: output_precision,
@@ -15423,6 +15568,7 @@ pub fn upload_render_source(
             chroma_levels: None,
             chroma_given: None,
             spare: None,
+            tone_proxy: Default::default(),
         }),
         None,
     )))
@@ -15481,6 +15627,7 @@ pub fn upload_fringed_render_source(
             chroma_levels: None,
             chroma_given: None,
             spare: None,
+            tone_proxy: Default::default(),
         }),
         None,
     )))
@@ -15585,6 +15732,7 @@ pub fn upload_warped_render_source(
             chroma_levels: None,
             chroma_given: None,
             spare: None,
+            tone_proxy: Default::default(),
         }),
         None,
     )))
@@ -15955,6 +16103,10 @@ fn render_in_windows(
     // photo; each window gets its part of level 1 (rebuilt on the CPU, as a
     // whole render's export does).
     let mut request = request;
+    if crate::tone_proxy::needs_proxy(&request.adjustments.uniforms) {
+        let [y99, y005] = processor.measure_tone_proxy_on_cpu_image(image, &request.adjustments)?;
+        request.adjustments.uniforms.global.tone_proxy = [y99, y005, 1.0, 0.0];
+    }
     let is_raw = request.adjustments.global.is_raw_image != 0;
     let versioned = color_noise_tuning(&request.adjustments.uniforms.global);
     let tuning = versioned.1;
@@ -16434,6 +16586,32 @@ pub fn measure_color_noise(
     processor_slot.scoped(|| gpu_scoped(&context.device, measure).and_then(|measured| measured))
 }
 
+/// Measures the fixed 512 px exposed display-linear proxy quantiles `[Y99, Y0.05]`
+/// from an arbitrary CPU `DynamicImage` (already area-downsampled or full-size).
+/// Works even when `image` exceeds `max_texture_dimension_2d`.
+pub fn measure_tone_proxy_for_image(
+    context: &GpuContext,
+    processor_slot: &GpuProcessorSlot,
+    image: &DynamicImage,
+    adjustments: &crate::image_processing::PreparedAdjustments,
+    caller_id: &str,
+) -> Result<[f32; 2], String> {
+    let proxy_img = crate::tone_proxy::area_downsample_cpu(image);
+    let (pw, ph) = proxy_img.dimensions();
+    let measure = || {
+        let processor_lock = lock_processor(
+            context,
+            processor_slot,
+            pw,
+            ph,
+            foreground_turn(caller_id, false),
+        )?;
+        let processor = &processor_lock.as_ref().unwrap().processor;
+        processor.measure_tone_proxy_on_cpu_image(&proxy_img, adjustments)
+    };
+    processor_slot.scoped(|| gpu_scoped(&context.device, measure).and_then(|res| res))
+}
+
 pub enum RenderSource<'a> {
     /// Uploaded unless the image cache already holds `transform_hash`.
     Image {
@@ -16785,6 +16963,7 @@ fn render_outputs(
     let processor_lock = lock_processor(context, processor_slot, kept.width, kept.height, false)?;
     let processor = &processor_lock.as_ref().unwrap().processor;
     let mut request = request;
+    processor.ensure_tone_proxy_cached(cache, &mut request.adjustments)?;
     let adjustments = &mut request.adjustments;
     // The pool's thread is outside this thread's error scopes.
     let chroma = off_global_pool(|| {
@@ -17267,6 +17446,17 @@ fn render_dynamic_image(
     #[cfg(feature = "performance-profiling")]
     let mut qa_marks = QaFrameMarks::start();
     let mut request = request;
+    // Remember the whole photo before `PlacedSource` cuts a window, so once
+    // the processor is locked we measure the 512 px tone proxy on the whole
+    // photo (not the cropped region) without acquiring a nested slot turn.
+    let whole_photo_for_proxy = match (request.adjustments.photo_placement, &source) {
+        (Some(placement), RenderSource::Image { image, .. })
+            if image.dimensions() == (placement.photo_width, placement.photo_height) =>
+        {
+            Some(*image)
+        }
+        _ => None,
+    };
     // A region of a photograph renders as a window of the whole one.
     let whole_flare = request.adjustments.flare_samples.take();
     let placed = match (request.adjustments.photo_placement, &source) {
@@ -17500,6 +17690,7 @@ fn render_dynamic_image(
             chroma_levels: None,
             chroma_given: None,
             spare,
+            tone_proxy: Default::default(),
         });
     }
 
@@ -17507,6 +17698,14 @@ fn render_dynamic_image(
     qa_marks.mark("upload");
     let cache = cache_lock.as_mut().unwrap();
     let adjustments = &mut request.adjustments;
+    if let Some(whole_img) = whole_photo_for_proxy
+        && crate::tone_proxy::needs_proxy(&adjustments.uniforms)
+    {
+        let [y99, y005] = processor.measure_tone_proxy_on_cpu_image(whole_img, adjustments)?;
+        adjustments.uniforms.global.tone_proxy = [y99, y005, 1.0, 0.0];
+    } else {
+        processor.ensure_tone_proxy_cached(cache, adjustments)?;
+    }
     let prepare = || {
         prepare_color_noise(
             context,

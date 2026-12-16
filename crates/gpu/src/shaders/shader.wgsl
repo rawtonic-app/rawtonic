@@ -202,6 +202,10 @@ const COLOR_RANGE_INPUT_PROBE: u32 = 4u;
 // LEVELS_PRECISE_PROBE | part << 4 (crates/engine `levels_precise_probe`),
 // see `levels_precise_probe_pixel`.
 const LEVELS_PRECISE_PROBE: u32 = 5u;
+// The 512 px exposed display-linear proxy probe (crates/engine `TONE_PROXY_PROBE`):
+// stores exact f32 display-linear luminance Y (after `camera_raw_tonemap`,
+// before Whites and Blacks) split into R/G 16-bit channels and stops.
+const TONE_PROXY_PROBE: u32 = 6u;
 const SHARPEN_VIEW_MASK: u32 = 0x40000004u;
 const SHARPEN_VIEW_GREY: u32 = 0x40000008u;
 // The clipping view's sides (`CLIPPING_VIEW`): crates/engine `CLIPPING_VIEW_*`.
@@ -478,6 +482,9 @@ struct GlobalAdjustments {
     // 0: at the shifted position rounded to a whole pixel.
     ca_subpixel: u32,
     _pad_luma_nr1: u32,
+    // Fixed 512 px exposed display-linear proxy quantiles before Whites/Blacks
+    // (toneVersion 28): x = Y99, y = Y0.05, z = 1.0 when measured, w = 0.0.
+    tone_proxy: vec4<f32>,
     bw_toning_lut: array<vec4<f32>, 32>,
 }
 
@@ -2660,6 +2667,235 @@ fn blacks_v18_black_point(rgb: vec3<f32>, amount: f32) -> vec3<f32> {
     return encode_signed(lin * (luma_of_lstar(max(out_l, 0.0)) / y));
 }
 
+// Tone version 28 (WHITES1B): image-adaptive per-channel L* curves after
+// `camera_raw_tonemap` for raised Whites (inv_quad with envelope-guarded
+// 0 -> 50 -> 100 blend) and lowered Blacks (clean_y005 with negative-EV
+// damping, envelope-guarded 0 -> -50 -> -100 blend, and cancellation-free
+// hyperbolic toe for u < 0). Anchors Y99 and Y0.05 come from the fixed
+// 512 px area-downsampled exposed display-linear proxy before Whites/Blacks
+// (`adjustments.global.tone_proxy`; notes: benchmark-results/whites1n-2026-12-16).
+const WHITES_CR_P50_GF: f32 = 1.036;
+const WHITES_CR_P50_ALPHA: f32 = 0.123;
+const WHITES_CR_P50_P: f32 = 0.568;
+const WHITES_CR_P50_K: f32 = 92.458;
+
+const WHITES_CR_P100_GF: f32 = 1.149;
+const WHITES_CR_P100_ALPHA: f32 = 0.975;
+const WHITES_CR_P100_P: f32 = 0.779;
+const WHITES_CR_P100_K: f32 = 79.324;
+
+const BLACKS_CR_M50_BF: f32 = 12.126;
+const BLACKS_CR_M50_R: f32 = 0.392;
+const BLACKS_CR_M50_C: f32 = 9.522;
+const BLACKS_CR_M50_TAU: f32 = 0.036;
+const BLACKS_CR_M50_G: f32 = 0.925;
+const BLACKS_CR_M50_KAPPA: f32 = 0.254;
+
+const BLACKS_CR_M100_BF: f32 = 31.769;
+const BLACKS_CR_M100_C: f32 = 27.297;
+const BLACKS_CR_M100_TAU: f32 = 0.040;
+const BLACKS_CR_M100_G: f32 = 0.817;
+const BLACKS_CR_M100_KAPPA: f32 = 0.233;
+// Keeps at least 18 L* of headroom above the black cut on all-bright / high-key
+// scenes so the remaining range never suffers extreme slope amplification, while
+// remaining above the brightest +2.7 EV real photo's black cut.
+const BLACKS_CR_MAX_B: f32 = 82.0;
+
+fn whites_cr_curve_active(wh: f32, is_raw: u32) -> bool {
+    return wh > 0.0 && adjustments.global.tone_version > 27.5 && base_look_is_camera_raw() && is_raw == 1u;
+}
+
+fn whites_cr_quad_shoulder(x: f32, k: f32) -> f32 {
+    if (x <= k) {
+        return x;
+    }
+    let span = max(100.0 - k, 1e-4);
+    let t = x - k;
+    if (t >= 2.0 * span) {
+        return 100.0;
+    }
+    return k + t - (t * t) / (4.0 * span);
+}
+
+fn whites_cr_gain(gf: f32, alpha: f32, p: f32, y99: f32) -> f32 {
+    let tail = 1.0 / clamp(y99, 0.005, 1.0) - 1.0;
+    if (tail <= 0.0) {
+        return gf;
+    }
+    return gf + alpha * pow(tail, p);
+}
+
+fn whites_cr_channel(l: f32, amount: f32, g50: f32, g100: f32) -> f32 {
+    let y50 = max(l, whites_cr_quad_shoulder(g50 * l, WHITES_CR_P50_K));
+    if (amount <= 0.5) {
+        return mix(l, y50, amount * 2.0);
+    }
+    let y100 = max(y50, whites_cr_quad_shoulder(g100 * l, WHITES_CR_P100_K));
+    return mix(y50, y100, (amount - 0.5) * 2.0);
+}
+
+// Inverse of engine `whites_amount_v17` (monotone cubic Hermite on [0, 50] -> [0, 74]
+// and [50, 100] -> [74, 100]), normalized to [0, 1], so Camera Raw's toneVersion 28
+// curve reads the unwarped slider position without altering Standard/AgX/Classic.
+fn whites_value_v17_norm(y_norm: f32) -> f32 {
+    let y = clamp(y_norm, 0.0, 1.0) * 100.0;
+    if (y <= 0.0) {
+        return 0.0;
+    }
+    if (y >= 100.0) {
+        return 1.0;
+    }
+    let lo_seg = y <= 74.0;
+    let y0 = select(74.0, 0.0, lo_seg);
+    let y1 = select(100.0, 74.0, lo_seg);
+    let m0 = select(0.77, 1.96, lo_seg) * 50.0;
+    let m1 = select(0.26, 0.77, lo_seg) * 50.0;
+    var t = clamp((y - y0) / max(y1 - y0, 1e-6), 0.0, 1.0);
+    for (var i = 0u; i < 6u; i = i + 1u) {
+        let t2 = t * t;
+        let t3 = t2 * t;
+        let f = (2.0 * t3 - 3.0 * t2 + 1.0) * y0
+            + (t3 - 2.0 * t2 + t) * m0
+            + (-2.0 * t3 + 3.0 * t2) * y1
+            + (t3 - t2) * m1;
+        let df = (6.0 * t2 - 6.0 * t) * (y0 - y1)
+            + (3.0 * t2 - 4.0 * t + 1.0) * m0
+            + (3.0 * t2 - 2.0 * t) * m1;
+        t = clamp(t - (f - y) / max(df, 1e-4), 0.0, 1.0);
+    }
+    return select(0.5 + 0.5 * t, 0.5 * t, lo_seg);
+}
+
+// Exact inverse of engine `blacks_amount_v18` (maps [0, 2] -> [0, 1] slider position).
+fn blacks_value_v18_norm(amount_v18: f32) -> f32 {
+    let a = clamp(amount_v18, 0.0, 2.0);
+    if (a <= 0.5) {
+        return a;
+    }
+    let half = 1.0 - pow(0.5, BLACKS_V16_EASE);
+    let pace = BLACKS_V16_EASE * pow(0.5, BLACKS_V16_EASE - 1.0);
+    let whole = 0.5 + (1.0 - half) / pace;
+    if (a <= 1.0) {
+        let share = 1.0 - pow(1.0 - a, BLACKS_V16_EASE);
+        return clamp(0.5 + (share - half) / pace, 0.0, 1.0);
+    }
+    return clamp(whole + (a - 1.0) * (1.0 - whole), 0.0, 1.0);
+}
+
+fn whites_cr_curve(rgb: vec3<f32>, amount_v17: f32) -> vec3<f32> {
+    let amount = whites_value_v17_norm(amount_v17);
+    if (amount <= 0.0) {
+        return rgb;
+    }
+    let y99 = select(1.0, adjustments.global.tone_proxy.x, adjustments.global.tone_proxy.z > 0.5);
+    let g50 = whites_cr_gain(WHITES_CR_P50_GF, WHITES_CR_P50_ALPHA, WHITES_CR_P50_P, y99);
+    let g100 = whites_cr_gain(WHITES_CR_P100_GF, WHITES_CR_P100_ALPHA, WHITES_CR_P100_P, y99);
+    let clipped = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    let lin = srgb_to_linear(clipped);
+    let out_lin = clamp(vec3<f32>(
+        luma_of_lstar(whites_cr_channel(lstar_of_luma(lin.r), amount, g50, g100)),
+        luma_of_lstar(whites_cr_channel(lstar_of_luma(lin.g), amount, g50, g100)),
+        luma_of_lstar(whites_cr_channel(lstar_of_luma(lin.b), amount, g50, g100)),
+    ), vec3<f32>(0.0), vec3<f32>(1.0));
+    // Hue-preserving RGB tone (DNG min/max interpolation) matched to the
+    // per-channel curve's luminance: eliminates hue twists on bright saturated
+    // colours and edges while keeping the per-channel tone and saturation response.
+    let hi = max(lin.r, max(lin.g, lin.b));
+    let lo = min(lin.r, min(lin.g, lin.b));
+    let span = hi - lo;
+    var final_lin = out_lin;
+    if (span > 1e-5) {
+        let hi_t = max(out_lin.r, max(out_lin.g, out_lin.b));
+        let lo_t = min(out_lin.r, min(out_lin.g, out_lin.b));
+        let hp = vec3<f32>(lo_t) + (lin - vec3<f32>(lo)) * ((hi_t - lo_t) / span);
+        let y3 = get_luma(out_lin);
+        let y_hp = get_luma(hp);
+        if (y_hp > 1e-7) {
+            let sc = min(y3 / y_hp, 1.0 / max(hi_t, 1e-7));
+            final_lin = clamp(hp * sc, vec3<f32>(0.0), vec3<f32>(1.0));
+        } else {
+            final_lin = clamp(hp, vec3<f32>(0.0), vec3<f32>(1.0));
+        }
+    }
+    let mapped = linear_to_srgb(final_lin);
+    return carry_beyond_srgb(rgb, clipped, mapped);
+}
+
+fn blacks_cr_toe(u: f32, tau: f32) -> f32 {
+    let h = sqrt(u * u + tau * tau);
+    if (u >= 0.0) {
+        return 0.5 * (u + h);
+    }
+    return 0.5 * (tau * tau) / (h - u);
+}
+
+fn blacks_cr_eval(l: f32, b: f32, tau: f32, g: f32) -> f32 {
+    let u = (l - b) / max(100.0 - b, 1.0);
+    let ratio = clamp(blacks_cr_toe(u, tau) / blacks_cr_toe(1.0, tau), 0.0, 1.0);
+    if (ratio <= 0.0) {
+        return 0.0;
+    }
+    return 100.0 * pow(ratio, g);
+}
+
+fn blacks_cr_channel(l: f32, amount: f32, b50: f32, b100: f32) -> f32 {
+    let y50 = min(l, blacks_cr_eval(l, b50, BLACKS_CR_M50_TAU, BLACKS_CR_M50_G));
+    if (amount <= 0.5) {
+        return mix(l, y50, amount * 2.0);
+    }
+    let y100 = min(y50, blacks_cr_eval(l, b100, BLACKS_CR_M100_TAU, BLACKS_CR_M100_G));
+    return mix(y50, y100, (amount - 0.5) * 2.0);
+}
+
+fn blacks_cr_curve(rgb: vec3<f32>, amount_v18: f32, ev: f32) -> vec3<f32> {
+    let amount = blacks_value_v18_norm(amount_v18);
+    if (amount <= 0.0) {
+        return rgb;
+    }
+    let y005 = select(0.0, adjustments.global.tone_proxy.y, adjustments.global.tone_proxy.z > 0.5);
+    let d = lstar_of_luma(max(y005, 0.0));
+    let ev_neg = min(ev, 0.0);
+    let b50 = min(max(BLACKS_CR_M50_BF, BLACKS_CR_M50_R * d + BLACKS_CR_M50_C) * exp2(BLACKS_CR_M50_KAPPA * ev_neg), BLACKS_CR_MAX_B);
+    let b100 = min(max(BLACKS_CR_M100_BF, d + BLACKS_CR_M100_C) * exp2(BLACKS_CR_M100_KAPPA * ev_neg), BLACKS_CR_MAX_B);
+    let clipped = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    let lin = srgb_to_linear(clipped);
+    let out_lin = clamp(vec3<f32>(
+        luma_of_lstar(blacks_cr_channel(lstar_of_luma(lin.r), amount, b50, b100)),
+        luma_of_lstar(blacks_cr_channel(lstar_of_luma(lin.g), amount, b50, b100)),
+        luma_of_lstar(blacks_cr_channel(lstar_of_luma(lin.b), amount, b50, b100)),
+    ), vec3<f32>(0.0), vec3<f32>(1.0));
+    // Project onto the input's linear RGB hue ray at the per-channel curve's
+    // exact luminance and chroma span: keeps the per-channel tone and saturation
+    // response while eliminating hue twists on dark saturated colours and edges.
+    let y3 = get_luma(out_lin);
+    let y_in = get_luma(lin);
+    let hi = max(lin.r, max(lin.g, lin.b));
+    let lo = min(lin.r, min(lin.g, lin.b));
+    let span = hi - lo;
+    var final_lin = out_lin;
+    if (span > 1e-5) {
+        let hi_t = max(out_lin.r, max(out_lin.g, out_lin.b));
+        let lo_t = min(out_lin.r, min(out_lin.g, out_lin.b));
+        let s_raw = (hi_t - lo_t) / span;
+        let s_lo = y3 / max(y_in - lo, 1e-7);
+        let s_hi = (1.0 - y3) / max(hi - y_in, 1e-7);
+        let s_m = max(min(s_raw, min(s_lo, s_hi)), 0.0);
+        // Smooth harmonic Lp minimum (p = 6): C-inf across the gamut bounds so
+        // saturated gradients never hit a hard 0/1 corner.
+        let r_raw = s_m / max(s_raw, 1e-7);
+        let r_lo = s_m / max(s_lo, 1e-7);
+        let r_hi = s_m / max(s_hi, 1e-7);
+        let r2_raw = r_raw * r_raw;
+        let r2_lo = r_lo * r_lo;
+        let r2_hi = r_hi * r_hi;
+        let sum6 = r2_raw * r2_raw * r2_raw + r2_lo * r2_lo * r2_lo + r2_hi * r2_hi * r2_hi;
+        let s = s_m * pow(max(sum6, 1.0), -1.0 / 6.0);
+        final_lin = clamp(vec3<f32>(y3) + s * (lin - vec3<f32>(y_in)), vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    let mapped = linear_to_srgb(final_lin);
+    return carry_beyond_srgb(rgb, clipped, mapped);
+}
+
 // Tone version 10: lowered Whites keeps the bright areas' texture, as
 // Capture One's White does. Version 9 applied the whites gain per pixel,
 // which flattened texture in clouds, snow and fabric (detail 0.87 of the
@@ -3794,11 +4030,13 @@ fn apply_tonal_adjustments(
     is_raw: u32,
     con: f32,
     sh: f32,
-    wh: f32,
+    wh_in: f32,
     bl_in: f32,
     exposure_gain: f32
 ) -> vec3<f32> {
     var rgb = color;
+    // Tone version 28 raises Whites after the tone map (whites_cr_curve).
+    let wh = select(wh_in, 0.0, whites_cr_curve_active(wh_in, is_raw));
 
     var blurred_linear: vec3<f32>;
     if (is_raw == 1u) {
@@ -3995,11 +4233,13 @@ fn apply_tonal_adjustments_v12(
     is_raw: u32,
     con: f32,
     sh: f32,
-    wh: f32,
+    wh_in: f32,
     bl_in: f32,
     exposure_gain: f32
 ) -> vec3<f32> {
     var rgb = color;
+    // Tone version 28 raises Whites after the tone map (whites_cr_curve).
+    let wh = select(wh_in, 0.0, whites_cr_curve_active(wh_in, is_raw));
 
     var blurred_linear: vec3<f32>;
     if (is_raw == 1u) {
@@ -4232,11 +4472,13 @@ fn apply_tonal_adjustments_v13(
     is_raw: u32,
     con: f32,
     sh: f32,
-    wh: f32,
+    wh_in: f32,
     bl_in: f32,
     exposure_gain: f32
 ) -> vec3<f32> {
     var rgb = color;
+    // Tone version 28 raises Whites after the tone map (whites_cr_curve).
+    let wh = select(wh_in, 0.0, whites_cr_curve_active(wh_in, is_raw));
 
     var blurred_linear: vec3<f32>;
     if (is_raw == 1u) {
@@ -4437,11 +4679,13 @@ fn apply_tonal_adjustments_v20(
     is_raw: u32,
     con: f32,
     sh: f32,
-    wh: f32,
+    wh_in: f32,
     bl_in: f32,
     exposure_gain: f32
 ) -> vec3<f32> {
     var rgb = color;
+    // Tone version 28 raises Whites after the tone map (whites_cr_curve).
+    let wh = select(wh_in, 0.0, whites_cr_curve_active(wh_in, is_raw));
 
     var blurred_linear: vec3<f32>;
     if (is_raw == 1u) {
@@ -12634,18 +12878,24 @@ fn lut_amount(base: vec3<f32>, lut: vec3<f32>, amount: f32) -> vec3<f32> {
     return lut + extra * scale;
 }
 
-// The look's black point where version 9's lowered Blacks (or 16's, 18's)
-// no longer darken its input: it acts on the look's colour too.
-fn scene_look_black_point(lut_color: vec3<f32>, t_blacks: f32, is_raw: u32) -> vec3<f32> {
-    if (ENABLE_TONE && blacks_v9_active(t_blacks, is_raw)) {
-        if (BLACKS_V16 && adjustments.global.tone_version > 17.5) {
-            return blacks_v18_black_point(lut_color, clamp(-t_blacks * 0.4, 0.0, 2.0));
-        } else if (BLACKS_V16 && adjustments.global.tone_version > 15.5) {
-            return blacks_v16_black_point(lut_color, clamp(-t_blacks * 0.4, 0.0, 1.0));
-        }
-        return blacks_v9_black_point(lut_color, clamp(-t_blacks * 0.4, 0.0, 1.0));
+// The look's white/black points where tone versions no longer move its input:
+// they act on the look's colour too.
+fn scene_look_black_point(lut_color: vec3<f32>, t_whites: f32, t_blacks: f32, t_exposure: f32, is_raw: u32) -> vec3<f32> {
+    var color = lut_color;
+    if (ENABLE_TONE && whites_cr_curve_active(t_whites, is_raw)) {
+        color = whites_cr_curve(color, clamp(t_whites * 0.3, 0.0, 1.0));
     }
-    return lut_color;
+    if (ENABLE_TONE && blacks_v9_active(t_blacks, is_raw)) {
+        if (BLACKS_V16 && adjustments.global.tone_version > 27.5) {
+            return blacks_cr_curve(color, clamp(-t_blacks * 0.4, 0.0, 2.0), t_exposure);
+        } else if (BLACKS_V16 && adjustments.global.tone_version > 17.5) {
+            return blacks_v18_black_point(color, clamp(-t_blacks * 0.4, 0.0, 2.0));
+        } else if (BLACKS_V16 && adjustments.global.tone_version > 15.5) {
+            return blacks_v16_black_point(color, clamp(-t_blacks * 0.4, 0.0, 1.0));
+        }
+        return blacks_v9_black_point(color, clamp(-t_blacks * 0.4, 0.0, 1.0));
+    }
+    return color;
 }
 
 // `lutVersion` 3 (`SCENE_LOOK_FIRST`): a built-in look on a black-and-white
@@ -12657,7 +12907,7 @@ fn scene_look_black_point(lut_color: vec3<f32>, t_blacks: f32, is_raw: u32) -> v
 // by Amount as on a colour photo; colour grading follows (the caller).
 // Earlier recipes' looks read the scene colour after grading and brought the
 // colour back (notes: benchmark-results/bwlut1-2026-12-07).
-fn bw_scene_look(display: vec3<f32>, scene: vec3<f32>, t_blacks: f32, is_raw: u32) -> vec3<f32> {
+fn bw_scene_look(display: vec3<f32>, scene: vec3<f32>, t_whites: f32, t_blacks: f32, t_exposure: f32, is_raw: u32) -> vec3<f32> {
     var grey: vec3<f32>;
     if (adjustments.global.bw_enabled == 1u) {
         grey = apply_black_and_white(display);
@@ -12673,7 +12923,7 @@ fn bw_scene_look(display: vec3<f32>, scene: vec3<f32>, t_blacks: f32, is_raw: u3
     // white, which drops that grading's tint with or without a look (as
     // before lutVersion 3); the look reads the plain grey there too.
     let look = sample_lut_tetrahedral(lut_table_input(linear_to_vlog(vec3<f32>(scene_grey))));
-    return lut_amount(grey, scene_look_black_point(look, t_blacks, is_raw), adjustments.global.lut_intensity);
+    return lut_amount(grey, scene_look_black_point(look, t_whites, t_blacks, t_exposure, is_raw), adjustments.global.lut_intensity);
 }
 
 // `lutVersion` 4 (`SCENE_LOOK_FIRST`): a built-in look on a colour photo.
@@ -12683,9 +12933,9 @@ fn bw_scene_look(display: vec3<f32>, scene: vec3<f32>, t_blacks: f32, is_raw: u3
 // caller; Camera Raw's order, as on a black-and-white photo of version 3).
 // Earlier recipes' looks came after them and replaced them at Amount 100 %
 // (notes: benchmark-results/lookgr1-2026-12-07).
-fn colour_scene_look(display: vec3<f32>, scene: vec3<f32>, t_blacks: f32, is_raw: u32) -> vec3<f32> {
+fn colour_scene_look(display: vec3<f32>, scene: vec3<f32>, t_whites: f32, t_blacks: f32, t_exposure: f32, is_raw: u32) -> vec3<f32> {
     let look = sample_lut_tetrahedral(lut_table_input(linear_to_vlog(scene)));
-    return lut_amount(display, scene_look_black_point(look, t_blacks, is_raw), adjustments.global.lut_intensity);
+    return lut_amount(display, scene_look_black_point(look, t_whites, t_blacks, t_exposure, is_raw), adjustments.global.lut_intensity);
 }
 
 fn apply_glow_bloom(
@@ -14374,13 +14624,37 @@ fn main(
         default_tonemapped = agx_full_transform(composite_rgb_linear);
     } else if (adjustments.global.tonemapper_mode >= 2u && is_raw == 1u) {
         default_tonemapped = camera_raw_tonemap(composite_rgb_linear * exp2(adjustments.global.baseline_exposure));
+        if (adjustments.global.output_space.w == TONE_PROXY_PROBE) {
+            let lin = max(decode_signed(default_tonemapped), vec3<f32>(0.0));
+            let y = clamp(get_luma(lin), 0.0, 1.0);
+            let cmax = max(lin.r, max(lin.g, lin.b));
+            // Keep Y for Blacks − (R, G), and blend smoothly toward max(R, G, B)
+            // only where Y / cmax is very small (pure spectral blue/red lights
+            // whose peak channel is already bright despite low Rec.709 Y).
+            let w_sat = 1.0 - smoothstep(0.15, 0.40, y / max(cmax, 1e-6));
+            let y_hi = clamp(mix(y, cmax, w_sat), 0.0, 1.0);
+            let bits = bitcast<u32>(y);
+            let hi_bits = bitcast<u32>(y_hi);
+            let lo = f32(bits & 0xffffu) / 65535.0;
+            let hi = f32(bits >> 16u) / 65535.0;
+            let hlo = f32(hi_bits & 0xffffu) / 65535.0;
+            let hhi = f32(hi_bits >> 16u) / 65535.0;
+            textureStore(output_texture, id.xy, vec4<f32>(lo, hi, hlo, hhi));
+            return;
+        }
         if (ENABLE_TONE && t_whites > 0.0 && adjustments.global.tone_version > 7.5 && base_look_is_camera_raw()) {
             // Renderer value is slider / 30.
-            default_tonemapped = whites_v8_white_point(default_tonemapped, clamp(t_whites * 0.3, 0.0, 1.0));
+            if (adjustments.global.tone_version > 27.5) {
+                default_tonemapped = whites_cr_curve(default_tonemapped, clamp(t_whites * 0.3, 0.0, 1.0));
+            } else {
+                default_tonemapped = whites_v8_white_point(default_tonemapped, clamp(t_whites * 0.3, 0.0, 1.0));
+            }
         }
         if (ENABLE_TONE && blacks_v9_active(t_blacks, is_raw)) {
             // Renderer value is slider / 40.
-            if (BLACKS_V16 && adjustments.global.tone_version > 17.5) {
+            if (BLACKS_V16 && adjustments.global.tone_version > 27.5) {
+                default_tonemapped = blacks_cr_curve(default_tonemapped, clamp(-t_blacks * 0.4, 0.0, 2.0), t_exposure);
+            } else if (BLACKS_V16 && adjustments.global.tone_version > 17.5) {
                 default_tonemapped = blacks_v18_black_point(default_tonemapped, clamp(-t_blacks * 0.4, 0.0, 2.0));
             } else if (BLACKS_V16 && adjustments.global.tone_version > 15.5) {
                 default_tonemapped = blacks_v16_black_point(default_tonemapped, clamp(-t_blacks * 0.4, 0.0, 1.0));
@@ -14485,9 +14759,9 @@ fn main(
         // (the look block after grading leaves uniform 2 alone). A look
         // whose file did not load (`has_lut` 0) leaves the plain photo.
         if (adjustments.global.bw_enabled != 0u) {
-            default_tonemapped = bw_scene_look(default_tonemapped, composite_rgb_linear, t_blacks, is_raw);
+            default_tonemapped = bw_scene_look(default_tonemapped, composite_rgb_linear, t_whites, t_blacks, t_exposure, is_raw);
         } else {
-            default_tonemapped = colour_scene_look(default_tonemapped, composite_rgb_linear, t_blacks, is_raw);
+            default_tonemapped = colour_scene_look(default_tonemapped, composite_rgb_linear, t_whites, t_blacks, t_exposure, is_raw);
         }
     } else if (adjustments.global.bw_enabled == 1u) {
         default_tonemapped = apply_black_and_white(default_tonemapped);
@@ -14514,10 +14788,15 @@ fn main(
     if (is_scene_lut) {
         let vlog_encoded = linear_to_vlog(composite_rgb_linear);
         var lut_color = sample_lut_tetrahedral(lut_table_input(vlog_encoded));
-        // The LUT reads the scene colour, which version 9's lowered Blacks
-        // no longer darkens: its black point acts on the LUT's colour too.
+        // The LUT reads the scene colour, which post-tonemap Whites/Blacks no
+        // longer modify: they act on the LUT's colour too.
+        if (ENABLE_TONE && whites_cr_curve_active(t_whites, is_raw)) {
+            lut_color = whites_cr_curve(lut_color, clamp(t_whites * 0.3, 0.0, 1.0));
+        }
         if (ENABLE_TONE && blacks_v9_active(t_blacks, is_raw)) {
-            if (BLACKS_V16 && adjustments.global.tone_version > 17.5) {
+            if (BLACKS_V16 && adjustments.global.tone_version > 27.5) {
+                lut_color = blacks_cr_curve(lut_color, clamp(-t_blacks * 0.4, 0.0, 2.0), t_exposure);
+            } else if (BLACKS_V16 && adjustments.global.tone_version > 17.5) {
                 lut_color = blacks_v18_black_point(lut_color, clamp(-t_blacks * 0.4, 0.0, 2.0));
             } else if (BLACKS_V16 && adjustments.global.tone_version > 15.5) {
                 lut_color = blacks_v16_black_point(lut_color, clamp(-t_blacks * 0.4, 0.0, 1.0));

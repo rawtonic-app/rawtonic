@@ -5057,6 +5057,10 @@ pub struct GlobalAdjustments {
     /// `ManualCaVersion::subpixel`); 0 rounds it to a whole pixel.
     pub ca_subpixel: u32,
     _pad_luma_nr: u32,
+    /// Fixed 512 px exposed display-linear proxy quantiles before Whites/Blacks
+    /// (Camera Raw look, toneVersion 28): x = Y99, y = Y0.05, z = 1.0 when
+    /// measured (0.0 unmeasured), w = 0.0.
+    pub tone_proxy: [f32; 4],
     /// B&W Toning as Oklab (dL, da, db) shifts by the grey's Oklab L at
     /// i / (BW_TONING_LUT_SIZE − 1), added after the curves.
     pub bw_toning_lut: [[f32; 4]; crate::bw_toning::BW_TONING_LUT_SIZE],
@@ -5187,6 +5191,11 @@ pub fn color_range_input_probe(slot: u32, low: bool) -> u32 {
 }
 /// `output_space[3]` of the Levels pickers' probe ([`levels_precise_probe`]).
 pub const LEVELS_PRECISE_PROBE: u32 = 5;
+/// `output_space[3]` of the 512 px exposed display-linear proxy probe for
+/// raised Whites and lowered Blacks: the shader stores exact IEEE-754 f32
+/// display-linear luminance Y (after `camera_raw_tonemap`, before Whites and
+/// Blacks) split across R/G 16-bit channels and stops.
+pub const TONE_PROXY_PROBE: u32 = 6;
 
 /// The Levels pickers' probe's `output_space[3]`: as [`LEVELS_INPUT_PROBE`],
 /// Levels' input clipped to the sRGB cube, as 16-bit codes (rounded half up)
@@ -6235,6 +6244,7 @@ fn get_global_adjustments_resolved(
         luma_noise_blocks: u32::from(versions.luma_noise.block_level()),
         ca_subpixel: u32::from(versions.manual_ca.subpixel()),
         _pad_luma_nr: 0,
+        tone_proxy: [0.0; 4],
         bw_toning_lut: [[0.0; 4]; crate::bw_toning::BW_TONING_LUT_SIZE],
         relight_surface: [
             (js_adjustments["relightDepthAmount"]

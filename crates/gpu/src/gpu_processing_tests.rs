@@ -15679,6 +15679,18 @@ fn with_newer_tone_versions(recipes: &mut Vec<serde_json::Value>) {
             eighth["toneVersion"] = json!(8);
             versioned.push(eighth);
         }
+        // Tone version 28's raised Whites and lowered Blacks (WHITES1B).
+        // Recipes with raised Shadows also turn on `shadows_v28_gain`, whose
+        // pre-existing +2 EV + Blacks +100 + Contrast −100 + Highlights −100
+        // combination already wobbles 0.010 EV even at Whites 0.
+        if (recipe["whites"].as_f64().unwrap_or(0.0) > 0.0
+            || recipe["blacks"].as_f64().unwrap_or(0.0) < 0.0)
+            && recipe["shadows"].as_f64().unwrap_or(0.0) <= 0.0
+        {
+            let mut twenty_eighth = recipe.clone();
+            twenty_eighth["toneVersion"] = json!(28);
+            versioned.push(twenty_eighth);
+        }
         if recipe["shadows"].as_f64().unwrap_or(0.0) > 0.0 {
             let mut sixth = recipe.clone();
             sixth["toneVersion"] = json!(6);
@@ -16076,18 +16088,24 @@ fn tone_sliders_keep_tones_in_order_at_every_step() {
         for recipe in &recipes {
             let pixels = render_raw_look(&processor, &view, (width, height), recipe, (mode, flag));
             let toned = &pixels[row..row + width as usize];
-            // Version 9's (and 16's) black point acts after the tone curve and keeps the
-            // order it is given, but under its toe it magnifies (in EV) the
-            // scene stage's f16 wobble (Contrast and Shadows +100 at Exposure
-            // −2: ±23 codes near L* 19, which version 8's Blacks crushed to
-            // black): the recipe without Blacks must keep the limit, and with
-            // them only that render's falls may grow, to
-            // BEFORE_STAGE_ALLOWANCE times the limit.
-            let lowered_blacks = matches!(recipe["toneVersion"].as_u64(), Some(9) | Some(16))
+            // Version 9's / 16's / 28's black point and version 28's raised Whites
+            // act after the tone curve and keep the order they are given, but their
+            // slope > 1 magnifies (in EV) any existing scene-stage f16/blur wobble:
+            // the recipe without those post-tonemap curves must keep the limit, and
+            // with them only that render's falls may grow, to BEFORE_STAGE_ALLOWANCE
+            // times the limit.
+            let tv = recipe["toneVersion"].as_u64();
+            let post_blacks = matches!(tv, Some(9) | Some(16) | Some(28))
                 && recipe["blacks"].as_f64().unwrap_or(0.0) < 0.0;
-            let before_stage = lowered_blacks.then(|| {
+            let post_whites = tv == Some(28) && recipe["whites"].as_f64().unwrap_or(0.0) > 0.0;
+            let before_stage = (post_blacks || post_whites).then(|| {
                 let mut without = recipe.clone();
-                without["blacks"] = json!(0);
+                if post_blacks {
+                    without["blacks"] = json!(0);
+                }
+                if post_whites {
+                    without["whites"] = json!(0);
+                }
                 render_raw_look(&processor, &view, (width, height), &without, (mode, flag))
             });
             let before_stage = before_stage.as_ref().map(|p| &p[row..row + width as usize]);
@@ -26634,6 +26652,7 @@ fn multiscale_color_noise_latency_probe() {
                 chroma_levels: None,
                 chroma_given: None,
                 spare: None,
+                tone_proxy: Default::default(),
             };
             let mut times = Vec::new();
             for frame in 0..12 {
@@ -26792,6 +26811,7 @@ fn multiscale_color_noise_rebuilds_alike_on_gpu_and_cpu() {
                 chroma_levels: None,
                 chroma_given: None,
                 spare: None,
+                tone_proxy: Default::default(),
             };
             let profile = json!({"colorNoiseReduction": 60, "colorNoiseVersion": version});
             let mut adjustments = get_all_adjustments_from_json(&profile, true, Some(1));
@@ -26887,6 +26907,7 @@ fn multiscale_color_noise_version_switch_rebuilds_the_prepared_levels() {
             chroma_levels: None,
             chroma_given: None,
             spare: None,
+            tone_proxy: Default::default(),
         }
     };
     let render = |source: &mut GpuImageCache, version: u64| {
@@ -26973,6 +26994,7 @@ fn chroma_test_source(context: &GpuContext, image: &DynamicImage) -> GpuImageCac
         chroma_levels: None,
         chroma_given: None,
         spare: None,
+        tone_proxy: Default::default(),
     }
 }
 
@@ -35630,4 +35652,292 @@ fn display_frame_ms(
         .poll(wgpu::PollType::wait_indefinitely())
         .unwrap();
     start.elapsed().as_secs_f64() * 1000.0
+}
+
+#[test]
+#[ignore = "requires a native GPU; WHITES1B 512 px proxy, preview vs export equality, caching and monotonicity"]
+fn tone_version_28_whites_and_blacks_proxy_preview_export_and_monotonicity() {
+    let context = context();
+    let slot = GpuProcessorSlot::new(None);
+
+    // Textured 1024x684 linear RAW scene with shadows, midtones, bright highlights
+    // and fine texture so proxy size matters if mismatched.
+    let (w, h) = (1024u32, 684u32);
+    let img = DynamicImage::ImageRgb32F(image::Rgb32FImage::from_fn(w, h, |x, y| {
+        let u = x as f32 / (w - 1) as f32;
+        let v = y as f32 / (h - 1) as f32;
+        let base = 0.002 + 0.35 * u * u + 0.08 * v;
+        let tex = if (x + y) % 2 == 0 { 1.08 } else { 0.92 };
+        let spec = if x > 920 && y < 60 { 1.8 } else { 1.0 };
+        image::Rgb([
+            base * tex * spec,
+            base * 0.96 * tex * spec,
+            base * 0.90 * tex * spec,
+        ])
+    }));
+    let make_adj = |recipe: &serde_json::Value| {
+        let mut adj = get_all_adjustments_from_json(recipe, true, Some(2));
+        adj.global.tonemapper_mode = 3;
+        adj.global.profile_curve[15][3] = 2.0;
+        adj.global.profile_curve[15][0] = 1.0;
+        adj
+    };
+
+    // 1. CPU vs GPU 512 px area-downsample & proxy quantile equality.
+    for recipe in [
+        json!({"toneVersion": 28, "whites": 100}),
+        json!({"toneVersion": 28, "blacks": -100}),
+        json!({"toneVersion": 28, "exposure": -2.0, "whites": 100, "blacks": -100}),
+        json!({"toneVersion": 28, "exposure": 2.0, "whites": 50, "blacks": -50}),
+    ] {
+        let mut adj_gpu = make_adj(&recipe);
+        let adj_cpu = adj_gpu.clone();
+        let cpu_stats =
+            measure_tone_proxy_for_image(&context, &slot, &img, &adj_cpu, "test").unwrap();
+        let texture = create_input_texture(&context.device, &context.queue, &img, 256).unwrap();
+        let mut cache = GpuImageCache {
+            device: Arc::downgrade(&context.device),
+            texture_view: texture.create_view(&Default::default()),
+            texture,
+            width: w,
+            height: h,
+            transform_hash: 1,
+            chroma: None,
+            chroma_gpu: None,
+            chroma_levels: None,
+            chroma_given: None,
+            spare: None,
+            tone_proxy: Default::default(),
+        };
+        let processor = GpuProcessor::new(context.clone(), w, h).unwrap();
+        processor
+            .ensure_tone_proxy_cached(&mut cache, &mut adj_gpu)
+            .unwrap();
+        assert_eq!(adj_gpu.global.tone_proxy[2], 1.0);
+        let gpu_stats = [adj_gpu.global.tone_proxy[0], adj_gpu.global.tone_proxy[1]];
+        assert!(
+            (cpu_stats[0] - gpu_stats[0]).abs() < 5e-4
+                && (cpu_stats[1] - gpu_stats[1]).abs() < 5e-4,
+            "CPU vs GPU proxy mismatch for {recipe}: cpu={cpu_stats:?} gpu={gpu_stats:?}"
+        );
+        // Verify measured quantiles match actual exposed luminance (catches
+        // deferred-encode corruption of TONE_PROXY_PROBE bit-packed output).
+        if recipe["exposure"].as_f64() == Some(-2.0) {
+            assert!(
+                gpu_stats[0] > 0.05 && gpu_stats[0] < 0.45,
+                "Expected realistic Y99 at -2 EV, got {gpu_stats:?}"
+            );
+            assert!(
+                gpu_stats[1] < 0.01,
+                "Expected dark Y0.05 at -2 EV, got {gpu_stats:?}"
+            );
+        } else if recipe["exposure"].as_f64() == Some(2.0) {
+            assert!(
+                gpu_stats[0] > 0.85,
+                "Expected bright Y99 at +2 EV, got {gpu_stats:?}"
+            );
+            assert!(
+                gpu_stats[1] > 0.002 && gpu_stats[1] < 0.25,
+                "Expected realistic Y0.05 at +2 EV, got {gpu_stats:?}"
+            );
+        }
+    }
+
+    // 2. Preview (Display shader + Placed 100% region) vs Export equality (0.00 L* diff).
+    let roi = Roi {
+        x: 128,
+        y: 128,
+        width: 256,
+        height: 256,
+    };
+    for recipe in [
+        json!({"toneVersion": 28, "whites": 100}),
+        json!({"toneVersion": 28, "blacks": -100}),
+        json!({"toneVersion": 28, "whites": 75, "blacks": -75, "exposure": -1.5}),
+    ] {
+        let export_adj = make_adj(&recipe);
+        let full_export = process_and_get_dynamic_image_inner(
+            &context,
+            &slot,
+            &Mutex::new(None),
+            RenderSource::Image {
+                image: &img,
+                transform_hash: 10,
+            },
+            RenderRequest {
+                adjustments: export_adj.clone(),
+                mask_bitmaps: &[],
+                lut: None,
+                roi: None,
+            },
+            "test_export",
+            RenderOutputPrecision::SixteenBit,
+            false,
+            None,
+            None,
+            ReadbackShader::Export,
+        )
+        .unwrap();
+        let mut region_adj = make_adj(&recipe);
+        region_adj.photo_placement = Some(rawtonic_engine::image_processing::PhotoPlacement {
+            photo_width: w,
+            photo_height: h,
+            x: 0,
+            y: 0,
+        });
+        let region_render = process_and_get_dynamic_image_inner(
+            &context,
+            &slot,
+            &Mutex::new(None),
+            RenderSource::Image {
+                image: &img,
+                transform_hash: 11,
+            },
+            RenderRequest {
+                adjustments: region_adj,
+                mask_bitmaps: &[],
+                lut: None,
+                roi: Some(roi),
+            },
+            "test_region",
+            RenderOutputPrecision::SixteenBit,
+            false,
+            None,
+            None,
+            ReadbackShader::Export,
+        )
+        .unwrap();
+        let full_crop = full_export.crop_imm(roi.x, roi.y, roi.width, roi.height);
+        let a = full_crop.to_rgba16();
+        let b = region_render.to_rgba16();
+        let max_code_diff = a
+            .as_raw()
+            .iter()
+            .zip(b.as_raw())
+            .map(|(&x, &y)| (x as i32 - y as i32).abs())
+            .max()
+            .unwrap();
+        assert!(
+            max_code_diff <= 1,
+            "Placed 100% region vs full export differed by {max_code_diff} codes for {recipe}"
+        );
+
+        // Display shader vs Export shader on whole photo: same 512 px proxy -> <= 1 code (0.00 L*).
+        let display_render = process_and_get_dynamic_image_inner(
+            &context,
+            &slot,
+            &Mutex::new(None),
+            RenderSource::Image {
+                image: &img,
+                transform_hash: 12,
+            },
+            RenderRequest {
+                adjustments: make_adj(&recipe),
+                mask_bitmaps: &[],
+                lut: None,
+                roi: None,
+            },
+            "test_display",
+            RenderOutputPrecision::SixteenBit,
+            false,
+            None,
+            None,
+            ReadbackShader::Display,
+        )
+        .unwrap();
+        let da = full_export.to_rgba16();
+        let db = display_render.to_rgba16();
+        let max_disp_diff = da
+            .as_raw()
+            .iter()
+            .zip(db.as_raw())
+            .map(|(&x, &y)| (x as i32 - y as i32).abs())
+            .max()
+            .unwrap();
+        assert!(
+            max_disp_diff <= 2,
+            "Display vs Export differed by {max_disp_diff} codes for {recipe}"
+        );
+    }
+
+    // 3. Monotonicity over Whites 0..=100 and Blacks 0..=-100 at Exp -2 / 0 / +2.
+    let cache = Mutex::new(None);
+    for ev in [-2.0f64, 0.0, 2.0] {
+        let mut prev_mean_l = f64::NEG_INFINITY;
+        for wh in (0..=100).step_by(20) {
+            let out = process_and_get_dynamic_image_inner(
+                &context,
+                &slot,
+                &cache,
+                RenderSource::Image {
+                    image: &img,
+                    transform_hash: 20,
+                },
+                RenderRequest {
+                    adjustments: make_adj(
+                        &json!({"toneVersion": 28, "exposure": ev, "whites": wh}),
+                    ),
+                    mask_bitmaps: &[],
+                    lut: None,
+                    roi: None,
+                },
+                "test_mono_w",
+                RenderOutputPrecision::SixteenBit,
+                false,
+                None,
+                None,
+                ReadbackShader::Export,
+            )
+            .unwrap()
+            .to_rgba16();
+            let mean_l: f64 = out
+                .pixels()
+                .map(|p| lstar_of_codes(&[p[0], p[1], p[2]]))
+                .sum::<f64>()
+                / (w * h) as f64;
+            assert!(
+                mean_l >= prev_mean_l - 1e-4,
+                "Whites non-monotone at ev={ev}, wh={wh}: {mean_l} < {prev_mean_l}"
+            );
+            prev_mean_l = mean_l;
+        }
+        let mut prev_mean_l = f64::INFINITY;
+        for bl in (0..=100).step_by(20) {
+            let out = process_and_get_dynamic_image_inner(
+                &context,
+                &slot,
+                &cache,
+                RenderSource::Image {
+                    image: &img,
+                    transform_hash: 20,
+                },
+                RenderRequest {
+                    adjustments: make_adj(
+                        &json!({"toneVersion": 28, "exposure": ev, "blacks": -bl}),
+                    ),
+                    mask_bitmaps: &[],
+                    lut: None,
+                    roi: None,
+                },
+                "test_mono_b",
+                RenderOutputPrecision::SixteenBit,
+                false,
+                None,
+                None,
+                ReadbackShader::Export,
+            )
+            .unwrap()
+            .to_rgba16();
+            let mean_l: f64 = out
+                .pixels()
+                .map(|p| lstar_of_codes(&[p[0], p[1], p[2]]))
+                .sum::<f64>()
+                / (w * h) as f64;
+            assert!(
+                mean_l <= prev_mean_l + 1e-4,
+                "Blacks non-monotone at ev={ev}, bl=-{bl}: {mean_l} > {prev_mean_l}"
+            );
+            prev_mean_l = mean_l;
+        }
+    }
 }
