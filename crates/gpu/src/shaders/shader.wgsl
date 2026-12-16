@@ -3310,12 +3310,13 @@ const CR_SHADOWS_V28_MED_RAISE = array<f32, 17>(0.06, 0.07, 0.08, 0.09, 0.09, 0.
 const CR_SHADOWS_V28_RANGE_RAISE = array<f32, 17>(0.04, 0.06, 0.12, 0.20, 0.16, 0.12, 0.11, 0.09, 0.10, 0.07, 0.04, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
 const CR_TOE_SHADOWS_V28_EXTRA = array<f32, 13>(0.85, 0.72, 0.48, 0.20, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
 
-fn cr_med_offset() -> f32 {
+// `cr_key_offset_at` for the median: `exposure` EV added before the limit.
+fn cr_med_offset_at(exposure: f32) -> f32 {
     let m = adjustments.global.image_key_median;
     if (m <= 0.0) {
         return 0.0;
     }
-    let km = log2(max(m, 1e-6)) + adjustments.global.baseline_exposure - log2(CAMERA_RAW_BLACK_NEUTRAL);
+    let km = log2(max(m, 1e-6)) + adjustments.global.baseline_exposure + exposure - log2(CAMERA_RAW_BLACK_NEUTRAL);
     return clamp(km - CR_MED0, -CR_MED_LOW, CR_MED_HIGH);
 }
 
@@ -3371,10 +3372,20 @@ fn camera_raw_shadows_blacks_gain_v28_unordered(level_luma: f32, sh: f32, bl: f3
     toe *= fade * fade * fade;
     var lift = cr_with_toe(raise / slope, toe);
     let q = cr_wide_position(level_luma);
-    let key = cr_key_offset();
+    // Raised Exposure counts into the key and median, as for lowered
+    // Shadows (`cr_key_offset_at`): with the sliders' black following
+    // raised Exposure (`camera_raw_black`) and without it, Shadows +100 at
+    // +2 EV lifted the shadows by 15 L*, Camera Raw by 27 (21 photos, mean
+    // error 6.3 L*; with it 3.4, before the black 3.5; +50: 3.0, 1.7, 1.5).
+    // Lowered Exposure keeps its own rule
+    // (`shadows_v26_exposure`). Only from tone version 28: in the older
+    // tables Shadows +100 then turned tones over by up to 3× the order
+    // test's limit (notes: benchmark-results/tonepost1-2026-12-16).
+    let raised_ev = max(adjustments.global.exposure, 0.0);
+    let key = cr_key_offset_at(raised_ev);
     let adapted = cr_wide_v28(q, 0u) * pow(shadows, CR_KEY_RAISE_EXPONENT) * key.x
         + cr_wide_v28(q, 1u) * pow(shadows, CR_RANGE_RAISE_EXPONENT) * key.y
-        + cr_wide_v28(q, 2u) * pow(shadows, CR_KEY_RAISE_EXPONENT) * cr_med_offset()
+        + cr_wide_v28(q, 2u) * pow(shadows, CR_KEY_RAISE_EXPONENT) * cr_med_offset_at(raised_ev)
         + cr_two_point(cr_wide(q, 5u), cr_wide(q, 6u), shadows);
     lift = max(lift + adapted, CR_ADAPT_KEEP * lift);
     return exp2(lift + delta / slope);
