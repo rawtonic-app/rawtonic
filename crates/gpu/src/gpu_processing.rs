@@ -61,7 +61,9 @@ mod tone_split;
 pub(crate) use tone_split::ToneSplitParts;
 #[path = "frame_supersession.rs"]
 mod frame_supersession;
-pub use frame_supersession::{FRAME_SUPERSEDED, is_superseded, supersedable};
+pub use frame_supersession::{
+    FRAME_SUPERSEDED, is_superseded, supersedable, superseded as frame_superseded,
+};
 #[path = "idle_compile_child.rs"]
 mod idle_compile_child;
 #[path = "idle_compiles.rs"]
@@ -2536,6 +2538,8 @@ pub struct DisplayTransform {
     pub overlay_color: [f32; 4],
     /// x: 0 no overlay, 1 coloured, 2 grayscale mask. Rest padding.
     pub overlay_mode: [f32; 4],
+    /// Native region: origin in photo pixels, enabled, has a matching backdrop.
+    pub region: [f32; 4],
     /// Screen area that may show the image (x, y, w, h); zero width = no
     /// limit beyond `rect`. Crop editing clips the rotated image to its box.
     pub box_rect: [f32; 4],
@@ -2726,6 +2730,16 @@ pub(crate) fn display_pipeline(
             },
             wgpu::BindGroupLayoutEntry {
                 binding: 3,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                count: None,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 4,
                 visibility: wgpu::ShaderStages::FRAGMENT,
                 count: None,
                 ty: wgpu::BindingType::Texture {
@@ -3180,6 +3194,7 @@ impl WgpuDisplay {
                 bg_secondary: [35.0 / 255.0, 35.0 / 255.0, 35.0 / 255.0, 1.0],
                 overlay_color: [0.0; 4],
                 overlay_mode: [0.0; 4],
+                region: [0.0; 4],
                 box_rect: [0.0; 4],
                 split: [0.0; 4],
             },
@@ -3393,6 +3408,7 @@ impl WgpuDisplay {
         // meanwhile still waits for its developed frame.
         self.overlay = None;
         self.latest_transform.overlay_mode = [0.0; 4];
+        self.latest_transform.region = [0.0; 4];
         self.latest_transform.image_size = [width as f32, height as f32];
         self.latest_transform.texture_size = [width as f32, height as f32];
         self.geometry = DisplayGeometry {
@@ -3426,6 +3442,10 @@ impl WgpuDisplay {
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&self.empty_overlay_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
                     resource: wgpu::BindingResource::TextureView(&self.empty_overlay_view),
                 },
             ],
@@ -5110,6 +5130,8 @@ impl DisplayFrameIdentity {
 
 struct DisplayFrame {
     identity: DisplayFrameIdentity,
+    /// Full photo dimensions when the texture holds only `roi`.
+    region: Option<(u32, u32)>,
     roi: Roi,
 }
 
@@ -11251,7 +11273,7 @@ impl GpuProcessor {
     ) -> Result<Option<DisplayPatch>, String> {
         // Hold neither lock during the readback: the next frame may be bound
         // meanwhile (the targets stay alive through the Arc).
-        let (targets, frame_roi) = {
+        let (targets, frame_roi, region) = {
             let frame = self
                 .display_frame
                 .lock()
@@ -11269,12 +11291,25 @@ impl GpuProcessor {
             let Some(targets) = targets.as_ref() else {
                 return Ok(None);
             };
-            (Arc::clone(targets), frame.roi)
+            // A different-size render may already have replaced the targets
+            // before it binds the next frame.
+            if frame.region.is_some()
+                && (frame.roi.width, frame.roi.height) != (targets.width, targets.height)
+            {
+                return Ok(None);
+            }
+            (Arc::clone(targets), frame.roi, frame.region)
         };
-        let Some(block) = preview_sample_roi(targets.width, targets.height, x, y) else {
+        let (width, height) = region.unwrap_or((targets.width, targets.height));
+        let origin = if region.is_some() {
+            (frame_roi.x, frame_roi.y)
+        } else {
+            (0, 0)
+        };
+        let Some(block) = preview_sample_roi(width, height, x, y) else {
             return Ok(None);
         };
-        let center = sample_center(targets.width, targets.height, x, y);
+        let center = sample_center(width, height, x, y);
         let Some(read) = intersect_roi(block, frame_roi).filter(|read| {
             (read.x..read.x + read.width).contains(&center.0)
                 && (read.y..read.y + read.height).contains(&center.1)
@@ -11286,8 +11321,8 @@ impl GpuProcessor {
             &self.context.queue,
             &targets.output_texture,
             wgpu::Origin3d {
-                x: read.x,
-                y: read.y,
+                x: read.x - origin.0,
+                y: read.y - origin.1,
                 z: 0,
             },
             wgpu::Extent3d {
@@ -11303,7 +11338,7 @@ impl GpuProcessor {
             read,
             block,
             center,
-            (targets.width, targets.height),
+            (width, height),
         )))
     }
 
@@ -12946,8 +12981,8 @@ impl GpuProcessor {
                 width,
                 height,
             };
-        if !whole_photo && (output_to_display || request.roi.is_none()) {
-            return Err("A render from a photo window needs a CPU readback region.".to_string());
+        if !whole_photo && request.roi.is_none() {
+            return Err("A render from a photo window needs a region.".to_string());
         }
         // The flare map reads the whole photo: windows bring its samples.
         let flare_source = if whole_photo {
@@ -12991,7 +13026,11 @@ impl GpuProcessor {
             ) && output_precision == RenderOutputPrecision::EightBit);
         let device = &self.context.device;
         let queue = &self.context.queue;
-        let display_targets = output_to_display.then(|| self.display_targets(width, height));
+        // A placed display frame owns just the output rectangle. Shader
+        // coordinates and tile origins stay in the whole photo.
+        let target = display_extent(width, height, &request);
+        let display_targets =
+            output_to_display.then(|| self.display_targets(target.width, target.height));
         let scale = (width.min(height) as f32) / 1080.0;
         const MAX_MASK_BINDINGS: u32 = 1;
         // Thumbnail/export work must not evict the source-dependent preview
@@ -15166,8 +15205,8 @@ impl GpuProcessor {
                                     texture: to,
                                     mip_level: 0,
                                     origin: wgpu::Origin3d {
-                                        x: retained.x,
-                                        y: retained.y,
+                                        x: retained.x - target.x,
+                                        y: retained.y - target.y,
                                         z: 0,
                                     },
                                     aspect: wgpu::TextureAspect::All,
@@ -16843,8 +16882,10 @@ fn scoped_result<T>(value: T, error: Option<wgpu::Error>, device_lost: bool) -> 
 /// photograph's pixels up to the shown part's edges. The window starts on
 /// the colour noise grid of the photograph ([`REGION_NOISE_GRID`]). Its
 /// masks are the region's, cut and extended alike.
-struct PlacedSource {
-    image: DynamicImage,
+struct PlacedSource<'a> {
+    /// A whole native base can upload its window directly. Readback regions
+    /// and CPU noise pyramids need a contiguous, edge-extended copy.
+    image: std::borrow::Cow<'a, DynamicImage>,
     transform_hash: u64,
     photo_width: u32,
     photo_height: u32,
@@ -16897,7 +16938,7 @@ pub fn region_reach(adjustments: &AllAdjustments, photo_width: u32, photo_height
     }
 }
 
-impl PlacedSource {
+impl<'a> PlacedSource<'a> {
     /// Checks `placement` of an `image` sized region and its `roi` (in the
     /// region; all of it when `None`) and returns them in the photograph.
     fn locate(
@@ -16959,13 +17000,14 @@ impl PlacedSource {
     /// rendering `roi` of the `region` `image` at `region` of it.
     #[allow(clippy::too_many_arguments)]
     fn new(
-        image: &DynamicImage,
+        image: &'a DynamicImage,
         transform_hash: u64,
         placement: crate::image_processing::PhotoPlacement,
         region: Roi,
         roi: Roi,
         window: Roi,
         request: &RenderRequest,
+        native: bool,
     ) -> Result<Self, String> {
         let (width, height) = (region.width, region.height);
         // The region's pixels in the window, and what lies beyond them.
@@ -17020,7 +17062,16 @@ impl PlacedSource {
             height: real.height,
         };
         Ok(Self {
-            image: extend_image_rect(image, cut, (left, top, right, bottom)),
+            image: if native
+                && (width, height) == (placement.photo_width, placement.photo_height)
+                && color_noise_tuning(&request.adjustments.global)
+                    .1
+                    .gpu_pyramid
+            {
+                std::borrow::Cow::Borrowed(image)
+            } else {
+                std::borrow::Cow::Owned(extend_image_rect(image, cut, (left, top, right, bottom)))
+            },
             transform_hash: hasher.finish(),
             photo_width: placement.photo_width,
             photo_height: placement.photo_height,
@@ -17182,6 +17233,20 @@ impl QaFrameMarks {
     }
 }
 
+fn display_extent(width: u32, height: u32, request: &RenderRequest) -> Roi {
+    if request.adjustments.photo_placement.is_some()
+        && let Some(roi) = request.roi
+    {
+        return roi;
+    }
+    Roi {
+        x: 0,
+        y: 0,
+        width,
+        height,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_dynamic_image(
     context: &GpuContext,
@@ -17203,17 +17268,23 @@ fn render_dynamic_image(
     let mut request = request;
     // A region of a photograph renders as a window of the whole one.
     let whole_flare = request.adjustments.flare_samples.take();
-    let placed = match (request.adjustments.photo_placement.take(), &source) {
+    let placed = match (request.adjustments.photo_placement, &source) {
         (
             Some(placement),
             RenderSource::Image {
                 image,
                 transform_hash,
             },
-        ) if !output_to_display => {
+        ) => {
             let (region, roi) = PlacedSource::locate(image.dimensions(), placement, request.roi)?;
             let photo = (placement.photo_width, placement.photo_height);
-            let margin = placed_margin(&request.adjustments.uniforms, photo);
+            let margin = if output_to_display {
+                region_reach(&request.adjustments.uniforms, photo.0, photo.1)
+                    .div_ceil(REGION_NOISE_GRID)
+                    * REGION_NOISE_GRID
+            } else {
+                placed_margin(&request.adjustments.uniforms, photo)
+            };
             let window = placed_window(roi, margin, photo);
             let max_dim = context.limits.max_texture_dimension_2d;
             if window.width > max_dim || window.height > max_dim {
@@ -17229,10 +17300,14 @@ fn render_dynamic_image(
                 roi,
                 window,
                 &request,
+                output_to_display,
             )?)
         }
         _ => None,
     };
+    let direct_window = placed
+        .as_ref()
+        .and_then(|p| matches!(p.image, std::borrow::Cow::Borrowed(_)).then_some(p.window));
     let (source, request) = match &placed {
         Some(placed) => (
             RenderSource::Image {
@@ -17267,7 +17342,9 @@ fn render_dynamic_image(
         analytics_proof_space.is_some() && request.adjustments.global.output_space[2] != 0;
     let start_time = Instant::now();
     let (width, height) = match &source {
-        RenderSource::Image { image, .. } => image.dimensions(),
+        RenderSource::Image { image, .. } => {
+            direct_window.map_or_else(|| image.dimensions(), |w| (w.width, w.height))
+        }
         RenderSource::Uploaded(UploadedImage(input, _)) => (input.width, input.height),
         RenderSource::Kept(kept) => (kept.width, kept.height),
     };
@@ -17400,7 +17477,12 @@ fn render_dynamic_image(
 
         #[cfg(feature = "performance-profiling")]
         let upload_stage = crate::performance::PerformanceStage::new("gpu_texture_upload");
-        let texture = create_input_texture(device, queue, base_image, INPUT_UPLOAD_BAND_ROWS)?;
+        let texture = match direct_window {
+            Some(window) => {
+                create_window_texture(device, queue, base_image, window, INPUT_UPLOAD_BAND_ROWS)?
+            }
+            None => create_input_texture(device, queue, base_image, INPUT_UPLOAD_BAND_ROWS)?,
+        };
         let texture_view = texture.create_view(&Default::default());
         #[cfg(feature = "performance-profiling")]
         drop(upload_stage);
@@ -17472,14 +17554,16 @@ fn render_dynamic_image(
                     create_flare_samples_texture(device, queue, &samples.texels)
                 }
                 _ => {
+                    let origin = if direct_window.is_some() {
+                        (0, 0)
+                    } else {
+                        (placed.window.x, placed.window.y)
+                    };
                     let texels = gather_flare_samples(
                         &placed.image,
                         (placed.photo_width, placed.photo_height),
                         placed.real,
-                        (
-                            placed.real.x - placed.window.x,
-                            placed.real.y - placed.window.y,
-                        ),
+                        (placed.real.x - origin.0, placed.real.y - origin.1),
                     );
                     create_flare_samples_texture(device, queue, &texels)
                 }
@@ -17501,7 +17585,9 @@ fn render_dynamic_image(
     };
 
     let skip_readback = output_to_display;
-    let display_targets = output_to_display.then(|| processor.display_targets(width, height));
+    let target = display_extent(photo_width, photo_height, &request);
+    let display_targets =
+        output_to_display.then(|| processor.display_targets(target.width, target.height));
 
     #[cfg(feature = "performance-profiling")]
     let run_stage = crate::performance::PerformanceStage::new("gpu_run");
@@ -17585,8 +17671,8 @@ fn render_dynamic_image(
                 texture: &display_targets.as_ref().unwrap().analytics_texture,
                 mip_level: 0,
                 origin: wgpu::Origin3d {
-                    x: out_x,
-                    y: out_y,
+                    x: out_x - target.x,
+                    y: out_y - target.y,
                     z: 0,
                 },
                 aspect: wgpu::TextureAspect::All,
@@ -17638,8 +17724,8 @@ fn render_dynamic_image(
                 texture: &display_targets.as_ref().unwrap().working_texture,
                 mip_level: 0,
                 origin: wgpu::Origin3d {
-                    x: out_x,
-                    y: out_y,
+                    x: out_x - target.x,
+                    y: out_y - target.y,
                     z: 0,
                 },
                 aspect: wgpu::TextureAspect::All,
@@ -17648,8 +17734,8 @@ fn render_dynamic_image(
                 texture: &display_targets.as_ref().unwrap().output_texture,
                 mip_level: 0,
                 origin: wgpu::Origin3d {
-                    x: out_x,
-                    y: out_y,
+                    x: out_x - target.x,
+                    y: out_y - target.y,
                     z: 0,
                 },
                 aspect: wgpu::TextureAspect::All,
@@ -17691,10 +17777,41 @@ fn render_dynamic_image(
     let mut bound_uncropped = None;
     let mut bound_path: Option<String> = None;
     if binds && let Some(display) = display_guard.as_mut().and_then(|guard| guard.as_mut()) {
-        display.latest_transform.image_size = [width as f32, height as f32];
+        display.latest_transform.image_size = [photo_width as f32, photo_height as f32];
         let targets = display_targets.as_ref().unwrap();
         display.latest_transform.texture_size = [targets.width as f32, targets.height as f32];
-        let overlay_view = display.prepare_overlay(device, queue, width, height);
+        let overlay_view = display.prepare_overlay(device, queue, photo_width, photo_height);
+        // Keep only the last complete view with matching path and framing.
+        // A compact texture must never become a whole multi-view cell, nor
+        // may it overwrite a same-size texture serving as its backdrop.
+        if display.frame_path.as_deref() != display_identity.as_ref().map(|id| id.path.as_str())
+            || display.frame_split_key != display.next_frame_split_key
+            || display.frame_uncropped != display.next_frame_uncropped
+            || display
+                .frame_texture
+                .as_ref()
+                .is_some_and(|(texture, w, h)| {
+                    texture == &targets.output_texture
+                        || u64::from(*w) * u64::from(*h) * 4 > SPARE_SOURCE_MAX_BYTES
+                })
+        {
+            display.frame_texture = None;
+        }
+        let backdrop = display
+            .frame_texture
+            .as_ref()
+            .filter(|_| placed.is_some())
+            .map(|(texture, _, _)| texture.create_view(&Default::default()));
+        display.latest_transform.region = if placed.is_some() {
+            [
+                out_x as f32,
+                out_y as f32,
+                1.0,
+                if backdrop.is_some() { 1.0 } else { 0.0 },
+            ]
+        } else {
+            [0.0; 4]
+        };
         display.present_frame_geometry(
             display_identity
                 .as_ref()
@@ -17728,6 +17845,12 @@ fn render_dynamic_image(
                     binding: 3,
                     resource: wgpu::BindingResource::TextureView(&overlay_view),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(
+                        backdrop.as_ref().unwrap_or(&display.empty_overlay_view),
+                    ),
+                },
             ],
             label: None,
         });
@@ -17737,7 +17860,10 @@ fn render_dynamic_image(
             .map(|identity| identity.path.clone());
         // Its developed frame is in: the still no longer holds.
         display.still_of = None;
-        display.frame_texture = Some((targets.output_texture.clone(), width, height));
+        if (out_w, out_h) == (photo_width, photo_height) {
+            display.frame_texture =
+                Some((targets.output_texture.clone(), photo_width, photo_height));
+        }
         display.frame_serial += 1;
         #[cfg(feature = "performance-profiling")]
         log::info!(
@@ -17763,6 +17889,7 @@ fn render_dynamic_image(
             .unwrap_or_else(|error| error.into_inner()) =
             display_identity.map(|identity| DisplayFrame {
                 identity,
+                region: placed.as_ref().map(|_| (photo_width, photo_height)),
                 roi: Roi {
                     x: out_x,
                     y: out_y,
@@ -17809,7 +17936,7 @@ fn render_dynamic_image(
     // drag's region) from this texture too.
     if let (Some(uncropped), Some(listener), Some(targets)) =
         (bound_uncropped, LIVE_FRAME.get(), display_targets.as_ref())
-        && (out_x, out_y, out_w, out_h) == (0, 0, width, height)
+        && (out_x, out_y, out_w, out_h) == (0, 0, photo_width, photo_height)
     {
         listener(
             context,

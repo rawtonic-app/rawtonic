@@ -34,7 +34,7 @@ thread_local! {
 
 /// Runs `render` on this thread so that a frame of it that waits for a
 /// compile ends with [`FRAME_SUPERSEDED`] once `superseded` holds (asked
-/// every few milliseconds while it waits, never otherwise). Nested calls
+/// during a shader wait and between expensive native region stages). Nested calls
 /// keep the outer check afterwards.
 pub fn supersedable<T>(superseded: impl Fn() -> bool + 'static, render: impl FnOnce() -> T) -> T {
     struct Restore(Option<Check>);
@@ -51,7 +51,7 @@ pub fn supersedable<T>(superseded: impl Fn() -> bool + 'static, render: impl FnO
 
 /// Whether the render running on this thread was replaced by a newer
 /// request (`supersedable`); false outside one.
-pub(super) fn superseded() -> bool {
+pub fn superseded() -> bool {
     CHECK.with(|check| check.borrow().as_ref().is_some_and(|check| check()))
 }
 

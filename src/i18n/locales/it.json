@@ -2905,7 +2905,7 @@
       "saveRelaunchFailed": "Non è stato possibile salvare le impostazioni, quindi Rawtonic non è stato riavviato. Verifica che ci sia spazio sul disco e riprova.",
       "smallThumbnailRes": "Risoluzione delle miniature della griglia",
       "smallThumbnailResDesc": "Risoluzione delle miniature mostrate nella griglia della libreria.",
-      "staticDesc": "L'editor renderizza l'immagine a una risoluzione fissa. Questa modalità è la più veloce e coerente, rendendola ideale per hardware meno potenti dove si privilegia una prestazione fluida rispetto a uno zoom perfetto al pixel.",
+      "staticDesc": "Sotto il 100% di zoom, l’anteprima usa una risoluzione fissa per risparmiare risorse. Dal 100% in su mostra tutti i dettagli quando rilasci il cursore.",
       "staticPreviewRes": "Risoluzione Anteprima Statica",
       "staticPreviewResDesc": "Imposta la risoluzione per le anteprime statiche come la modalità ritaglio, la correzione obiettivo e gli strumenti di prospettiva. Non influisce sull'anteprima principale dell'editor.",
       "threads": "Thread",

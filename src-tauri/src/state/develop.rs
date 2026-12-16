@@ -136,6 +136,8 @@ pub struct DevelopSession {
     pub cached_preview: Mutex<Option<CachedPreview>>,
     /// Preview bases of recently shown photographs (weak source identity).
     pub(crate) reusable_previews: Mutex<crate::preview_cache::PreviewBaseCache>,
+    /// Noise statistics shared by all native regions of one preview base.
+    pub(crate) region_noise: Mutex<Option<crate::editor_preview::RegionNoise>>,
     /// The preview base's GPU upload.
     pub gpu_image_cache: Mutex<Option<GpuImageCache>>,
     /// Mask bitmaps for the preview.
@@ -190,6 +192,7 @@ impl Default for DevelopSession {
             decoded_image_cache: Mutex::new(DecodedImageCache::new(5)),
             cached_preview: Mutex::new(None),
             reusable_previews: Mutex::new(Default::default()),
+            region_noise: Mutex::new(None),
             gpu_image_cache: Mutex::new(None),
             mask_cache: Mutex::new(Default::default()),
             mask_thumbnail_cache: Mutex::new(Default::default()),
@@ -221,9 +224,9 @@ impl DevelopSession {
     /// The warped mask image is kept when `keep_warp`: a background mask run
     /// holds it for its own run anyway (dropping the cache's reference frees
     /// nothing) and the next frame's masks need it again. Such a run keeps
-    /// the fit view's colour noise inputs too (`ColorNoiseView`: the
-    /// render inputs and, on integrated GPUs, the kept upload of about
-    /// 0.19 GB at 24 MP): the subject mask computed ahead when a photo opens
+    /// the fit view's colour noise upload too (`ColorNoiseView`: on
+    /// integrated GPUs the kept upload of about 0.19 GB at 24 MP; every
+    /// release keeps the small render inputs): the subject mask computed ahead when a photo opens
     /// on a Radeon 680M dropped them, so the first typed Color change
     /// uploaded again (1.69–1.75 s instead of 0.76–0.85 s; notes:
     /// benchmark-results/tpx8-2026-11-22/REPORT.md).
@@ -241,7 +244,8 @@ impl DevelopSession {
         *lock_recover(&self.full_transformed_cache) = None;
         *lock_recover(&self.negative_draft_scan) = None;
         if !keep_warp {
-            self.color_noise_view.clear();
+            // The small fit view inputs stay (`ColorNoiseView::release`).
+            self.color_noise_view.release();
         }
     }
 

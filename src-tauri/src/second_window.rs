@@ -331,16 +331,10 @@ pub(crate) fn on_browser_frame(
     });
 }
 
-/// Linux: the main window sent a settled frame of its visible region at
+/// The main window sent a settled frame of its visible region at
 /// 100 % (`editor_preview::browser_region_frame`), no whole frame: this
 /// window takes the new recipe and develops its own frames of it.
-#[cfg(target_os = "linux")]
-pub(crate) fn on_browser_region(
-    app: &tauri::AppHandle,
-    context: &GpuContext,
-    path: &str,
-    tool_view: bool,
-) {
+pub(crate) fn on_region(app: &tauri::AppHandle, context: &GpuContext, path: &str, tool_view: bool) {
     if !is_open() {
         return;
     }

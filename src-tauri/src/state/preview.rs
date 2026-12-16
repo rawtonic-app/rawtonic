@@ -70,8 +70,8 @@ pub struct PreviewJob {
     /// display then places it by the crop geometry.
     pub crop_edit: bool,
     /// A final frame zoomed in (an edit, a held before, a hovered style): the
-    /// visible region is rendered and shown first, then the whole frame as
-    /// for any final frame (native display only).
+    /// visible region is rendered and shown first. Below actual pixels the
+    /// whole frame follows (native display only).
     pub region_first: bool,
     /// A dropped responder means the job was superseded; `Err` is a real failure.
     pub responder: tokio::sync::oneshot::Sender<Result<Vec<u8>, crate::ipc::CommandError>>,

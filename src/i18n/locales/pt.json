@@ -2905,7 +2905,7 @@
       "saveRelaunchFailed": "Não foi possível guardar as configurações, por isso o Rawtonic não foi reiniciado. Verifique se há espaço no disco e tente novamente.",
       "smallThumbnailRes": "Resolução das miniaturas da grade",
       "smallThumbnailResDesc": "Resolução das miniaturas exibidas na grade da biblioteca.",
-      "staticDesc": "O editor renderiza a imagem em uma resolução fixa. Esse modo é o mais rápido e consistente, tornando-o ideal para hardware de baixo desempenho, onde o desempenho suave é priorizado sobre o zoom com pixels perfeitos.",
+      "staticDesc": "Abaixo de 100% de zoom, a prévia usa uma resolução fixa para economizar recursos. A partir de 100%, mostra todos os detalhes quando você solta o controle deslizante.",
       "staticPreviewRes": "Resolução de Visualização Estática",
       "staticPreviewResDesc": "Define a resolução para visualizações estáticas como modo de corte, correção de lente e ferramentas de perspectiva. Não afeta a visualização principal do editor.",
       "threads": "Threads",
