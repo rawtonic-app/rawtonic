@@ -163,7 +163,9 @@ struct FitFallback {
 /// Fit frame after it is final (PRV100D).
 struct FitView {
     path: String,
-    dims: (u32, u32),
+    /// The Fit frame's preview size: the input's size follows from the
+    /// full decode's, which a proxy only estimates.
+    preview_dim: u32,
     /// A build ahead failed for this setting while its region was current
     /// (no memory): regions do not try again until the next Fit frame.
     ahead_failed: Option<Key>,
@@ -385,14 +387,13 @@ impl ColorNoiseView {
         }
     }
 
-    /// A Fit frame of `path` (of its full decode or a proxy) whose full
-    /// decode renders from a render input reduced to `dims`; None when it
-    /// renders from none (`reduced_preview_scale`, `MAX_PIXELS`). A settled
-    /// native region builds it ahead (`want_ahead_of_fit`) and may try again.
-    pub(crate) fn note_fit_view(&self, path: &str, dims: Option<(u32, u32)>) {
-        *lock_recover(&self.fit_view) = dims.and_then(build_dims).map(|dims| FitView {
+    /// A Fit frame of `path` (of its full decode or a proxy) at
+    /// `preview_dim`. A settled native region builds its input ahead
+    /// (`want_ahead_of_fit`) and may try again.
+    pub(crate) fn note_fit_view(&self, path: &str, preview_dim: u32) {
+        *lock_recover(&self.fit_view) = Some(FitView {
             path: path.to_owned(),
-            dims,
+            preview_dim,
             ahead_failed: None,
         });
     }
@@ -689,6 +690,7 @@ fn build_recipe(recipe: &serde_json::Value) -> serde_json::Value {
 /// frame, and the next settled region wants it again. Not after a Fit build
 /// or a build ahead found no memory (`FitFallback`, `FitView::ahead_failed`),
 /// and not for photographs only seen at 100 % (stepping through a series).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn want_ahead_of_fit(
     view: &ColorNoiseView,
     global: &GlobalAdjustments,
@@ -697,14 +699,19 @@ pub(crate) fn want_ahead_of_fit(
     source: &Arc<DynamicImage>,
     path: &str,
     number: u64,
+    reduced_dims: impl FnOnce(u32) -> Option<(u32, u32)>,
 ) {
     let source = Arc::downgrade(source);
     let key = Key::of(global, recipe, is_raw);
-    let Some(dims) = lock_recover(&view.fit_view)
+    let Some(preview_dim) = lock_recover(&view.fit_view)
         .as_ref()
         .filter(|fit| fit.path == path && fit.ahead_failed != Some(key))
-        .map(|fit| fit.dims)
+        .map(|fit| fit.preview_dim)
     else {
+        return;
+    };
+    // What the full decode's Fit frame reduces to (`corrected_base`).
+    let Some(dims) = reduced_dims(preview_dim).and_then(build_dims) else {
         return;
     };
     let built = lock_recover(&view.inputs).iter().any(|c| {
@@ -1648,7 +1655,7 @@ mod tests {
         amount: u32,
     ) -> Option<Arc<DynamicImage>> {
         let number = Some(view.note_frame());
-        view.note_fit_view("a.raw", Some((300, 200)));
+        view.note_fit_view("a.raw", FIT_DIM);
         corrected_base(
             view,
             &global(amount),
@@ -1659,10 +1666,22 @@ mod tests {
                 recipe: &recipe(amount),
                 is_raw: true,
                 base,
-                reduced_dims: (300, 200),
+                reduced_dims: fit_dims(source.dimensions(), FIT_DIM),
             },
             |_| Ok(image(200, 133)),
             refresh,
+        )
+    }
+
+    /// The test Fit view's preview size: a 600x400 photograph reduces to
+    /// 300x200 (`reduced_preview_scale` in the app, simplified).
+    const FIT_DIM: u32 = 300;
+
+    fn fit_dims((w, h): (u32, u32), preview_dim: u32) -> (u32, u32) {
+        let scale = preview_dim as f32 / w.max(h) as f32;
+        (
+            (w as f32 * scale).round() as u32,
+            (h as f32 * scale).round() as u32,
         )
     }
 
@@ -1679,6 +1698,7 @@ mod tests {
             source,
             "a.raw",
             number,
+            |preview_dim| Some(fit_dims(source.dimensions(), preview_dim)),
         );
         number
     }
@@ -1776,33 +1796,45 @@ mod tests {
             &image(600, 400),
             "b.raw",
             number,
+            |preview_dim| Some(fit_dims((600, 400), preview_dim)),
         );
         assert!(!view.has_wanted());
     }
 
     /// A zoom to 100 % from the proxy shown while the photograph decodes:
     /// the full decode's first frame is a region, and the return to Fit
-    /// still finds the full decode's input.
+    /// still finds the full decode's input, also where the proxy's estimate
+    /// of the photograph's size differs from the full decode's.
     #[test]
     fn a_region_after_a_proxy_fit_builds_the_full_decodes_input() {
         let view = ColorNoiseView::default();
-        let (full, base) = (image(600, 400), image(200, 133));
+        let (full, base) = (image(598, 400), image(200, 133));
         view.note_frame();
-        view.note_fit_view("a.raw", Some((300, 200)));
-        assert!(!view.has_wanted(), "a proxy's frame wants no input");
+        // The proxy's frame (estimated 600x400) wants no input itself.
+        view.note_fit_view("a.raw", FIT_DIM);
+        assert!(!view.has_wanted());
         region_frame(&view, &full, 25);
         let wanted = lock_recover(&view.builds)
             .wanted
             .pop()
             .expect("built ahead");
-        assert_eq!(wanted.dims, (300, 200));
-        view.store(&wanted, Rgb32FImage::new(300, 200));
+        assert_eq!(wanted.dims, (300, 201), "the full decode's Fit size");
+        view.store(&wanted, Rgb32FImage::new(300, 201));
         assert!(fit_frame(&view, &full, &base, 25).is_some());
         assert!(!view.has_wanted());
 
         // A Fit view that renders from no input (full resolution needed).
-        view.note_fit_view("a.raw", None);
-        region_frame(&view, &full, 40);
+        let number = view.note_frame();
+        want_ahead_of_fit(
+            &view,
+            &global(40),
+            &recipe(40),
+            true,
+            &full,
+            "a.raw",
+            number,
+            |_| None,
+        );
         assert!(!view.has_wanted());
     }
 

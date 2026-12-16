@@ -2810,6 +2810,11 @@ fn want_fit_input_ahead(
         &loaded_image.image,
         &loaded_image.path,
         number,
+        // As `fit_color_noise_base` sizes it, from the full decode's size.
+        |preview_dim| {
+            reduced_preview_scale(full_dims.0, full_dims.1, recipe, preview_dim)
+                .map(|scale| reduced_base_dims(full_dims, scale.min(1.0)))
+        },
     );
 }
 
@@ -3332,11 +3337,9 @@ fn process_preview_job(
     if !is_interactive && roi.is_none() && !crop_edit && draft_dim.is_none() && !base_draft {
         // Also a proxy's frame: a zoom to 100 % can come before the full
         // decode, and the full decode's first frame is then a region.
-        develop.color_noise_view.note_fit_view(
-            &loaded_image.path,
-            reduced_preview_scale(full_dims.0, full_dims.1, &adjustments_clone, base_dim)
-                .map(|scale| reduced_base_dims(full_dims, scale.min(1.0))),
-        );
+        develop
+            .color_noise_view
+            .note_fit_view(&loaded_image.path, base_dim);
     }
     if native_region && pixel_roi.is_some() && !is_interactive {
         develop.color_noise_view.note_native_region(frame_number);
