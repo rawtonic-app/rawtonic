@@ -5326,7 +5326,9 @@ fn apply_highlights_adjustment_v14(
             let rise = min(da, db) * wa * wb;
             second = max(second, min(rise, strongest));
             strongest = max(strongest, rise);
-            descent = max(descent, -min(da, db));
+            // A far side across a hard edge is background, not a
+            // slope of the feature. Use the same range cut as for rises.
+            descent = max(descent, -min(da * wa, db * wb));
             // Fourth-power mean favours broad lights over single peaks.
             // Beyond the range cut the weight is zero. Bound the power
             // there too so even extreme scene values remain finite.
