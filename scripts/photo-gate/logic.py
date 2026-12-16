@@ -22,7 +22,7 @@ GATED_SPLITS = ("val", "chk")
 FRESH_SPLITS = {"fresh": 16, "fresh-check": 8}
 FRESH_HASHES = (
     "892c70a7782cfbedae31c77f4ea18b93ba900cc2770bd5bd708ae40c041fb118",
-    "aa0d8b1f0a6dfafe72eb0359a5becd8f9c07fc750da06960a8e6228458001aa1",
+    "2cd2197fe983c2ee3b406d506f67388101166e60a915e1614fd4d781f6b11571",
 )
 FRESH_LOG = HERE / "fresh-check-log.tsv"
 
