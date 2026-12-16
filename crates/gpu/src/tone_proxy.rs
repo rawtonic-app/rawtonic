@@ -11,9 +11,12 @@
 //!
 //! The 512 px area-downsampled input texture and an LRU of `(upstream_key,
 //! [y99, y005])` live on `GpuImageCache` (and `DevelopSession` in the desktop
-//! app so drag drafts and 100 % regions share the exact settled statistic),
+//! app so fit view, drag drafts, and 100 % regions share the cached statistic),
 //! giving 0 ms recomputation while dragging Whites, Blacks, or any downstream
-//! control, and identical anchors between preview and export.
+//! control. Preview and export use the same full-resolution source whenever
+//! the full decode is loaded without an uncached Fit-only geometry/retouch
+//! base transform (falling back to the preview base during interim loading,
+//! drafts, or uncached Fit-only transforms).
 
 use crate::gpu_processing::GpuContext;
 use crate::image_processing::{

@@ -2882,7 +2882,71 @@ pub(crate) struct RegionNoise {
     measured: rawtonic_engine::color_noise::NoiseMeasurement,
 }
 
-/// Cached 512 px tone-proxy quantiles (`Y99`, `Y0.05`) for one preview base,
+/// Returns true when the recipe applies no base-image transformation between
+/// `loaded_image.image` and the export render input (no retouch/AI patches,
+/// negative conversion, lens/geometry warp, edge-fringe pass, lens blur,
+/// rotation, flip, or crop). In that case `loaded_image.image` is already the
+/// exact full-resolution export source.
+fn recipe_has_no_base_image_transform(adjustments: &serde_json::Value, is_raw: bool) -> bool {
+    if crate::image_loader::has_base_retouch(adjustments)
+        || rawtonic_engine::negative::is_active(adjustments)
+        || rawtonic_engine::recipe_versions::FringeVersion::of(adjustments).enabled()
+        || rawtonic_engine::lens_blur::may_apply(adjustments)
+    {
+        return false;
+    }
+    let geo_params = rawtonic_engine::image_processing::geometry_params_for(adjustments, is_raw);
+    if !rawtonic_engine::image_processing::is_geometry_identity(&geo_params) {
+        return false;
+    }
+    let spatial = rawtonic_recipe::geometry::resolve(rawtonic_recipe::StoredRef::new(adjustments));
+    let has_crop = spatial
+        .crop
+        .is_some_and(|c| c.width > 0.0 && c.height > 0.0);
+    let has_rotation = (spatial.rotation.get() as f32) % 360.0 != 0.0;
+    let has_reorient = matches!(spatial.orientation_steps.get(), 1..=3)
+        || spatial.flip_horizontal
+        || spatial.flip_vertical;
+    !has_crop && !has_rotation && !has_reorient
+}
+
+/// Picks the image whose 512 px area-downsampled proxy feeds Whites + and
+/// Blacks - in the desktop preview:
+/// - Full-resolution transformed cache (`develop.full_transformed_cache`) when
+///   already materialized for `base_preparation_key` (exact export input).
+/// - Full-resolution `loaded_image.image` when the full decode is loaded, not
+///   a draft, and the recipe has no base-image transform (exact export input,
+///   avoiding double-resampling through a reduced Fit preview base).
+/// - `final_preview_base` otherwise (interim proxy while decoding, draft pass,
+///   or Fit-only crop/warp/retouch before full-resolution materialization).
+fn preview_tone_proxy_source(
+    develop: &DevelopSession,
+    loaded_image: &LoadedImage,
+    source_scale: f32,
+    base_preparation_key: u64,
+    base_draft: bool,
+    adjustments: &serde_json::Value,
+    final_preview_base: &Arc<DynamicImage>,
+) -> (Arc<DynamicImage>, u64) {
+    if source_scale >= 1.0 && !base_draft {
+        let source_hash = source_transform_hash(&loaded_image.image, base_preparation_key);
+        if let Some((hash, img, _)) = develop
+            .full_transformed_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            && *hash == source_hash
+        {
+            return (Arc::clone(img), base_preparation_key);
+        }
+        if recipe_has_no_base_image_transform(adjustments, loaded_image.is_raw) {
+            return (Arc::clone(&loaded_image.image), 0);
+        }
+    }
+    (Arc::clone(final_preview_base), base_preparation_key)
+}
+
+/// Cached 512 px tone-proxy quantiles (`Y99`, `Y0.05`) for one source image,
 /// shared across fit view, interactive drag drafts, and 100 % native regions.
 pub(crate) struct ToneProxySessionCache {
     base: std::sync::Weak<DynamicImage>,
@@ -3520,12 +3584,21 @@ fn process_preview_job(
     } else {
         None
     };
+    let (tone_proxy_source, tone_proxy_prep_key) = preview_tone_proxy_source(
+        develop,
+        &loaded_image,
+        source_scale,
+        base_preparation_key,
+        base_draft,
+        &adjustments_clone,
+        &final_preview_base,
+    );
     ensure_preview_tone_proxy(
         context,
         gpu,
         develop,
-        &final_preview_base,
-        base_preparation_key,
+        &tone_proxy_source,
+        tone_proxy_prep_key,
         &mut final_adjustments,
     )?;
     let (analytics_config, scope_analytics) = if region_frame {
@@ -8824,5 +8897,182 @@ mod negative_before_after_tests {
                 "shared pre-retouch measures must produce a visibly different Luminance NR render than post-Even-Skin measures (pre_block={pre_block}, post_block={post_block})"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tone_proxy_source_tests {
+    use super::{ensure_preview_tone_proxy, preview_tone_proxy_source, source_transform_hash};
+    use crate::state::develop::DevelopSession;
+    use crate::state::source::LoadedImage;
+    use image::{DynamicImage, Rgb, Rgb32FImage};
+    use serde_json::json;
+    use std::sync::Arc;
+
+    fn patterned_full_res(w: u32, h: u32) -> Arc<DynamicImage> {
+        let img = Rgb32FImage::from_fn(w, h, |x, y| {
+            // Fine high-contrast dark/bright structure so double-resampling
+            // through a reduced preview base differs from direct 512 px
+            // area-downsampling of the full-resolution source.
+            let dark_speck = (x % 7 == 0) && (y % 5 == 0);
+            let v = if dark_speck {
+                0.0005
+            } else {
+                0.05 + 0.85 * ((x as f32 / w as f32) * (y as f32 / h as f32))
+            };
+            Rgb([v, v * 0.95, v * 0.9])
+        });
+        Arc::new(DynamicImage::ImageRgb32F(img))
+    }
+
+    fn loaded(image: Arc<DynamicImage>) -> LoadedImage {
+        LoadedImage {
+            path: "/virtual/test.cr3".to_string(),
+            image,
+            is_raw: true,
+            decode: None,
+            preview_decode: None,
+            ai_denoise: None,
+            decoder: None,
+            measures: None,
+        }
+    }
+
+    #[test]
+    fn untransformed_fit_preview_uses_full_res_source_matching_export() {
+        let develop = DevelopSession::default();
+        let full = patterned_full_res(2048, 1365);
+        let reduced_fit = Arc::new(crate::image_processing::downscale_f32_image(
+            &full, 1024, 1024,
+        ));
+        let loaded_img = loaded(Arc::clone(&full));
+        let recipe = json!({
+            "toneVersion": 28,
+            "whites": 80,
+            "blacks": -80,
+            "exposure": 0.5
+        });
+
+        let (chosen, key) =
+            preview_tone_proxy_source(&develop, &loaded_img, 1.0, 42, false, &recipe, &reduced_fit);
+        assert!(Arc::ptr_eq(&chosen, &full));
+        assert_eq!(key, 0);
+
+        let proxy_preview = rawtonic_gpu::tone_proxy::area_downsample_cpu(&chosen);
+        let proxy_export = rawtonic_gpu::tone_proxy::area_downsample_cpu(&full);
+        let proxy_reduced = rawtonic_gpu::tone_proxy::area_downsample_cpu(&reduced_fit);
+        assert_eq!(
+            proxy_preview.as_rgb32f().unwrap().as_raw(),
+            proxy_export.as_rgb32f().unwrap().as_raw(),
+            "untransformed Fit preview proxy must be bit-identical to export"
+        );
+        assert_ne!(
+            proxy_reduced.as_rgb32f().unwrap().as_raw(),
+            proxy_export.as_rgb32f().unwrap().as_raw(),
+            "sanity check: measuring on the reduced Fit base differs from full-res export"
+        );
+
+        // When a headless GPU is available, verify desktop ensure_preview_tone_proxy
+        // produces the exact same [Y99, Y0.05] bits as export's measure_tone_proxy_for_image.
+        if let Ok(ctx) = rawtonic_gpu::gpu_processing::GpuContext::headless() {
+            let gpu = crate::state::gpu::GpuState::default();
+            let base_adj = rawtonic_engine::image_processing::get_all_adjustments_from_json(
+                &recipe,
+                true,
+                Some(3),
+            );
+            let mut preview_adj = base_adj.clone();
+            ensure_preview_tone_proxy(&ctx, &gpu, &develop, &chosen, key, &mut preview_adj)
+                .unwrap();
+            let export_stats = rawtonic_gpu::gpu_processing::measure_tone_proxy_for_image(
+                &ctx,
+                &gpu.processor,
+                &full,
+                &base_adj,
+                "test_export_proxy",
+            )
+            .unwrap();
+            assert_eq!(preview_adj.uniforms.global.tone_proxy[2], 1.0);
+            assert_eq!(
+                preview_adj.uniforms.global.tone_proxy[0].to_bits(),
+                export_stats[0].to_bits(),
+                "desktop Fit preview Y99 must match export bit-for-bit"
+            );
+            assert_eq!(
+                preview_adj.uniforms.global.tone_proxy[1].to_bits(),
+                export_stats[1].to_bits(),
+                "desktop Fit preview Y0.05 must match export bit-for-bit"
+            );
+        }
+    }
+
+    #[test]
+    fn full_transformed_cache_and_fallbacks_select_expected_basis() {
+        let develop = DevelopSession::default();
+        let full = patterned_full_res(1024, 682);
+        let reduced_fit = Arc::new(crate::image_processing::downscale_f32_image(
+            &full, 600, 600,
+        ));
+        let transformed_full = patterned_full_res(800, 600);
+        let loaded_img = loaded(Arc::clone(&full));
+        let cropped_recipe = json!({
+            "toneVersion": 28,
+            "whites": 50,
+            "crop": {"x": 100.0, "y": 50.0, "width": 800.0, "height": 600.0}
+        });
+        let prep_key = 77u64;
+
+        // Without cached full-res transform, a cropped Fit preview measures its cropped preview base.
+        let (chosen_uncached, key_uncached) = preview_tone_proxy_source(
+            &develop,
+            &loaded_img,
+            1.0,
+            prep_key,
+            false,
+            &cropped_recipe,
+            &reduced_fit,
+        );
+        assert!(Arc::ptr_eq(&chosen_uncached, &reduced_fit));
+        assert_eq!(key_uncached, prep_key);
+
+        // Once full_transformed_cache holds the transformed full-res image, preview uses it.
+        let hash = source_transform_hash(&full, prep_key);
+        *develop.full_transformed_cache.lock().unwrap() =
+            Some((hash, Arc::clone(&transformed_full), (100.0, 50.0)));
+        let (chosen_cached, key_cached) = preview_tone_proxy_source(
+            &develop,
+            &loaded_img,
+            1.0,
+            prep_key,
+            false,
+            &cropped_recipe,
+            &reduced_fit,
+        );
+        assert!(Arc::ptr_eq(&chosen_cached, &transformed_full));
+        assert_eq!(key_cached, prep_key);
+
+        // Interim decode (source_scale < 1.0) and draft pass fall back to final_preview_base.
+        let plain = json!({"toneVersion": 28, "blacks": -50});
+        let (chosen_interim, _) = preview_tone_proxy_source(
+            &develop,
+            &loaded_img,
+            0.5,
+            prep_key,
+            false,
+            &plain,
+            &reduced_fit,
+        );
+        assert!(Arc::ptr_eq(&chosen_interim, &reduced_fit));
+
+        let (chosen_draft, _) = preview_tone_proxy_source(
+            &develop,
+            &loaded_img,
+            1.0,
+            prep_key,
+            true,
+            &plain,
+            &reduced_fit,
+        );
+        assert!(Arc::ptr_eq(&chosen_draft, &reduced_fit));
     }
 }
