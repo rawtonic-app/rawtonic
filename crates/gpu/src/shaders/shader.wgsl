@@ -4965,11 +4965,16 @@ fn highlights_v24_recovered(
 fn lifted_midtone_weight(shift: f32, ev: f32) -> f32 {
     let median = adjustments.global.image_key_median * exp2(adjustments.global.baseline_exposure + ev);
     let raised = smoothstep(0.09, 0.18, median);
-    // Ease in the first quarter of the response. At the onset, small
-    // key changes between neighbouring frames otherwise move the whole
-    // recovery curve, even for a nearly zero release of compression.
+    // Only soften the onset below a sixteenth of a stop. A small blend
+    // weight can still release substantial compression on a dark frame.
+    // Measure the key change in EV before fading it, so those lifts stay
+    // intact as the scene gets brighter.
     let weight = smoothstep(0.0, 1.0, ev * max(shift, 0.0) * raised);
-    return weight * smoothstep(0.0, 0.25, weight);
+    let released = shift - exposed_highlight_shift(shift, ev, weight);
+    // Fade on squared displacement so the first derivative stays small
+    // across the start of the transition, where series noise dominates.
+    let threshold = 1.0 / 16.0;
+    return weight * smoothstep(0.0, threshold * threshold, released * released);
 }
 
 fn exposed_highlight_shift(shift: f32, ev: f32, weight: f32) -> f32 {
