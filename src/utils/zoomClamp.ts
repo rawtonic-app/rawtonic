@@ -45,3 +45,54 @@ export function clampPointerToPhoto(
     y: clamp((pointerY - transform.positionY) / sx, photo.offsetY, photo.offsetY + photo.height)
   };
 }
+
+/**
+ * Per-axis transform bounds for an anchored zoom: the zoomed photograph must
+ * still cover its fitted interval `[offset, offset + size]` (and stays centred
+ * below Fit), so zooming about any point inside the photograph never slams a
+ * Fit/letterbox/proof margin to zero or forces a portrait photo back to centre
+ * mid-zoom, while returning to exact centred Fit at scale 1.
+ */
+export function zoomAxisBounds(
+  viewer: number,
+  offset: number,
+  size: number,
+  scale: number
+): { min: number; max: number } {
+  const scaled = size * scale;
+  const fitLeft = Math.max(0, offset);
+  const fitRight = Math.min(viewer, offset + size);
+  const min = fitRight - scale * (offset + size);
+  const max = fitLeft - scale * offset;
+  if (min > max) {
+    const centred = (viewer - scaled) / 2 - scale * offset;
+    return { min: centred, max: centred };
+  }
+  return { min, max };
+}
+
+/**
+ * Interpolates a zoom animation between `start` and `target` at `easeProgress`
+ * in `[0, 1]`: scale progresses geometrically (constant perceived zoom rate)
+ * while translation follows `(scale - start.scale) / (target.scale - start.scale)`.
+ * That keeps any shared anchor (cursor or centre) stationary on every frame and
+ * moves every edge monotonically when start and target have different anchors
+ * (such as returning from an off-centre 100 % view to Fit).
+ */
+export function interpolateZoomTransform(
+  start: ViewTransform,
+  target: ViewTransform,
+  easeProgress: number
+): ViewTransform {
+  const scale =
+    start.scale > 0 && target.scale > 0
+      ? start.scale * Math.pow(target.scale / start.scale, easeProgress)
+      : start.scale + (target.scale - start.scale) * easeProgress;
+  const scaleDelta = target.scale - start.scale;
+  const posProgress = Math.abs(scaleDelta) > 1e-9 ? (scale - start.scale) / scaleDelta : easeProgress;
+  return {
+    scale,
+    positionX: start.positionX + (target.positionX - start.positionX) * posProgress,
+    positionY: start.positionY + (target.positionY - start.positionY) * posProgress
+  };
+}

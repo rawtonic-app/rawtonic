@@ -46,7 +46,7 @@ import {
   maskOpacityOf
 } from '../../utils/maskDisplay';
 import { splitScreenX } from '../../utils/beforeAfter';
-import { clampPointerToPhoto } from '../../utils/zoomClamp';
+import { clampPointerToPhoto, interpolateZoomTransform, zoomAxisBounds } from '../../utils/zoomClamp';
 import { lockedAxes, panStep } from '../../utils/panBounds';
 import { isLevelsPicker } from '../../utils/targetedAdjustment';
 import SplitViewOverlay, { ViewerBeforeBadge } from './editor/SplitViewOverlay';
@@ -199,6 +199,7 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
   const splitOrientation = useEditorStore((s) => s.splitOrientation);
   const isSliderDragging = useEditorStore((s) => s.isSliderDragging);
   const targetZoom = useEditorStore((s) => s.zoom);
+  const zoomRequests = useEditorStore((s) => s.zoomRequests);
   const originalSize = useEditorStore((s) => s.originalSize);
   const isRotationActive = useEditorStore((s) => s.isRotationActive);
   const overlayMode = useEditorStore((s) => s.overlayMode);
@@ -275,7 +276,8 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
   const browserFramesRef = useRef(false);
   const transformStateRef = useRef<TransformState>(transformState);
   const appliedRef = useRef(0);
-  transformStateRef.current = transformState;
+  const lastReportedZoomRef = useRef<number | null>(null);
+  const prevZoomRequestsRef = useRef(zoomRequests);
   const [isPanningState, setIsPanningState] = useState(false);
   const isClickAnimating = useRef(false);
   const clickAnimationTime = 250;
@@ -310,6 +312,7 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
     physicalImageWidth: number;
   } | null>(null);
   const wgpuSyncRef = useRef<number | null>(null);
+  const syncWgpuNowRef = useRef<() => void>(() => {});
   const lastWgpuTransformRef = useRef<string | null>(null);
   const lastCropSelectionRef = useRef<string | null>(null);
 
@@ -426,6 +429,7 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
 
   const handleZoomed = useCallback(
     (state: TransformState) => {
+      lastReportedZoomRef.current = state.scale;
       setEditor((editor) => ({ zoom: state.scale, viewSettled: editor.viewSettled + 1 }));
     },
     [setEditor]
@@ -575,8 +579,8 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
     if (Math.abs(bounded.x - positionX) > 0.5 || Math.abs(bounded.y - positionY) > 0.5) {
       applyTransform(bounded.x, bounded.y, bounded.scale);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new rectangle acts
-  }, [photoRect]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only an actual rectangle change acts
+  }, [photoRect.offsetX, photoRect.offsetY, photoRect.width, photoRect.height]);
   imageRenderSizeRef.current = imageRenderSize;
   /** Tells the preview the size the photograph is shown at with `scale`. */
   const reportDisplaySize = useCallback(
@@ -689,6 +693,36 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
     [getTransformBounds]
   );
 
+  const clampZoomToBounds = useCallback(
+    (x: number, y: number, scale: number, insideX: boolean, insideY: boolean) => {
+      const safeScale = Math.min(
+        Math.max(Number.isFinite(scale) ? scale : 1, minScaleRef.current),
+        maxScaleRef.current
+      );
+      const container = imageContainerRef.current;
+      const panBounds = getTransformBounds(safeScale);
+      const photo = photoRectRef.current;
+      const hasPhoto = !!container && photo.width > 0 && photo.height > 0;
+      const boundsX =
+        insideX && hasPhoto
+          ? zoomAxisBounds(container.clientWidth, photo.offsetX, photo.width, safeScale)
+          : { min: panBounds.minX, max: panBounds.maxX };
+      const boundsY =
+        insideY && hasPhoto
+          ? zoomAxisBounds(container.clientHeight, photo.offsetY, photo.height, safeScale)
+          : { min: panBounds.minY, max: panBounds.maxY };
+
+      const safeX = Number.isFinite(x) ? x : 0;
+      const safeY = Number.isFinite(y) ? y : 0;
+      return {
+        x: Math.min(Math.max(safeX, boundsX.min), boundsX.max),
+        y: Math.min(Math.max(safeY, boundsY.min), boundsY.max),
+        scale: safeScale
+      };
+    },
+    [getTransformBounds]
+  );
+
   /** The transform as drawn: with browser frames at 100 % the pan moved by
    * at most half a device pixel so the frame's pixels land on whole device
    * pixels (utils/pixelSnap.ts). The pan itself stays unrounded, so small
@@ -729,6 +763,9 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
           if (browserFramesRef.current) compositeWhileMoving(photo);
         }
       }
+      // Dispatch the native display placement in the same frame as the DOM
+      // transform instead of waiting for a React commit and a second rAF.
+      syncWgpuNowRef.current();
 
       if (!isTransitioningRef.current) {
         if (scale > 1.01) {
@@ -762,14 +799,20 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
   }, []);
 
   const animateTransform = useCallback(
-    (targetX: number, targetY: number, targetScale: number, duration: number) => {
+    (
+      targetX: number,
+      targetY: number,
+      targetScale: number,
+      duration: number,
+      anchoredBounds?: { x: boolean; y: boolean }
+    ) => {
       if (physicsFrameId.current) cancelAnimationFrame(physicsFrameId.current);
       cancelAnimation();
 
-      const startX = transformStateRef.current.positionX;
-      const startY = transformStateRef.current.positionY;
-      const startScale = transformStateRef.current.scale;
-      const boundedTarget = clampToBounds(targetX, targetY, targetScale);
+      const start: TransformState = { ...transformStateRef.current };
+      const boundedTarget = anchoredBounds
+        ? clampZoomToBounds(targetX, targetY, targetScale, anchoredBounds.x, anchoredBounds.y)
+        : clampToBounds(targetX, targetY, targetScale);
       const target = { positionX: boundedTarget.x, positionY: boundedTarget.y, scale: boundedTarget.scale };
       animationTargetRef.current = target;
       // The frame for the zoom it ends at is developed during the animation
@@ -784,16 +827,10 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
         const progress = Math.min(elapsed / duration, 1);
         const easeProgress = 1 - Math.pow(1 - progress, 3);
 
-        const currX = startX + (boundedTarget.x - startX) * easeProgress;
-        const currY = startY + (boundedTarget.y - startY) * easeProgress;
-        const currScale = startScale + (boundedTarget.scale - startScale) * easeProgress;
-
         // An animation another transform replaced draws nothing more.
         if (animationTargetRef.current !== target) return;
-        // The straight line between two valid views can cross the photograph's
-        // bounds on the way (ZOOM1): every frame is held to them.
-        const frame = clampToBounds(currX, currY, currScale);
-        applyTransform(frame.x, frame.y, frame.scale, progress < 1);
+        const frame = interpolateZoomTransform(start, target, easeProgress);
+        applyTransform(frame.positionX, frame.positionY, frame.scale, progress < 1);
 
         if (progress < 1) {
           animationFrameId.current = requestAnimationFrame(step);
@@ -802,7 +839,7 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
 
       animationFrameId.current = requestAnimationFrame(step);
     },
-    [applyTransform, cancelAnimation, clampToBounds, reportDisplaySize]
+    [applyTransform, cancelAnimation, clampToBounds, clampZoomToBounds, reportDisplaySize]
   );
 
   const startPhysicsLoop = useCallback(
@@ -880,13 +917,13 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
       const newY = centerY - (centerY - transformStateRef.current.positionY) * ratio;
 
       if (duration > 0) {
-        animateTransform(newX, newY, newScale, duration);
+        animateTransform(newX, newY, newScale, duration, { x: true, y: true });
       } else {
-        const bounded = clampToBounds(newX, newY, newScale);
+        const bounded = clampZoomToBounds(newX, newY, newScale, true, true);
         applyTransform(bounded.x, bounded.y, bounded.scale);
       }
     },
-    [animateTransform, applyTransform, clampToBounds]
+    [animateTransform, applyTransform, clampZoomToBounds]
   );
 
   useImperativeHandle(
@@ -927,18 +964,32 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
   );
 
   useEffect(() => {
+    const requested = zoomRequests !== prevZoomRequestsRef.current;
+    prevZoomRequestsRef.current = zoomRequests;
+    if (!requested && lastReportedZoomRef.current === targetZoom) return;
+    lastReportedZoomRef.current = null;
+
     if (!transformWrapperRef.current || !targetZoom || targetZoom <= 0) return;
 
     const currentScale = transformStateRef.current.scale || 1;
-    if (Math.abs(currentScale - targetZoom) < 0.001) return;
+    const isFit = Math.abs(targetZoom - 1) < 0.001;
+    if (
+      Math.abs(currentScale - targetZoom) < 0.001 &&
+      (!isFit ||
+        (Math.abs(transformStateRef.current.positionX) < 0.5 && Math.abs(transformStateRef.current.positionY) < 0.5))
+    ) {
+      return;
+    }
 
     const animationTime = 200;
-    if (targetZoom > currentScale) {
+    if (isFit) {
+      transformWrapperRef.current.resetTransform(animationTime);
+    } else if (targetZoom > currentScale) {
       transformWrapperRef.current.zoomIn(Math.log(targetZoom / currentScale), animationTime);
     } else {
       transformWrapperRef.current.zoomOut(Math.log(currentScale / targetZoom), animationTime);
     }
-  }, [targetZoom, transformWrapperRef]);
+  }, [targetZoom, zoomRequests, transformWrapperRef]);
 
   const activeSubMask = useMemo(() => {
     if (isMasking && activeMaskId) {
@@ -983,10 +1034,14 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
     // The zoom follows the point nearest to the pointer inside the
     // photograph, never the empty canvas beside it (ZOOM1): a wheel, pinch or
     // click over the letterbox keeps the photograph's edge under the pointer.
+    const rawX = (mouseX - positionX) / scale;
+    const rawY = (mouseY - positionY) / scale;
     const base = clampPointerToPhoto(mouseX, mouseY, { positionX, positionY, scale }, photoRectRef.current);
+    const insideX = Math.abs(base.x - rawX) < 1e-6;
+    const insideY = Math.abs(base.y - rawY) < 1e-6;
     const newX = mouseX - base.x * newScale;
     const newY = mouseY - base.y * newScale;
-    const bounded = clampToBounds(newX, newY, newScale);
+    const bounded = clampZoomToBounds(newX, newY, newScale, insideX, insideY);
     applyTransform(bounded.x, bounded.y, bounded.scale);
   };
 
@@ -1374,15 +1429,20 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
         if (rect) {
           const mouseX = midX - rect.left;
           const mouseY = midY - rect.top;
-          const ratio = newScale / transformStateRef.current.scale;
+          const { scale, positionX, positionY } = transformStateRef.current;
+          const rawX = (mouseX - positionX) / scale;
+          const rawY = (mouseY - positionY) / scale;
+          const base = clampPointerToPhoto(mouseX, mouseY, { positionX, positionY, scale }, photoRectRef.current);
+          const insideX = Math.abs(base.x - rawX) < 1e-6;
+          const insideY = Math.abs(base.y - rawY) < 1e-6;
 
           const panX = midX - lastPinch.current.midX;
           const panY = midY - lastPinch.current.midY;
 
-          const newX = mouseX - (mouseX - transformStateRef.current.positionX) * ratio + panX;
-          const newY = mouseY - (mouseY - transformStateRef.current.positionY) * ratio + panY;
+          const newX = mouseX - base.x * newScale + panX;
+          const newY = mouseY - base.y * newScale + panY;
 
-          const bounded = clampToBounds(newX, newY, newScale);
+          const bounded = clampZoomToBounds(newX, newY, newScale, insideX, insideY);
           applyTransform(bounded.x, bounded.y, bounded.scale);
         }
 
@@ -1391,7 +1451,7 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
     },
     [
       applyTransform,
-      clampToBounds,
+      clampZoomToBounds,
       getTransformBounds,
       isPanningDisabled,
       isPanningState,
@@ -1564,17 +1624,21 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
         // A click on the empty canvas beside the photograph keeps the
         // photograph's point nearest to it fixed instead of centring the zoom
         // on empty space (ZOOM1, Lightroom's click rule).
+        const rawX = (mouseX - currentPositionX) / currentScale;
+        const rawY = (mouseY - currentPositionY) / currentScale;
         const base = clampPointerToPhoto(
           mouseX,
           mouseY,
           { positionX: currentPositionX, positionY: currentPositionY, scale: currentScale },
           photoRectRef.current
         );
+        const insideX = Math.abs(base.x - rawX) < 1e-6;
+        const insideY = Math.abs(base.y - rawY) < 1e-6;
 
         const newPositionX = mouseX - base.x * zoomTarget;
         const newPositionY = mouseY - base.y * zoomTarget;
 
-        animateTransform(newPositionX, newPositionY, zoomTarget, clickAnimationTime);
+        animateTransform(newPositionX, newPositionY, zoomTarget, clickAnimationTime, { x: insideX, y: insideY });
       }
     },
     [isPanningDisabled, animateTransform, straightenDragLine, appSettings?.zoomPhotoToPixelClick]
@@ -1792,7 +1856,6 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
     cropRotation,
     adjustments.crop,
     finalPreviewUrl,
-    transformState,
     imageRenderSize
   ]);
 
@@ -2008,12 +2071,13 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
           .catch((err) => console.warn('WGPU Sync Error:', err))
           .finally(() => {
             isInvoking = false;
-            scheduleSync();
+            if (isEffectActive) syncWgpu();
           });
       }
     };
 
     syncWgpuRef.current = scheduleSync;
+    syncWgpuNowRef.current = syncWgpu;
     syncWgpu();
 
     const container = imageContainerRef.current;
@@ -2064,6 +2128,8 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
 
     return () => {
       isEffectActive = false;
+      syncWgpuRef.current = () => {};
+      syncWgpuNowRef.current = () => {};
       unsubscribeCrop();
       unsubscribeSplit();
       unsubscribeLayout();

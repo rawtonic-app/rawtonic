@@ -120,4 +120,19 @@ describe('listenForPinch', () => {
     expect(factors[1]).toBeCloseTo(8);
     stop();
   });
+
+  it('falls back to the last pointer when a WebKit gesture reports (0, 0)', () => {
+    const element = document.createElement('div');
+    const onZoom = vi.fn();
+    const stop = listenForPinch(
+      element,
+      onZoom,
+      () => ({ x: 320, y: 210 }),
+      () => 1
+    );
+    element.dispatchEvent(gesture('gesturestart', 1, 0, 0));
+    element.dispatchEvent(gesture('gesturechange', 1.5, 0, 0));
+    expect(onZoom).toHaveBeenCalledWith(1.5, 320, 210);
+    stop();
+  });
 });
