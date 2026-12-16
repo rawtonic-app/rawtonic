@@ -493,7 +493,7 @@ describe('Editor zoom', () => {
       delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
     });
 
-    it('holds every frame of a click zoom to the photograph, not only its end', () => {
+    it('moves an empty-canvas click zoom smoothly and monotonically to the photograph edge (ZOOM1, ZOOMSM1)', () => {
       setUp();
       const frames: FrameRequestCallback[] = [];
       vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
@@ -511,21 +511,24 @@ describe('Editor zoom', () => {
       });
       // The destination: 2x, the photograph's left edge at the viewer's (x = -300).
       expect(ref.current!.instance.targetTransformState).toMatchObject({ scale: 2, positionX: -300 });
-      // A frame 60 % of the way in scale (1.6x): the straight line would put
-      // the photograph's left edge at 240 - 180 = 60 px, canvas beside it.
       const step = frames.at(-1)!;
-      const lastEdge = (state = ref.current!.instance.transformState) => 150 * state.scale + state.positionX;
+      const leftEdge = (state = ref.current!.instance.transformState) => 150 * state.scale + state.positionX;
+      const rightEdge = (state = ref.current!.instance.transformState) => 650 * state.scale + state.positionX;
+      let prevLeft = 150;
       let progress = 0;
       for (const t of [0.05, 0.1, 0.2, 0.264, 0.4, 0.7, 1]) {
         act(() => step(1000 + 250 * t));
         const state = ref.current!.instance.transformState;
-        // Never canvas left of the photograph while it is wider than the viewer
-        // or centred (edge at 0 or beyond the left of the viewer).
-        const wide = 500 * state.scale >= 800;
-        if (wide) expect(lastEdge(state)).toBeLessThanOrEqual(1e-6);
-        else expect(lastEdge(state)).toBeCloseTo((800 - 500 * state.scale) / 2, 6);
+        const edge = leftEdge(state);
+        // Smoothly shrinks the initial 150 px margin down to 0 without
+        // overshooting, snapping, or reversing direction.
+        expect(edge).toBeLessThanOrEqual(prevLeft + 1e-6);
+        expect(edge).toBeGreaterThanOrEqual(-1e-6);
+        expect(rightEdge(state)).toBeGreaterThanOrEqual(650 - 1e-6);
+        prevLeft = edge;
         progress = state.scale;
       }
+      expect(prevLeft).toBeCloseTo(0, 6);
       expect(progress).toBeCloseTo(2);
     });
 
@@ -959,6 +962,203 @@ describe('Editor zoom', () => {
         fireEvent.wheel(wrapper, { deltaX: 0, deltaY: 20 });
       });
       expect(ref.current!.instance.transformState).toMatchObject({ positionX: -200, positionY: -95, scale: 1.5 });
+    });
+  });
+
+  describe('smooth anchor-preserving zoom (ZOOMSM1)', () => {
+    const withMargins = (photo: {
+      width: number;
+      height: number;
+      offsetX: number;
+      offsetY: number;
+      containerWidth: number;
+      containerHeight: number;
+    }) => {
+      Object.assign(fit, { ...photo, scale: photo.width / 4000 });
+      for (const dim of ['clientWidth', 'clientHeight'] as const)
+        Object.defineProperty(HTMLElement.prototype, dim, {
+          configurable: true,
+          get: () => (dim === 'clientWidth' ? fit.containerWidth : fit.containerHeight)
+        });
+    };
+
+    afterEach(() => {
+      Object.assign(fit, {
+        width: 400,
+        height: 300,
+        scale: 0.1,
+        offsetX: 0,
+        offsetY: 0,
+        containerWidth: 400,
+        containerHeight: 300
+      });
+      delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+      delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+      useSettingsStore.setState({ appSettings: null });
+    });
+
+    it('keeps the cursor point fixed within 1 device px on every wheel and pinch step (portrait & proof margin)', () => {
+      // Portrait 524 x 787 photo in 1100 x 787 viewer (288 px side margins, Retina 2x).
+      withMargins({ width: 524, height: 787, offsetX: 288, offsetY: 0, containerWidth: 1100, containerHeight: 787 });
+      useSettingsStore.setState({ appSettings: { canvasInputMode: 'mouse', keybinds: {} } as AppSettings });
+      const ref = createRef<TransformWrapperHandle>();
+      render(<Editor onContextMenu={() => {}} transformWrapperRef={ref} />);
+      const wrapper = ref.current!.instance.wrapperComponent!;
+      vi.spyOn(wrapper, 'getBoundingClientRect').mockReturnValue(new DOMRect(340, 80, 1100, 787));
+
+      const anchorLocal = { x: 288 + 0.28 * 524, y: 0.32 * 787 };
+      const clientX = 340 + anchorLocal.x;
+      const clientY = 80 + anchorLocal.y;
+
+      // Wheel zoom IN across the portrait-width boundary and back OUT to Fit.
+      for (let i = 0; i < 12; i++) {
+        act(() => {
+          fireEvent.wheel(wrapper, { deltaY: -80, clientX, clientY });
+        });
+        const s = ref.current!.instance.transformState;
+        const landedX = s.positionX + anchorLocal.x * s.scale;
+        const landedY = s.positionY + anchorLocal.y * s.scale;
+        expect(Math.abs(landedX - anchorLocal.x) * 2).toBeLessThan(1);
+        expect(Math.abs(landedY - anchorLocal.y) * 2).toBeLessThan(1);
+      }
+      expect(ref.current!.instance.transformState.scale).toBeGreaterThan(2.5);
+
+      for (let i = 0; i < 12; i++) {
+        act(() => {
+          fireEvent.wheel(wrapper, { deltaY: 80, clientX, clientY });
+        });
+        const s = ref.current!.instance.transformState;
+        const landedX = s.positionX + anchorLocal.x * s.scale;
+        const landedY = s.positionY + anchorLocal.y * s.scale;
+        expect(Math.abs(landedX - anchorLocal.x) * 2).toBeLessThan(1);
+        expect(Math.abs(landedY - anchorLocal.y) * 2).toBeLessThan(1);
+      }
+      expect(ref.current!.instance.transformState.scale).toBeCloseTo(1, 5);
+      expect(ref.current!.instance.transformState.positionX).toBeCloseTo(0, 5);
+      expect(ref.current!.instance.transformState.positionY).toBeCloseTo(0, 5);
+
+      // WebKit trackpad pinch about the same off-centre point.
+      const gesture = (type: string, scale: number) => {
+        const ev = new Event(type, { cancelable: true }) as Event & { scale: number; clientX: number; clientY: number };
+        Object.assign(ev, { scale, clientX, clientY });
+        return ev;
+      };
+      act(() => {
+        wrapper.dispatchEvent(gesture('gesturestart', 1));
+      });
+      for (const sc of [1.2, 1.5, 2.0, 2.8, 2.0, 1.4, 1.0]) {
+        act(() => {
+          wrapper.dispatchEvent(gesture('gesturechange', sc));
+        });
+        const s = ref.current!.instance.transformState;
+        const landedX = s.positionX + anchorLocal.x * s.scale;
+        const landedY = s.positionY + anchorLocal.y * s.scale;
+        expect(Math.abs(landedX - anchorLocal.x) * 2).toBeLessThan(1);
+        expect(Math.abs(landedY - anchorLocal.y) * 2).toBeLessThan(1);
+      }
+    });
+
+    it('keeps the clicked anchor fixed every frame on off-centre click zoom and moves monotonically back to Fit', () => {
+      // Landscape photo with proof margins (1006 x 670 in 1100 x 787 viewer).
+      withMargins({ width: 1006, height: 670, offsetX: 47, offsetY: 58.5, containerWidth: 1100, containerHeight: 787 });
+      const frames: FrameRequestCallback[] = [];
+      vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+      let now = 1000;
+      vi.spyOn(performance, 'now').mockImplementation(() => now);
+      const ref = createRef<TransformWrapperHandle>();
+      render(<Editor onContextMenu={() => {}} transformWrapperRef={ref} />);
+      const wrapper = ref.current!.instance.wrapperComponent!;
+      vi.spyOn(wrapper, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1100, 787));
+
+      const anchor = { x: 47 + 0.12 * 1006, y: 58.5 + 0.15 * 670 };
+      act(() => {
+        fireEvent.pointerDown(wrapper, { button: 0, clientX: anchor.x, clientY: anchor.y });
+        fireEvent.pointerUp(wrapper, { button: 0, clientX: anchor.x, clientY: anchor.y });
+        fireEvent.click(wrapper, { button: 0, clientX: anchor.x, clientY: anchor.y });
+      });
+      const stepIn = frames.at(-1)!;
+      for (const frac of [0.05, 0.15, 0.3, 0.5, 0.75, 1]) {
+        act(() => stepIn(now + 250 * frac));
+        const s = ref.current!.instance.transformState;
+        expect(Math.abs(s.positionX + anchor.x * s.scale - anchor.x) * 2).toBeLessThan(1);
+        expect(Math.abs(s.positionY + anchor.y * s.scale - anchor.y) * 2).toBeLessThan(1);
+      }
+
+      // Return from off-centre 2x to Fit: left & top edges move monotonically without overshooting Fit.
+      now = 2000;
+      act(() => ref.current!.resetTransform(200));
+      const stepOut = frames.at(-1)!;
+      const startState = ref.current!.instance.transformState;
+      let prevLeft = startState.positionX + 47 * startState.scale;
+      let prevTop = startState.positionY + 58.5 * startState.scale;
+      for (const frac of [0.05, 0.15, 0.3, 0.5, 0.75, 0.9, 1]) {
+        act(() => stepOut(now + 200 * frac));
+        const s = ref.current!.instance.transformState;
+        const left = s.positionX + 47 * s.scale;
+        const top = s.positionY + 58.5 * s.scale;
+        expect(left).toBeGreaterThanOrEqual(prevLeft - 1e-6);
+        expect(left).toBeLessThanOrEqual(47 + 1e-6);
+        expect(top).toBeGreaterThanOrEqual(prevTop - 1e-6);
+        expect(top).toBeLessThanOrEqual(58.5 + 1e-6);
+        prevLeft = left;
+        prevTop = top;
+      }
+      expect(prevLeft).toBeCloseTo(47, 5);
+      expect(prevTop).toBeCloseTo(58.5, 5);
+    });
+
+    it('does not let the 100 ms zoom settle debounce yank an active off-centre wheel zoom back to centre', () => {
+      withMargins({ width: 1006, height: 670, offsetX: 47, offsetY: 58.5, containerWidth: 1100, containerHeight: 787 });
+      useSettingsStore.setState({ appSettings: { canvasInputMode: 'mouse', keybinds: {} } as AppSettings });
+      const ref = createRef<TransformWrapperHandle>();
+      render(<Editor onContextMenu={() => {}} transformWrapperRef={ref} />);
+      const wrapper = ref.current!.instance.wrapperComponent!;
+      vi.spyOn(wrapper, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1100, 787));
+
+      const anchor = { x: 320, y: 260 };
+      act(() => {
+        fireEvent.wheel(wrapper, { deltaY: -120, clientX: anchor.x, clientY: anchor.y });
+      });
+      // Advance past the 100 ms debounce so handleZoomed echoes scale back to editor.zoom.
+      act(() => vi.advanceTimersByTime(110));
+      // Immediately scroll further: the echo must not trigger a zoomToCenter animation.
+      act(() => {
+        fireEvent.wheel(wrapper, { deltaY: -120, clientX: anchor.x, clientY: anchor.y });
+      });
+      const s = ref.current!.instance.transformState;
+      expect(ref.current!.instance.targetTransformState).toEqual(s);
+      expect(Math.abs(s.positionX + anchor.x * s.scale - anchor.x) * 2).toBeLessThan(1);
+      expect(Math.abs(s.positionY + anchor.y * s.scale - anchor.y) * 2).toBeLessThan(1);
+
+      // Explicit Fit request (zoomRequests++) works even when editor.zoom is still 1 (<100 ms after wheel).
+      act(() => {
+        useEditorStore.setState((e) => ({ zoom: 1, zoomRequests: e.zoomRequests + 1 }));
+      });
+      expect(ref.current!.instance.targetTransformState).toMatchObject({ scale: 1, positionX: 0, positionY: 0 });
+    });
+
+    it('sends UpdateWgpuTransform in the same tick as applyTransform without waiting for an extra rAF', async () => {
+      withMargins({ width: 400, height: 300, offsetX: 0, offsetY: 0, containerWidth: 400, containerHeight: 300 });
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 400, 300));
+      useSettingsStore.setState({ osPlatform: 'macos', appSettings: { keybinds: {} } as AppSettings });
+      useEditorStore.setState({ hasRenderedFirstFrame: true });
+      const ref = createRef<TransformWrapperHandle>();
+      render(<Editor onContextMenu={() => {}} transformWrapperRef={ref} />);
+      // Let the mount sync's resolved invoke finish before checking the transform call.
+      await act(async () => {
+        await Promise.resolve();
+      });
+      vi.mocked(invoke).mockClear();
+
+      // Stub rAF never runs — UpdateWgpuTransform must still fire synchronously on applyTransform.
+      act(() => ref.current!.setTransform(-100, -50, 2));
+      const wgpuCalls = vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === Invokes.UpdateWgpuTransform);
+      expect(wgpuCalls.length).toBe(1);
+      expect((wgpuCalls[0][1] as { payload: { width: number; height: number } }).payload).toMatchObject({
+        width: 800,
+        height: 600
+      });
+      useEditorStore.setState({ hasRenderedFirstFrame: false });
     });
   });
 });

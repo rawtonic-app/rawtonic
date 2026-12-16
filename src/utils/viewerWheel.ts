@@ -107,8 +107,14 @@ export function listenForPinch(
 ): () => void {
   let previous = 1;
   const anchor = (e: PinchGestureEvent) => {
-    if (typeof e.clientX === 'number' && typeof e.clientY === 'number') return { x: e.clientX, y: e.clientY };
     const pointer = lastPointer();
+    if (
+      typeof e.clientX === 'number' &&
+      typeof e.clientY === 'number' &&
+      !(e.clientX === 0 && e.clientY === 0 && pointer)
+    ) {
+      return { x: e.clientX, y: e.clientY };
+    }
     if (pointer) return pointer;
     const rect = element.getBoundingClientRect();
     return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
