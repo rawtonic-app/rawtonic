@@ -1,6 +1,50 @@
 # HLFIX1 · Lichter −100 bei positiver Belichtung
 
-## Runde 3 · Lokale Zeichnung und Säume
+## Runde 3 nach der Farbkorrektur am 16.12.2026
+
+Das Ausgangsbild bestimmte auch nach dem Aufhellen noch, wie stark Lichter gedrückt wurden. Damit traf der Zuschlag für dunkle Aufnahmen nach +2,70 EV große Teile des Motivs. Die Korrektur nimmt den Zuschlag mit steigendem belichtetem Median zurück. Sie trennt lokale Zeichnung in den Lichtern vor der weichen Schulter ab. Die getrennte Vorschau berechnet die Stärke in beiden Stufen aus denselben Reglern wie der Export.
+
+Die erste Fassung rollte auch gesättigte Kanäle ohne zurückgenommenen Zuschlag ab. Der GPU-Test fand zwei Farbfehler und 20 Säume an einer blauen Fläche. Beide Schultern sind jetzt an die tatsächliche Rücknahme gekoppelt. Die erste setzt am Lichtereinsatz weich ein. Die gezielte Prüfung bei +1 und +2 EV besteht mit 9.499 Fällen. Sieben GPU-Tests und der Test zur Aufteilung des Shaders bestehen ebenfalls. Keine Testgrenze wurde geändert. Die Kontrollsätze dienten nur zur Prüfung.
+
+### Änderung von L* gegenüber Lichter 0 bei gleicher Belichtung
+
+Gemeldetes RAW, +2,70 EV, Lichter −100. Die vier Bänder richten sich nach dem Ergebnis von Camera Raw. Für den Export wurden die registrierten 16-Bit-Bilder auf 1.536 Pixel verkleinert. Weißabgleich 2950/+10 in Rawtonic, wie aufgenommen in Camera Raw 19.0.
+
+| Export | unter 30 | 30 bis 60 | 60 bis 80 | ab 80 |
+| --- | ---: | ---: | ---: | ---: |
+| main | −0,22 | −12,07 | −30,53 | −35,07 |
+| Korrektur | 0,00 | −0,72 | −7,15 | −8,45 |
+| Camera Raw | −1,73 | −3,42 | −5,99 | −9,01 |
+
+Tischtuch −29,56 → −6,86 L* bei −4,12 in Camera Raw. Holz −35,87 → −9,83 bei −9,09. Die drei Kontrollbilder einschließlich Lichter −100 bei 0 EV sind pixelgleich mit main. Für die kleinere Vorschau sind es in den Mitteltönen −0,34 und in den Lichtern −9,18 L* bei −3,44 und −9,00 in Camera Raw.
+
+### Foto-Gate auf dem Mac mini mit Metal
+
+Release-CLI `f7e1cf241a66` gegen `357eeb4024`. Nur 14 von 2.546 Exporten ändern sich. Alle 14 verwenden +2 EV und Lichter −100. Die 13 Detailprüfungen zeigen keinen Rückschritt. Die Serie vergleicht 300 Paare mit dem neuen Stand aus `47a3ea38e`. Dabei bleiben 130 Grenzwertüberschreitungen und kein weiterer Rückschritt.
+
+| Satz | Exporte | geändert | Fehler | Warnungen |
+| --- | ---: | ---: | ---: | ---: |
+| val | 1.528 | 3 | 0 | 1 |
+| chk | 610 | 4 | 0 | 1 |
+| fresh | 272 | 5 | 0 | 4 |
+| fresh-check | 136 | 2 | 2 | 0 |
+
+Bei den 89 Fotos mit allen vier Einstellungen bleiben die Mediane der Bildmittel auf zwei Stellen gleich. Das betrifft die ganze Reihe, einzelne dunkle Aufnahmen ändern sich deutlich. Die Lichter werden im Median nach wie vor stärker abgedunkelt als in Camera Raw. Gemessen wie in Runde 1.
+
+| Export | unter 30 | 30 bis 60 | 60 bis 80 | ab 80 |
+| --- | ---: | ---: | ---: | ---: |
+| Rawtonic +2 EV | −0,01 | −1,12 | −7,77 | −10,49 |
+| Camera Raw +2 EV | −0,59 | −1,49 | −2,55 | −2,63 |
+| Rawtonic 0 EV | 0,00 | −1,28 | −7,76 | −9,22 |
+| Camera Raw 0 EV | −0,98 | −5,23 | −10,59 | −7,25 |
+
+Bei den 89 vollständigen Quartetten aus `val` mit +2 EV und Lichter −100 gibt es im Export keine neuen Kontrastflecken über der Fehlergrenze und weder in der Vorschau noch im Export mehr Clipping als bisher, auch getrennt nach neutral und teilweise. 88 Fotos halten die strengere Saumgrenze von +0,50 L* ein. Bei `c162` steigt Halo90 von 3,86 auf 5,06 L*, Camera Raw liegt bei 5,06. Bei `c043`, `c210` und `hi02` bleibt der Wert gleich, bei `dz_19` wächst er um 0,31 L*.
+
+**Offen in G02.** Im getrennten Satz `fresh-check` treten zwei echte Fehler gegenüber der bisherigen Referenz auf. Bei `f03/exph` steigt Halo90 von 2,01 auf 2,79 L* gegenüber 2,34 in Camera Raw. Der Median des positiven Überschusses über Camera Raw steigt von 0,04 auf 0,21 L* um 0,17 bei erlaubten 0,15. Schon vor der Farbkorrektur lagen beide Werte über dem Budget. Die Ausgabe `BLESSED` protokolliert den neuen Vergleichsstand auch bei Fehlern.
+
+Der Kontrast der Lampenstreifen beträgt wieder 0,80 L* wie auf main, nach 0,63 im ersten Versuch. Camera Raw erreicht 15,25 L*. Für die Serie `n00/exph/+1` weiter gegen die Ausgangswerte von `c502d1dd5` prüfen. p95 steigt von 19,48 auf 19,92 und das Maximum von 22,40 auf 22,90 L*. Mit dem erlaubten Zuwachs von 0,10 liegen die Grenzen für den nächsten Schritt bei 19,58 und 22,50 L*.
+
+## Frühere Runde 3 vor der Farbkorrektur
 
 **Gestoppt vor dem Bless.** Bei `c162` wächst Halo90 um 1,19 L*. Der Auftrag lässt pro Foto höchstens 0,50 L* über main zu, unabhängig vom Vergleich mit Camera Raw. Das reguläre Gate verlangt zusätzlich mehr als 0,25 L* Abstand über Camera Raw. Deshalb meldet `scripts/photo-gate.sh --photos c162` bei 17 Einstellungen nur PARTIAL mit null Fehlern. Nur `exph` hat sich dort geändert.
 
@@ -72,7 +116,7 @@ Mit zusätzlicher kantengedämpfter Detailverstärkung im Ausgabebild erreicht d
 
 ### Messung zu [round2.tsv](round2.tsv)
 
-Temporäre Mess-CLI auf `a9e996dda`. Wie Runde 1, registriert über die aufgehellten Bilder ohne Lichterzug. `p` multipliziert die drei Perzentile mit 2 hoch E, `s` nutzt die Begrenzung aus Runde 1. Über dem Knie k wird der Überstand d zu d/(1+d/h) oder d/√(1+(d/h)²), h ist Grenzwert minus k. Beide Funktionen steigen stetig mit Steigung 1 am Knie. 50 ist die Kontrolle. Sonst bedeutet die Zehnerstelle 5 oder 6 den Grenzwert 1 oder 1,5. Endziffern 1/2 nutzen die erste, 3/4 die zweite Formel je Kanal, 5 die zweite nach dem größten Kanal mit gemeinsamem Faktor. Knie 0,5 bei ungerader, 0,75 bei gerader Endziffer. `g` ergänzt hinter der Grundfarbe die zweite Formel je Kanal ab 0,93 mit Grenzwert 1.
+Temporäre Mess-CLI mit Rendercode von `c502d1dd5`. Wie Runde 1, registriert über die aufgehellten Bilder ohne Lichterzug. `p` multipliziert die drei Perzentile mit 2 hoch E, `s` nutzt die Begrenzung aus Runde 1. Über dem Knie k wird der Überstand d zu d/(1+d/h) oder d/√(1+(d/h)²), h ist Grenzwert minus k. Beide Funktionen steigen stetig mit Steigung 1 am Knie. 50 ist die Kontrolle. Sonst bedeutet die Zehnerstelle 5 oder 6 den Grenzwert 1 oder 1,5. Endziffern 1/2 nutzen die erste, 3/4 die zweite Formel je Kanal, 5 die zweite nach dem größten Kanal mit gemeinsamem Faktor. Knie 0,5 bei ungerader, 0,75 bei gerader Endziffer. `g` ergänzt hinter der Grundfarbe die zweite Formel je Kanal ab 0,93 mit Grenzwert 1.
 
 Clipping wie in Runde 1. Halo90 hier relativ zu Lichter 0 bei +2, mit den Grenzwerten aus `logic.halo_worse`. Die Serie umfasst die 50 `exph`-Paare aus `series.py`, bei `63gs` bleiben sechs bestehende Grenzwertüberschreitungen. Detailprobe separat auf 51gs, 53gs und 63gs mit 1/12 EV Abzug bis L* 55, auslaufend bis 80, bilateralem Mittel (15 L*, etwa 16 px), Differenz D, Verstärkung D·exp(−(D/15)²) aus der Variante oder aus main mit Faktoren 0,25 bis 3, eingeblendet von L* 60 bis 90 und begrenzt durch die verbleibende Helligkeitsreserve.
 
