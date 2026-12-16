@@ -2763,7 +2763,7 @@
       "saveRelaunchFailed": "The settings could not be saved, so Rawtonic was not restarted. Check that the disk has space and try again.",
       "smallThumbnailRes": "Grid Thumbnail Resolution",
       "smallThumbnailResDesc": "Resolution of thumbnails shown in the library grid.",
-      "staticDesc": "The editor renders the photo at a fixed resolution. This mode is the fastest and most consistent, making it ideal for lower-end hardware where smooth performance is prioritized over pixel-perfect zoom.",
+      "staticDesc": "Below 100% zoom the editor uses a fixed preview resolution to save resources. At 100% and above it shows full detail once you stop adjusting.",
       "staticPreviewRes": "Static Preview Resolution",
       "staticPreviewResDesc": "Sets the resolution for static previews like crop mode, lens correction, and perspective tools. Does not affect the main editor preview.",
       "threads": "Threads",
@@ -6149,7 +6149,7 @@
       "export": {
         "button": "Export",
         "buttonCount": "Export {{n}}",
-        "close": "Close tools",
+        "close": "Close export",
         "progress": "Exporting {{current}} / {{total}}",
         "progressDenoising": "Exporting {{current}} / {{total}} · AI Denoise…",
         "progressSelecting": "Exporting {{current}} / {{total}} · AI selections…",

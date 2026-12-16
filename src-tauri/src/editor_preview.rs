@@ -2786,6 +2786,38 @@ fn fit_color_noise_base(
     )
 }
 
+/// A settled native region of the full decode: the Fit view's colour noise
+/// render input is built behind it (`color_noise_view::want_ahead_of_fit`).
+fn want_fit_input_ahead(
+    develop: &DevelopSession,
+    loaded_image: &LoadedImage,
+    adjustments: &rawtonic_engine::image_processing::PreparedAdjustments,
+    recipe: &serde_json::Value,
+    full_dims: (u32, u32),
+    number: u64,
+) {
+    if !crate::color_noise_view::enabled()
+        || !crate::color_noise_view::applies(adjustments, recipe, loaded_image.is_raw)
+        || loaded_image.image.dimensions() != full_dims
+    {
+        return;
+    }
+    crate::color_noise_view::want_ahead_of_fit(
+        &develop.color_noise_view,
+        &adjustments.global,
+        recipe,
+        loaded_image.is_raw,
+        &loaded_image.image,
+        &loaded_image.path,
+        number,
+        // As `fit_color_noise_base` sizes it, from the full decode's size.
+        |preview_dim| {
+            reduced_preview_scale(full_dims.0, full_dims.1, recipe, preview_dim)
+                .map(|scale| reduced_base_dims(full_dims, scale.min(1.0)))
+        },
+    );
+}
+
 struct PreviewJobContext<'a> {
     /// Window services are absent for a headless preview render.
     app_handle: Option<&'a tauri::AppHandle>,
@@ -2841,6 +2873,74 @@ fn process_editor_preview_job(
     )
 }
 
+/// The whole base determines the thresholds, even when the viewport
+/// contains only sky or fine detail. Keep just the numbers, never the
+/// measurement upload. A pan or exposure change reuses the same base.
+pub(crate) struct RegionNoise {
+    base: std::sync::Weak<DynamicImage>,
+    version: u64,
+    measured: rawtonic_engine::color_noise::NoiseMeasurement,
+}
+
+fn prepare_native_region(
+    context: &gpu_processing::GpuContext,
+    gpu: &crate::state::gpu::GpuState,
+    develop: &DevelopSession,
+    image: &Arc<DynamicImage>,
+    adjustments: &mut rawtonic_engine::image_processing::PreparedAdjustments,
+    reduced_drag: bool,
+) -> Result<(), CommandError> {
+    let (photo_width, photo_height) = image.dimensions();
+    // A reduced drag already uses approximate noise statistics. Measure
+    // them on its window, avoiding a whole draft upload on the first move.
+    if !reduced_drag && gpu_processing::measures_noise(&adjustments.global) {
+        let version = gpu_processing::color_noise_tuning(&adjustments.global).0;
+        let base = Arc::downgrade(image);
+        let cached = develop
+            .region_noise
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .filter(|n| n.version == version && n.base.ptr_eq(&base))
+            .map(|n| n.measured);
+        let measured = if cached.is_some() {
+            cached
+        } else {
+            let measured = gpu_processing::measure_color_noise(
+                context,
+                &gpu.processor,
+                image,
+                adjustments,
+                "apply_adjustments",
+            )
+            .map_err(preview_render_error)?;
+            *develop
+                .region_noise
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = measured.map(|measured| RegionNoise {
+                base,
+                version,
+                measured,
+            });
+            measured
+        };
+        adjustments.color_noise_measurement = measured.map(Box::new);
+    }
+    if adjustments.global.flare_amount > 0.0 {
+        adjustments.flare_samples = Some(Arc::new(gpu_processing::whole_flare_samples(
+            image,
+            (photo_width, photo_height),
+        )));
+    }
+    adjustments.photo_placement = Some(rawtonic_engine::image_processing::PhotoPlacement {
+        photo_width,
+        photo_height,
+        x: 0,
+        y: 0,
+    });
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn process_preview_job(
     runtime: PreviewJobContext<'_>,
@@ -2856,7 +2956,7 @@ fn process_preview_job(
     active_waveform_channel: Option<&str>,
     mask_overlay: Option<&crate::app_state::MaskOverlayRequest>,
     crop_edit: bool,
-    _browser_full_zoom: bool,
+    browser_full_zoom: bool,
     render_generation: usize,
     pass: FramePass,
 ) -> Result<Vec<u8>, CommandError> {
@@ -3094,13 +3194,17 @@ fn process_preview_job(
     // only and goes lossless ([`browser_region_frame`]).
     #[cfg(target_os = "linux")]
     let browser_region = pass == FramePass::Requested
-        && browser_region_frame(is_interactive, _browser_full_zoom, crop_edit, roi.is_some());
+        && browser_region_frame(is_interactive, browser_full_zoom, crop_edit, roi.is_some());
     #[cfg(not(target_os = "linux"))]
     let browser_region = false;
-    // A drag's frame, the first pass of a held preview's final frame
-    // (`PreviewJob::region_first`) or a Linux settled frame at 100 %: the
-    // visible region only.
-    let pixel_roi = if is_interactive || region_only || browser_region {
+    // The webview reports actual pixels on every platform. On a native
+    // display the requested frame is a single placed region at that zoom.
+    let native_region = use_wgpu_renderer
+        && pass == FramePass::Requested
+        && browser_full_zoom
+        && !crop_edit
+        && roi.is_some();
+    let pixel_roi = if is_interactive || region_only || browser_region || native_region {
         roi.and_then(|roi| pixel_region(roi, preview_width, preview_height))
     } else {
         None
@@ -3229,6 +3333,27 @@ fn process_preview_job(
     // A final fit frame of the full decode shows the export's render input
     // reduced (warp, edge-fringe pass and colour noise reduction at full
     // resolution), rendered at Color 0 (`color_noise_view`).
+    let frame_number = develop.color_noise_view.note_frame();
+    if !is_interactive && roi.is_none() && !crop_edit && draft_dim.is_none() && !base_draft {
+        // Also a proxy's frame: a zoom to 100 % can come before the full
+        // decode, and the full decode's first frame is then a region.
+        develop
+            .color_noise_view
+            .note_fit_view(&loaded_image.path, base_dim);
+    }
+    if native_region && pixel_roi.is_some() && !is_interactive {
+        develop.color_noise_view.note_native_region(frame_number);
+        if !crop_edit && source_scale >= 1.0 && !interim && draft_dim.is_none() && !base_draft {
+            want_fit_input_ahead(
+                develop,
+                &loaded_image,
+                &final_adjustments,
+                &adjustments_clone,
+                full_dims,
+                frame_number,
+            );
+        }
+    }
     let corrected_base = fit_color_noise_base(
         develop,
         &loaded_image,
@@ -3238,7 +3363,7 @@ fn process_preview_job(
             base: &final_preview_base,
             base_dim,
             full_dims,
-            number: Some(develop.color_noise_view.note_frame()),
+            number: Some(frame_number),
             eligible: !is_interactive
                 && roi.is_none()
                 && !crop_edit
@@ -3277,7 +3402,7 @@ fn process_preview_job(
 
     // A zoomed drag's frame covers only the visible region: the whole
     // frame's analytics come from a scope render beside it (scope_analytics.rs).
-    let region_frame = (is_interactive || region_only || browser_region) && pixel_roi.is_some();
+    let region_frame = pixel_roi.is_some();
     let wants_analytics = !region_frame && request_analytics;
     let channel_filter = if is_interactive {
         active_waveform_channel.map(|s| s.to_string())
@@ -3348,7 +3473,6 @@ fn process_preview_job(
     drop(adjustments_stage);
     // The second window shows this frame too (second_window.rs; on Linux
     // from the JPEG below).
-    #[cfg(target_os = "linux")]
     let tool_view = final_adjustments.global.show_clipping != 0;
     if pass != FramePass::DraftWarmup
         && app_handle.is_some()
@@ -3360,6 +3484,26 @@ fn process_preview_job(
             is_interactive,
             full_dims,
         );
+    }
+    if native_region && region_frame {
+        // Fit can arrive during CPU base preparation or the whole-photo
+        // noise measurement. Give way before the next GPU submission.
+        let check_region = || {
+            if !is_interactive && gpu_processing::frame_superseded() {
+                return Err(CommandError::cancelled("Superseded native region"));
+            }
+            Ok(())
+        };
+        check_region()?;
+        prepare_native_region(
+            context,
+            gpu,
+            develop,
+            &processing_image,
+            &mut final_adjustments,
+            is_interactive && effective_scale < 1.0,
+        )?;
+        check_region()?;
     }
     final_adjustments.drag_effects = drag_effects(is_interactive, live_quality, grain_drag);
     let final_processed_image_result =
@@ -3408,6 +3552,9 @@ fn process_preview_job(
         rewarm_mask_source(app, state, develop, &loaded_image, adjustments_clone);
     }
     if use_wgpu_renderer && let Some(app) = app_handle {
+        if native_region && region_frame && !is_interactive {
+            crate::second_window::on_region(app, context, &loaded_image.path, tool_view);
+        }
         let app = app.clone();
         let path = loaded_image.path.clone();
         state
@@ -3453,13 +3600,13 @@ fn process_preview_job(
     #[cfg(target_os = "linux")]
     let lossless = !is_interactive
         && (browser_region
-            || (!_browser_full_zoom && crate::preview_jpeg::settled_lossless(effective_scale)));
+            || (!browser_full_zoom && crate::preview_jpeg::settled_lossless(effective_scale)));
     #[cfg(target_os = "linux")]
     let encode_result = if is_interactive {
         encode_browser_preview(final_rgba_image, jpeg_quality)
     } else if browser_region {
         crate::preview_jpeg::encode_settled_like(final_rgba_image, 1.0, Some(true))
-    } else if _browser_full_zoom {
+    } else if browser_full_zoom {
         crate::preview_jpeg::encode_settled_like(final_rgba_image, effective_scale, Some(false))
     } else {
         crate::preview_jpeg::encode_settled(final_rgba_image, effective_scale)
@@ -3503,7 +3650,7 @@ fn process_preview_job(
                         crate::preview_jpeg::encode_rgbx_444_as_is(&converted, jpeg_quality)
                     } else {
                         // As the main encode chose (a full zoom: 100 % quality).
-                        let quality = if _browser_full_zoom {
+                        let quality = if browser_full_zoom {
                             crate::preview_jpeg::ONE_TO_ONE_QUALITY
                         } else {
                             crate::preview_jpeg::settled_quality(effective_scale)
@@ -3538,12 +3685,7 @@ fn process_preview_job(
                 && let Some(app) = app_handle
                 && crate::second_window::is_open()
             {
-                crate::second_window::on_browser_region(
-                    app,
-                    context,
-                    &loaded_image.path,
-                    tool_view,
-                );
+                crate::second_window::on_region(app, context, &loaded_image.path, tool_view);
             }
             if is_interactive || browser_region {
                 let (roi_w, roi_h) = final_rgba_image.dimensions();
@@ -3636,7 +3778,7 @@ const BROWSER_REGION_MAGIC: &[u8; 11] = b"REGION_____";
 /// 24 MP frame costs ~28 MB and ~200 ms to decode (docs/benchmark-results/
 /// vpr1-linux-region-frames-2026-11-19/REPORT.md). Also while the second
 /// window is open: it develops its own lossless frames then
-/// (second_window.rs `on_browser_region`); showing the main window's whole
+/// (second_window.rs `on_region`); showing the main window's whole
 /// JPEG there kept 45/80 cells out in both windows and settled in ~800 ms
 /// (docs/benchmark-results/swc2-second-window-regions-2026-11-20/REPORT.md).
 #[cfg(any(target_os = "linux", test))]
@@ -3900,11 +4042,37 @@ pub(crate) fn start_analytics_worker(app_handle: tauri::AppHandle) {
     *state.preview.analytics_worker_tx.lock().unwrap() = Some(sender);
 }
 
+/// Webview requests may arrive out of order. Native Fit corrections
+/// (color_noise_view) instead retain the generation of the frame that
+/// requested them. A correction can pass its last check while the worker
+/// is already preparing a zoom. It must neither interrupt that render
+/// after its region pass nor replace the whole frame afterwards.
+#[derive(Clone, Copy, Default)]
+struct PreviewOrder {
+    sequence: Option<u64>,
+    generation: usize,
+}
+
+impl PreviewOrder {
+    fn stale(self, job: &PreviewJob) -> bool {
+        if job.sequence.is_none() {
+            job.generation < self.generation
+        } else {
+            crate::state::preview::preview_job_is_stale(job.sequence, self.sequence)
+        }
+    }
+
+    fn started(&mut self, job: &PreviewJob) {
+        self.sequence = job.sequence.or(self.sequence);
+        self.generation = job.generation;
+    }
+}
+
 pub(crate) fn start_preview_worker(app_handle: tauri::AppHandle) {
     // Named for thread lists and profiles.
     let spawned = rawtonic_runtime::render_thread("preview-worker").spawn(move || {
         let jobs = &app_handle.state::<AppState>().inner().preview.preview_jobs;
-        let mut newest_sequence = None;
+        let mut newest = PreviewOrder::default();
         let mut waiting: Option<PreviewJob> = None;
         let mut live = crate::preview_slot::LiveCells::default();
         let live_step = || crate::multi_view::live_step(&app_handle);
@@ -3916,7 +4084,7 @@ pub(crate) fn start_preview_worker(app_handle: tauri::AppHandle) {
                 None => live.next_job(jobs, crate::multi_view::live_pending, &live_step),
             };
             // Dropping the responder rejects the superseded invoke.
-            if crate::state::preview::preview_job_is_stale(job.sequence, newest_sequence) {
+            if newest.stale(&job) {
                 #[cfg(feature = "performance-profiling")]
                 log::info!(
                     "[PERF] {}",
@@ -3924,7 +4092,7 @@ pub(crate) fn start_preview_worker(app_handle: tauri::AppHandle) {
                 );
                 continue;
             }
-            newest_sequence = job.sequence.or(newest_sequence);
+            newest.started(&job);
 
             let state = app_handle.state::<AppState>();
             let develop = app_handle.state::<DevelopSession>();
@@ -3989,7 +4157,7 @@ pub(crate) fn start_preview_worker(app_handle: tauri::AppHandle) {
             // whole frame, unless a newer request waits by then.
             // One baseline for both passes: a load begun during the region
             // pass supersedes the whole frame too.
-            let newer = Arc::new(newer_request_waits(&app_handle, newest_sequence));
+            let newer = Arc::new(newer_request_waits(&app_handle, newest));
             if region_first {
                 let check = Arc::clone(&newer);
                 let region = gpu_processing::supersedable(
@@ -4099,16 +4267,11 @@ pub(crate) fn start_preview_worker(app_handle: tauri::AppHandle) {
                 // A late request older than this frame is dropped (as the
                 // loop would), and the pass stays.
                 match jobs.take_timeout(ANALYTICS_PASS_IDLE) {
-                    Some(next)
-                        if !crate::state::preview::preview_job_is_stale(
-                            next.sequence,
-                            newest_sequence,
-                        ) =>
-                    {
+                    Some(next) if !newest.stale(&next) => {
                         waiting = Some(next);
                         continue;
                     }
-                    _ => run_analytics_pass(&app_handle, pass, newest_sequence),
+                    _ => run_analytics_pass(&app_handle, pass, newest),
                 }
             }
             if let Some(warm) = warm.filter(|_| rendered && !crate::multi_view::live_pending()) {
@@ -4148,7 +4311,7 @@ pub(crate) fn start_preview_worker(app_handle: tauri::AppHandle) {
 
 /// Whether the frame the preview worker renders now is replaced: a request
 /// waits that the worker will render after it (`newest`: the newest
-/// sequence it rendered, this frame's included; a late older one it drops
+/// frame it started, this frame's included; a late older one it drops
 /// does not count, so the waiting frame never gives way to nothing), or
 /// another photo started loading since (`load_image_generation`): a step to
 /// the next photo sends its frame only once its decode is in, and until
@@ -4156,7 +4319,7 @@ pub(crate) fn start_preview_worker(app_handle: tauri::AppHandle) {
 /// variant, 27 s on a cold Radeon 680M (G76/WSUPS run B).
 fn newer_request_waits(
     app_handle: &tauri::AppHandle,
-    newest: Option<u64>,
+    newest: PreviewOrder,
 ) -> impl Fn() -> bool + 'static {
     let app_handle = app_handle.clone();
     let loads = Arc::clone(&app_handle.state::<AppState>().source.load_image_generation);
@@ -4167,9 +4330,7 @@ fn newer_request_waits(
                 .state::<AppState>()
                 .preview
                 .preview_jobs
-                .waiting_one(|job| {
-                    !crate::state::preview::preview_job_is_stale(job.sequence, newest)
-                })
+                .waiting_one(|job| !newest.stale(job))
     }
 }
 
@@ -4214,7 +4375,7 @@ fn analytics_pass_of(job: &PreviewJob, load_generation: usize) -> Option<Analyti
 
 /// Renders `pass` unless a newer request waits (once started, it gives way
 /// to one only while it waits for a shader).
-fn run_analytics_pass(app_handle: &tauri::AppHandle, pass: AnalyticsPass, newest: Option<u64>) {
+fn run_analytics_pass(app_handle: &tauri::AppHandle, pass: AnalyticsPass, newest: PreviewOrder) {
     let loads = Arc::clone(&app_handle.state::<AppState>().source.load_image_generation);
     let load = pass.load_generation;
     let newer = newer_request_waits(app_handle, newest);
@@ -4297,7 +4458,13 @@ fn region_first_pass(app_handle: &tauri::AppHandle, job: &PreviewJob) -> bool {
 }
 
 fn region_first_eligible(job: &PreviewJob) -> bool {
-    job.region_first && !job.is_interactive && job.roi.is_some() && !job.crop_edit
+    // At actual pixels the requested frame itself is the region. A second
+    // full-size pass would allocate the entire photo for panning.
+    job.region_first
+        && !job.browser_full_zoom
+        && !job.is_interactive
+        && job.roi.is_some()
+        && !job.crop_edit
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -4333,7 +4500,8 @@ fn warm_draft_source(app_handle: &tauri::AppHandle, warm: DraftWarmup) {
     let result = develop.color_noise_view.render_unseen(|| {
         let state = app_handle.state::<AppState>();
         let develop = app_handle.state::<DevelopSession>();
-        gpu_processing::supersedable(newer_request_waits(app_handle, None), || {
+        let newer = newer_request_waits(app_handle, PreviewOrder::default());
+        gpu_processing::supersedable(newer, || {
             process_editor_preview_job(
                 app_handle,
                 state,
@@ -6070,6 +6238,38 @@ mod preview_memory_tests {
     }
 
     #[test]
+    fn late_fit_correction_cannot_displace_a_zoom_or_slider_release() {
+        let job = |sequence, generation, target| PreviewJob {
+            generation,
+            sequence,
+            adjustments: serde_json::Value::Null,
+            is_interactive: false,
+            grain_drag: false,
+            browser_full_zoom: false,
+            target_resolution: Some(target),
+            roi: None,
+            request_analytics: false,
+            compute_waveform: false,
+            active_waveform_channel: None,
+            mask_overlay: None,
+            crop_edit: false,
+            region_first: false,
+            responder: tokio::sync::oneshot::channel().0,
+        };
+        let mut order = PreviewOrder::default();
+        order.started(&job(Some(1), 1, 1536));
+        let correction = job(None, 1, 1536);
+        assert!(!order.stale(&correction));
+        order.started(&job(Some(3), 2, 6000));
+        assert!(order.stale(&correction));
+        // The webview sequence wins over native arrival order. A fresh
+        // activation or an explicit return to Fit may still be smaller.
+        assert!(order.stale(&job(Some(2), 3, 3840)));
+        assert!(!order.stale(&job(None, 4, 1536)));
+        assert!(!order.stale(&job(Some(4), 4, 1536)));
+    }
+
+    #[test]
     fn only_final_fit_frames_warm_the_drag_draft_source() {
         let job =
             |is_interactive: bool, roi: Option<(f32, f32, f32, f32)>, crop_edit: bool| PreviewJob {
@@ -6132,7 +6332,7 @@ mod preview_memory_tests {
     }
 
     #[test]
-    fn only_a_held_previews_zoomed_final_frame_shows_its_region_first() {
+    fn only_a_zoomed_final_frame_can_show_its_region_first() {
         let job = |region_first: bool,
                    is_interactive: bool,
                    roi: Option<(f32, f32, f32, f32)>,
@@ -6155,6 +6355,9 @@ mod preview_memory_tests {
         };
         let zoomed = Some((0.25, 0.25, 0.3, 0.3));
         assert!(region_first_eligible(&job(true, false, zoomed, false)));
+        let mut actual = job(true, false, zoomed, false);
+        actual.browser_full_zoom = true;
+        assert!(!region_first_eligible(&actual));
         assert!(!region_first_eligible(&job(false, false, zoomed, false)));
         assert!(!region_first_eligible(&job(true, false, None, false)));
         assert!(!region_first_eligible(&job(true, true, zoomed, false)));

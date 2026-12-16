@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { TFunction } from 'i18next';
 import { Images } from 'lucide-react';
+import { isFullPreviewZoom } from './pixelSnap';
 import { notify } from '../activity/notify';
 import { Invokes, type Option, type PreviewBuildProgress } from '../components/ui/AppProperties';
 
@@ -66,6 +67,29 @@ export function previewsMenu(t: TFunction, paths: string[]): Option {
   };
 }
 
+interface PreviewSize {
+  display: { width: number; height: number };
+  dpr: number;
+  fullDpi: boolean;
+  zoomMultiplier: number;
+  original: { width: number; height: number } | null;
+  grain: boolean;
+  fixedResolution?: number;
+}
+
+/** At 100 % and closer the photographer judges focus. Compare the actual
+ * device pixels with the visible photograph (including a crop) before
+ * applying any quality preference or rounding the requested size. */
+export function previewTargetResolution(params: PreviewSize): number {
+  const { original, display, dpr } = params;
+  if (original && original.width > 0 && original.height > 0) {
+    const edge = Math.max(original.width, original.height);
+    const displayed = Math.max(display.width, display.height);
+    if (isFullPreviewZoom(displayed / edge, 1, dpr)) return Math.round(edge);
+  }
+  return scaledPreviewResolution(params);
+}
+
 /**
  * The long edge (px) the Develop preview renders at for a viewer of
  * `display` CSS px. Without grain: the display size (device pixels with full
@@ -76,21 +100,16 @@ export function previewsMenu(t: TFunction, paths: string[]): Option {
  * view) showed 0.58× the grain strength of an export scaled to that size,
  * a larger one shown reduced 0.87× (notes: reference/grain.md).
  */
-export function previewTargetResolution({
+function scaledPreviewResolution({
   display,
   dpr,
   fullDpi,
   zoomMultiplier,
   original,
-  grain
-}: {
-  display: { width: number; height: number };
-  dpr: number;
-  fullDpi: boolean;
-  zoomMultiplier: number;
-  original: { width: number; height: number } | null;
-  grain: boolean;
-}): number {
+  grain,
+  fixedResolution
+}: PreviewSize): number {
+  if (fixedResolution) return fixedResolution;
   const origMax = original && original.width > 0 && original.height > 0 ? Math.max(original.width, original.height) : 0;
   const shown = Math.max(display.width, display.height) * zoomMultiplier;
   if (grain) {
@@ -117,13 +136,10 @@ export function previewTargetResolution({
  * `keepGrainSize`: a grain control or Full Resolution keeps the grain-sized
  * target. The rendering backend also applies the live quality's limits.
  */
-export function dragTargetResolution(
-  params: Parameters<typeof previewTargetResolution>[0],
-  keepGrainSize: boolean
-): number {
-  const settled = previewTargetResolution(params);
-  if (!params.grain || keepGrainSize) return settled;
-  return Math.min(settled, previewTargetResolution({ ...params, grain: false }));
+export function dragTargetResolution(params: PreviewSize, keepGrainSize: boolean): number {
+  if (keepGrainSize) return previewTargetResolution(params);
+  const target = scaledPreviewResolution(params);
+  return params.grain ? Math.min(target, scaledPreviewResolution({ ...params, grain: false })) : target;
 }
 
 /**

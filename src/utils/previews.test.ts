@@ -90,3 +90,39 @@ it('renders drags of other controls with grain at the size without grain, grain 
   // Without grain drags keep the settled size.
   expect(dragTargetResolution({ ...fit, grain: false }, false)).toBe(1536);
 });
+
+it.each([1, 1.25, 1.5, 1.75, 2])('keeps Fit light and settles on source pixels at DPR %s', (dpr) => {
+  const fit = {
+    display: { width: 1200, height: 800 },
+    dpr,
+    fullDpi: false,
+    zoomMultiplier: 1,
+    original: { width: 6000, height: 4000 },
+    grain: false
+  };
+  expect(previewTargetResolution(fit)).toBe(1536);
+  const actual = { ...fit, display: { width: 6000 / dpr, height: 4000 / dpr } };
+  for (const fullDpi of [false, true]) {
+    expect(previewTargetResolution({ ...actual, fullDpi })).toBe(6000);
+    expect(previewTargetResolution({ ...actual, fullDpi, zoomMultiplier: 0.5 })).toBe(6000);
+    expect(previewTargetResolution({ ...actual, fullDpi, display: { width: 7200 / dpr, height: 4800 / dpr } })).toBe(
+      6000
+    );
+  }
+});
+
+it('judges actual pixels before scaling a portrait preview and keeps the reduced drag target', () => {
+  const actual = {
+    display: { width: 2000, height: 2999.9 },
+    dpr: 2,
+    fullDpi: false,
+    zoomMultiplier: 1,
+    original: { width: 4000, height: 6000 },
+    grain: false
+  };
+  expect(previewTargetResolution(actual)).toBe(6000);
+  expect(dragTargetResolution(actual, false)).toBe(3840);
+  expect(previewTargetResolution({ ...actual, display: { width: 1900, height: 2850 } })).toBe(3584);
+  expect(dragTargetResolution({ ...actual, grain: true }, false)).toBe(3840);
+  expect(dragTargetResolution({ ...actual, grain: true }, true)).toBe(6000);
+});

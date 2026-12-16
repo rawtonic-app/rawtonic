@@ -600,6 +600,10 @@ impl MultiView {
                     binding: 3,
                     resource: wgpu::BindingResource::TextureView(bindings.empty_overlay),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(bindings.empty_overlay),
+                },
             ],
         });
         CellTexture {
@@ -1141,6 +1145,7 @@ impl MultiView {
                     bg_secondary: background,
                     overlay_color: [0.0; 4],
                     overlay_mode: [0.0; 4],
+                    region: [0.0; 4],
                     box_rect: [0.0; 4],
                     split: [0.0; 4],
                 };
@@ -1470,6 +1475,7 @@ mod tests {
             bg_secondary: BG,
             overlay_color: [0.0; 4],
             overlay_mode: [0.0; 4],
+            region: [0.0; 4],
             box_rect: [0.0; 4],
             split: [0.0; 4],
         };

@@ -2905,7 +2905,7 @@
       "saveRelaunchFailed": "Les paramètres n’ont pas pu être enregistrés, Rawtonic n’a donc pas redémarré. Vérifiez qu’il reste de la place sur le disque et réessayez.",
       "smallThumbnailRes": "Résolution des vignettes de la grille",
       "smallThumbnailResDesc": "Résolution des vignettes affichées dans la grille de la bibliothèque.",
-      "staticDesc": "L'éditeur effectue le rendu de l'image à une résolution fixe. Ce mode est le plus rapide et le plus constant, ce qui le rend idéal pour le matériel moins puissant où une performance fluide est privilégiée par rapport à un zoom au pixel près.",
+      "staticDesc": "En dessous de 100 % de zoom, une résolution fixe économise les ressources. À partir de 100 %, tous les détails apparaissent dès que vous relâchez le curseur.",
       "staticPreviewRes": "Résolution d'aperçu statique",
       "staticPreviewResDesc": "Définit la résolution pour les aperçus statiques comme le mode recadrage, la correction de l'objectif et les outils de perspective. N'affecte pas l'aperçu principal de l'éditeur.",
       "threads": "Threads",
@@ -6374,7 +6374,7 @@
       "export": {
         "button": "Exporter",
         "buttonCount": "Exporter {{n}}",
-        "close": "Fermer les outils",
+        "close": "Fermer l’export",
         "progress": "Export {{current}} / {{total}}",
         "progressDenoising": "Export {{current}} / {{total}} · débruitage IA…",
         "progressSelecting": "Export {{current}} / {{total}} · sélections IA…",

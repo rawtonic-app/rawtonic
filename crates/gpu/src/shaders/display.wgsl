@@ -12,6 +12,7 @@ struct Transform {
     // Mask overlay: colour (rgb) and opacity (a); mode.x 0 none, 1 colour, 2 grayscale.
     overlay_color: vec4<f32>,
     overlay_mode: vec4<f32>,
+    region: vec4<f32>,
     // Screen area that may show the image; zero width means rect only.
     box_rect: vec4<f32>,
     // Before/after: x enabled, y screen divider, z 1 for top/bottom.
@@ -26,6 +27,7 @@ struct Transform {
 @group(0) @binding(2) var samp: sampler;
 // The active mask layer at the image's size (1×1 and unused without an overlay).
 @group(0) @binding(3) var overlay_tex: texture_2d<f32>;
+@group(0) @binding(4) var backdrop: texture_2d<f32>;
 // The split view's unedited render at its own resolution, covering the same
 // photograph rect as `tex` (1×1 and unused without a split).
 @group(1) @binding(0) var before_tex: texture_2d<f32>;
@@ -205,6 +207,24 @@ fn shade(in: VertexOutput) -> vec4<f32> {
         return sample_before(uv, screen);
     }
 
+    // A native zoom keeps just the visible pixels and a pan margin.
+    // Sample the last matching whole view beyond it until the pan settles.
+    if (transform.region.z > 0.5) {
+        var pixel = uv * transform.image_size;
+        if (transform.pixelated > 0.5) {
+            pixel = floor(pixel) + vec2<f32>(0.5);
+        } else if (shown_at_own_size(transform.image_size)) {
+            pixel = own_size_texel(screen);
+        }
+        let local = pixel - transform.region.xy;
+        if (any(local < vec2<f32>(0.0)) || any(local >= transform.texture_size)) {
+            if (transform.region.w < 0.5) {
+                return transform.bg_secondary;
+            }
+            return with_overlay(textureSampleLevel(backdrop, samp, uv, 0.0), uv);
+        }
+        return with_overlay(textureSampleLevel(tex, samp, local / transform.texture_size, 0.0), uv);
+    }
     let adjusted_uv = uv * (transform.image_size / transform.texture_size);
     let half_texel = vec2<f32>(0.5, 0.5) / transform.texture_size;
 

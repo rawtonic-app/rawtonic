@@ -3046,7 +3046,7 @@
       "saveRelaunchFailed": "Nie udało się zapisać preferencji, więc Rawtonic nie został uruchomiony ponownie. Sprawdź, czy na dysku jest miejsce, i spróbuj ponownie.",
       "smallThumbnailRes": "Rozdzielczość miniatur w siatce",
       "smallThumbnailResDesc": "Rozdzielczość miniatur wyświetlanych w siatce biblioteki.",
-      "staticDesc": "Edytor renderuje obraz w stałej rozdzielczości. Ten tryb jest najszybszy i najbardziej spójny, idealny dla słabszych komputerów, gdzie priorytetem jest płynne działanie a nie perfekcyjna jakość po zbliżeniu.",
+      "staticDesc": "Poniżej powiększenia 100% podgląd ma stałą rozdzielczość, aby oszczędzać zasoby. Przy powiększeniu 100% i większym po zwolnieniu suwaka widać wszystkie szczegóły.",
       "staticPreviewRes": "Rozdzielczość statycznego podglądu",
       "staticPreviewResDesc": "Określa rozdzielczość dla statycznych podglądów, takich jak tryb kadrowania i narzędzia perspektywy. Nie wpływa to na podgląd głównego edytora.",
       "threads": "Wątki",
@@ -6598,7 +6598,7 @@
       "export": {
         "button": "Eksport",
         "buttonCount": "Eksport {{n}}",
-        "close": "Zamknij narzędzia",
+        "close": "Zamknij eksport",
         "progress": "Eksport {{current}} / {{total}}",
         "progressDenoising": "Eksport {{current}} / {{total}} · odszumianie AI…",
         "progressSelecting": "Eksport {{current}} / {{total}} · zaznaczenia AI…",

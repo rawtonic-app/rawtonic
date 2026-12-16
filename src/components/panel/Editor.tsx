@@ -404,9 +404,7 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
     (size: RenderSize, fitScale: number) => {
       setEditor({
         displaySize: { width: size.width, height: size.height },
-        ...(osPlatform === 'linux'
-          ? { browserFullZoom: isFullPreviewZoom(size.scale, fitScale, window.devicePixelRatio || 1) }
-          : {})
+        browserFullZoom: isFullPreviewZoom(size.scale, fitScale, window.devicePixelRatio || 1)
       });
       if (size.scale) {
         const baseWidth = size.width / size.scale;
@@ -423,7 +421,7 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
         setEditor({ baseRenderSize: newSize });
       }
     },
-    [osPlatform, setEditor]
+    [setEditor]
   );
 
   const handleZoomed = useCallback(

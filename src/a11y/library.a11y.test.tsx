@@ -138,7 +138,7 @@ it('Export dialog, opened from the workspace, has no new accessibility violation
   await act(async () => useUIStore.getState().setPanel(Panel.Export));
   await act(async () => {});
   const dialog = screen.getByRole('dialog', { name: 'Export photos' });
-  expect(within(dialog).getByRole('button', { name: 'Close tools' })).toBeTruthy();
+  expect(within(dialog).getByRole('button', { name: 'Close export' })).toBeTruthy();
   dialog.querySelectorAll('details').forEach((group) => {
     group.open = true;
   });

@@ -2664,7 +2664,7 @@
       "saveRelaunchFailed": "設定を保存できなかったため、Rawtonic は再起動されませんでした。ディスクの空き容量を確認して、もう一度お試しください。",
       "smallThumbnailRes": "グリッドサムネイルの解像度",
       "smallThumbnailResDesc": "ライブラリのグリッドに表示されるサムネイルの解像度。",
-      "staticDesc": "画像を固定の解像度でレンダリングします。このモードは最も軽量かつ安定しており、ズーム精度よりも軽快な動作を優先する低スペック環境に最適です。",
+      "staticDesc": "ズームが100%未満のときは、プレビューを固定解像度で表示して負荷を抑えます。100%以上では、スライダーを離すと細部まで表示されます。",
       "staticPreviewRes": "静的プレビュー解像度",
       "staticPreviewResDesc": "切り抜き、レンズ補正、変形ツールなどを使用する際のプレビュー解像度を設定します。メインエディタのプレビューには影響しません。",
       "threads": "スレッド数",
@@ -5996,7 +5996,7 @@
       "export": {
         "button": "書き出し",
         "buttonCount": "書き出し {{n}}",
-        "close": "ツールを閉じる",
+        "close": "書き出しを閉じる",
         "progress": "書き出し中 {{current}} / {{total}}",
         "progressDenoising": "書き出し中 {{current}} / {{total}} · AI ノイズ除去…",
         "progressSelecting": "書き出し中 {{current}} / {{total}} · AI 選択範囲…",

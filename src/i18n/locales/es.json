@@ -2905,7 +2905,7 @@
       "saveRelaunchFailed": "No se pudieron guardar las configuración, así que Rawtonic no se ha reiniciado. Comprueba que haya espacio en el disco y vuelve a intentarlo.",
       "smallThumbnailRes": "Resolución de miniaturas de la cuadrícula",
       "smallThumbnailResDesc": "Resolución de las miniaturas mostradas en la cuadrícula de la biblioteca.",
-      "staticDesc": "El editor renderiza la imagen a una resolución fija. Este modo es el más rápido y consistente, ideal para hardware de gama baja donde se prioriza un rendimiento fluido sobre un zoom con precisión de píxeles perfectos.",
+      "staticDesc": "Por debajo del 100 % de zoom, la vista previa usa una resolución fija para ahorrar recursos. A partir del 100 %, muestra todos los detalles al soltar el deslizador.",
       "staticPreviewRes": "Resolución de vista previa estática",
       "staticPreviewResDesc": "Establece la resolución de las vistas previas estáticas como el modo de recorte, la corrección de lente y las herramientas de perspectiva. No afecta la vista previa del editor principal.",
       "threads": "Hilos",
@@ -6374,7 +6374,7 @@
       "export": {
         "button": "Exportar",
         "buttonCount": "Exportar {{n}}",
-        "close": "Cerrar herramientas",
+        "close": "Cerrar exportación",
         "progress": "Exportando {{current}} / {{total}}",
         "progressDenoising": "Exportando {{current}} / {{total}} · reducción de ruido con IA…",
         "progressSelecting": "Exportando {{current}} / {{total}} · selecciones con IA…",
