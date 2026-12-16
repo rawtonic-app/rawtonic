@@ -18,10 +18,11 @@
 //!   p95 reaches 2.11-6.21 L*).
 //! - Luminance-neutrality rules (`NEUTRAL_SLIDER_RULES`, Texture `<= 1.5 L*`,
 //!   Saturation `<= 2.0 L*`) enforce chosen luminance-neutrality targets on our
-//!   moderate-saturation synthetic scenes; Camera Raw's real-photo per-band
-//!   medians are <= 0.95 L*, while real-photo p95 tails reach up to 3.31 L*
-//!   (Texture +100 at +2 EV, `sh(15..35)`) and 5.03 L* (Saturation +100 at
-//!   +2 EV, `hi(65..85)`) on saturated or near-clipped scenes.
+//!   moderate-saturation synthetic scenes; across eligible SLIDE1 photos
+//!   (photos with enough pixels in the given band), Camera Raw's per-band
+//!   medians are <= 0.95 L*, while p95 across eligible SLIDE1 photos reaches
+//!   3.31 L* (Texture +100 at +2 EV, `sh(15..35)`, 18 photos) and 5.03 L*
+//!   (Saturation +100 at +2 EV, `hi(65..85)`, 21 photos).
 //!
 //! Scenes are three small synthetic linear-sRGB scenes (256 x 160, no private
 //! photos, no external files) covering balanced, low-key backlit, and high-key
@@ -296,9 +297,9 @@ const LEAKAGE_RULES: &[LeakageRule] = &[
 ];
 
 /// Luminance-neutrality targets for Texture and Saturation: chosen synthetic
-/// bounds (stricter than Camera Raw's real-photo p95 tails on saturated or
-/// near-clipped photos) asserting that mean L* stays stable across all five
-/// tonal bands on our moderate-saturation synthetic scenes.
+/// bounds (stricter than Camera Raw's p95 across eligible SLIDE1 photos)
+/// asserting that mean L* stays stable across all five tonal bands on our
+/// moderate-saturation synthetic scenes.
 struct NeutralSliderRule {
     id: &'static str,
     exposure: f64,
