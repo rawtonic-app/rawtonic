@@ -2205,14 +2205,23 @@ const CR_KEY_LOWER_EXPONENT: f32 = 0.8;
 
 // (K − K0, R − R0), limited; 0 without a key.
 fn cr_key_offset() -> vec2<f32> {
+    // Without Exposure: Camera Raw's lift at Exposure +1 rose by what the
+    // display-level response already gives (20 cameras); adding Exposure
+    // to the key doubled that.
+    return cr_key_offset_at(0.0);
+}
+
+// `cr_key_offset` with `exposure` EV added to the key. Lowered Shadows
+// reads the key after Exposure, as Camera Raw does (the same final
+// brightness from the camera or the slider darkens alike, CRSER1): without
+// it Shadows −50 at Exposure +2 darkened the shadows by 2 L*, Camera Raw
+// by 11 (notes: benchmark-results/tonepost1-2026-12-16).
+fn cr_key_offset_at(exposure: f32) -> vec2<f32> {
     let key = adjustments.global.image_key;
     if (key <= 0.0) {
         return vec2<f32>(0.0);
     }
-    // Without Exposure: Camera Raw's lift at Exposure +1 rose by what the
-    // display-level response already gives (20 cameras); adding Exposure
-    // to the key doubled that.
-    let k = log2(key) + adjustments.global.baseline_exposure - log2(CAMERA_RAW_BLACK_NEUTRAL);
+    let k = log2(key) + adjustments.global.baseline_exposure + exposure - log2(CAMERA_RAW_BLACK_NEUTRAL);
     let r = log2(key / max(adjustments.global.image_key_low, CR_RANGE_FLOOR));
     return vec2<f32>(
         clamp(k - CR_KEY0, -CR_KEY_RANGE, CR_KEY_RANGE),
@@ -3018,7 +3027,7 @@ fn camera_raw_shadows_blacks_gain_unordered(level_luma: f32, sh: f32, bl: f32) -
         // Lowering Shadows: the measured response, made image-adaptive,
         // and corrected where it darkened more than Camera Raw.
         let q = cr_wide_position(level_luma);
-        let adapted = -cr_wide(q, 1u) * pow(-shadows, CR_KEY_LOWER_EXPONENT) * cr_key_offset().x
+        let adapted = -cr_wide(q, 1u) * pow(-shadows, CR_KEY_LOWER_EXPONENT) * cr_key_offset_at(adjustments.global.exposure).x
             + cr_two_point(cr_wide(q, 7u), cr_wide(q, 8u), shadows);
         // Lowering keeps at least a quarter of its darkening (a low-key
         // frame would otherwise turn it into a lift).
@@ -11578,14 +11587,28 @@ fn camera_raw_scene_black() -> bool {
 // The neutral look's black point scales with Exposure, so Exposure acts
 // 1:1 in the deepest tones. From renderVersion 10 this is the black only
 // the tone sliders place their tables and order guards by (they were
-// fitted to it); the base tone ramps from `camera_raw_scene_black_level`.
+// fitted to it at Exposure 0); the base tone ramps from
+// `camera_raw_scene_black_level`, which follows a quarter of Exposure, and
+// so does this one for raised Exposure. Following it 1:1 kept the sliders'
+// tones where they were before Exposure: at +2 EV a midtone of the result
+// read as a deep shadow, so Contrast −50 lifted it by 7 L* (Camera Raw:
+// −0.5) and Blacks +50 the midtones by 8 L* (Camera Raw: 4). Lowered
+// Exposure keeps the 1:1 black: there Contrast and Blacks were within
+// about 1 L* of Camera Raw, a quarter made Contrast −100 0.4 L* worse and
+// turned Shadows −100's tones over at the base's soft toe (GPU test
+// `camera_raw_tone_sliders_keep_tones_in_order`; notes: benchmark-results/
+// slide1-2026-12-15, tonepost1-2026-12-16).
 fn camera_raw_black() -> f32 {
     // DNG DefaultBlackRender = None: no black subtraction.
     if (adjustments.global.profile_curve[15].z > 0.5) {
         return 0.0;
     }
     if (adjustments.global.profile_curve[15].w > 1.5) {
-        return min(CAMERA_RAW_BLACK_NEUTRAL * exp2(adjustments.global.exposure), 0.05);
+        var ev = adjustments.global.exposure;
+        if (camera_raw_scene_black() && ev > 0.0) {
+            ev *= CR_SCENE_BLACK_FOLLOW;
+        }
+        return min(CAMERA_RAW_BLACK_NEUTRAL * exp2(ev), 0.05);
     }
     return CAMERA_RAW_BLACK;
 }

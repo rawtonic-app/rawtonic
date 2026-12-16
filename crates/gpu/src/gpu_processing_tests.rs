@@ -908,6 +908,107 @@ fn tone_version_26_lifts_raised_shadows_less_after_lowered_exposure() {
 }
 
 #[test]
+#[ignore = "requires a native GPU; tone sliders after Exposure act on the tones the photo shows (TONEPOST1)"]
+fn camera_raw_tone_sliders_read_the_exposed_tones() {
+    let context = context();
+    let (width, height) = (1024u32, 8u32);
+    // A grey ramp from 2^-13 to 2^1 scene luminance, evenly in EV.
+    let levels: Vec<f32> = (0..height)
+        .flat_map(|_| {
+            (0..width).map(|x| (2.0f32).powf(-13.0 + 14.0 * x as f32 / (width - 1) as f32))
+        })
+        .collect();
+    let view = grey_texture(&context, width, height, &levels);
+    let processor = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
+    // L* of the middle row under the Camera Raw look of renderVersion 10
+    // (scene black), as RAW files render.
+    let lstar = |recipe: serde_json::Value| -> Vec<f64> {
+        let mut adjustments = raw_look_adjustments(&recipe, (3, 2.0));
+        adjustments.global.profile_curve[15][0] = 1.0;
+        let (pixels, ..) = processor
+            .run(
+                &view,
+                width,
+                height,
+                RenderRequest {
+                    adjustments,
+                    mask_bitmaps: &[],
+                    lut: None,
+                    roi: None,
+                },
+                false,
+                RenderOutputPrecision::SixteenBit,
+            )
+            .unwrap();
+        let RenderedPixels::U16(pixels) = pixels else {
+            unreachable!()
+        };
+        let row = (height / 2 * width * 4) as usize;
+        pixels[row..row + width as usize * 4]
+            .chunks(4)
+            .map(|p| lstar_of_codes(&[p[0], p[1], p[2]]))
+            .collect()
+    };
+    // The slider's change at each column, by the column's L* without it.
+    let change = |exposure: f64, slider: &str, amount: f64| -> Vec<(f64, f64)> {
+        let mut recipe = json!({"exposure": exposure, "imageKey": 0.37, "imageKeyLow": 0.02});
+        let base = lstar(recipe.clone());
+        recipe[slider] = json!(amount);
+        let moved = lstar(recipe);
+        base.iter().zip(&moved).map(|(b, m)| (*b, m - b)).collect()
+    };
+    // The change at L* `at` (the ramp rises, so interpolate).
+    let at = |curve: &[(f64, f64)], at: f64| -> f64 {
+        let i = curve.iter().position(|(l, _)| *l >= at).unwrap();
+        let ((l0, d0), (l1, d1)) = (curve[i - 1], curve[i]);
+        d0 + (d1 - d0) * (at - l0) / (l1 - l0).max(1e-9)
+    };
+    // Contrast and Blacks move a tone of the result alike after Exposure +2
+    // as at Exposure 0 (Camera Raw over 21 photos: within 0.6 L* in every
+    // band). Read at their slider black 1:1 with Exposure, a midtone after
+    // +2 EV was a deep shadow to them: on this ramp Contrast −50 moved L* 50
+    // by +8.7 after +2 EV against +0.2 at 0 (4 to 8.5 L* apart at every
+    // level checked), with the black following Exposure as the base's does
+    // at most 1.8 apart (the base's own black follows it a little
+    // differently, by the file's baseline). Contrast −100 keeps up to 3.5
+    // apart (on photos main lifted L* 35–65 by 11.4 at +2 EV, Camera Raw
+    // −1.0; the rest is an open gap, notes: benchmark-results/
+    // tonepost1-2026-12-16), so the limit is 2 L* per 50 of the slider.
+    let mut failures = Vec::new();
+    for (slider, amount) in [
+        ("contrast", -50.0),
+        ("contrast", -100.0),
+        ("blacks", 50.0),
+        ("blacks", -50.0),
+    ] {
+        let flat = change(0.0, slider, amount);
+        let exposed = change(2.0, slider, amount);
+        for l in [25.0, 40.0, 50.0, 60.0, 75.0] {
+            let (d0, d2) = (at(&flat, l), at(&exposed, l));
+            if (d2 - d0).abs() >= 2.0 * amount.abs() / 50.0 {
+                failures.push(format!(
+                    "{slider} {amount} at L* {l}: {d2:.2} after Exposure +2, {d0:.2} at Exposure 0"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    // Lowered Shadows reads the photo's key after Exposure: a frame made
+    // 2 EV brighter by the slider darkens its shadows more, as Camera Raw
+    // does (−50 at +2: −10.6 L* in L* 15–35 against −4.9 at Exposure 0;
+    // here −11.5 against −6.0 at L* 25, before −2.3).
+    let flat = change(0.0, "shadows", -50.0);
+    let exposed = change(2.0, "shadows", -50.0);
+    for l in [25.0, 35.0, 45.0] {
+        let (d0, d2) = (at(&flat, l), at(&exposed, l));
+        assert!(
+            d2 < 1.5 * d0 && d2 < -1.0,
+            "Shadows −50 at L* {l}: {d2:.2} after Exposure +2, {d0:.2} at Exposure 0"
+        );
+    }
+}
+
+#[test]
 fn shadows_version_27_compiles_only_for_its_recipes() {
     let adjustments =
         |profile: serde_json::Value| get_all_adjustments_from_json(&profile, true, Some(1));
