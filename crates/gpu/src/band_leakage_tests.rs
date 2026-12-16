@@ -5,13 +5,23 @@
 //! shadows and lower midtones down, or Contrast -50 at Exposure +2 lifting the
 //! midtones because the pivot read pre-exposure levels).
 //!
-//! Limits were measured once on Adobe Camera Raw 19.0 renders across the 21
-//! SLIDE1 photographs (20 diverse non-DNG validation RAWs plus one backlit
-//! indoor portrait; notes: `benchmark-results/slide1-2026-12-15/REPORT.md`,
-//! section "Input für GATECOMBO1", `analysis_phase1.json` and
-//! `analysis_phase2.json`). Each limit adds a safety margin above Camera Raw's
-//! 95th-percentile leakage so general scenes pass while broad cross-band spill
-//! fails immediately.
+//! Limits are anchored to Adobe Camera Raw 19.0 renders across the 21 SLIDE1
+//! photographs (20 diverse non-DNG validation RAWs plus one backlit indoor
+//! portrait; notes: `benchmark-results/slide1-2026-12-15/REPORT.md`, section
+//! "Input für GATECOMBO1", `analysis_phase1.json` and `analysis_phase2.json`).
+//! - Off-band tone-slider rules (`LEAKAGE_RULES`, Highlights/Shadows/Whites/
+//!   Blacks) add a safety margin above Camera Raw's 95th-percentile leakage so
+//!   general scenes pass while broad cross-band spill fails immediately.
+//! - Contrast rules (`ct-*`, `balanced_only: true`) enforce a stricter chosen
+//!   midtone-pivot stability target (`<= 2.5 L*`) on a symmetric scene around
+//!   L* 50 (on real asymmetric photos Camera Raw's median is 0.84-1.48 L* while
+//!   p95 reaches 2.11-6.21 L*).
+//! - Luminance-neutrality rules (`NEUTRAL_SLIDER_RULES`, Texture `<= 1.5 L*`,
+//!   Saturation `<= 2.0 L*`) enforce chosen luminance-neutrality targets on our
+//!   moderate-saturation synthetic scenes; Camera Raw's real-photo per-band
+//!   medians are <= 0.95 L*, while real-photo p95 tails reach up to 3.31 L*
+//!   (Texture +100 at +2 EV, `sh(15..35)`) and 5.03 L* (Saturation +100 at
+//!   +2 EV, `hi(65..85)`) on saturated or near-clipped scenes.
 //!
 //! Scenes are three small synthetic linear-sRGB scenes (256 x 160, no private
 //! photos, no external files) covering balanced, low-key backlit, and high-key
@@ -261,7 +271,7 @@ const LEAKAGE_RULES: &[LeakageRule] = &[
         band: ToneBand::Mid35To65,
         limit_lstar: 2.5,
         balanced_only: true,
-        cr_source: "CR 19.0 median = 1.10 L*, p95 = 2.11 L* (SLIDE1 21 photos, e0_ct_m50 mid)",
+        cr_source: "chosen balanced-scene target <= 2.5 L*; CR 19.0 med = 1.10, p95 = 2.11 L* (SLIDE1 21 photos, e0_ct_m50 mid)",
     },
     LeakageRule {
         id: "ct-50@e+2",
@@ -271,7 +281,7 @@ const LEAKAGE_RULES: &[LeakageRule] = &[
         band: ToneBand::Mid35To65,
         limit_lstar: 2.5,
         balanced_only: true,
-        cr_source: "CR 19.0 median = 0.84 L* (SLIDE1 21 photos, ep2_ct_m50 mid; SLIDE1 limit <= 2.5)",
+        cr_source: "chosen balanced-scene target <= 2.5 L*; CR 19.0 med = 0.84, p95 = 3.39 L* (SLIDE1 21 photos, ep2_ct_m50 mid)",
     },
     LeakageRule {
         id: "ct-100@e+2",
@@ -281,12 +291,14 @@ const LEAKAGE_RULES: &[LeakageRule] = &[
         band: ToneBand::Mid35To65,
         limit_lstar: 2.5,
         balanced_only: true,
-        cr_source: "CR 19.0 median = 1.48 L* (SLIDE1 21 photos, ep2_ct_m100 mid; SLIDE1 limit <= 2.5)",
+        cr_source: "chosen balanced-scene target <= 2.5 L*; CR 19.0 med = 1.48, p95 = 6.21 L* (SLIDE1 21 photos, ep2_ct_m100 mid)",
     },
 ];
 
-/// Luminance-neutral sliders (Texture and Saturation): must not shift the mean
-/// L* of any of the five tonal bands beyond `limit_lstar`.
+/// Luminance-neutrality targets for Texture and Saturation: chosen synthetic
+/// bounds (stricter than Camera Raw's real-photo p95 tails on saturated or
+/// near-clipped photos) asserting that mean L* stays stable across all five
+/// tonal bands on our moderate-saturation synthetic scenes.
 struct NeutralSliderRule {
     id: &'static str,
     exposure: f64,
@@ -303,7 +315,7 @@ const NEUTRAL_SLIDER_RULES: &[NeutralSliderRule] = &[
         slider: "structure",
         amount: 100.0,
         limit_lstar: 1.5,
-        cr_source: "CR 19.0 p95 <= 1.50 L* across bands (SLIDE1 21 photos, e0_tx_p100)",
+        cr_source: "chosen target <= 1.5 L*; CR 19.0 max-band med = 0.54, p95 = 1.48 L* in deep_sh (SLIDE1 21 photos, e0_tx_p100)",
     },
     NeutralSliderRule {
         id: "tx-100@e0",
@@ -311,7 +323,7 @@ const NEUTRAL_SLIDER_RULES: &[NeutralSliderRule] = &[
         slider: "structure",
         amount: -100.0,
         limit_lstar: 1.5,
-        cr_source: "CR 19.0 p95 <= 1.14 L* across bands (SLIDE1 21 photos, e0_tx_m100)",
+        cr_source: "chosen target <= 1.5 L*; CR 19.0 max-band med = 0.43, p95 = 1.15 L* in hi (SLIDE1 21 photos, e0_tx_m100)",
     },
     NeutralSliderRule {
         id: "tx+100@e+2",
@@ -319,7 +331,7 @@ const NEUTRAL_SLIDER_RULES: &[NeutralSliderRule] = &[
         slider: "structure",
         amount: 100.0,
         limit_lstar: 1.5,
-        cr_source: "CR 19.0 p95 <= 2.40 L* across bands (SLIDE1 21 photos, ep2_tx_p100)",
+        cr_source: "chosen target <= 1.5 L*; CR 19.0 max-band med = 0.76, p95 = 3.31 L* in sh(15..35) (SLIDE1 21 photos, ep2_tx_p100)",
     },
     NeutralSliderRule {
         id: "tx-100@e+2",
@@ -327,7 +339,7 @@ const NEUTRAL_SLIDER_RULES: &[NeutralSliderRule] = &[
         slider: "structure",
         amount: -100.0,
         limit_lstar: 1.5,
-        cr_source: "CR 19.0 p95 <= 2.08 L* across bands (SLIDE1 21 photos, ep2_tx_m100)",
+        cr_source: "chosen target <= 1.5 L*; CR 19.0 max-band med = 0.91, p95 = 2.61 L* in sh(15..35) (SLIDE1 21 photos, ep2_tx_m100)",
     },
     NeutralSliderRule {
         id: "sa+100@e0",
@@ -335,7 +347,7 @@ const NEUTRAL_SLIDER_RULES: &[NeutralSliderRule] = &[
         slider: "saturation",
         amount: 100.0,
         limit_lstar: 2.0,
-        cr_source: "CR 19.0 p95 <= 2.17 L* across bands (SLIDE1 21 photos, e0_sa_p100)",
+        cr_source: "chosen target <= 2.0 L*; CR 19.0 max-band med = 0.48, p95 = 2.53 L* in hi(65..85) (SLIDE1 21 photos, e0_sa_p100)",
     },
     NeutralSliderRule {
         id: "sa-100@e0",
@@ -343,7 +355,7 @@ const NEUTRAL_SLIDER_RULES: &[NeutralSliderRule] = &[
         slider: "saturation",
         amount: -100.0,
         limit_lstar: 2.0,
-        cr_source: "CR 19.0 p95 <= 1.09 L* across bands (SLIDE1 21 photos, e0_sa_m100)",
+        cr_source: "chosen target <= 2.0 L*; CR 19.0 max-band med = 0.31, p95 = 1.26 L* in hi(65..85) (SLIDE1 21 photos, e0_sa_m100)",
     },
     NeutralSliderRule {
         id: "sa+100@e+2",
@@ -351,7 +363,7 @@ const NEUTRAL_SLIDER_RULES: &[NeutralSliderRule] = &[
         slider: "saturation",
         amount: 100.0,
         limit_lstar: 2.0,
-        cr_source: "CR 19.0 p95 <= 2.73 L* across bands (SLIDE1 21 photos, ep2_sa_p100)",
+        cr_source: "chosen target <= 2.0 L*; CR 19.0 max-band med = 0.95, p95 = 5.03 L* in hi(65..85) (SLIDE1 21 photos, ep2_sa_p100)",
     },
     NeutralSliderRule {
         id: "sa-100@e+2",
@@ -359,7 +371,7 @@ const NEUTRAL_SLIDER_RULES: &[NeutralSliderRule] = &[
         slider: "saturation",
         amount: -100.0,
         limit_lstar: 2.0,
-        cr_source: "CR 19.0 p95 <= 1.47 L* across bands (SLIDE1 21 photos, ep2_sa_m100)",
+        cr_source: "chosen target <= 2.0 L*; CR 19.0 max-band med = 0.46, p95 = 2.83 L* in hi(65..85) (SLIDE1 21 photos, ep2_sa_m100)",
     },
 ];
 
