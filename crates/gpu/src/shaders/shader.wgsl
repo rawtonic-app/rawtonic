@@ -2731,6 +2731,22 @@ fn pre_tonemap_blacks(bl_in: f32, is_raw: u32) -> f32 {
     return select(bl_in, 0.0, blacks_v9_active(bl_in, is_raw));
 }
 
+fn apply_phone_default_black_point(color: vec3<f32>, t_blacks: f32, is_raw: u32) -> vec3<f32> {
+    if (!ENABLE_TONE || adjustments.global.phone_defaults == 0u || !base_look_is_camera_raw() || is_raw != 1u) {
+        return color;
+    }
+    let ph_bl = select(t_blacks + PHONE_DEFAULT_BLACKS, PHONE_DEFAULT_BLACKS, t_blacks <= 0.0);
+    if (blacks_v9_active(ph_bl, is_raw)) {
+        if (BLACKS_V16 && adjustments.global.tone_version > 17.5) {
+            return blacks_v18_black_point(color, clamp(-ph_bl * 0.4, 0.0, 2.0));
+        } else if (BLACKS_V16 && adjustments.global.tone_version > 15.5) {
+            return blacks_v16_black_point(color, clamp(-ph_bl * 0.4, 0.0, 1.0));
+        }
+        return blacks_v9_black_point(color, clamp(-ph_bl * 0.4, 0.0, 1.0));
+    }
+    return color;
+}
+
 fn apply_phone_default_post_tone(color: vec3<f32>, t_whites: f32, t_blacks: f32, is_raw: u32) -> vec3<f32> {
     if (!ENABLE_TONE || adjustments.global.phone_defaults == 0u || !base_look_is_camera_raw() || is_raw != 1u) {
         return color;
@@ -2740,17 +2756,7 @@ fn apply_phone_default_post_tone(color: vec3<f32>, t_whites: f32, t_blacks: f32,
     if (ph_wh > 0.0 && adjustments.global.tone_version > 7.5) {
         c = whites_v8_white_point(c, clamp(ph_wh * 0.3, 0.0, 1.0));
     }
-    let ph_bl = select(t_blacks + PHONE_DEFAULT_BLACKS, PHONE_DEFAULT_BLACKS, t_blacks <= 0.0);
-    if (blacks_v9_active(ph_bl, is_raw)) {
-        if (BLACKS_V16 && adjustments.global.tone_version > 17.5) {
-            c = blacks_v18_black_point(c, clamp(-ph_bl * 0.4, 0.0, 2.0));
-        } else if (BLACKS_V16 && adjustments.global.tone_version > 15.5) {
-            c = blacks_v16_black_point(c, clamp(-ph_bl * 0.4, 0.0, 1.0));
-        } else {
-            c = blacks_v9_black_point(c, clamp(-ph_bl * 0.4, 0.0, 1.0));
-        }
-    }
-    return c;
+    return apply_phone_default_black_point(c, t_blacks, is_raw);
 }
 
 fn whites_cr_quad_shoulder(x: f32, k: f32) -> f32 {
@@ -2776,8 +2782,8 @@ fn whites_cr_gain(gf: f32, alpha: f32, p: f32, y99: f32) -> f32 {
 fn whites_cr_channel(l: f32, amount: f32, g50: f32, g100: f32) -> f32 {
     let y50 = max(l, whites_cr_quad_shoulder(g50 * l, WHITES_CR_P50_K));
     if (amount <= 0.5) {
-        // Convex travel on [0, 50] matching Camera Raw's measured Whites pace
-        // (p = 2.5 keeps 0 and +50 exact while preventing +30 over-lift in hlshwb).
+        // Convex travel on [0, 50]: keeps 0 and +50 exact; p = 2.5 calibrated on
+        // the val hlshwb (+30) recipe to avoid over-lifting combined highlight recovery.
         let t = clamp(amount * 2.0, 0.0, 1.0);
         return mix(l, y50, pow(t, 2.5));
     }
@@ -2892,8 +2898,8 @@ fn blacks_cr_eval(l: f32, b: f32, tau: f32, g: f32) -> f32 {
 fn blacks_cr_channel(l: f32, amount: f32, b50: f32, b100: f32) -> f32 {
     let y50 = min(l, blacks_cr_eval(l, b50, BLACKS_CR_M50_TAU, BLACKS_CR_M50_G));
     if (amount <= 0.5) {
-        // Smooth concave Hermite on [0, -50] (finite slope 1.35 at 0, 0.65 at -50;
-        // keeps 0 and -50 exact while matching Camera Raw's -30 shadow pull in hlshwb).
+        // Smooth concave blend on [0, -50] (finite slope 1.35 at 0, 0.65 at -50):
+        // keeps 0 and -50 exact; tuned on the val hlshwb (-30) recipe.
         let t = clamp(amount * 2.0, 0.0, 1.0);
         let t_eff = t * (1.0 + 0.35 * (1.0 - t));
         return mix(l, y50, t_eff);
@@ -12949,7 +12955,7 @@ fn lut_amount(base: vec3<f32>, lut: vec3<f32>, amount: f32) -> vec3<f32> {
 // The look's white/black points where tone versions no longer move its input:
 // they act on the look's colour too.
 fn scene_look_black_point(lut_color: vec3<f32>, t_whites: f32, t_blacks: f32, t_exposure: f32, is_raw: u32) -> vec3<f32> {
-    var color = apply_phone_default_post_tone(lut_color, t_whites, t_blacks, is_raw);
+    var color = apply_phone_default_black_point(lut_color, t_blacks, is_raw);
     if (ENABLE_TONE && whites_cr_curve_active(t_whites, is_raw)) {
         color = whites_cr_curve(color, clamp(t_whites * 0.3, 0.0, 1.0));
     }
