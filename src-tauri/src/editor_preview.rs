@@ -2786,6 +2786,33 @@ fn fit_color_noise_base(
     )
 }
 
+/// A settled native region of the full decode: the Fit view's colour noise
+/// render input is built behind it (`color_noise_view::want_ahead_of_fit`).
+fn want_fit_input_ahead(
+    develop: &DevelopSession,
+    loaded_image: &LoadedImage,
+    adjustments: &rawtonic_engine::image_processing::PreparedAdjustments,
+    recipe: &serde_json::Value,
+    full_dims: (u32, u32),
+    number: u64,
+) {
+    if !crate::color_noise_view::enabled()
+        || !crate::color_noise_view::applies(adjustments, recipe, loaded_image.is_raw)
+        || loaded_image.image.dimensions() != full_dims
+    {
+        return;
+    }
+    crate::color_noise_view::want_ahead_of_fit(
+        &develop.color_noise_view,
+        &adjustments.global,
+        recipe,
+        loaded_image.is_raw,
+        &loaded_image.image,
+        &loaded_image.path,
+        number,
+    );
+}
+
 struct PreviewJobContext<'a> {
     /// Window services are absent for a headless preview render.
     app_handle: Option<&'a tauri::AppHandle>,
@@ -3304,6 +3331,16 @@ fn process_preview_job(
     let frame_number = develop.color_noise_view.note_frame();
     if native_region && pixel_roi.is_some() && !is_interactive {
         develop.color_noise_view.note_native_region(frame_number);
+        if !crop_edit && source_scale >= 1.0 && !interim && draft_dim.is_none() && !base_draft {
+            want_fit_input_ahead(
+                develop,
+                &loaded_image,
+                &final_adjustments,
+                &adjustments_clone,
+                full_dims,
+                frame_number,
+            );
+        }
     }
     let corrected_base = fit_color_noise_base(
         develop,

@@ -224,9 +224,9 @@ impl DevelopSession {
     /// The warped mask image is kept when `keep_warp`: a background mask run
     /// holds it for its own run anyway (dropping the cache's reference frees
     /// nothing) and the next frame's masks need it again. Such a run keeps
-    /// the fit view's colour noise inputs too (`ColorNoiseView`: the
-    /// render inputs and, on integrated GPUs, the kept upload of about
-    /// 0.19 GB at 24 MP): the subject mask computed ahead when a photo opens
+    /// the fit view's colour noise upload too (`ColorNoiseView`: on
+    /// integrated GPUs the kept upload of about 0.19 GB at 24 MP; every
+    /// release keeps the small render inputs): the subject mask computed ahead when a photo opens
     /// on a Radeon 680M dropped them, so the first typed Color change
     /// uploaded again (1.69–1.75 s instead of 0.76–0.85 s; notes:
     /// benchmark-results/tpx8-2026-11-22/REPORT.md).
@@ -244,7 +244,8 @@ impl DevelopSession {
         *lock_recover(&self.full_transformed_cache) = None;
         *lock_recover(&self.negative_draft_scan) = None;
         if !keep_warp {
-            self.color_noise_view.clear();
+            // The small fit view inputs stay (`ColorNoiseView::release`).
+            self.color_noise_view.release();
         }
     }
 

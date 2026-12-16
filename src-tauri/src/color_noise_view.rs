@@ -157,6 +157,18 @@ struct FitFallback {
     restore_at: Option<u64>,
 }
 
+/// The photograph and render input size of the last Fit frame. A settled
+/// native region builds that input ahead (`want_ahead_of_fit`), so the first
+/// Fit frame after it is final (PRV100D).
+struct FitView {
+    source: Weak<DynamicImage>,
+    path: String,
+    dims: (u32, u32),
+    /// A build ahead failed for this setting while its region was current
+    /// (no memory): regions do not try again until the next Fit frame.
+    ahead_failed: Option<Key>,
+}
+
 /// A fit view's base made from a render input, for the base it replaces.
 struct CorrectedBase {
     base: Weak<DynamicImage>,
@@ -188,8 +200,10 @@ struct Wanted {
     recipe: serde_json::Value,
     dims: (u32, u32),
     /// The preview frame it was wanted for (`ColorNoiseView::note_frame`)
-    /// and that frame to render again; None for the split view's before.
-    frame: Option<(u64, Refresh)>,
+    /// and that frame to render again: none for a settled native region,
+    /// which wants the Fit view's input ahead (`want_ahead_of_fit`); None
+    /// for the split view's before.
+    frame: Option<(u64, Option<Refresh>)>,
 }
 
 #[derive(Default)]
@@ -220,6 +234,7 @@ pub(crate) struct SplitBeforeRequest {
 pub struct ColorNoiseView {
     inputs: Mutex<Vec<RenderInput>>,
     fallback: Mutex<Option<FitFallback>>,
+    fit_view: Mutex<Option<FitView>>,
     corrected: Mutex<Vec<CorrectedBase>>,
     builds: Mutex<Builds>,
     /// Preview frames rendered so far (`note_frame`): a render input's frame
@@ -254,6 +269,17 @@ impl ColorNoiseView {
         lock_recover(&self.corrected).clear();
         self.kept_input.clear();
         self.revision.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Gives memory back before a shader compile or under memory pressure:
+    /// the kept full-size upload and the bases that rebuild from an input
+    /// in the frame. The inputs stay. Each holds the fit view's pre-crop size
+    /// (13 MB at 1280x853), while building one again takes the full decode's
+    /// upload and seconds of GPU work (1.25-1.33 s on a Radeon 680M at 24 MP,
+    /// WINQA10). A return from 100 % then had to show Fit twice.
+    pub fn release(&self) {
+        lock_recover(&self.corrected).clear();
+        self.kept_input.clear();
     }
 
     fn has_wanted(&self) -> bool {
@@ -334,8 +360,21 @@ impl ColorNoiseView {
         let Some((number, refresh)) = &wanted.frame else {
             return;
         };
+        if *number != self.frames.load(Ordering::SeqCst) {
+            return;
+        }
+        let Some(refresh) = refresh else {
+            // A build ahead of Fit: the return to Fit may still find room.
+            if let Some(fit) = lock_recover(&self.fit_view)
+                .as_mut()
+                .filter(|fit| fit.source.ptr_eq(&wanted.source) && fit.path == wanted.path)
+            {
+                fit.ahead_failed = Some(wanted.key);
+            }
+            return;
+        };
         let mut fallback = lock_recover(&self.fallback);
-        if refresh.native && *number == self.frames.load(Ordering::SeqCst) {
+        if refresh.native {
             *fallback = Some(FitFallback {
                 source: wanted.source.clone(),
                 path: wanted.path.clone(),
@@ -547,6 +586,12 @@ pub(crate) fn corrected_base(
     // the restored image seconds later and compete with the first drag.
     // An available correction always wins. Split befores have no number.
     if let Some(number) = frame.number {
+        *lock_recover(&view.fit_view) = Some(FitView {
+            source: source.clone(),
+            path: frame.path.to_owned(),
+            dims,
+            ahead_failed: None,
+        });
         let mut fallback = lock_recover(&view.fallback);
         if input.is_none()
             && fallback.as_ref().is_some_and(|old| {
@@ -564,24 +609,14 @@ pub(crate) fn corrected_base(
         *fallback = None;
     }
     let Some(input) = input else {
-        let recipe = match frame.recipe.as_object() {
-            Some(recipe) => serde_json::Value::Object(
-                recipe
-                    .iter()
-                    .filter(|(key, _)| key.as_str() != "faceRetouch")
-                    .map(|(key, value)| (key.clone(), value.clone()))
-                    .collect(),
-            ),
-            None => frame.recipe.clone(),
-        };
         view.want(Wanted {
             source,
             path: frame.path.to_string(),
             key,
             global: *global,
-            recipe,
+            recipe: build_recipe(frame.recipe),
             dims,
-            frame: frame.number.map(|number| (number, refresh())),
+            frame: frame.number.map(|number| (number, Some(refresh()))),
         });
         return None;
     };
@@ -621,6 +656,72 @@ pub(crate) fn corrected_base(
             None
         }
     }
+}
+
+/// The recipe a build takes: Face Retouch runs on the reduced input later.
+fn build_recipe(recipe: &serde_json::Value) -> serde_json::Value {
+    match recipe.as_object() {
+        Some(recipe) => serde_json::Value::Object(
+            recipe
+                .iter()
+                .filter(|(key, _)| key.as_str() != "faceRetouch")
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect(),
+        ),
+        None => recipe.clone(),
+    }
+}
+
+/// A settled native region (100 % and closer) of the photograph the last
+/// Fit frame showed wants that Fit view's render input for its own colour
+/// noise setting, with no frame to render again. The return to Fit then
+/// finds it, and its first frame is final; before, the input was built
+/// only after that frame and replaced it 1.9-2.1 s later (WINQA10, 24 MP on
+/// a Radeon 680M). It builds once the region stayed settled for
+/// [`BUILD_IDLE`], as speculative work in the memory budget; a pan or a
+/// drag stops it like any newer frame, and the next settled region wants
+/// it again. Not after a Fit build or a build ahead found no memory
+/// (`FitFallback`, `FitView::ahead_failed`).
+pub(crate) fn want_ahead_of_fit(
+    view: &ColorNoiseView,
+    global: &GlobalAdjustments,
+    recipe: &serde_json::Value,
+    is_raw: bool,
+    source: &Arc<DynamicImage>,
+    path: &str,
+    number: u64,
+) {
+    let source = Arc::downgrade(source);
+    let key = Key::of(global, recipe, is_raw);
+    let Some(dims) = lock_recover(&view.fit_view)
+        .as_ref()
+        .filter(|fit| fit.source.ptr_eq(&source) && fit.path == path)
+        .filter(|fit| fit.ahead_failed != Some(key))
+        .map(|fit| fit.dims)
+    else {
+        return;
+    };
+    let built = lock_recover(&view.inputs).iter().any(|c| {
+        c.source.ptr_eq(&source)
+            && c.key == key
+            && c.input.width() >= dims.0
+            && c.input.height() >= dims.1
+    });
+    let failed = lock_recover(&view.fallback).as_ref().is_some_and(|old| {
+        old.source.ptr_eq(&source) && old.path == path && old.key == key && old.dims == dims
+    });
+    if built || failed {
+        return;
+    }
+    view.want(Wanted {
+        source,
+        path: path.to_owned(),
+        key,
+        global: *global,
+        recipe: build_recipe(recipe),
+        dims,
+        frame: Some((number, None)),
+    });
 }
 
 /// The corrected base the last preview frame of `base` rendered from for
@@ -1087,7 +1188,7 @@ fn build(app: &tauri::AppHandle, wanted: Wanted) {
     let view = &develop.color_noise_view;
     // A newer frame came: its final frame finds the render input or wants
     // its own.
-    let current = |frame: &Option<(u64, Refresh)>| {
+    let current = |frame: &Option<(u64, Option<Refresh>)>| {
         frame
             .as_ref()
             .is_none_or(|(number, _)| *number == view.frames.load(Ordering::SeqCst))
@@ -1203,6 +1304,11 @@ fn build(app: &tauri::AppHandle, wanted: Wanted) {
     let Some((_, refresh)) = wanted.frame else {
         return;
     };
+    let Some(refresh) = refresh else {
+        // Built ahead of Fit: the region stays shown, the thumbnail follows.
+        crate::file_management::redevelop_thumbnail(app, &wanted.path);
+        return;
+    };
     if !refresh.native {
         use tauri::Emitter as _;
         let _ = app.emit(READY_EVENT, serde_json::json!({ "path": wanted.path }));
@@ -1303,7 +1409,7 @@ mod tests {
     fn wanted_for(
         source: &Arc<DynamicImage>,
         recipe: serde_json::Value,
-        frame: Option<(u64, Refresh)>,
+        frame: Option<(u64, Option<Refresh>)>,
         dims: (u32, u32),
     ) -> Wanted {
         let global =
@@ -1402,9 +1508,10 @@ mod tests {
     }
 
     /// A background mask run's release keeps the fit view's render inputs
-    /// (and the kept upload with them); other releases drop them (TPX8).
+    /// and the kept upload (TPX8); other releases keep the inputs only
+    /// (PRV100D). A new source drops them.
     #[test]
-    fn a_mask_runs_release_keeps_the_render_inputs() {
+    fn releases_keep_the_render_inputs() {
         let develop = crate::state::develop::DevelopSession::default();
         let source = image(8, 8);
         let view = &develop.color_noise_view;
@@ -1413,6 +1520,8 @@ mod tests {
         develop.release_rebuildable(true);
         assert_eq!(lock_recover(&view.inputs).len(), 1);
         develop.release_rebuildable(false);
+        assert_eq!(lock_recover(&view.inputs).len(), 1);
+        develop.invalidate(crate::state::develop::Scope::Source);
         assert!(lock_recover(&view.inputs).is_empty());
     }
 
@@ -1523,6 +1632,134 @@ mod tests {
         let other = image(600, 400);
         assert!(frame_of(&other, (300, 200), 25).is_none());
         assert!(lock_recover(&view.inputs).is_empty());
+    }
+
+    /// A Fit frame of `view` (`corrected_base`), numbered as the worker does.
+    fn fit_frame(
+        view: &ColorNoiseView,
+        source: &Arc<DynamicImage>,
+        base: &Arc<DynamicImage>,
+        amount: u32,
+    ) -> Option<Arc<DynamicImage>> {
+        corrected_base(
+            view,
+            &global(amount),
+            FitFrame {
+                number: Some(view.note_frame()),
+                source,
+                path: "a.raw",
+                recipe: &recipe(amount),
+                is_raw: true,
+                base,
+                reduced_dims: (300, 200),
+            },
+            |_| Ok(image(200, 133)),
+            refresh,
+        )
+    }
+
+    /// A settled native region frame (`editor_preview`): its number and the
+    /// Fit input it wants ahead.
+    fn region_frame(view: &ColorNoiseView, source: &Arc<DynamicImage>, amount: u32) -> u64 {
+        let number = view.note_frame();
+        view.note_native_region(number);
+        want_ahead_of_fit(
+            view,
+            &global(amount),
+            &recipe(amount),
+            true,
+            source,
+            "a.raw",
+            number,
+        );
+        number
+    }
+
+    /// PRV100D (WINQA10): the zoom to 100 % came before the Fit's input was
+    /// built, so the return to Fit showed its own base first and the input
+    /// built after it replaced that frame 1.9-2.1 s later. The settled region
+    /// builds it ahead; the first Fit frame after the region is final.
+    #[test]
+    fn a_settled_native_region_builds_the_fit_input_so_the_return_is_final() {
+        let view = ColorNoiseView::default();
+        let (source, base) = (image(600, 400), image(200, 133));
+        assert!(fit_frame(&view, &source, &base, 25).is_none());
+        let region = region_frame(&view, &source, 25);
+        let wanted = {
+            let mut builds = lock_recover(&view.builds);
+            assert_eq!(builds.wanted.len(), 1, "merged with the Fit's own");
+            builds.wanted.pop().unwrap()
+        };
+        assert_eq!(wanted.dims, (300, 200), "the Fit view's size");
+        assert!(
+            matches!(wanted.frame, Some((number, None)) if number == region),
+            "current while the region stays, without a Fit frame over it"
+        );
+        view.store(&wanted, Rgb32FImage::new(300, 200));
+
+        // A pan or another settled region wants nothing more.
+        region_frame(&view, &source, 25);
+        assert!(!view.has_wanted());
+        let first = fit_frame(&view, &source, &base, 25).expect("final first Fit frame");
+        assert!(!view.has_wanted(), "no second Fit render");
+        let settled = fit_frame(&view, &source, &base, 25).unwrap();
+        assert!(Arc::ptr_eq(&first, &settled));
+
+        // A Color change at 100 % is built for the return as well.
+        region_frame(&view, &source, 40);
+        assert!(lock_recover(&view.builds).wanted.pop().is_some());
+    }
+
+    /// A shader compile's memory release keeps the built inputs: the return
+    /// to Fit must not build one again behind its first frame.
+    #[test]
+    fn a_memory_release_keeps_the_fit_input() {
+        let develop = crate::state::develop::DevelopSession::default();
+        let view = &develop.color_noise_view;
+        let (source, base) = (image(600, 400), image(200, 133));
+        assert!(fit_frame(view, &source, &base, 25).is_none());
+        let wanted = lock_recover(&view.builds).wanted.pop().unwrap();
+        view.store(&wanted, Rgb32FImage::new(300, 200));
+        assert!(fit_frame(view, &source, &base, 25).is_some());
+        develop.release_rebuildable(false);
+        assert!(lock_recover(&view.corrected).is_empty());
+        assert!(fit_frame(view, &source, &base, 25).is_some());
+        assert!(!view.has_wanted());
+    }
+
+    /// No build ahead where a build found no memory: after the Fit's own
+    /// (it settled on its own base) or after one ahead, until the next Fit.
+    #[test]
+    fn a_region_does_not_build_ahead_what_found_no_memory() {
+        let view = ColorNoiseView::default();
+        let (source, base) = (image(600, 400), image(200, 133));
+        assert!(fit_frame(&view, &source, &base, 25).is_none());
+        let fit = lock_recover(&view.builds).wanted.pop().unwrap();
+        view.note_failed_fit(&fit);
+        region_frame(&view, &source, 25);
+        assert!(!view.has_wanted());
+
+        // An ahead build that found no memory while its region was current.
+        assert!(fit_frame(&view, &source, &base, 50).is_none());
+        lock_recover(&view.builds).wanted.clear();
+        region_frame(&view, &source, 50);
+        let ahead = lock_recover(&view.builds).wanted.pop().unwrap();
+        view.note_failed_fit(&ahead);
+        region_frame(&view, &source, 50);
+        assert!(!view.has_wanted());
+        // One interrupted by a newer frame is wanted again.
+        region_frame(&view, &source, 60);
+        let interrupted = lock_recover(&view.builds).wanted.pop().unwrap();
+        region_frame(&view, &source, 60);
+        lock_recover(&view.builds).wanted.clear();
+        view.note_failed_fit(&interrupted);
+        region_frame(&view, &source, 60);
+        assert!(view.has_wanted());
+
+        // Another photograph's region wants nothing for this Fit view.
+        lock_recover(&view.builds).wanted.clear();
+        region_frame(&view, &image(600, 400), 70);
+        assert!(!view.has_wanted());
     }
 
     #[test]
@@ -1817,7 +2054,7 @@ mod tests {
         view.want(wanted_for(
             &source,
             recipe(25),
-            Some((3, refresh())),
+            Some((3, Some(refresh()))),
             (300, 200),
         ));
         view.want(wanted_for(&source, recipe(25), None, (310, 207)));
@@ -1831,7 +2068,7 @@ mod tests {
     fn thumbnails_take_the_render_input_of_their_photograph_and_setting() {
         let view = ColorNoiseView::default();
         let source = image(600, 400);
-        let wanted = wanted_for(&source, recipe(25), Some((1, refresh())), (300, 200));
+        let wanted = wanted_for(&source, recipe(25), Some((1, Some(refresh()))), (300, 200));
         view.store(&wanted, Rgb32FImage::new(300, 200));
         let thumb = |path, amount, is_raw| {
             for_thumbnail(&view, path, &all(amount), &recipe(amount), is_raw)
