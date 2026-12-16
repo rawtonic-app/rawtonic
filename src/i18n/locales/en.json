@@ -6149,7 +6149,7 @@
       "export": {
         "button": "Export",
         "buttonCount": "Export {{n}}",
-        "close": "Close tools",
+        "close": "Close export",
         "progress": "Exporting {{current}} / {{total}}",
         "progressDenoising": "Exporting {{current}} / {{total}} · AI Denoise…",
         "progressSelecting": "Exporting {{current}} / {{total}} · AI selections…",

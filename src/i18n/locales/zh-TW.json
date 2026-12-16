@@ -5996,7 +5996,7 @@
       "export": {
         "button": "匯出",
         "buttonCount": "匯出 {{n}}",
-        "close": "關閉工具",
+        "close": "關閉匯出",
         "progress": "正在匯出 {{current}} / {{total}}",
         "progressDenoising": "正在匯出 {{current}} / {{total}} · AI 降噪…",
         "progressSelecting": "正在匯出 {{current}} / {{total}} · AI 選取範圍…",

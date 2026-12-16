@@ -6598,7 +6598,7 @@
       "export": {
         "button": "Экспорт",
         "buttonCount": "Экспорт {{n}}",
-        "close": "Закрыть инструменты",
+        "close": "Закрыть экспорт",
         "progress": "Экспорт {{current}} / {{total}}",
         "progressDenoising": "Экспорт {{current}} / {{total}} · ИИ-шумоподавление…",
         "progressSelecting": "Экспорт {{current}} / {{total}} · ИИ-выделения…",

@@ -6374,7 +6374,7 @@
       "export": {
         "button": "Exporta",
         "buttonCount": "Exporta {{n}}",
-        "close": "Tanca les eines",
+        "close": "Tanca l’exportació",
         "progress": "Exportant {{current}} / {{total}}",
         "progressDenoising": "Exportant {{current}} / {{total}} · reducció de soroll amb IA…",
         "progressSelecting": "Exportant {{current}} / {{total}} · seleccions amb IA…",
