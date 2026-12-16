@@ -3684,7 +3684,6 @@ fn apply_tonal_adjustments_v5(
     let safe_pixel_luma = max(pixel_luma, 0.0001);
     let safe_blurred_luma = max(blurred_luma, 0.0001);
 
-    raised_shadows_black = sh > 0.0;
     if ((sh != 0.0 || bl != 0.0) && base_look_is_camera_raw()) {
         // Lightroom's measured response by display level, applied as a
         // gain from the blurred (exposed) luminance so detail is kept.
@@ -3698,7 +3697,6 @@ fn apply_tonal_adjustments_v5(
         let level_luma = safe_pixel_luma * pow(level_ratio, level_snap);
         let gain = camera_raw_shadows_blacks_gain(level_luma * exposure_gain, sh, bl);
         rgb *= gain;
-        raised_shadows_black = false;
     } else if (sh != 0.0 || bl != 0.0) {
         let t_pixel = pow(safe_pixel_luma, 0.4545);
         let t_blurred = pow(safe_blurred_luma, 0.4545);
@@ -3866,7 +3864,7 @@ fn apply_tonal_adjustments(
     let safe_pixel_luma = max(pixel_luma, 0.0001);
     let safe_blurred_luma = max(blurred_luma, 0.0001);
 
-    raised_shadows_black = sh > 0.0;
+    raised_shadows_black = raised_shadows_black_weight(sh);
     if ((sh != 0.0 || bl != 0.0) && base_look_is_camera_raw()) {
         // Lightroom's measured response by display level, applied as a
         // gain from the blurred (exposed) luminance so detail is kept.
@@ -3894,7 +3892,7 @@ fn apply_tonal_adjustments(
         if (v6) {
             rgb *= pow(shadows_v6_texture(tonal_level, level_luma, gain, exposure_gain), fade);
         }
-        raised_shadows_black = false;
+        raised_shadows_black = 0.0;
     } else if (sh != 0.0 || bl != 0.0) {
         let t_pixel = pow(safe_pixel_luma, 0.4545);
         let t_blurred = pow(safe_blurred_luma, 0.4545);
@@ -4067,7 +4065,7 @@ fn apply_tonal_adjustments_v12(
     let safe_pixel_luma = max(pixel_luma, 0.0001);
     let safe_blurred_luma = max(blurred_luma, 0.0001);
 
-    raised_shadows_black = sh > 0.0;
+    raised_shadows_black = raised_shadows_black_weight(sh);
     if ((sh != 0.0 || bl != 0.0) && base_look_is_camera_raw()) {
         // Lightroom's measured response by display level, applied as a
         // gain from the blurred (exposed) luminance so detail is kept.
@@ -4095,7 +4093,7 @@ fn apply_tonal_adjustments_v12(
         if (v6) {
             rgb *= pow(shadows_v6_texture(tonal_level, level_luma, gain, exposure_gain), fade);
         }
-        raised_shadows_black = false;
+        raised_shadows_black = 0.0;
     } else if (sh != 0.0 || bl != 0.0) {
         let t_pixel = pow(safe_pixel_luma, 0.4545);
         let t_blurred = pow(safe_blurred_luma, 0.4545);
@@ -4304,7 +4302,7 @@ fn apply_tonal_adjustments_v13(
     let safe_pixel_luma = max(pixel_luma, 0.0001);
     let safe_blurred_luma = max(blurred_luma, 0.0001);
 
-    raised_shadows_black = sh > 0.0;
+    raised_shadows_black = raised_shadows_black_weight(sh);
     if ((sh != 0.0 || bl != 0.0) && base_look_is_camera_raw()) {
         // Lightroom's measured response by display level, applied as a
         // gain from the blurred (exposed) luminance so detail is kept.
@@ -4330,7 +4328,7 @@ fn apply_tonal_adjustments_v13(
         // Version 13: no texture boost (the level stays version 6's wide
         // one), and less lift in the midtones (shadows_v13_gain).
         rgb *= shadows_v13_gain(level_luma * exposure_gain, sh, bl, fade);
-        raised_shadows_black = false;
+        raised_shadows_black = 0.0;
     } else if (sh != 0.0 || bl != 0.0) {
         let t_pixel = pow(safe_pixel_luma, 0.4545);
         let t_blurred = pow(safe_blurred_luma, 0.4545);
@@ -4509,7 +4507,7 @@ fn apply_tonal_adjustments_v20(
     let safe_pixel_luma = max(pixel_luma, 0.0001);
     let safe_blurred_luma = max(blurred_luma, 0.0001);
 
-    raised_shadows_black = sh > 0.0;
+    raised_shadows_black = raised_shadows_black_weight(sh);
     if ((sh != 0.0 || bl != 0.0) && base_look_is_camera_raw()) {
         // Lightroom's measured response by display level, applied as a
         // gain from the blurred (exposed) luminance so detail is kept.
@@ -4551,7 +4549,7 @@ fn apply_tonal_adjustments_v20(
             gain = shadows_v26_exposure(gain, tonal_level * exposure_gain, bl, exposure_gain);
         }
         rgb *= gain;
-        raised_shadows_black = false;
+        raised_shadows_black = 0.0;
     } else if (sh != 0.0 || bl != 0.0) {
         let t_pixel = pow(safe_pixel_luma, 0.4545);
         let t_blurred = pow(safe_blurred_luma, 0.4545);
@@ -11680,20 +11678,29 @@ fn camera_raw_scene_black() -> bool {
 // slide1-2026-12-15, tonepost1-2026-12-16).
 fn camera_raw_black() -> f32 {
     var ev = adjustments.global.exposure;
-    if (camera_raw_scene_black() && ev > 0.0 && tone_sliders_read_exposed_tones() && !raised_shadows_black) {
-        ev *= CR_SCENE_BLACK_FOLLOW;
+    if (camera_raw_scene_black() && ev > 0.0 && tone_sliders_read_exposed_tones()) {
+        ev *= mix(CR_SCENE_BLACK_FOLLOW, 1.0, raised_shadows_black);
     }
     return camera_raw_black_at(ev);
 }
 
-// Set by every tone stage around Shadows and Blacks' gain for a pixel whose
-// Shadows is raised: that gain keeps the 1:1 black. Camera Raw's raised
-// Shadows lifts more after raised Exposure, as the 1:1 black already gives
-// (fitted on 20 cameras at Exposure +1); with the quarter Shadows +100 at
-// +2 EV lifted a portrait's face by 4.1 L* less than before (the photo
-// gate's SHC1 check: 70.6 against 74.7, Camera Raw 80.9) and the 21 SLIDE1
-// photos' bright midtones by 2 L* less (mean error 3.5 → 6.3 L*).
-var<private> raised_shadows_black: bool = false;
+// Set by the tone stages of version 6 on around Shadows and Blacks' gain
+// (`raised_shadows_black_weight` of the pixel's Shadows, 0 elsewhere): a
+// raised Shadows' gain keeps the 1:1 black. Camera Raw's raised Shadows
+// lifts more after raised Exposure, as the 1:1 black already gives (fitted
+// on 20 cameras at Exposure +1); with the quarter Shadows +100 at +2 EV
+// lifted a portrait's face by 4.1 L* less than before (the photo gate's
+// SHC1 check: 70.6 against 74.7, Camera Raw 80.9) and the 21 SLIDE1 photos'
+// bright midtones by 2 L* less (mean error 3.5 → 6.3 L*).
+var<private> raised_shadows_black: f32 = 0.0;
+
+// Faded in over Shadows 0 … +SH_V6_FADE as the shared gain's level is:
+// switched at once, nudging Shadows above 0 moved Blacks +50's midtones by
+// about 4 L* at +2 EV.
+fn raised_shadows_black_weight(sh: f32) -> f32 {
+    let ramp = clamp(sh / SH_V6_FADE, 0.0, 1.0);
+    return ramp * ramp;
+}
 
 // From tone version 9 (lowered Blacks at the display black point,
 // `blacks_v9_active`) the tone sliders read the tones after Exposure:

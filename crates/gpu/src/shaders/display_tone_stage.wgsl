@@ -116,7 +116,7 @@ fn apply_tonal_adjustments(
     let safe_pixel_luma = max(pixel_luma, 0.0001);
     let safe_blurred_luma = max(blurred_luma, 0.0001);
 
-    raised_shadows_black = sh > 0.0;
+    raised_shadows_black = raised_shadows_black_weight(sh);
     if ((sh != 0.0 || bl != 0.0) && base_look_is_camera_raw()) {
         // Lightroom's measured response by display level, applied as a
         // gain from the blurred (exposed) luminance so detail is kept.
@@ -150,7 +150,7 @@ fn apply_tonal_adjustments(
                 rgb *= pow(shadows_v6_texture(tonal_level, level_luma, gain, exposure_gain), fade);
             }
         }
-        raised_shadows_black = false;
+        raised_shadows_black = 0.0;
     } else if (sh != 0.0 || bl != 0.0) {
         let t_pixel = pow(safe_pixel_luma, 0.4545);
         let t_blurred = pow(safe_blurred_luma, 0.4545);

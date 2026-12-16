@@ -1,3 +1,3 @@
 ### Fixes
 
-- After raising Exposure on a RAW photo, Contrast, Blacks and Shadows act on the tones the photo now shows: lowering Contrast no longer brightens the whole picture, raising Blacks no longer lifts the midtones, and lowering Shadows darkens the shadows as expected. Saved edits that combine Exposure with these sliders may look slightly different.
+- After raising Exposure on a RAW photo, Contrast, Blacks and lowered Shadows act on the tones the photo now shows: lowering Contrast no longer brightens the whole picture, raising Blacks lifts the midtones about as much as Camera Raw instead of far more, and lowering Shadows darkens the shadows as expected. Saved edits that combine raised Exposure with these sliders may look slightly different.

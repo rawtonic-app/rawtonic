@@ -1009,6 +1009,22 @@ fn camera_raw_tone_sliders_read_the_exposed_tones() {
             "Shadows −50 at L* {l}: {d2:.2} after Exposure +2, {d0:.2} at Exposure 0"
         );
     }
+    // Raised Shadows keeps the 1:1 black, faded in from Shadows 0: nudging
+    // Shadows to +1 leaves Blacks +50's tones after +2 EV where they were
+    // (switched at once, the midtones moved by about 4 L*).
+    let blacks = json!({"exposure": 2.0, "blacks": 50, "imageKey": 0.37, "imageKeyLow": 0.02, "toneVersion": 28});
+    let mut nudged = blacks.clone();
+    nudged["shadows"] = json!(1);
+    let worst = lstar(blacks)
+        .iter()
+        .zip(&lstar(nudged))
+        .filter(|(l, _)| (20.0..=80.0).contains(*l))
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0, f64::max);
+    assert!(
+        worst < 0.5,
+        "Shadows +1 moved Blacks +50 at +2 EV by {worst:.2} L*"
+    );
 }
 
 #[test]
