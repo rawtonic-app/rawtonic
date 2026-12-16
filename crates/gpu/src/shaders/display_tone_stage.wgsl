@@ -25,7 +25,7 @@ fn apply_tonal_adjustments(
 ) -> vec3<f32> {
     var rgb = color;
     // Tone version 28 raises Whites after the tone map (whites_cr_curve).
-    let wh = select(wh_in, 0.0, whites_cr_curve_active(wh_in, is_raw));
+    let wh = pre_tonemap_whites(wh_in, is_raw);
     // The tone versions shader.wgsl gives functions of their own
     // (`apply_tonal_adjustments_v12`, `_v13`), chosen as its callers did.
     let shadows_v13 = SHADOWS_V13 && adjustments.global.tone_version > 12.5;
@@ -111,7 +111,7 @@ fn apply_tonal_adjustments(
     }
 
     // Version 9 lowers Blacks after the tone map (blacks_v9_black_point).
-    let bl = select(bl_in, 0.0, blacks_v9_active(bl_in, is_raw));
+    let bl = pre_tonemap_blacks(bl_in, is_raw);
     let pixel_luma = get_luma(max(rgb, vec3<f32>(0.0)));
     let blurred_luma = get_luma(max(blurred_linear, vec3<f32>(0.0)));
 

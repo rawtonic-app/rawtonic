@@ -5056,7 +5056,11 @@ pub struct GlobalAdjustments {
     /// at their sub-pixel position (`manualCaVersion` 2,
     /// `ManualCaVersion::subpixel`); 0 rounds it to a whole pixel.
     pub ca_subpixel: u32,
-    _pad_luma_nr: u32,
+    /// 1 when `BaseLook::apply` attached Camera Raw's phone DNG defaults
+    /// (`PHONE_WHITES`, `PHONE_BLACKS`) on `toneVersion` >= 28 separately from
+    /// the user's Whites/Blacks sliders so `whites = 0, blacks = 0` stays
+    /// byte-identical to the calibrated phone base look.
+    pub phone_defaults: u32,
     /// Fixed 512 px exposed display-linear proxy quantiles before Whites/Blacks
     /// (Camera Raw look, toneVersion 28): x = Y99, y = Y0.05, z = 1.0 when
     /// measured (0.0 unmeasured), w = 0.0.
@@ -6243,7 +6247,7 @@ fn get_global_adjustments_resolved(
         luma_nr_noise: 0.0,
         luma_noise_blocks: u32::from(versions.luma_noise.block_level()),
         ca_subpixel: u32::from(versions.manual_ca.subpixel()),
-        _pad_luma_nr: 0,
+        phone_defaults: 0,
         tone_proxy: [0.0; 4],
         bw_toning_lut: [[0.0; 4]; crate::bw_toning::BW_TONING_LUT_SIZE],
         relight_surface: [

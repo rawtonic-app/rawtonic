@@ -481,7 +481,9 @@ struct GlobalAdjustments {
     // 1: the manual CA sliders sample red and blue bilinearly (manualCaVersion 2);
     // 0: at the shifted position rounded to a whole pixel.
     ca_subpixel: u32,
-    _pad_luma_nr1: u32,
+    // 1: phone DNG base-profile defaults (PHONE_DEFAULT_WHITES/BLACKS) applied
+    // separately from user Whites/Blacks on toneVersion >= 28.
+    phone_defaults: u32,
     // Fixed 512 px exposed display-linear proxy quantiles before Whites/Blacks
     // (toneVersion 28): x = Y99, y = Y0.05, z = 1.0 when measured, w = 0.0.
     tone_proxy: vec4<f32>,
@@ -2701,8 +2703,54 @@ const BLACKS_CR_M100_KAPPA: f32 = 0.233;
 // remaining above the brightest +2.7 EV real photo's black cut.
 const BLACKS_CR_MAX_B: f32 = 82.0;
 
+const PHONE_DEFAULT_WHITES: f32 = 8.0 / 30.0;
+const PHONE_DEFAULT_BLACKS: f32 = -5.0 / 40.0;
+
 fn whites_cr_curve_active(wh: f32, is_raw: u32) -> bool {
     return wh > 0.0 && adjustments.global.tone_version > 27.5 && base_look_is_camera_raw() && is_raw == 1u;
+}
+
+fn pre_tonemap_whites(wh_in: f32, is_raw: u32) -> f32 {
+    if (adjustments.global.phone_defaults != 0u && base_look_is_camera_raw() && is_raw == 1u) {
+        if (wh_in >= 0.0) {
+            return PHONE_DEFAULT_WHITES;
+        }
+        return wh_in + PHONE_DEFAULT_WHITES;
+    }
+    return select(wh_in, 0.0, whites_cr_curve_active(wh_in, is_raw));
+}
+
+fn pre_tonemap_blacks(bl_in: f32, is_raw: u32) -> f32 {
+    if (adjustments.global.phone_defaults != 0u && base_look_is_camera_raw() && is_raw == 1u) {
+        if (bl_in > 0.0) {
+            let combined = bl_in + PHONE_DEFAULT_BLACKS;
+            return select(combined, 0.0, blacks_v9_active(combined, is_raw));
+        }
+        return 0.0;
+    }
+    return select(bl_in, 0.0, blacks_v9_active(bl_in, is_raw));
+}
+
+fn apply_phone_default_post_tone(color: vec3<f32>, t_whites: f32, t_blacks: f32, is_raw: u32) -> vec3<f32> {
+    if (!ENABLE_TONE || adjustments.global.phone_defaults == 0u || !base_look_is_camera_raw() || is_raw != 1u) {
+        return color;
+    }
+    var c = color;
+    let ph_wh = select(t_whites + PHONE_DEFAULT_WHITES, PHONE_DEFAULT_WHITES, t_whites >= 0.0);
+    if (ph_wh > 0.0 && adjustments.global.tone_version > 7.5) {
+        c = whites_v8_white_point(c, clamp(ph_wh * 0.3, 0.0, 1.0));
+    }
+    let ph_bl = select(t_blacks + PHONE_DEFAULT_BLACKS, PHONE_DEFAULT_BLACKS, t_blacks <= 0.0);
+    if (blacks_v9_active(ph_bl, is_raw)) {
+        if (BLACKS_V16 && adjustments.global.tone_version > 17.5) {
+            c = blacks_v18_black_point(c, clamp(-ph_bl * 0.4, 0.0, 2.0));
+        } else if (BLACKS_V16 && adjustments.global.tone_version > 15.5) {
+            c = blacks_v16_black_point(c, clamp(-ph_bl * 0.4, 0.0, 1.0));
+        } else {
+            c = blacks_v9_black_point(c, clamp(-ph_bl * 0.4, 0.0, 1.0));
+        }
+    }
+    return c;
 }
 
 fn whites_cr_quad_shoulder(x: f32, k: f32) -> f32 {
@@ -2728,7 +2776,10 @@ fn whites_cr_gain(gf: f32, alpha: f32, p: f32, y99: f32) -> f32 {
 fn whites_cr_channel(l: f32, amount: f32, g50: f32, g100: f32) -> f32 {
     let y50 = max(l, whites_cr_quad_shoulder(g50 * l, WHITES_CR_P50_K));
     if (amount <= 0.5) {
-        return mix(l, y50, amount * 2.0);
+        // Convex travel on [0, 50] matching Camera Raw's measured Whites pace
+        // (p = 2.5 keeps 0 and +50 exact while preventing +30 over-lift in hlshwb).
+        let t = clamp(amount * 2.0, 0.0, 1.0);
+        return mix(l, y50, pow(t, 2.5));
     }
     let y100 = max(y50, whites_cr_quad_shoulder(g100 * l, WHITES_CR_P100_K));
     return mix(y50, y100, (amount - 0.5) * 2.0);
@@ -2841,10 +2892,22 @@ fn blacks_cr_eval(l: f32, b: f32, tau: f32, g: f32) -> f32 {
 fn blacks_cr_channel(l: f32, amount: f32, b50: f32, b100: f32) -> f32 {
     let y50 = min(l, blacks_cr_eval(l, b50, BLACKS_CR_M50_TAU, BLACKS_CR_M50_G));
     if (amount <= 0.5) {
-        return mix(l, y50, amount * 2.0);
+        // Smooth concave Hermite on [0, -50] (finite slope 1.35 at 0, 0.65 at -50;
+        // keeps 0 and -50 exact while matching Camera Raw's -30 shadow pull in hlshwb).
+        let t = clamp(amount * 2.0, 0.0, 1.0);
+        let t_eff = t * (1.0 + 0.35 * (1.0 - t));
+        return mix(l, y50, t_eff);
     }
     let y100 = min(y50, blacks_cr_eval(l, b100, BLACKS_CR_M100_TAU, BLACKS_CR_M100_G));
     return mix(y50, y100, (amount - 0.5) * 2.0);
+}
+
+fn smin_poly(a: f32, b: f32, k: f32) -> f32 {
+    if (k <= 1e-7) {
+        return min(a, b);
+    }
+    let h = max(k - abs(a - b), 0.0) / k;
+    return min(a, b) - h * h * k * 0.25;
 }
 
 fn blacks_cr_curve(rgb: vec3<f32>, amount_v18: f32, ev: f32) -> vec3<f32> {
@@ -2880,8 +2943,12 @@ fn blacks_cr_curve(rgb: vec3<f32>, amount_v18: f32, ev: f32) -> vec3<f32> {
         let s_lo = y3 / max(y_in - lo, 1e-7);
         let s_hi = (1.0 - y3) / max(hi - y_in, 1e-7);
         let s_m = max(min(s_raw, min(s_lo, s_hi)), 0.0);
-        // Smooth harmonic Lp minimum (p = 6): C-inf across the gamut bounds so
-        // saturated gradients never hit a hard 0/1 corner.
+        // Smooth gamut bound that vanishes continuously at amount -> 0 (zero
+        // chroma drop for small Blacks -) and transitions smoothly to the C-inf
+        // harmonic Lp (p = 6) bound at strong Blacks - so saturated gradients
+        // never band at the gamut corner.
+        let k = 0.06 * s_m * min(amount * 2.0, 1.0);
+        let s_poly = max(smin_poly(s_raw, smin_poly(s_lo, s_hi, k), k), 0.0);
         let r_raw = s_m / max(s_raw, 1e-7);
         let r_lo = s_m / max(s_lo, 1e-7);
         let r_hi = s_m / max(s_hi, 1e-7);
@@ -2889,7 +2956,8 @@ fn blacks_cr_curve(rgb: vec3<f32>, amount_v18: f32, ev: f32) -> vec3<f32> {
         let r2_lo = r_lo * r_lo;
         let r2_hi = r_hi * r_hi;
         let sum6 = r2_raw * r2_raw * r2_raw + r2_lo * r2_lo * r2_lo + r2_hi * r2_hi * r2_hi;
-        let s = s_m * pow(max(sum6, 1.0), -1.0 / 6.0);
+        let s_lp6 = s_m * pow(max(sum6, 1.0), -1.0 / 6.0);
+        let s = mix(s_poly, s_lp6, clamp(amount * amount, 0.0, 1.0));
         final_lin = clamp(vec3<f32>(y3) + s * (lin - vec3<f32>(y_in)), vec3<f32>(0.0), vec3<f32>(1.0));
     }
     let mapped = linear_to_srgb(final_lin);
@@ -4036,7 +4104,7 @@ fn apply_tonal_adjustments(
 ) -> vec3<f32> {
     var rgb = color;
     // Tone version 28 raises Whites after the tone map (whites_cr_curve).
-    let wh = select(wh_in, 0.0, whites_cr_curve_active(wh_in, is_raw));
+    let wh = pre_tonemap_whites(wh_in, is_raw);
 
     var blurred_linear: vec3<f32>;
     if (is_raw == 1u) {
@@ -4095,7 +4163,7 @@ fn apply_tonal_adjustments(
     }
 
     // Version 9 lowers Blacks after the tone map (blacks_v9_black_point).
-    let bl = select(bl_in, 0.0, blacks_v9_active(bl_in, is_raw));
+    let bl = pre_tonemap_blacks(bl_in, is_raw);
     let pixel_luma = get_luma(max(rgb, vec3<f32>(0.0)));
     let blurred_luma = get_luma(max(blurred_linear, vec3<f32>(0.0)));
 
@@ -4239,7 +4307,7 @@ fn apply_tonal_adjustments_v12(
 ) -> vec3<f32> {
     var rgb = color;
     // Tone version 28 raises Whites after the tone map (whites_cr_curve).
-    let wh = select(wh_in, 0.0, whites_cr_curve_active(wh_in, is_raw));
+    let wh = pre_tonemap_whites(wh_in, is_raw);
 
     var blurred_linear: vec3<f32>;
     if (is_raw == 1u) {
@@ -4298,7 +4366,7 @@ fn apply_tonal_adjustments_v12(
     }
 
     // Version 9 lowers Blacks after the tone map (blacks_v9_black_point).
-    let bl = select(bl_in, 0.0, blacks_v9_active(bl_in, is_raw));
+    let bl = pre_tonemap_blacks(bl_in, is_raw);
     let pixel_luma = get_luma(max(rgb, vec3<f32>(0.0)));
     let blurred_luma = get_luma(max(blurred_linear, vec3<f32>(0.0)));
 
@@ -4478,7 +4546,7 @@ fn apply_tonal_adjustments_v13(
 ) -> vec3<f32> {
     var rgb = color;
     // Tone version 28 raises Whites after the tone map (whites_cr_curve).
-    let wh = select(wh_in, 0.0, whites_cr_curve_active(wh_in, is_raw));
+    let wh = pre_tonemap_whites(wh_in, is_raw);
 
     var blurred_linear: vec3<f32>;
     if (is_raw == 1u) {
@@ -4537,7 +4605,7 @@ fn apply_tonal_adjustments_v13(
     }
 
     // Version 9 lowers Blacks after the tone map (blacks_v9_black_point).
-    let bl = select(bl_in, 0.0, blacks_v9_active(bl_in, is_raw));
+    let bl = pre_tonemap_blacks(bl_in, is_raw);
     let pixel_luma = get_luma(max(rgb, vec3<f32>(0.0)));
     let blurred_luma = get_luma(max(blurred_linear, vec3<f32>(0.0)));
 
@@ -4685,7 +4753,7 @@ fn apply_tonal_adjustments_v20(
 ) -> vec3<f32> {
     var rgb = color;
     // Tone version 28 raises Whites after the tone map (whites_cr_curve).
-    let wh = select(wh_in, 0.0, whites_cr_curve_active(wh_in, is_raw));
+    let wh = pre_tonemap_whites(wh_in, is_raw);
 
     var blurred_linear: vec3<f32>;
     if (is_raw == 1u) {
@@ -4744,7 +4812,7 @@ fn apply_tonal_adjustments_v20(
     }
 
     // Version 9 lowers Blacks after the tone map (blacks_v9_black_point).
-    let bl = select(bl_in, 0.0, blacks_v9_active(bl_in, is_raw));
+    let bl = pre_tonemap_blacks(bl_in, is_raw);
     let pixel_luma = get_luma(max(rgb, vec3<f32>(0.0)));
     let blurred_luma = get_luma(max(blurred_linear, vec3<f32>(0.0)));
 
@@ -12881,7 +12949,7 @@ fn lut_amount(base: vec3<f32>, lut: vec3<f32>, amount: f32) -> vec3<f32> {
 // The look's white/black points where tone versions no longer move its input:
 // they act on the look's colour too.
 fn scene_look_black_point(lut_color: vec3<f32>, t_whites: f32, t_blacks: f32, t_exposure: f32, is_raw: u32) -> vec3<f32> {
-    var color = lut_color;
+    var color = apply_phone_default_post_tone(lut_color, t_whites, t_blacks, is_raw);
     if (ENABLE_TONE && whites_cr_curve_active(t_whites, is_raw)) {
         color = whites_cr_curve(color, clamp(t_whites * 0.3, 0.0, 1.0));
     }
@@ -14624,6 +14692,7 @@ fn main(
         default_tonemapped = agx_full_transform(composite_rgb_linear);
     } else if (adjustments.global.tonemapper_mode >= 2u && is_raw == 1u) {
         default_tonemapped = camera_raw_tonemap(composite_rgb_linear * exp2(adjustments.global.baseline_exposure));
+        default_tonemapped = apply_phone_default_post_tone(default_tonemapped, t_whites, t_blacks, is_raw);
         if (adjustments.global.output_space.w == TONE_PROXY_PROBE) {
             let lin = max(decode_signed(default_tonemapped), vec3<f32>(0.0));
             let y = clamp(get_luma(lin), 0.0, 1.0);
@@ -14790,6 +14859,7 @@ fn main(
         var lut_color = sample_lut_tetrahedral(lut_table_input(vlog_encoded));
         // The LUT reads the scene colour, which post-tonemap Whites/Blacks no
         // longer modify: they act on the LUT's colour too.
+        lut_color = apply_phone_default_post_tone(lut_color, t_whites, t_blacks, is_raw);
         if (ENABLE_TONE && whites_cr_curve_active(t_whites, is_raw)) {
             lut_color = whites_cr_curve(lut_color, clamp(t_whites * 0.3, 0.0, 1.0));
         }

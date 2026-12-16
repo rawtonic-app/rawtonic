@@ -168,9 +168,17 @@ impl BaseLook {
                 global.profile_curve[15][0] = 1.0;
             }
             if self.phone_defaults {
-                global.whites += PHONE_WHITES;
-                global.blacks += PHONE_BLACKS;
                 global.clarity += PHONE_CLARITY;
+                if global.tone_version > 27.5 {
+                    // Keep the phone base-profile tweak separate from user
+                    // Whites/Blacks so toneVersion 28's image-adaptive curves
+                    // act only on user-moved sliders and whites=0, blacks=0
+                    // stays byte-identical to the calibrated phone base look.
+                    global.phone_defaults = 1;
+                } else {
+                    global.whites += PHONE_WHITES;
+                    global.blacks += PHONE_BLACKS;
+                }
             }
         }
     }
@@ -906,7 +914,7 @@ mod adobe_check {
 
 #[cfg(test)]
 mod tests {
-    use super::{BaseLook, base_look};
+    use super::{BaseLook, PHONE_BLACKS, PHONE_CLARITY, PHONE_WHITES, base_look};
     use crate::image_processing::GlobalAdjustments;
 
     #[test]
@@ -1362,6 +1370,35 @@ mod tests {
         global.tonemapper_mode = 2;
         neutral.apply(&mut global);
         assert_eq!(global.profile_curve[15][3], 2.0);
+    }
+
+    #[test]
+    fn phone_defaults_stay_off_user_whites_and_blacks_on_tone_version_28() {
+        let look = BaseLook {
+            baseline_ev: 0.0,
+            camera_raw: true,
+            neutral_colour: false,
+            profile_curve: None,
+            no_black_render: false,
+            phone_defaults: true,
+            capture_gain_ev: 0.0,
+        };
+        let mut g28 = GlobalAdjustments::default();
+        g28.tonemapper_mode = 2;
+        g28.tone_version = 28.0;
+        look.apply(&mut g28);
+        assert_eq!(g28.phone_defaults, 1);
+        assert_eq!(g28.whites, 0.0);
+        assert_eq!(g28.blacks, 0.0);
+        assert!((g28.clarity - PHONE_CLARITY).abs() < 1e-6);
+
+        let mut g27 = GlobalAdjustments::default();
+        g27.tonemapper_mode = 2;
+        g27.tone_version = 27.0;
+        look.apply(&mut g27);
+        assert_eq!(g27.phone_defaults, 0);
+        assert!((g27.whites - PHONE_WHITES).abs() < 1e-6);
+        assert!((g27.blacks - PHONE_BLACKS).abs() < 1e-6);
     }
 }
 

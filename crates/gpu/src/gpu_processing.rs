@@ -6564,6 +6564,7 @@ fn vibrance_level(adjustments: &AllAdjustments) -> usize {
 fn blacks_v16(adjustments: &AllAdjustments) -> bool {
     ToneVersion::from_uniform(adjustments.global.tone_version).blacks_reach()
         && (adjustments.global.blacks < 0.0
+            || adjustments.global.phone_defaults != 0
             || adjustments
                 .mask_adjustments
                 .iter()
@@ -7036,6 +7037,7 @@ fn required_blurs(adjustments: &AllAdjustments) -> [bool; 5] {
         g.sharpness != 0.0
             || g.shadows != 0.0
             || g.blacks != 0.0
+            || g.phone_defaults != 0
             || g.color_noise_reduction != 0.0
             || luma_nr
             || (edge_v25 && g.whites < 0.0),
@@ -7121,7 +7123,7 @@ fn preview_features(adjustments: &AllAdjustments) -> usize {
     let tone_of = |contrast: f32, shadows: f32, whites: f32, blacks: f32| {
         contrast != 0.0 || shadows != 0.0 || whites != 0.0 || blacks != 0.0
     };
-    let mut tone = tone_of(g.contrast, g.shadows, g.whites, g.blacks);
+    let mut tone = tone_of(g.contrast, g.shadows, g.whites, g.blacks) || g.phone_defaults != 0;
     // Without a light and a depth surface the relight stage multiplies by 1
     // and adds 0 (shader `apply_relight`).
     let relight =

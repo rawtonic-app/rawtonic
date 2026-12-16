@@ -97,14 +97,15 @@ pub fn upstream_recipe_key(adjustments: &AllAdjustments) -> u64 {
     let g = &adjustments.global;
     let mut h = DefaultHasher::new();
 
-    // Tone & exposure before Whites/Blacks
+    // Tone & exposure before Highlights/Shadows/Whites/Blacks (Highlights and
+    // Shadows are zeroed in the proxy so Highlights -100 / Shadows +100 cannot
+    // distort the Whites/Blacks anchors in combinations like hlshwb).
     hash_f32(g.exposure, &mut h);
     hash_f32(g.contrast, &mut h);
-    hash_f32(g.highlights, &mut h);
-    hash_f32(g.shadows, &mut h);
     hash_f32(g.temperature, &mut h);
     hash_f32(g.tint, &mut h);
     g.temperature_version.hash(&mut h);
+    g.phone_defaults.hash(&mut h);
 
     // Local tone / presence before camera_raw_tonemap
     hash_f32(g.clarity, &mut h);
@@ -176,6 +177,8 @@ pub fn build_proxy_adjustments(adjustments: &PreparedAdjustments) -> PreparedAdj
     proxy.uniforms.mask_count = 0;
 
     let g = &mut proxy.uniforms.global;
+    g.highlights = 0.0;
+    g.shadows = 0.0;
     g.whites = 0.0;
     g.blacks = 0.0;
     g.brightness = 0.0;
@@ -234,10 +237,17 @@ pub fn extract_quantiles_from_u16_rgba(pixels: &[u16]) -> [f32; 2] {
         return [1.0, 0.0];
     }
     let idx99 = ((hi_lumas.len() - 1) as f64 * 0.99).round() as usize;
+    let idx995 = ((hi_lumas.len() - 1) as f64 * 0.995).round() as usize;
     let idx005 = ((lumas.len() - 1) as f64 * 0.0005).round() as usize;
     let y99 = rawtonic_rawdecode::order_statistic::nth(&[&hi_lumas], idx99);
+    let y995 = rawtonic_rawdecode::order_statistic::nth(&[&hi_lumas], idx995);
+    // Keep exact Y99 on normal scenes (where Y99.5 / Y99 <= 1.5x), while
+    // guarding small bright subjects in pitch-black frames (e.g. moon or
+    // spotlight occupying 0.5-1% of a dark frame) where Y99 lands in black
+    // sky and would otherwise over-boost Whites gain.
+    let y_hi = y99.max(0.65 * y995);
     let y005 = rawtonic_rawdecode::order_statistic::nth(&[&lumas], idx005);
-    [y99, y005]
+    [y_hi, y005]
 }
 
 /// Exact box/area downsample of a CPU linear image to `dims(w, h)` (512 px
@@ -561,6 +571,8 @@ mod tests {
             json!({"toneVersion": 28, "whites": 100}),
             json!({"toneVersion": 28, "blacks": -100}),
             json!({"toneVersion": 28, "whites": 50, "blacks": -75}),
+            json!({"toneVersion": 28, "highlights": -100}),
+            json!({"toneVersion": 28, "shadows": 100}),
             json!({"toneVersion": 28, "saturation": 40, "vibrance": 30, "sharpness": 80, "grainAmount": 50}),
             json!({"toneVersion": 28, "vignetteAmount": -50, "baseCurve": "highContrast"}),
         ] {
@@ -568,15 +580,13 @@ mod tests {
             assert_eq!(
                 upstream_recipe_key(&adj),
                 k_base,
-                "key changed for downstream recipe {recipe}"
+                "key changed for downstream/ignored recipe {recipe}"
             );
         }
 
         for recipe in [
             json!({"toneVersion": 28, "exposure": 1.0}),
             json!({"toneVersion": 28, "contrast": 25}),
-            json!({"toneVersion": 28, "highlights": -50}),
-            json!({"toneVersion": 28, "shadows": 50}),
             json!({"toneVersion": 28, "temperature": 20}),
             json!({"toneVersion": 28, "clarity": 30}),
             json!({"toneVersion": 28, "dehaze": 20}),
@@ -618,5 +628,32 @@ mod tests {
         assert_eq!(cache.get(1), None);
         assert_eq!(cache.get(2), Some([0.25, 0.01]));
         assert_eq!(cache.get(9), Some([1.125, 0.01]));
+    }
+
+    #[test]
+    fn sparse_bright_subject_in_dark_frame_uses_p995_guard_while_normal_keeps_p99() {
+        let pack = |vals: &[f32]| -> Vec<u16> {
+            let mut out = Vec::with_capacity(vals.len() * 4);
+            for &y in vals {
+                let bits = y.to_bits();
+                let lo = (bits & 0xffff) as u16;
+                let hi = (bits >> 16) as u16;
+                out.extend_from_slice(&[lo, hi, lo, hi]);
+            }
+            out
+        };
+        // Normal ramp: Y99 = 0.99, Y99.5 = 0.995 -> 0.65 * Y99.5 < Y99 -> exact Y99.
+        let normal: Vec<f32> = (0..=1000).map(|i| i as f32 / 1000.0).collect();
+        let [y_hi_norm, _] = extract_quantiles_from_u16_rgba(&pack(&normal));
+        assert!((y_hi_norm - 0.99).abs() < 1e-6, "normal got {y_hi_norm}");
+
+        // Moon in pitch-black sky: 99.1% at 0.01, 0.9% at 0.80 -> Y99 = 0.01, Y99.5 = 0.80.
+        let mut moon = vec![0.01f32; 991];
+        moon.extend(std::iter::repeat_n(0.80f32, 9));
+        let [y_hi_moon, _] = extract_quantiles_from_u16_rgba(&pack(&moon));
+        assert!(
+            (y_hi_moon - 0.65 * 0.80).abs() < 1e-5,
+            "moon guard got {y_hi_moon}"
+        );
     }
 }
