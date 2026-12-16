@@ -18383,8 +18383,12 @@ fn highlights_keep_enclosed_detail_in_raised_whites() {
     let processor = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
     // A step and a stripe of identical luminance. Both probes are beyond
     // the small ring's reach. Only the stripe has light on both sides.
+    // At a crossing the centre is darker along one axis but brighter
+    // than the other. Do not turn that saddle into another dark stripe.
     let levels: Vec<f32> = (0..width * height)
         .map(|i| match i % width {
+            378..=390 if (250..=262).contains(&(i / width)) => 0.5,
+            378..=390 => 0.25,
             0..=127 | 250..=262 => 0.5,
             _ => 1.0,
         })
@@ -18396,13 +18400,14 @@ fn highlights_keep_enclosed_detail_in_raised_whites() {
             [0.012, 0.35, 0.1],
         );
         let rgb = render_raw_look(&processor, &view, (width, height), &recipe, (3, 2.0));
-        [64, 121, 256, 352].map(|x| lstar_of_codes(&rgb[256 * width as usize + x]))
+        [64, 121, 256, 320, 384].map(|x| lstar_of_codes(&rgb[256 * width as usize + x]))
     };
     let neutral = render(0);
     let lowered = render(-100);
     assert!((neutral[0] - neutral[2]).abs() < 0.01, "{neutral:?}");
     assert!((lowered[0] - lowered[1]).abs() < 0.01, "{lowered:?}");
     assert!(lowered[0] - lowered[2] > 2.0, "{lowered:?}");
+    assert!((lowered[0] - lowered[4]).abs() < 0.01, "{lowered:?}");
     assert!(lowered[3] >= lowered[0], "{lowered:?}");
 }
 

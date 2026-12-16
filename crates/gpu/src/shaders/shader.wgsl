@@ -5309,7 +5309,9 @@ fn apply_highlights_adjustment_v14(
     if (v24 && lifted_ev > 0.0 && scene > 1.0 && local_share > 0.0) {
         // Reuse the directions and inner/outer ratio at the scale of
         // Structure. Six opposing pairs, four axial and two diagonal.
-        var support = 0.0;
+        var strongest = 0.0;
+        var second = 0.0;
+        var descent = 0.0;
         var power = 1.0;
         var weights = 1.0;
         for (var k = 0u; k < 6u; k = k + 1u) {
@@ -5321,13 +5323,21 @@ fn apply_highlights_adjustment_v14(
             let db = log2(b / center_tex_luma);
             let wa = 1.0 - smoothstep(HL_V24_STEP.x, HL_V24_STEP.y, abs(da));
             let wb = 1.0 - smoothstep(HL_V24_STEP.x, HL_V24_STEP.y, abs(db));
-            support = max(support, min(da, db) * wa * wb);
+            let rise = min(da, db) * wa * wb;
+            second = max(second, min(rise, strongest));
+            strongest = max(strongest, rise);
+            descent = max(descent, -min(da, db));
             // Fourth-power mean favours broad lights over single peaks.
             // Beyond the range cut the weight is zero. Bound the power
             // there too so even extreme scene values remain finite.
             power += wa * exp2(4.0 * min(da, HL_V24_STEP.y)) + wb * exp2(4.0 * min(db, HL_V24_STEP.y));
             weights += wa + wb;
         }
+        // A single bright pair can straddle an unrelated line. Require
+        // corroboration from another pair. At a saddle, the centre is
+        // also brighter than its surroundings in another direction.
+        // Only the part of the rise beyond that descent is a valley.
+        let support = max(second - descent, 0.0);
         let detail_ev = min(max(log2(power / weights) * 0.25, 0.0), support);
         let base = max(get_luma(final_color), 1e-6) * gain * exp2(detail_ev);
         // Roll off the brighter base and apply its gain to the pixel.
