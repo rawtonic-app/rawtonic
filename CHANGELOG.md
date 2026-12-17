@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+## 0.1.0-beta.4 — 2026-12-17
+
+When you brighten a dark RAW photo, you can now turn down Highlights to bring out detail in bright lights while keeping faces brighter. Zooming keeps the point you chose in place. At 100% you can check fine detail on high-resolution screens. Older edits may look slightly different, especially if you adjusted Exposure along with Highlights, Contrast, Shadows or Blacks.
+
+### Fixes
+
+- Photos developed with Apple's RAW engine can no longer pass invalid pixel values on to the edits. The app log now records GPU work that the graphics driver stopped, so problem reports about broken previews can be traced.
+
+- Starting two Rawtonic windows at the same time no longer lets one overwrite the other's GPU fallback update.
+
+- Lowering Highlights after raising Exposure on a dark RAW photo keeps more brightness in midtones. Saved edits with this combination may look brighter.
+
+- Lowering Highlights on an exposure-raised RAW can reveal more detail within bright light sources. Saved edits with this combination may look different.
+
+- The export dialog's close button now labels itself as closing export instead of closing tools.
+
+- At 100% zoom and above, the preview now shows the photo’s full detail on high-density displays, even with Full DPI off. When you release a slider, the preview renders the visible area at full detail.
+
+- After raising Exposure on a RAW photo, Contrast, Blacks and lowered Shadows act on the tones the photo now shows: lowering Contrast no longer brightens the whole picture, raising Blacks lifts the midtones about as much as Camera Raw instead of far more, and lowering Shadows darkens the shadows as expected. Lowered Shadows also follows lowered Exposure, so it darkens a little less there, closer to Camera Raw. Saved edits that combine raised Exposure with these sliders, or lowered Exposure with lowered Shadows, may look slightly different.
+
+- After a successful Vulkan startup, Rawtonic clears any saved fallback for Vulkan.
+
+- Zooming in and out in Develop is now smooth and keeps the point under the cursor or viewer centre fixed without drifting sideways.
+
 ## 0.1.0-beta.3 — 2026-12-15
 
 The third beta opens large albums faster and remembers the thumbnail size you choose. You can open Sony ILX-LR1 RAW files. Noisy X-Trans photos show fewer isolated specks. Until version 1.0, saved edits can look slightly different after an update. See Changes to existing edits below.
