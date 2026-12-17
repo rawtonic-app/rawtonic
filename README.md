@@ -52,23 +52,23 @@ Rawtonic is vibe-coded: almost all of its code is written by AI coding agents (C
 
 ## Download
 
-Download [**Rawtonic 0.1.0-beta.3**](https://github.com/rawtonic-app/rawtonic/releases/tag/v0.1.0-beta.3) or browse [all releases](https://github.com/rawtonic-app/rawtonic/releases).
+Download [**Rawtonic 0.1.0-beta.4**](https://github.com/rawtonic-app/rawtonic/releases/tag/v0.1.0-beta.4) or browse [all releases](https://github.com/rawtonic-app/rawtonic/releases).
 
 Rawtonic runs on **macOS** (Apple Silicon; Intel experimental), **Linux** (x86-64) and **Windows** (x64, unsigned).
 
 ### macOS
 
-Download `Rawtonic_0.1.0-beta.3_aarch64.dmg` for Apple Silicon (M1 and later), macOS 14 Sonoma or later. Open it and drag **Rawtonic** to **Applications**. The app is signed with an Apple Developer ID and notarized by Apple, so it opens with a double-click.
+Download `Rawtonic_0.1.0-beta.4_aarch64.dmg` for Apple Silicon (M1 and later), macOS 14 Sonoma or later. Open it and drag **Rawtonic** to **Applications**. The app is signed with an Apple Developer ID and notarized by Apple, so it opens with a double-click.
 
-For Intel Macs there is an experimental `Rawtonic_0.1.0-beta.3_x86_64.dmg`. So far it has run only under Rosetta 2 on Apple Silicon, not on an Intel Mac; please [report](https://github.com/rawtonic-app/rawtonic/issues) how it runs on yours.
+For Intel Macs there is an experimental `Rawtonic_0.1.0-beta.4_x86_64.dmg`. So far it has run only under Rosetta 2 on Apple Silicon, not on an Intel Mac; please [report](https://github.com/rawtonic-app/rawtonic/issues) how it runs on yours.
 
 ### Linux
 
-Download `Rawtonic_0.1.0-beta.3_amd64.AppImage` for x86-64, make it executable and start it:
+Download `Rawtonic_0.1.0-beta.4_amd64.AppImage` for x86-64, make it executable and start it:
 
 ```sh
-chmod +x Rawtonic_0.1.0-beta.3_amd64.AppImage
-./Rawtonic_0.1.0-beta.3_amd64.AppImage
+chmod +x Rawtonic_0.1.0-beta.4_amd64.AppImage
+./Rawtonic_0.1.0-beta.4_amd64.AppImage
 ```
 
 It runs on current distributions (Ubuntu 22.04 or later, Debian 12, Fedora and others with glibc 2.35 or later). If it does not start, install FUSE 2 (`sudo apt install libfuse2t64` on Ubuntu 24.04, `libfuse2` on older Ubuntu and Debian) or start it with `--appimage-extract-and-run`. The very first start can take a minute or two before the first photo appears while the graphics driver prepares Rawtonic's shaders; later starts are quick.
@@ -79,11 +79,11 @@ To update, use [AppImageUpdate](https://github.com/AppImageCommunity/AppImageUpd
 
 Choose one of these downloads for Windows 10 or 11 (x64, tested on Windows 11).
 
-- `Rawtonic_0.1.0-beta.3_x64.msi` — **the recommended download.** It installs for all users into Program Files, so Windows asks for administrator permission. If you installed Rawtonic earlier with the `-setup.exe`, uninstall that copy first in Settings → Apps and leave **Delete the application data** unticked, so your libraries, edits and settings stay; the MSI says so and stops otherwise.
-- `Rawtonic_0.1.0-beta.3_x64-setup.exe` — installs for your user only, without administrator rights.
-- `Rawtonic_0.1.0-beta.3_x64-portable.zip` — portable, no installation: unpack it anywhere (a USB drive works) and start `Rawtonic\rawtonic-app.exe`. It needs the Microsoft Edge WebView2 Runtime, which Windows 11 includes and Edge installs on Windows 10. Settings and libraries are kept in your user profile, not beside the app.
+- `Rawtonic_0.1.0-beta.4_x64.msi` — **the recommended download.** It installs for all users into Program Files, so Windows asks for administrator permission. If you installed Rawtonic earlier with the `-setup.exe`, uninstall that copy first in Settings → Apps and leave **Delete the application data** unticked, so your libraries, edits and settings stay; the MSI says so and stops otherwise.
+- `Rawtonic_0.1.0-beta.4_x64-setup.exe` — installs for your user only, without administrator rights.
+- `Rawtonic_0.1.0-beta.4_x64-portable.zip` — portable, no installation: unpack it anywhere (a USB drive works) and start `Rawtonic\rawtonic-app.exe`. It needs the Microsoft Edge WebView2 Runtime, which Windows 11 includes and Edge installs on Windows 10. Settings and libraries are kept in your user profile, not beside the app.
 
-The downloads are **unsigned**. To check a download before running it: in PowerShell, `Get-FileHash .\Rawtonic_0.1.0-beta.3_x64.msi` (or the file you chose) must print the same SHA-256 as `SHA256SUMS-windows.txt` (upper- or lower-case does not matter). This catches download corruption; it does not verify the publisher. Uninstall an installed Rawtonic in Settings → Apps.
+The downloads are **unsigned**. To check a download before running it: in PowerShell, `Get-FileHash .\Rawtonic_0.1.0-beta.4_x64.msi` (or the file you chose) must print the same SHA-256 as `SHA256SUMS-windows.txt` (upper- or lower-case does not matter). This catches download corruption; it does not verify the publisher. Uninstall an installed Rawtonic in Settings → Apps.
 
 Rawtonic needs a GPU with a Vulkan or DirectX 12 driver; PCs with only Microsoft's software renderer are not supported yet. On a laptop with a Radeon 680M integrated GPU, the first use of some slider combinations took up to about a minute to compile graphics pipelines with AMD’s Windows driver, and exporting two photos at a time used more memory than exporting one at a time.
 
@@ -106,9 +106,11 @@ On macOS, Linux and Windows with the per-user installer, choose **Install update
 
 Other systems are not supported yet; you can try to [build from source](docs/DEVELOPMENT.md).
 
-## New in beta.3
+## New in beta.4
 
-Large albums open faster, with cached thumbnails appearing while the grid loads. The Library remembers your thumbnail size. Refine Edge and fitted previews with colour noise reduction are faster, as are the GPU steps for Shadows, Dehaze and Glow. Adjust takes up less room, and Negative now sits above Snapshots and History in the default order. The release also fixes a black first Fit preview on some graphics cards and missing scope plots.
+After brightening a dark RAW photo, lower Highlights to bring out detail in lamps while keeping more light on faces. Lowering Contrast or raising Blacks now has less effect on the brightness of the whole photo. Lower Shadows to deepen dark areas.
+
+Zooming in Develop keeps the point under the pointer or the centre of the viewer in place. On a high-resolution screen, zoom to 100% and let go of the slider to check fine detail once the preview settles.
 
 ## From card to client
 
@@ -186,7 +188,7 @@ Save **export recipes** for full-size delivery, web sizes, social media or TIFFs
 
 - **Originals stay yours.** Your RAW files are never modified or deleted. Ingest verifies every copy; edits live in a portable session or catalog and XMP sidecars.
 - **Fast, on the graphics card.** The photograph is rendered on the GPU (on a Mac natively beneath the interface), so sliders, brushes and masks respond while you drag.
-- **Light.** Exposure, highlights, shadows, whites and blacks, levels, point and region curves, clarity, structure, dehaze.
+- **Light.** Exposure, contrast, highlights, shadows, whites and blacks, levels, point and region curves, clarity, structure, dehaze.
 - **Colour.** RAW white balance, a colour editor that can match a sampled or typed target colour, colour grading, vibrance, black-and-white mix, camera profiles, CUBE LUTs, soft proofing for print and web colour spaces.
 - **Detail.** Sharpening (hold Option/Alt while dragging Masking to see the mask), noise reduction, AI Denoise\* (Full or Fast quality; also for Fujifilm X-Trans), chromatic aberration removal and defringing.
 - **Local adjustments.** Brush, linear and radial masks, colour and luminance ranges, subject, sky, background, depth and people masks\* (skin, hair, eyes, lips, clothes …), and layer opacity. The Landscape mask\* selects sky, mountains, water, vegetation, natural ground, artificial ground and architecture.
@@ -264,9 +266,8 @@ Rawtonic's goal is simple to state and hard to reach: every tool should be at le
 - **Eyes and Teeth.** Eye adjustments can leave a glow around the lids. The masks can miss narrowed or hair-covered eyes and deeply shadowed teeth.
 - **Colour targets.** Some colours far outside sRGB can only move part of the way to the target. The readout shows how close the edit got.
 - **Saturated blues.** Strongly saturated blue light, such as LED walls or stage lights, can come out greener and darker than it should be. There is no general fix in the Color Mixer yet; pushing Vibrance or Exposure to the maximum on such light can also leave blue fringes around the bright areas.
-- **Existing edits.** Until 1.0, saved edits can look slightly different after an update. In beta.3, check heavily brightened, noisy X-Trans photos first. They can show fewer specks and dimmer fine stars. Dehaze, Glow, updated lens corrections, sharpening on affected Vulkan GPUs and saturated fine detail may also look different. See [Changes to existing edits](CHANGELOG.md#changes-to-existing-edits).
+- **Existing edits.** Until 1.0, saved edits can look slightly different after an update. In beta.4, check RAW photos where you changed Exposure together with Highlights, Contrast, Shadows or Blacks. See [Changes to existing edits](CHANGELOG.md#changes-to-existing-edits).
 - **Highlights.** At −100, some photos can show a milky veil. Ease the slider back if bright areas lose detail.
-- **100% preview.** On high-resolution screens it can look softer than the export. Try High-DPI Rendering in Settings to check fine detail.
 - **Older batch edits.** Edits from alpha.12 or earlier can retain the older colour noise treatment in saturated blue light. Reset noise reduction to use the current treatment.
 - **Raised Shadows.** At Exposure 0 and Shadows +100, the shadows of low-key and mid-tone photos lift more than in other editors, and a light halo can appear next to blown-out highlights. Use less Shadows (around +50) or a mask. Raised Shadows was brought closer to Camera Raw in beta.2.
 - **Printing.** Print and proof sheets use the standard colour handling; a printer or paper profile is not supported yet. For colour-critical prints, export and print from your print software.
