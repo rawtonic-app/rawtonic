@@ -6,6 +6,22 @@
 
 When you brighten a dark RAW photo, you can now turn down Highlights to bring out detail in bright lights while keeping faces brighter. Zooming keeps the point you chose in place. At 100% you can check fine detail on high-resolution screens. Older edits may look slightly different, especially if you adjusted Exposure along with Highlights, Contrast, Shadows or Blacks.
 
+### Highlights
+
+- When you brighten a dark RAW photo, lowering Highlights keeps more of the light on your subject.
+- Zoom in to check focus at 100% on a high-resolution screen. Let go of the slider to see the fine detail.
+
+### Changes to existing edits
+
+Check RAW photos where you raised Exposure and lowered Highlights. Faces may look brighter and you may see more detail in lamps. Contrast, Blacks and lowered Shadows can also look different after an exposure change.
+
+### Known gaps
+
+- Very saturated blues can turn greenish under stage lights.
+- Raising Shadows all the way can leave a halo beside bright lights.
+- Some PCs with Intel graphics have trouble starting Rawtonic on Windows or Linux.
+- The Intel Mac build is experimental and has only been tested under Rosetta.
+
 ### Fixes
 
 - Photos developed with Apple's RAW engine can no longer pass invalid pixel values on to the edits. The app log now records GPU work that the graphics driver stopped, so problem reports about broken previews can be traced.
