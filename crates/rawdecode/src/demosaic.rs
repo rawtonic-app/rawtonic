@@ -1891,12 +1891,9 @@ mod tests {
         clamp_luma(&mut on, &mut y, w, h, blend, &|| false).unwrap();
         smooth_fine_grain(&mut on, &y, w, h, &|| false).unwrap();
 
-        // Exercise the production stage order on the same fixture. Without a
-        // registered GPU device, `demosaic` runs the same CPU stages in the
-        // same order as the calls above (`clamp_mosaic`, `xtrans_cpu`,
-        // `clamp_luma`, `smooth_fine_grain`), so the expected difference is
-        // exactly zero. The test asserts a mean difference below 1e-6; that
-        // bound allows GPU rounding differences if a device is registered.
+        // Exercise the production stage order on the same fixture. On CPU the
+        // expected difference is zero; the 1e-6 bound allows GPU rounding
+        // differences if a device is registered.
         let entry = demosaic(&mosaic, w, h, &cfa);
         assert_eq!(entry.len(), on.len());
         let mean_difference = entry
