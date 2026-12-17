@@ -17,10 +17,18 @@ Check RAW photos where you raised Exposure and lowered Highlights. Faces may loo
 
 ### Known gaps
 
-- Very saturated blues can turn greenish under stage lights.
-- Raising Shadows all the way can leave a halo beside bright lights.
-- Some PCs with Intel graphics have trouble starting Rawtonic on Windows or Linux.
-- The Intel Mac build is experimental and has only been tested under Rosetta.
+- Highlights at −100 can leave a milky veil. Ease the slider back if you see it.
+- Deep blue stage lights can look greenish. Strong adjustments can leave blue fringes around lights.
+- Raising Shadows all the way can leave a halo around bright lights.
+- Relight can leave a grey patch on a cheek. Turn Original light all the way up.
+- On one Windows laptop at 200% scaling, the second window could stay black. Compare photos in the main window.
+- On slower Windows laptops, selecting a subject can take time. Select objects before starting an export.
+- Batch edits from alpha.12 or earlier can keep older noise settings in deep blues. Reset noise reduction to update them.
+- Convert HE and HE\*, X3F, GPR, pixel-shift ARQ, some lossy DNGs and some action camera RAWs first.
+- Imported HDR settings are kept. You see and export photos in standard dynamic range.
+- For prints that need a printer or paper profile, export to your print software.
+- Some PCs with Intel graphics have trouble starting on Windows or Linux. Editing on older Intel graphics on Linux has had limited testing.
+- The Intel Mac version is experimental. It has only been tested under Rosetta.
 
 ### Fixes
 
