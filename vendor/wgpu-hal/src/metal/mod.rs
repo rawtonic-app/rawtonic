@@ -26,6 +26,7 @@ mod conv;
 mod device;
 mod library_from_metallib;
 mod rawtonic_diagnostics;
+mod rawtonic_math;
 mod surface;
 mod time;
 

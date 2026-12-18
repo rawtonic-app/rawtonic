@@ -305,6 +305,7 @@ fn tensor(q: vec2<i32>, last: vec2<i32>) -> vec3<f32> {
 // 16 x 16 outputs and a margin of 2 on each side.
 const TILE: i32 = 16;
 const SPAN: i32 = 20;
+const COHERENT_MIN_TRACE: f32 = 1e-18;
 var<workgroup> tile_tensor: array<vec3<f32>, 400>;
 var<workgroup> tile_detail: array<vec4<f32>, 400>;
 
@@ -340,7 +341,9 @@ fn coherent_gradient(
     }
     let trace = sum.x + sum.z;
     var coherence = 0.0;
-    if (trace > 0.0) {
+    // color_noise.rs `COHERENT_MIN_TRACE`: the squared trace stays a
+    // normal float (Metal flushes subnormal results to 0, and 0 / 0 was NaN).
+    if (trace > COHERENT_MIN_TRACE) {
         coherence = ((sum.x - sum.z) * (sum.x - sum.z) + 4.0 * sum.y * sum.y) / (trace * trace);
     }
     let own = tile_tensor[(i32(local.y) + 2) * SPAN + i32(local.x) + 2];

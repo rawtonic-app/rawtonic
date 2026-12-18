@@ -276,6 +276,8 @@ impl super::Device {
                 if available!(macos = 11.0, ios = 13.0, tvos = 14.0, visionos = 1.0) {
                     options.setPreserveInvariance(true);
                 }
+                // Rawtonic patch (RAWTONIC_PATCH.md, part 3).
+                super::rawtonic_math::relax(&options);
 
                 let library = self
                     .shared

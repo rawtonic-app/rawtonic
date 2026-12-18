@@ -113,6 +113,8 @@ naga = { path = "vendor/naga" }
 # (vendor/wgpu-hal/RAWTONIC_PATCH.md). Remove when upstream fixes both.
 # Metal command buffers the driver ends with an error are logged and
 # counted, which wgpu reports nowhere (same file, part 2; BUG46).
+# Metal compiles shaders in relaxed instead of fast math, so NaN and
+# infinity behave the same on every Apple GPU (same file, part 3; BUG46E).
 wgpu-hal = { path = "vendor/wgpu-hal" }
 # Serialize the shared-handle Windows WAL lock transition (see patch note).
 libsqlite3-sys = { path = "vendor/libsqlite3-sys" }

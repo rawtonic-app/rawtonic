@@ -27097,6 +27097,246 @@ fn multiscale_color_noise_version_11_measures_as_the_cpu_pyramid() {
     assert!(ChromaPyramid::build(&tiny, true).is_none());
 }
 
+/// The GPU pyramid's coherent gradients on a dark stage: exact black (as
+/// Apple RAW 9 delivers it, negative values clamped to 0) with faint lone
+/// pixels beside a lit subject. Their 5 × 5 tensor traces fall far below
+/// the square root of the smallest normal float; the squared trace then
+/// flushes to 0 on the GPU and the coherence was 0 / 0: NaN under relaxed
+/// math, under fast math NaN or not as the compiler arranged the division
+/// (BUG46C, BUG46E). Below `COHERENT_MIN_TRACE` (color_noise.rs) the
+/// gradient is 0, and every gradient is finite. The preview's 16-bit input
+/// cannot hold values this faint (its smallest traces were about 1e-16,
+/// BUG46C), so this test feeds the pyramid a 32-bit float input.
+#[test]
+#[ignore = "requires a native GPU"]
+fn coherent_gradients_of_a_dark_stage_are_finite() {
+    use rawtonic_engine::color_noise;
+    const COHERENT_MIN_TRACE: f64 = 1e-18;
+    let context = context();
+    let pipelines = ChromaPipelines::new(&context.device).unwrap();
+    let (width, height) = (1365u32, 2048u32);
+    let pixels: Vec<f32> = (0..width * height)
+        .flat_map(|i| {
+            let (x, y) = (i % width, i / width);
+            let (u, v) = (x as f32 / width as f32, y as f32 / height as f32);
+            let hash = (x.wrapping_mul(73_856_093) ^ y.wrapping_mul(19_349_663)) % 10_000;
+            if (u - 0.5).powi(2) + (v - 0.45).powi(2) < 0.0625 {
+                let n = (hash as f32 / 10_000.0 - 0.5) * 0.01;
+                return [0.02 + n, 0.015 - n, 0.01 + 0.5 * n, 1.0];
+            }
+            if hash < 3 {
+                // Faint lone pixels, as the CPU test's.
+                let level = 1e-13 * (1 + hash % 50) as f32;
+                return [level, 0.0, level * (hash % 3) as f32, 1.0];
+            }
+            [0.0, 0.0, 0.0, 1.0]
+        })
+        .collect();
+    let view = context
+        .device
+        .create_texture_with_data(
+            &context.queue,
+            &wgpu::TextureDescriptor {
+                label: Some("Faint 32-bit pyramid input"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            },
+            TextureDataOrder::MipMajor,
+            bytemuck::cast_slice(&pixels),
+        )
+        .create_view(&Default::default());
+    let gpu = GpuPyramid::build(&context, &pipelines, &view, width, height, true)
+        .unwrap()
+        .unwrap();
+    let read = |view: &wgpu::TextureView, [w, h]: [u32; 2], bytes_per_pixel: u32| -> Vec<f32> {
+        let bytes = read_texture_data_roi(
+            &context.device,
+            &context.queue,
+            view.texture(),
+            wgpu::Origin3d::ZERO,
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            bytes_per_pixel,
+        )
+        .unwrap();
+        bytemuck::cast_slice(&bytes).to_vec()
+    };
+    let mut tiny = 0;
+    let mut min_trace = f64::MAX;
+    for l in 1..color_noise::LEVELS {
+        let mut encoder = context.device.create_command_encoder(&Default::default());
+        let gradient = gpu.coherent_gradient(&context, &pipelines, &mut encoder, l);
+        context.queue.submit([encoder.finish()]);
+        let size = gpu.sizes[l];
+        let (w, h) = (size[0] as usize, size[1] as usize);
+        let out = read(&gradient, size, 4);
+        let level = read(&gpu.levels[l], size, 16);
+        let chroma = |x: usize, y: usize| {
+            let i = 4 * (y * w + x);
+            [f64::from(level[i]), f64::from(level[i + 1])]
+        };
+        // color_noise_pyramid.wgsl `tensor`, summed over 5 × 5 in f64.
+        let tensor: Vec<[f64; 3]> = (0..w * h)
+            .map(|i| {
+                let (x, y) = (i % w, i / w);
+                let (l, r) = (
+                    chroma(x.saturating_sub(1), y),
+                    chroma((x + 1).min(w - 1), y),
+                );
+                let (u, d) = (
+                    chroma(x, y.saturating_sub(1)),
+                    chroma(x, (y + 1).min(h - 1)),
+                );
+                let gx = [0.5 * (r[0] - l[0]), 0.5 * (r[1] - l[1])];
+                let gy = [0.5 * (d[0] - u[0]), 0.5 * (d[1] - u[1])];
+                [
+                    gx[0] * gx[0] + gx[1] * gx[1],
+                    0.0,
+                    gy[0] * gy[0] + gy[1] * gy[1],
+                ]
+            })
+            .collect();
+        for y in 0..h {
+            for x in 0..w {
+                let value = out[y * w + x];
+                assert!(value.is_finite(), "level {l} at {x},{y}: {value}");
+                let mut trace = 0.0;
+                for ty in y.saturating_sub(2)..(y + 3).min(h) {
+                    for tx in x.saturating_sub(2)..(x + 3).min(w) {
+                        let t = tensor[ty * w + tx];
+                        trace += t[0] + t[2];
+                    }
+                }
+                if trace > 0.0 && trace < min_trace {
+                    min_trace = trace;
+                }
+                if trace > 0.0 && trace < 0.5 * COHERENT_MIN_TRACE {
+                    tiny += 1;
+                    assert_eq!(value, 0.0, "level {l} at {x},{y}: trace {trace:e}");
+                }
+            }
+        }
+    }
+    // The frame reaches the case it is made for.
+    assert!(tiny > 0, "no trace below the threshold: {min_trace:e}");
+}
+
+/// Metal compiles our shaders in relaxed math mode (vendored wgpu-hal,
+/// RAWTONIC_PATCH.md part 3; BUG46E): NaN and infinity follow IEEE 754, so
+/// a 0 / 0 is NaN and `clamp` and `max` turn it into their bound on every
+/// Apple GPU. Under Metal's default fast math the M4 Pro folded `x / x` to 1
+/// and `x - x` to 0 for a run-time 0 and infinity, and `clamp`/`max` with
+/// NaN have no defined result, so the outcome depended on how the compiler
+/// arranged the code (notes: benchmark-results/bug46e-2026-12-18).
+#[test]
+#[ignore = "requires a native GPU"]
+fn metal_shaders_compute_nan_and_infinity_as_ieee() {
+    use wgpu::util::DeviceExt;
+    let context = context();
+    if context.device.adapter_info().backend != wgpu::Backend::Metal {
+        println!("SKIP: relaxed math is a Metal compile option");
+        return;
+    }
+    let device = &context.device;
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("NaN semantics"),
+        source: wgpu::ShaderSource::Wgsl(
+            r#"
+@group(0) @binding(0) var<storage, read> zero: array<f32>;
+@group(0) @binding(1) var<storage, read_write> out: array<f32>;
+@compute @workgroup_size(1)
+fn main() {
+    let z = zero[0];
+    let nan = z / z;
+    let inf = 1.0 / z;
+    out[0] = nan;
+    out[1] = clamp(nan, 0.0, 1.0);
+    out[2] = max(nan, 0.0);
+    out[3] = saturate(nan);
+    out[4] = max(inf - inf, 0.0);
+    out[5] = inf - inf;
+    out[6] = min(inf, 2.0);
+}
+"#
+            .into(),
+        ),
+    });
+    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: None,
+        layout: None,
+        module: &module,
+        entry_point: Some("main"),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+    // The zero comes from a buffer, so neither naga nor Metal can fold it.
+    let zero = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: None,
+        contents: bytemuck::cast_slice(&[0.0f32]),
+        usage: wgpu::BufferUsages::STORAGE,
+    });
+    let size = 7 * 4;
+    let out = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let read = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: zero.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: out.as_entire_binding(),
+            },
+        ],
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    {
+        let mut pass = encoder.begin_compute_pass(&Default::default());
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &bind, &[]);
+        pass.dispatch_workgroups(1, 1, 1);
+    }
+    encoder.copy_buffer_to_buffer(&out, 0, &read, 0, size);
+    context.queue.submit([encoder.finish()]);
+    read.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let values: Vec<f32> =
+        bytemuck::cast_slice(&read.slice(..).get_mapped_range().unwrap()).to_vec();
+    // Fast math gave 1, 1, 1, 1, 0, 0 here (0 / 0 folded to 1, inf - inf to 0).
+    assert!(values[0].is_nan(), "0 / 0 is NaN: {values:?}");
+    assert_eq!(values[1], 0.0, "clamp(NaN, 0, 1): {values:?}");
+    assert_eq!(values[2], 0.0, "max(NaN, 0): {values:?}");
+    assert_eq!(values[3], 0.0, "saturate(NaN): {values:?}");
+    assert_eq!(values[4], 0.0, "max(inf - inf, 0): {values:?}");
+    assert!(values[5].is_nan(), "inf - inf is NaN: {values:?}");
+    assert_eq!(values[6], 2.0, "min(inf, 2): {values:?}");
+}
+
 #[test]
 #[ignore = "requires a native GPU"]
 fn multiscale_color_noise_version_11_renders_as_version_10() {
