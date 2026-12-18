@@ -115,7 +115,7 @@ impl Drop for Snapshot {
 }
 
 pub(super) struct Pending {
-    snapshot: Snapshot,
+    snapshot: Option<Snapshot>,
     mode: Mode,
     pool: Arc<ReadbackPool>,
 }
@@ -161,7 +161,7 @@ impl Pending {
         (
             AnalyticsImage {
                 pixels: OnceLock::new(),
-                snapshot: Some(self.snapshot),
+                snapshot: self.snapshot,
                 counts: Some((histogram, scopes)),
             },
             ClippedSides::from_marks(bins[1024] as u8),
@@ -258,6 +258,30 @@ impl Reducer {
             })
         });
         encoder.copy_texture_to_texture(frame.as_image_copy(), texture.as_image_copy(), size);
+        let (buffer, mut pending) =
+            self.encode_counts(context, encoder, frame, space, mode, interactive);
+        pending.snapshot = Some(Snapshot {
+            texture,
+            device: device.clone(),
+            queue: context.queue.clone(),
+            pool: self.textures.clone(),
+        });
+        (buffer, pending)
+    }
+
+    /// A native region needs only counters for recovery. Do not retain
+    /// a second copy of its texture or replace the whole-photo scopes.
+    pub(super) fn encode_counts(
+        &self,
+        context: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &wgpu::Texture,
+        space: OutputColorSpace,
+        mode: Mode,
+        interactive: bool,
+    ) -> (wgpu::Buffer, Pending) {
+        let device = &context.device;
+        let size = frame.size();
         let terms = self.terms(device, space);
         let step = if interactive { 2.min(size.height) } else { 1 };
         let options = create_buffer_init(
@@ -311,12 +335,7 @@ impl Reducer {
         (
             buffer,
             Pending {
-                snapshot: Snapshot {
-                    texture,
-                    device: device.clone(),
-                    queue: context.queue.clone(),
-                    pool: self.textures.clone(),
-                },
+                snapshot: None,
                 mode,
                 pool: self.pool.clone(),
             },

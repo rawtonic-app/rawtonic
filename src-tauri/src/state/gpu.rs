@@ -25,6 +25,7 @@ pub struct GpuState {
     /// The processor of the preview, thumbnails and the other interactive
     /// renders.
     pub processor: GpuProcessorSlot,
+    pub(crate) preview_recovery: Arc<rawtonic_gpu::gpu_processing::PreviewRecovery>,
     /// The export's own processor (created in the background, dropped when
     /// the export queue is idle).
     pub export_processor: GpuProcessorSlot,
@@ -54,6 +55,7 @@ impl Default for GpuState {
             initial_context_start: std::sync::OnceLock::new(),
             adapter: Mutex::new(None),
             processor: GpuProcessorSlot::new(None),
+            preview_recovery: Default::default(),
             export_processor: GpuProcessorSlot::background(None),
             crash_flag_path: Mutex::new(None),
             scope_cache: Mutex::new(None),
