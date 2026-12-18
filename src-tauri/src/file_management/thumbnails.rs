@@ -2140,7 +2140,7 @@ fn develop_thumbnail_with_options(
 
         // Thumbnails follow every edit and share the editor's GPU lock. The
         // display variants keep many-layer recipes fast; exports stay exact.
-        if let Ok(processed_image) =
+        let render = |adjustments, check: Option<&gpu_processing::PreviewCheck>| {
             gpu_processing::process_and_get_dynamic_image_with_display_shader(
                 context,
                 &gpu,
@@ -2148,14 +2148,40 @@ fn develop_thumbnail_with_options(
                 cropped_preview.as_ref(),
                 unique_hash,
                 gpu_processing::RenderRequest {
-                    adjustments: gpu_adjustments,
+                    adjustments,
                     mask_bitmaps: &mask_bitmaps,
-                    lut,
+                    lut: lut.clone(),
                     roi: None,
                 },
                 "generate_thumbnail_data",
+                check,
             )
+        };
+        // A save may race the asynchronous scope check. Verify these
+        // pixels before the cache sees them, including a save from a proxy.
+        if options.output_space.is_none()
+            && (preloaded_source.is_some()
+                || color_noise.is_some()
+                || lock_recover(
+                    &app_handle
+                        .state::<crate::app_state::AppState>()
+                        .source
+                        .original_image,
+                )
+                .as_ref()
+                .is_some_and(|open| open.path == path_str))
         {
+            return gpu
+                .preview_recovery
+                .thumbnail(
+                    path_str,
+                    Arc::new(meta.adjustments),
+                    &gpu_adjustments,
+                    |check| render(gpu_adjustments.clone(), Some(check)),
+                )
+                .map_err(anyhow::Error::msg);
+        }
+        if let Ok(processed_image) = render(gpu_adjustments, None) {
             return Ok(processed_image);
         } else {
             return Ok(cropped_preview.into_owned());

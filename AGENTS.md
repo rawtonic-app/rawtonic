@@ -88,6 +88,8 @@ The preview tests' shared device helpers apply the app's driver-specific shader 
 
 For Fit readback validation use `WGPU_VALIDATION=1 cargo test --workspace --locked --test fit_readback -- --ignored`. The integration test builds the GPU library with production texture usages. Unit tests alone can hide missing copy permissions because `float_texture` adds `COPY_SRC` under `cfg(test)`.
 
+Run `cargo test --workspace --locked --lib preview_recovery -- --include-ignored --nocapture` to inject black blocks into the specialised native preview and thumbnail on a GPU. The paired timings end at scope receipt. The native frame can already be visible when its asynchronous counters request a retry. Check the working texture and export bytes separately.
+
 The full ignored GPU suite includes the manual `relight_real_photo_and_timing` probe. Set `RELIGHT_PHOTO` to a test image and `RELIGHT_OUT` to a fresh scratch folder containing its `depth16.png`. The probe writes images there. The exposure test above needs no fixtures. It caps wgpu buffer limits only, so repeat it on the affected GPU to check driver behaviour.
 
 ## Architecture

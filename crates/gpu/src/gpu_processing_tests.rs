@@ -35631,3 +35631,165 @@ fn display_frame_ms(
         .unwrap();
     start.elapsed().as_secs_f64() * 1000.0
 }
+
+#[test]
+#[ignore = "native GPU, asynchronous scope readback and paired timings"]
+fn preview_recovery_after_black_blocks() {
+    use std::sync::atomic::AtomicUsize;
+    let context = GpuContext::headless().unwrap();
+    let (width, height) = (640, 480);
+    let photo = DynamicImage::ImageRgba32F(ImageBuffer::from_fn(width, height, |x, y| {
+        Rgba([0.01 + x as f32 / 4000., 0.02 + y as f32 / 3000., 0.06, 1.0])
+    }));
+    let slot = ProcessorSlot::new(None);
+    let cache = Mutex::new(None);
+    let recovery = Arc::new(PreviewRecovery::default());
+    let retries = Arc::new(AtomicUsize::new(0));
+    let (tx, rx) = analytics_receiver();
+    let recipe = |ev: f32| Arc::new(json!({"exposure":ev}));
+    let settings = |ev| get_all_adjustments_from_json(&recipe(ev), true, Some(3));
+    let render = |adjustments, display, analytics, shader: ReadbackShader<'_>| {
+        process_and_get_dynamic_image_inner(
+            &context,
+            &slot,
+            &cache,
+            RenderSource::Image {
+                image: &photo,
+                transform_hash: 1,
+            },
+            RenderRequest {
+                adjustments,
+                mask_bitmaps: &[],
+                lut: None,
+                roi: None,
+            },
+            "apply_adjustments",
+            RenderOutputPrecision::EightBit,
+            display,
+            analytics,
+            None,
+            shader,
+        )
+        .unwrap()
+    };
+    let export = || render(settings(2.), false, None, ReadbackShader::Export);
+    let before = export();
+    prepare_preview_pipeline(
+        &slot.lock().unwrap().as_ref().unwrap().processor,
+        preview_features(&settings(2.)),
+    );
+    let display = |ev, generation, inject, guarded: bool| {
+        let adjustments = settings(ev);
+        let requests = retries.clone();
+        let check = guarded.then(|| {
+            recovery.display(
+                "frame.raw",
+                recipe(ev),
+                &adjustments,
+                Some(generation),
+                move || {
+                    requests.fetch_add(1, Ordering::SeqCst);
+                },
+            )
+        });
+        if let Some(check) = &check {
+            check.inject.set(inject);
+        }
+        let mut config = analytics_config(tx.clone(), generation);
+        config.compute_waveform = false;
+        render(
+            adjustments,
+            true,
+            Some(config),
+            check
+                .as_ref()
+                .map_or(ReadbackShader::Export, ReadbackShader::Checked),
+        );
+        let job = rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap();
+        assert_eq!(job.generation, generation);
+        let counts = &job.image.counts.as_ref().unwrap().0;
+        (counts.luma[0], check.is_some_and(|c| c.specialised.get()))
+    };
+    assert_eq!(display(0., 1, false, true), (0, true));
+    let mut times = [vec![], vec![]];
+    for i in 0..108 {
+        let guarded = matches!(i % 4, 0 | 3);
+        let start = Instant::now();
+        display((i % 2) as f32 / 10., 2 + i, false, guarded);
+        if i >= 8 {
+            times[usize::from(guarded)].push(start.elapsed());
+        }
+    }
+    for (index, mut samples) in times.into_iter().enumerate() {
+        samples.sort();
+        println!(
+            "guard={index} 640x480 submission through scope receipt n=50 p50={:?} p95={:?}",
+            samples[25], samples[47]
+        );
+    }
+    display(-5., 110, false, true);
+    assert_eq!(retries.load(Ordering::SeqCst), 0);
+    display(0., 111, false, true);
+    let (black, specialised) = display(2., 112, true, true);
+    assert!(specialised && black > width * height * 9 / 10);
+    assert_eq!(retries.load(Ordering::SeqCst), 1);
+    assert_eq!(display(2., 113, true, true), (0, false));
+    let working = || {
+        read_texture_data_roi(
+            &context.device,
+            &context.queue,
+            &slot
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .processor
+                .test_working_texture(),
+            wgpu::Origin3d::ZERO,
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            4,
+        )
+        .unwrap()
+    };
+    let corrected = working();
+    assert!(
+        corrected
+            .iter()
+            .zip(before.as_bytes())
+            .all(|(a, b)| a.abs_diff(*b) <= 1)
+    );
+    assert_eq!(display(2.1, 114, true, true), (0, false));
+    assert_eq!(retries.load(Ordering::SeqCst), 1);
+    let calls = std::cell::Cell::new(0);
+    let thumbnail = |path, ev, inject| {
+        recovery
+            .thumbnail(path, recipe(ev), &settings(ev), |check| {
+                calls.set(calls.get() + 1);
+                check.inject.set(inject);
+                Ok(render(
+                    settings(ev),
+                    false,
+                    None,
+                    ReadbackShader::Checked(check),
+                ))
+            })
+            .unwrap()
+    };
+    assert_eq!(thumbnail("frame.raw", 2., true).as_bytes(), corrected);
+    assert_eq!(calls.get(), 1);
+    thumbnail("other.raw", 0., false);
+    assert_eq!(thumbnail("other.raw", 2., true).as_bytes(), corrected);
+    assert_eq!(calls.get(), 4);
+    assert_eq!(thumbnail("other.raw", 2., true).as_bytes(), corrected);
+    assert_eq!(calls.get(), 5);
+    assert_eq!(export().as_bytes(), before.as_bytes());
+    println!(
+        "injected black {black}/{}; display retries=1, thumbnail retries=1, export unchanged ({} bytes)",
+        width * height,
+        before.as_bytes().len()
+    );
+}
