@@ -117,7 +117,11 @@ recipe × size × content cases, at most 6.5 %), full-size exports unchanged
 (ratio 0.998 over 144 pairs), cold shader compiles within the run-to-run
 spread. Safe math (no fast-math freedom, `fastMathEnabled = NO`) cost 63 %
 (22 to 115 %) per preview frame and is not used. Pixels change by a few
-16-bit codes on average; exports stay deterministic.
+16-bit codes on average; exports stay deterministic. There is no version
+key for the old fast-math output: until 1.0 saved edits are not kept
+pixel-compatible, an intended pixel change passes the photo gate and is
+blessed there (AGENTS.md, "Rendering"); all four gate splits passed with
+every per-edit median unchanged at two decimals.
 
 Test: `gpu_processing::preview_tests::metal_shaders_compute_nan_and_infinity_as_ieee`
 (`rawtonic-gpu`, ignored; needs a Metal GPU; fails under fast math).
