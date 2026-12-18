@@ -2393,6 +2393,19 @@ pub fn speck_plane(
         .collect()
 }
 
+/// The smallest structure tensor trace whose coherence is computed; below
+/// it the coherence is 0. The coherence divides by the squared trace, and
+/// beside faint lone pixels on exact black (a dark stage after Apple RAW 9,
+/// which clamps negative values to 0) the traces of a level's tensors fall
+/// to about 1e-27, far below the square root of the smallest float: their square
+/// underflows to 0 and 0 / 0 gave NaN. GPUs flush subnormal results to 0
+/// already from traces below about 1e-19, and Metal's fast math then gives
+/// NaN or not depending on how the compiler arranged the division (BUG46C,
+/// notes: benchmark-results/bug46c-2026-12-18). From this trace on the
+/// squared trace is a normal float everywhere. A gradient this small adds
+/// nothing measurable to the edge guard it feeds.
+const COHERENT_MIN_TRACE: f32 = 1e-18;
+
 /// The squared chroma gradient (central differences) of a level times the
 /// coherence of the chroma structure tensor over 5 × 5 (1 where all
 /// gradients share one direction, 0 where they point every way): edges
@@ -2431,7 +2444,7 @@ fn coherent_gradient(plane: &Plane) -> Plane {
                 }
             }
             let trace = xx + yy;
-            let coherence = if trace > 0.0 {
+            let coherence = if trace > COHERENT_MIN_TRACE {
                 ((xx - yy).powi(2) + 4.0 * xy * xy) / (trace * trace)
             } else {
                 0.0
@@ -4098,6 +4111,31 @@ mod tests {
         let plain = 2.0 * 0.05f32.powi(2);
         assert!(peak(&edge) > 0.9 * plain, "{}", peak(&edge));
         assert!(peak(&blotch) < 0.5 * peak(&edge), "{}", peak(&blotch));
+    }
+
+    #[test]
+    fn a_faint_lone_pixel_on_black_has_a_finite_coherent_gradient() {
+        // A dark stage: exact black with one faint pixel, whose gradients'
+        // squared trace underflows to 0 (BUG46C: 0 / 0 was NaN, and NaN
+        // edge ratios blackened the reconstructed colour).
+        let data = (0..1600)
+            .map(|i| {
+                if i == 20 * 40 + 20 {
+                    [1e-13, -1e-13, 1e-13]
+                } else {
+                    [0.0; 3]
+                }
+            })
+            .collect();
+        let plane = Plane {
+            width: 40,
+            height: 40,
+            data,
+        };
+        let gradient = coherent_gradient(&plane);
+        assert!(gradient.data.iter().all(|v| v[0].is_finite()));
+        // A gradient that small counts as none.
+        assert!(gradient.data.iter().all(|v| v[0] == 0.0));
     }
 
     #[test]

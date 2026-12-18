@@ -1,4 +1,4 @@
-# OpenGL runs Rawtonic's processing pipeline; Metal logs aborted GPU work
+# OpenGL runs Rawtonic's processing pipeline; Metal logs aborted GPU work and keeps NaN defined
 
 Origin: wgpu-hal 30.0.1 from crates.io (archive SHA-256
 b6b7fb58561a792bc237628ba0792e332de418fefe145f13b5ed8201e6d52f58), part of
@@ -88,3 +88,43 @@ side, which submission is named and how often, is tested in
 
 Upstream: wgpu-hal 31.0.1 still ignores the error status. Remove this part
 when wgpu reports command buffer errors (for example as a device error).
+
+## Part 3: Metal compiles shaders in relaxed math mode (BUG46E)
+
+Only the Metal backend (`src/metal/`) changes, in a file of its own,
+`rawtonic_math.rs`, and one call to it in `device.rs`
+(`Device::load_shader`): the `MTLCompileOptions` of every shader naga
+translates get `mathMode = MTLMathModeRelaxed` on macOS 15 and later (iOS
+18). Before macOS 15 `mathMode` does not exist and the shaders keep Metal's
+default fast math. MSL passed through unchanged (`ShaderInput::Msl`) is not
+touched.
+
+Why: under fast math the compiler may assume that no value is NaN or
+infinite. Measured on an M4 Pro (notes
+`benchmark-results/bug46e-2026-12-18`), it folded `x / x` to 1 and `x - x`
+to 0 for a run-time 0 and infinity, and `max`, `min` and `clamp` with a NaN
+operand have no defined result. Whether a 0 / 0 reaches a pixel as NaN
+(black in an 8-bit frame) or as a harmless number therefore depended on how
+the compiler arranged the code, which can differ between GPU families: the
+black blocks of BUG46 came only from an 8 GB M1 and never showed on an M4 or
+M5. Relaxed keeps fast math's other freedoms (reassociation, fast math
+functions) but, as Apple documents it, preserves NaN and infinity; on the
+M4 Pro `0 / 0` then stayed NaN and `clamp(0 / 0, 0, 1)` was 0. Whether this
+removes BUG46 is not verified on an M1.
+
+Cost on the M4 Pro: preview frames about 1.5 % slower (median over 24
+recipe × size × content cases, at most 6.5 %), full-size exports unchanged
+(ratio 0.998 over 144 pairs), cold shader compiles within the run-to-run
+spread. Safe math (no fast-math freedom, `fastMathEnabled = NO`) cost 63 %
+(22 to 115 %) per preview frame and is not used. Pixels change by a few
+16-bit codes on average; exports stay deterministic. There is no version
+key for the old fast-math output: until 1.0 saved edits are not kept
+pixel-compatible, an intended pixel change passes the photo gate and is
+blessed there (AGENTS.md, "Rendering"); all four gate splits passed with
+every per-edit median unchanged at two decimals.
+
+Test: `gpu_processing::preview_tests::metal_shaders_compute_nan_and_infinity_as_ieee`
+(`rawtonic-gpu`, ignored; needs a Metal GPU; fails under fast math).
+
+Upstream: wgpu-hal 31.0.1 leaves the math mode at Metal's default. Remove
+this part when wgpu lets an application choose it.
