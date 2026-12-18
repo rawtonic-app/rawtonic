@@ -5984,11 +5984,46 @@ fn cached_preview_pixels_match_full_preparation() {
                                 .force_full_preparation
                                 .store(true, Ordering::Relaxed);
                             let reference = render();
-                            assert_eq!(
-                                first, reference,
-                                "cold/source/tile invalidation: {profile}"
+                            // Cached preparation reuses the cold render's
+                            // pipeline and must not change a byte.
+                            assert_eq!(cached, first, "cached: {profile}");
+                            // Full preparation renders with the general shader;
+                            // the cold render with the export variant, the same
+                            // shader with the recipe's constants, which Metal may
+                            // round one code differently in a few values (AGENTS.md).
+                            let (max_delta, differing) = match precision {
+                                RenderOutputPrecision::EightBit => first
+                                    .iter()
+                                    .zip(&reference)
+                                    .map(|(a, b)| a.abs_diff(*b) as u32)
+                                    .fold((0, 0), |(m, n), d| (m.max(d), n + usize::from(d > 0))),
+                                RenderOutputPrecision::SixteenBit => {
+                                    let a: &[u16] = bytemuck::cast_slice(&first);
+                                    let b: &[u16] = bytemuck::cast_slice(&reference);
+                                    a.iter()
+                                        .zip(b)
+                                        .map(|(a, b)| a.abs_diff(*b) as u32)
+                                        .fold((0, 0), |(m, n), d| {
+                                            (m.max(d), n + usize::from(d > 0))
+                                        })
+                                }
+                            };
+                            let values = match precision {
+                                RenderOutputPrecision::EightBit => first.len(),
+                                RenderOutputPrecision::SixteenBit => first.len() / 2,
+                            };
+                            // Measured under relaxed math on an M4 Pro: 8-bit at most
+                            // 1 code in 0.0003 % of values, 16-bit at most 2 in
+                            // 0.09 % (BUG46E); fast math happened to match exactly.
+                            let allowed = match precision {
+                                RenderOutputPrecision::EightBit => 1,
+                                RenderOutputPrecision::SixteenBit => 2,
+                            };
+                            assert!(
+                                max_delta <= allowed && differing * 1000 <= values,
+                                "cold/source/tile invalidation: {profile}: {differing} of {values} \
+                                 values differ, at most {max_delta}"
                             );
-                            assert_eq!(cached, reference, "cached: {profile}");
                             comparisons += 2;
                             if precision == RenderOutputPrecision::EightBit {
                                 processor
@@ -6030,7 +6065,7 @@ fn cached_preview_pixels_match_full_preparation() {
                                     .max()
                                     .unwrap();
                                 // Specializing Metal's arithmetic may round an 8-bit display
-                                // channel differently by one unit. Export stays byte-exact.
+                                // channel differently by one unit, as for the export variant above.
                                 assert!(
                                     max_delta <= 1,
                                     "preview max channel delta {max_delta}: {profile}"
