@@ -628,7 +628,9 @@ mod tests {
             .unwrap();
             assert!(
                 pixels
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .all(|p| p[0] > 0 && p[1] > 0 && p[2] > 0)
             );
             assert_eq!(render(4, affected, 2.1, true), (true, false));
