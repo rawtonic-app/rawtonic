@@ -1,7 +1,5 @@
-//! The scopes while a zoomed-in view is dragged. Those frames render only
-//! the visible region and carry no analytics, so the histogram, waveform,
-//! parade and vectorscope stood still until the release. As in Lightroom and
-//! Capture One they keep describing the whole photo: beside each such frame
+//! Scopes for zoomed views describe the whole photo. Native regions
+//! measure their own pixels only for preview recovery. Beside each frame
 //! that asks for analytics (at most about ten a second, `useImageProcessing`)
 //! a worker renders a small full-frame copy of the frame's input with the
 //! frame's recipe and sends its analytics
@@ -92,7 +90,7 @@ pub(crate) struct ScopeAnalyticsJob {
     pub unscaled_crop_offset: (f32, f32),
     /// The frame's hydrated recipe and its layers' masks, drawn again at
     /// the copy's size.
-    pub recipe: serde_json::Value,
+    pub recipe: Arc<serde_json::Value>,
     pub masks: Vec<MaskDefinition>,
     pub adjustments: rawtonic_engine::image_processing::PreparedAdjustments,
     pub lut: Option<Arc<Lut>>,

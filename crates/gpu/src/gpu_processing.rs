@@ -5576,7 +5576,8 @@ struct AnalyticsReadbackJob {
     width: u32,
     height: u32,
     padded_bytes_per_row: u32,
-    analytics: AnalyticsConfig,
+    // None for a recovery-only histogram of a visible region.
+    analytics: Option<AnalyticsConfig>,
     space: OutputColorSpace,
     proof_space: Option<OutputColorSpace>,
     proof_warning: bool,
@@ -5625,8 +5626,11 @@ fn complete_analytics_readback(device: &wgpu::Device, job: AnalyticsReadbackJob)
         {
             check.finish(&counts.luma);
         }
+        let Some(analytics) = job.analytics else {
+            return;
+        };
         send_scope_frame(
-            job.analytics,
+            analytics,
             job.space,
             job.proof_space,
             job.proof_warning,
@@ -5647,8 +5651,11 @@ fn complete_analytics_readback(device: &wgpu::Device, job: AnalyticsReadbackJob)
     };
     drop(mapped);
     job.buffer.unmap();
+    let Some(analytics) = job.analytics else {
+        return;
+    };
     send_analytics(
-        job.analytics,
+        analytics,
         job.space,
         job.proof_space,
         job.proof_warning,
@@ -17665,6 +17672,14 @@ fn render_dynamic_image(
     let mut async_readback_buffer: Option<wgpu::Buffer> = None;
     let mut async_padded_bpr: u32 = 0;
 
+    let mut check = match readback_shader {
+        ReadbackShader::Checked(check) if output_to_display => check.observation(
+            analytics_config
+                .as_ref()
+                .is_some_and(|config| config.crop_edit),
+        ),
+        _ => None,
+    };
     let mut reduced = None;
     if skip_readback
         && let Some(config) = &analytics_config
@@ -17680,6 +17695,27 @@ fn render_dynamic_image(
             analytics_space,
             mode,
             config.interactive,
+        );
+        async_readback_buffer = Some(buffer);
+        reduced = Some(pending);
+        submit_final_encoder = true;
+    } else if analytics_config.is_none()
+        && placed.is_some()
+        && let Some(observation) = &mut check
+    {
+        // A placed native frame's texture covers exactly the requested
+        // region. Its separate scope job measures the whole photo.
+        observation.region(target, photo_width, photo_height);
+        let reducer = processor
+            .scope_reducer
+            .get_or_init(|| scope_reduce::Reducer::new(device));
+        let (buffer, pending) = reducer.encode_counts(
+            context,
+            &mut final_encoder,
+            &display_targets.as_ref().unwrap().analytics_texture,
+            analytics_space,
+            scope_reduce::Mode::Histogram,
+            false,
         );
         async_readback_buffer = Some(buffer);
         reduced = Some(pending);
@@ -17931,28 +17967,25 @@ fn render_dynamic_image(
     }
     drop(display_guard);
 
-    if let Some(analytics) = analytics_config {
-        if let Some(buffer) = async_readback_buffer {
-            let worker = processor.analytics_readback.get_or_init(|| {
-                let device = Arc::clone(&context.device);
-                start_latest_job_worker(move |job| complete_analytics_readback(&device, job))
-            });
-            worker.send(AnalyticsReadbackJob {
-                check: match readback_shader {
-                    ReadbackShader::Checked(check) => check.observation(analytics.crop_edit),
-                    _ => None,
-                },
-                reduced,
-                buffer,
-                width: out_w,
-                height: out_h,
-                padded_bytes_per_row: async_padded_bpr,
-                analytics,
-                space: analytics_space,
-                proof_space: analytics_proof_space,
-                proof_warning: analytics_proof_warning,
-            });
-        } else if let Some(RenderedPixels::U8(pixels)) = analytics_pixels {
+    if let Some(buffer) = async_readback_buffer {
+        let worker = processor.analytics_readback.get_or_init(|| {
+            let device = Arc::clone(&context.device);
+            start_latest_job_worker(move |job| complete_analytics_readback(&device, job))
+        });
+        worker.send(AnalyticsReadbackJob {
+            check,
+            reduced,
+            buffer,
+            width: out_w,
+            height: out_h,
+            padded_bytes_per_row: async_padded_bpr,
+            analytics: analytics_config,
+            space: analytics_space,
+            proof_space: analytics_proof_space,
+            proof_warning: analytics_proof_warning,
+        });
+    } else if let Some(analytics) = analytics_config {
+        if let Some(RenderedPixels::U8(pixels)) = analytics_pixels {
             send_analytics(
                 analytics,
                 analytics_space,

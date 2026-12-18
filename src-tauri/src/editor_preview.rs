@@ -3440,6 +3440,14 @@ fn process_preview_job(
     } else {
         None
     };
+    // Keep the request's generation before routing a native region's
+    // scopes to the separate whole-photo render. Its own compact display
+    // texture gets a recovery histogram at the same cadence.
+    let check_generation = analytics_config
+        .as_ref()
+        .filter(|_| !region_frame || native_region)
+        .map(|config| config.generation);
+    let recipe = Arc::new(adjustments_clone);
     let (analytics_config, scope_analytics) = if region_frame {
         let scope_job = analytics_config.and_then(|analytics| {
             crate::scope_analytics::sender(&state.preview).map(|sender| {
@@ -3452,7 +3460,7 @@ fn process_preview_job(
                         source: Arc::clone(&final_preview_base),
                         scale: scale_for_gpu,
                         unscaled_crop_offset,
-                        recipe: serde_json::Value::Null,
+                        recipe: Arc::clone(&recipe),
                         masks: Vec::new(),
                         adjustments: final_adjustments.clone(),
                         lut: lut.clone(),
@@ -3477,12 +3485,7 @@ fn process_preview_job(
         && app_handle.is_some()
         && (use_wgpu_renderer || cfg!(target_os = "linux"))
     {
-        crate::second_window::note_live(
-            &loaded_image.path,
-            &adjustments_clone,
-            is_interactive,
-            full_dims,
-        );
+        crate::second_window::note_live(&loaded_image.path, &recipe, is_interactive, full_dims);
     }
     if native_region && region_frame {
         // Fit can arrive during CPU base preparation or the whole-photo
@@ -3505,9 +3508,6 @@ fn process_preview_job(
         check_region()?;
     }
     final_adjustments.drag_effects = drag_effects(is_interactive, live_quality, grain_drag);
-    // Only a whole native frame has its own GPU scope counts. A zoomed
-    // region still honours a decision made for this photo at Fit.
-    let recipe = Arc::new(adjustments_clone);
     let check = app_handle.filter(|_| use_wgpu_renderer).map(|app| {
         let app = app.clone();
         let load = display_identity.load_generation;
@@ -3518,7 +3518,7 @@ fn process_preview_job(
             &loaded_image.path,
             Arc::clone(&recipe),
             &final_adjustments,
-            analytics_config.as_ref().map(|config| config.generation),
+            check_generation,
             move || {
                 let state = app.state::<AppState>();
                 // Never replay an old edit over a newer edit or a new photo.
@@ -3585,7 +3585,6 @@ fn process_preview_job(
     };
     state.source.rendered_source.mark(&loaded_image.image);
     if let Some((sender, mut job)) = scope_analytics {
-        job.recipe = Arc::unwrap_or_clone(recipe);
         job.masks = mask_definitions;
         sender.send(job);
     } else if !is_interactive

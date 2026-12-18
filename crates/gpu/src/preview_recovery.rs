@@ -15,6 +15,9 @@ struct Frame {
     recipe: Arc<Value>,
     exposure: f32,
     features: usize,
+    // Normalised bounds. A settled native region includes a pan margin
+    // around the drag's visible rectangle and may use a different scale.
+    region: Option<[f64; 4]>,
 }
 
 impl Frame {
@@ -24,6 +27,7 @@ impl Frame {
             recipe,
             exposure: adjustments.global.exposure,
             features: preview_features(adjustments),
+            region: None,
         }
     }
 
@@ -32,6 +36,13 @@ impl Frame {
     fn comparable(&self, old: &Self) -> bool {
         if self.path != old.path || self.exposure < old.exposure {
             return false;
+        }
+        let contains =
+            |a: [f64; 4], b: [f64; 4]| a[0] <= b[0] && a[1] <= b[1] && a[2] >= b[2] && a[3] >= b[3];
+        match (self.region, old.region) {
+            (None, None) => {}
+            (Some(a), Some(b)) if contains(a, b) || contains(b, a) => {}
+            _ => return false,
         }
         let (Some(a), Some(b)) = (self.recipe.as_object(), old.recipe.as_object()) else {
             return false;
@@ -49,7 +60,6 @@ impl Frame {
 enum Decision {
     Checking { before: f64, suspect: f64 },
     General,
-    Inconclusive,
 }
 
 #[derive(Default)]
@@ -78,28 +88,24 @@ impl Watch {
     }
 
     fn general(&self, frame: &Frame) -> bool {
-        matches!(
-            self.decision(frame),
-            Some(Decision::Checking { .. } | Decision::General)
-        )
+        self.decision(frame).is_some()
     }
 
     fn suspect(&self, frame: &Frame, now: f64, thumbnail: bool) -> Option<f64> {
-        let previous = |(old, before): &(Frame, f64)| {
-            (jumped(*before, now) && frame.comparable(old)).then_some(*before)
-        };
-        // A save can finish before the corresponding scope readback, and
-        // the first save may not yet have a prior thumbnail of its own.
-        self.last.as_ref().and_then(previous).or_else(|| {
-            if thumbnail {
-                self.thumbnail.as_ref().and_then(previous)
-            } else {
-                None
-            }
-        })
+        // Prefer the thumbnail's own baseline. After both shaders agreed
+        // on a dark result, an earlier bright display can still be in flight.
+        if thumbnail
+            && jumped(0., now)
+            && let Some((old, before)) = &self.thumbnail
+            && frame.comparable(old)
+        {
+            return jumped(*before, now).then_some(*before);
+        }
+        let (old, before) = self.last.as_ref()?;
+        (jumped(*before, now) && frame.comparable(old)).then_some(*before)
     }
 
-    fn resolved(&mut self, frame: &Frame, before: f64, suspect: f64, now: f64, kind: &str) -> bool {
+    fn resolved(&mut self, frame: &Frame, before: f64, suspect: f64, now: f64, kind: &str) {
         let normal = !jumped(before, now);
         log::info!(
             "Preview frame check: {kind} variant {:#x}, luma code 0 {:.0}% -> {:.0}%, general retry {:.0}%, normal={normal}",
@@ -108,15 +114,13 @@ impl Watch {
             suspect * 100.,
             now * 100.
         );
-        self.set(
-            frame,
-            if normal {
-                Decision::General
-            } else {
-                Decision::Inconclusive
-            },
-        );
-        normal
+        if normal {
+            self.set(frame, Decision::General);
+        } else if let Some(decisions) = self.decisions.get_mut(&frame.path) {
+            // A curve can make a higher exposure darker. Trust the
+            // general result and leave future jumps eligible for recovery.
+            decisions.remove(&frame.features);
+        }
     }
 
     fn observe(
@@ -148,10 +152,7 @@ impl Watch {
             } else if let Some(decisions) = self.decisions.get_mut(&frame.path) {
                 decisions.remove(&frame.features);
             }
-        } else if specialised
-            && !matches!(self.decision(&frame), Some(Decision::Inconclusive))
-            && let Some(before) = self.suspect(&frame, now, false)
-        {
+        } else if specialised && let Some(before) = self.suspect(&frame, now, false) {
             // The thumbnail may already have confirmed this variant
             // while the bad display frame was on its way to us.
             if matches!(self.decision(&frame), Some(Decision::General)) {
@@ -183,6 +184,15 @@ pub(super) struct Observation {
 }
 
 impl Observation {
+    pub(super) fn region(&mut self, roi: Roi, width: u32, height: u32) {
+        self.frame.region = Some([
+            f64::from(roi.x) / f64::from(width),
+            f64::from(roi.y) / f64::from(height),
+            f64::from(roi.x + roi.width) / f64::from(width),
+            f64::from(roi.y + roi.height) / f64::from(height),
+        ]);
+    }
+
     pub(super) fn finish(self, luma: &[u32; 256]) {
         let total: u64 = luma.iter().map(|&n| u64::from(n)).sum();
         if total == 0 {
@@ -266,7 +276,11 @@ impl PreviewRecovery {
         generation: Option<u64>,
         retry: impl FnOnce() + Send + 'static,
     ) -> PreviewCheck {
-        if generation.is_none() && !self.watch().decisions.contains_key(path) {
+        // Option-drag overlays need their dedicated display pipeline.
+        // Never substitute the general shader or use their counts as a baseline.
+        if uses_view_variant(adjustments.global.show_clipping)
+            || (generation.is_none() && !self.watch().decisions.contains_key(path))
+        {
             return PreviewCheck::new(false);
         }
         let frame = Frame::new(path, recipe, adjustments);
@@ -286,7 +300,7 @@ impl PreviewRecovery {
     }
 
     /// Check before encoding or publishing. No GPU readback beyond the
-    /// thumbnail's own. Never publish a retry that still looks corrupt.
+    /// thumbnail's own. A dark general render is a valid result too.
     pub fn thumbnail(
         &self,
         path: &str,
@@ -299,25 +313,16 @@ impl PreviewRecovery {
         let mut image = render(&check)?;
         let mut now = black_share(&image)?;
         let mut watch = self.watch();
-        if let Some(before) = watch.suspect(&frame, now, true) {
-            if !check.specialised.get() {
-                return Err("General thumbnail render jumped to black".into());
-            }
-            if matches!(watch.decision(&frame), Some(Decision::Inconclusive)) {
-                return Err("Suspect thumbnail after inconclusive general render".into());
-            }
+        if check.specialised.get()
+            && let Some(before) = watch.suspect(&frame, now, true)
+        {
             drop(watch);
             image = render(&PreviewCheck::new(true))?;
             let retry = black_share(&image)?;
             watch = self.watch();
             // A concurrent display retry owns its own verdict and log.
-            let normal = if watch.decision(&frame).is_none() {
-                watch.resolved(&frame, before, now, retry, "thumbnail")
-            } else {
-                !jumped(before, retry)
-            };
-            if !normal {
-                return Err("General thumbnail render also jumped to black".into());
+            if watch.decision(&frame).is_none() {
+                watch.resolved(&frame, before, now, retry, "thumbnail");
             }
             now = retry;
         }
@@ -391,6 +396,7 @@ mod tests {
             exposure: recipe["exposure"].as_f64().unwrap_or_default() as f32,
             recipe: Arc::new(recipe),
             features: 7,
+            region: None,
         }
     }
 
@@ -428,8 +434,10 @@ mod tests {
             assert!(watch.general(&a()));
             assert!(!watch.observe(a(), 1, true, false, 0.0));
             assert!(!watch.observe(a(), 3, false, true, if normal { 0.03 } else { 0.95 }));
-            assert!(!watch.observe(a(), 4, !normal, normal, 0.03));
-            assert!(!watch.observe(a(), 5, !normal, normal, 0.95));
+            assert!(!watch.observe(a(), 4, !normal, normal, 0.95));
+            if !normal {
+                assert!(watch.decision(&a()).is_none());
+            }
             assert!(!watch.general(&frame("b", json!({}))));
             let mut other = a();
             other.features += 1;
@@ -477,9 +485,10 @@ mod tests {
             )
         };
         assert!(!watch.observe(display(0), 1, true, false, 0.04));
+        watch.thumbnail = Some((frame("a", json!({"blacks":-100})), 0.95));
         let saved = frame("a", json!({"exposure":2}));
         assert_eq!(watch.suspect(&saved, 0.95, true), Some(0.04));
-        assert!(watch.resolved(&saved, 0.04, 0.95, 0.03, "thumbnail"));
+        watch.resolved(&saved, 0.04, 0.95, 0.03, "thumbnail");
         assert!(watch.observe(display(2), 2, true, false, 0.95));
         assert!(!watch.observe(display(2), 3, false, true, 0.03));
         assert!(watch.general(&display(2)));
@@ -496,7 +505,164 @@ mod tests {
     }
 
     #[test]
-    fn a_suspect_thumbnail_cannot_be_saved_if_both_attempts_fail() {
+    fn a_pan_or_a_thumbnail_cannot_use_a_different_regions_counts() {
+        let mut a = frame("a", json!({}));
+        let mut b = frame("a", json!({}));
+        a.region = Some([0., 0., 0.4, 0.4]);
+        assert!(!a.comparable(&b) && !b.comparable(&a));
+        b.region = Some([0.1, 0., 0.5, 0.4]);
+        assert!(!a.comparable(&b));
+    }
+
+    #[test]
+    #[ignore = "native GPU, visible region readback without whole-photo scopes"]
+    fn black_blocks_in_drag_and_settled_native_regions_retry_once() {
+        use std::sync::mpsc;
+        let context = GpuContext::headless().unwrap();
+        let (width, height) = (960, 640);
+        let photo = DynamicImage::ImageRgba32F(ImageBuffer::from_pixel(
+            width,
+            height,
+            Rgba([0.1, 0.2, 0.3, 1.]),
+        ));
+        let slot = ProcessorSlot::new(None);
+        let cache = Mutex::new(None);
+        let drag = Roi {
+            x: 240,
+            y: 160,
+            width: 320,
+            height: 240,
+        };
+        let settled = Roi {
+            x: 200,
+            y: 130,
+            width: 400,
+            height: 300,
+        };
+        for (baseline, affected) in [(settled, drag), (drag, settled)] {
+            let recovery = Arc::new(PreviewRecovery::default());
+            let render = |generation, roi, ev, inject| {
+                let recipe = Arc::new(json!({"exposure":ev}));
+                let mut adjustments =
+                    preview_tests::get_all_adjustments_from_json(&recipe, true, Some(3));
+                adjustments.photo_placement = Some(crate::image_processing::PhotoPlacement {
+                    photo_width: width,
+                    photo_height: height,
+                    x: 0,
+                    y: 0,
+                });
+                let (tx, rx) = mpsc::channel();
+                let check = recovery.display(
+                    "region.raw",
+                    recipe,
+                    &adjustments,
+                    Some(generation),
+                    move || {
+                        tx.send(()).unwrap();
+                    },
+                );
+                check.inject.set(inject);
+                process_and_get_dynamic_image_inner(
+                    &context,
+                    &slot,
+                    &cache,
+                    RenderSource::Image {
+                        image: &photo,
+                        transform_hash: 1,
+                    },
+                    RenderRequest {
+                        adjustments,
+                        mask_bitmaps: &[],
+                        lut: None,
+                        roi: Some(roi),
+                    },
+                    "apply_adjustments",
+                    RenderOutputPrecision::EightBit,
+                    true,
+                    None,
+                    None,
+                    ReadbackShader::Checked(&check),
+                )
+                .unwrap();
+                let general = check.general;
+                drop(check);
+                // The observation owns the only sender until it completes.
+                let retry = match rx.recv_timeout(std::time::Duration::from_secs(30)) {
+                    Ok(()) => true,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => false,
+                    Err(e) => panic!("region readback: {e}"),
+                };
+                assert_eq!(recovery.watch().generation, generation);
+                (general, retry)
+            };
+            assert_eq!(render(1, baseline, 0., false), (false, false));
+            preview_tests::prepare_preview_pipeline(
+                &slot.lock().unwrap().as_ref().unwrap().processor,
+                preview_features(&preview_tests::get_all_adjustments_from_json(
+                    &json!({"exposure": 2}),
+                    true,
+                    Some(3),
+                )),
+            );
+            assert_eq!(render(2, affected, 2., true), (false, true));
+            assert_eq!(render(3, affected, 2., true), (true, false));
+            let texture = slot
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .processor
+                .test_working_texture();
+            assert_eq!(
+                (texture.width(), texture.height()),
+                (affected.width, affected.height)
+            );
+            let pixels = read_texture_data_roi(
+                &context.device,
+                &context.queue,
+                &texture,
+                wgpu::Origin3d::ZERO,
+                texture.size(),
+                4,
+            )
+            .unwrap();
+            assert!(
+                pixels
+                    .chunks_exact(4)
+                    .all(|p| p[0] > 0 && p[1] > 0 && p[2] > 0)
+            );
+            assert_eq!(render(4, affected, 2.1, true), (true, false));
+        }
+    }
+
+    #[test]
+    fn recovery_leaves_option_drag_tool_views_on_their_own_pipeline() {
+        let recovery = Arc::new(PreviewRecovery::default());
+        let recipe = Arc::new(json!({}));
+        let mut settings = preview_tests::get_all_adjustments_from_json(&recipe, true, Some(3));
+        recovery.watch().set(
+            &Frame::new("a", recipe.clone(), &settings),
+            Decision::General,
+        );
+        for view in [
+            SHARPEN_VIEW_MASK,
+            crate::image_processing::CLIPPING_VIEW_HIGHLIGHTS,
+        ] {
+            settings.global.show_clipping = view;
+            let check = recovery.display("a", recipe.clone(), &settings, Some(1), || panic!());
+            assert!(!check.general);
+            assert!(check.observation(false).is_none());
+        }
+        settings.global.show_clipping = 0;
+        assert!(
+            recovery
+                .display("a", recipe, &settings, None, || panic!())
+                .general
+        );
+    }
+
+    #[test]
+    fn a_dark_thumbnail_is_saved_when_both_pipelines_agree() {
         let recovery = PreviewRecovery::default();
         let recipe = Arc::new(json!({}));
         let settings = preview_tests::get_all_adjustments_from_json(&recipe, true, Some(3));
@@ -513,9 +679,10 @@ mod tests {
             })
         };
         render(false).unwrap();
-        assert!(render(true).is_err());
+        assert_eq!(black_share(&render(true).unwrap()).unwrap(), 1.0);
         assert_eq!(calls.get(), 3);
-        assert!(render(true).is_err());
+        assert_eq!(black_share(&render(true).unwrap()).unwrap(), 1.0);
         assert_eq!(calls.get(), 4);
+        assert!(recovery.watch().decisions.is_empty());
     }
 }
