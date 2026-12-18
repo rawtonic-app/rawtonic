@@ -891,6 +891,7 @@ pub fn process_and_get_dynamic_image(
 }
 
 /// CPU readback with the display shader variants; see [`ReadbackShader::Display`].
+#[allow(clippy::too_many_arguments)]
 pub fn process_and_get_dynamic_image_with_display_shader(
     context: &GpuContext,
     gpu: &GpuState,
@@ -899,6 +900,7 @@ pub fn process_and_get_dynamic_image_with_display_shader(
     transform_hash: u64,
     request: RenderRequest,
     caller_id: &str,
+    check: Option<&PreviewCheck>,
 ) -> Result<DynamicImage, String> {
     process_and_get_dynamic_image_inner(
         context,
@@ -914,7 +916,7 @@ pub fn process_and_get_dynamic_image_with_display_shader(
         false,
         None,
         None,
-        ReadbackShader::Display,
+        check.map_or(ReadbackShader::Display, ReadbackShader::Checked),
     )
 }
 
@@ -991,8 +993,11 @@ pub fn process_and_get_dynamic_image_with_analytics(
     output_to_display: bool,
     analytics_config: Option<crate::app_state::AnalyticsConfig>,
     display_identity: Option<DisplayFrameIdentity>,
+    check: Option<&PreviewCheck>,
 ) -> Result<DynamicImage, String> {
-    let readback_shader = if cfg!(target_os = "linux") && caller_id == "apply_adjustments" {
+    let readback_shader = if let Some(check) = check {
+        ReadbackShader::Checked(check)
+    } else if cfg!(target_os = "linux") && caller_id == "apply_adjustments" {
         ReadbackShader::Preview
     } else {
         ReadbackShader::Export

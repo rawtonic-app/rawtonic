@@ -95,7 +95,7 @@ fi
 # The stages this run walks: the release up to its draft, or the publish.
 RUN_STAGES=("${STAGES[@]}"); [ "$PUBLISH" = 1 ] && RUN_STAGES=("${PUB_STAGES[@]}")
 for s in "$FROM" "$ONLY"; do
-  [ -z "$s" ] || printf '%s\n' "${RUN_STAGES[@]}" | grep -qx -- "$s" \
+  [ -z "$s" ] || printf '%s\n' "${RUN_STAGES[@]}" | grep -x -- "$s" >/dev/null \
     || { echo "release: no stage $s$([ "$PUBLISH" = 1 ] && echo ' with --publish' || echo ' (--list; publish stages need --publish)')" >&2; exit 2; }
 done
 DATE=${DATE:-$(date +%F)}

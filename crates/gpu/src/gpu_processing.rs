@@ -38,8 +38,11 @@ mod preview_tests;
 mod frame_completion;
 pub use frame_completion::FrameCompletions;
 
+#[path = "preview_recovery.rs"]
+mod preview_recovery;
 #[path = "scope_reduce.rs"]
 mod scope_reduce;
+pub use preview_recovery::{PreviewCheck, PreviewRecovery};
 pub use scope_reduce::AnalyticsImage;
 
 #[path = "camera_cover.rs"]
@@ -2493,6 +2496,8 @@ pub enum ReadbackShader<'a> {
     Preview,
     /// Related foreground probes share the same pipeline selection.
     PreviewPinned(&'a PreviewPipelinePin),
+    /// Native preview or thumbnail with a per-photo shader decision.
+    Checked(&'a PreviewCheck),
 }
 
 /// A pinned preview read reached a replacement processor. The caller can
@@ -5565,12 +5570,14 @@ pub fn start_latest_job_worker<T: Send + 'static>(
 }
 
 struct AnalyticsReadbackJob {
+    check: Option<preview_recovery::Observation>,
     reduced: Option<scope_reduce::Pending>,
     buffer: wgpu::Buffer,
     width: u32,
     height: u32,
     padded_bytes_per_row: u32,
-    analytics: AnalyticsConfig,
+    // None for a recovery-only histogram of a visible region.
+    analytics: Option<AnalyticsConfig>,
     space: OutputColorSpace,
     proof_space: Option<OutputColorSpace>,
     proof_warning: bool,
@@ -5614,8 +5621,16 @@ fn complete_analytics_readback(device: &wgpu::Device, job: AnalyticsReadbackJob)
         drop(mapped);
         job.buffer.unmap();
         let (image, clipped) = reduced.finish(job.buffer, &bytes);
+        if let Some(check) = job.check
+            && let Some((counts, _)) = &image.counts
+        {
+            check.finish(&counts.luma);
+        }
+        let Some(analytics) = job.analytics else {
+            return;
+        };
         send_scope_frame(
-            job.analytics,
+            analytics,
             job.space,
             job.proof_space,
             job.proof_warning,
@@ -5636,8 +5651,11 @@ fn complete_analytics_readback(device: &wgpu::Device, job: AnalyticsReadbackJob)
     };
     drop(mapped);
     job.buffer.unmap();
+    let Some(analytics) = job.analytics else {
+        return;
+    };
     send_analytics(
-        job.analytics,
+        analytics,
         job.space,
         job.proof_space,
         job.proof_warning,
@@ -13016,6 +13034,7 @@ impl GpuProcessor {
             || (matches!(
                 readback_shader,
                 ReadbackShader::Display
+                    | ReadbackShader::Checked(_)
                     | ReadbackShader::Preview
                     | ReadbackShader::PreviewPinned(_)
             ) && output_precision == RenderOutputPrecision::EightBit);
@@ -13054,6 +13073,8 @@ impl GpuProcessor {
             .load(std::sync::atomic::Ordering::Relaxed);
         #[cfg(not(test))]
         let force_general_pipeline = false;
+        let force_general_pipeline = force_general_pipeline
+            || matches!(readback_shader, ReadbackShader::Checked(check) if check.general);
         // The sharpening and clipping views only with their own display
         // variant: until that is compiled (or on any other path) the frame
         // shows the photo, and the detail pass and its cache key must not
@@ -13509,6 +13530,9 @@ impl GpuProcessor {
                     }
                 }
             }
+        }
+        if let ReadbackShader::Checked(check) = readback_shader {
+            check.specialised.set(display_variant);
         }
         // Glow and halation's terms pass before the main pass of a display
         // variant (`effect_passes`), with the sliders' sums the main pass
@@ -17622,6 +17646,19 @@ fn render_dynamic_image(
             [out_x, out_y, out_w, out_h],
         );
     }
+    #[cfg(test)]
+    if let ReadbackShader::Checked(check) = readback_shader
+        && check.inject.get()
+        && check.specialised.get()
+    {
+        preview_recovery::inject_blocks(
+            queue,
+            display_targets.as_deref(),
+            &mut rendered,
+            out_w,
+            out_h,
+        );
+    }
     let analytics_pixels = readback_analytics.then(|| rendered.pop()).flatten();
     let processed_pixels = rendered.remove(0);
     #[cfg(feature = "performance-profiling")]
@@ -17635,6 +17672,14 @@ fn render_dynamic_image(
     let mut async_readback_buffer: Option<wgpu::Buffer> = None;
     let mut async_padded_bpr: u32 = 0;
 
+    let mut check = match readback_shader {
+        ReadbackShader::Checked(check) if output_to_display => check.observation(
+            analytics_config
+                .as_ref()
+                .is_some_and(|config| config.crop_edit),
+        ),
+        _ => None,
+    };
     let mut reduced = None;
     if skip_readback
         && let Some(config) = &analytics_config
@@ -17650,6 +17695,27 @@ fn render_dynamic_image(
             analytics_space,
             mode,
             config.interactive,
+        );
+        async_readback_buffer = Some(buffer);
+        reduced = Some(pending);
+        submit_final_encoder = true;
+    } else if analytics_config.is_none()
+        && placed.is_some()
+        && let Some(observation) = &mut check
+    {
+        // A placed native frame's texture covers exactly the requested
+        // region. Its separate scope job measures the whole photo.
+        observation.region(target, photo_width, photo_height);
+        let reducer = processor
+            .scope_reducer
+            .get_or_init(|| scope_reduce::Reducer::new(device));
+        let (buffer, pending) = reducer.encode_counts(
+            context,
+            &mut final_encoder,
+            &display_targets.as_ref().unwrap().analytics_texture,
+            analytics_space,
+            scope_reduce::Mode::Histogram,
+            false,
         );
         async_readback_buffer = Some(buffer);
         reduced = Some(pending);
@@ -17901,24 +17967,25 @@ fn render_dynamic_image(
     }
     drop(display_guard);
 
-    if let Some(analytics) = analytics_config {
-        if let Some(buffer) = async_readback_buffer {
-            let worker = processor.analytics_readback.get_or_init(|| {
-                let device = Arc::clone(&context.device);
-                start_latest_job_worker(move |job| complete_analytics_readback(&device, job))
-            });
-            worker.send(AnalyticsReadbackJob {
-                reduced,
-                buffer,
-                width: out_w,
-                height: out_h,
-                padded_bytes_per_row: async_padded_bpr,
-                analytics,
-                space: analytics_space,
-                proof_space: analytics_proof_space,
-                proof_warning: analytics_proof_warning,
-            });
-        } else if let Some(RenderedPixels::U8(pixels)) = analytics_pixels {
+    if let Some(buffer) = async_readback_buffer {
+        let worker = processor.analytics_readback.get_or_init(|| {
+            let device = Arc::clone(&context.device);
+            start_latest_job_worker(move |job| complete_analytics_readback(&device, job))
+        });
+        worker.send(AnalyticsReadbackJob {
+            check,
+            reduced,
+            buffer,
+            width: out_w,
+            height: out_h,
+            padded_bytes_per_row: async_padded_bpr,
+            analytics: analytics_config,
+            space: analytics_space,
+            proof_space: analytics_proof_space,
+            proof_warning: analytics_proof_warning,
+        });
+    } else if let Some(analytics) = analytics_config {
+        if let Some(RenderedPixels::U8(pixels)) = analytics_pixels {
             send_analytics(
                 analytics,
                 analytics_space,

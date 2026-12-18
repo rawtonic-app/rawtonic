@@ -1278,9 +1278,8 @@ fn rewarm_mask_source(
     state: &AppState,
     develop: &DevelopSession,
     loaded: &LoadedImage,
-    recipe: serde_json::Value,
+    recipe: Arc<serde_json::Value>,
 ) {
-    let recipe = Arc::new(recipe);
     *develop
         .mask_source_recipe
         .lock()
@@ -3441,6 +3440,14 @@ fn process_preview_job(
     } else {
         None
     };
+    // Keep the request's generation before routing a native region's
+    // scopes to the separate whole-photo render. Its own compact display
+    // texture gets a recovery histogram at the same cadence.
+    let check_generation = analytics_config
+        .as_ref()
+        .filter(|_| !region_frame || native_region)
+        .map(|config| config.generation);
+    let recipe = Arc::new(adjustments_clone);
     let (analytics_config, scope_analytics) = if region_frame {
         let scope_job = analytics_config.and_then(|analytics| {
             crate::scope_analytics::sender(&state.preview).map(|sender| {
@@ -3453,7 +3460,7 @@ fn process_preview_job(
                         source: Arc::clone(&final_preview_base),
                         scale: scale_for_gpu,
                         unscaled_crop_offset,
-                        recipe: serde_json::Value::Null,
+                        recipe: Arc::clone(&recipe),
                         masks: Vec::new(),
                         adjustments: final_adjustments.clone(),
                         lut: lut.clone(),
@@ -3478,12 +3485,7 @@ fn process_preview_job(
         && app_handle.is_some()
         && (use_wgpu_renderer || cfg!(target_os = "linux"))
     {
-        crate::second_window::note_live(
-            &loaded_image.path,
-            &adjustments_clone,
-            is_interactive,
-            full_dims,
-        );
+        crate::second_window::note_live(&loaded_image.path, &recipe, is_interactive, full_dims);
     }
     if native_region && region_frame {
         // Fit can arrive during CPU base preparation or the whole-photo
@@ -3506,6 +3508,46 @@ fn process_preview_job(
         check_region()?;
     }
     final_adjustments.drag_effects = drag_effects(is_interactive, live_quality, grain_drag);
+    let check = app_handle.filter(|_| use_wgpu_renderer).map(|app| {
+        let app = app.clone();
+        let load = display_identity.load_generation;
+        let retry_recipe = Arc::clone(&recipe);
+        let mask_overlay = mask_overlay.cloned();
+        let channel = active_waveform_channel.map(str::to_owned);
+        gpu.preview_recovery.display(
+            &loaded_image.path,
+            Arc::clone(&recipe),
+            &final_adjustments,
+            check_generation,
+            move || {
+                let state = app.state::<AppState>();
+                // Never replay an old edit over a newer edit or a new photo.
+                if state.source.load_image_generation.load(Ordering::SeqCst) != load
+                    || state.preview.preview_generation.load(Ordering::SeqCst) != render_generation
+                {
+                    return;
+                }
+                let (responder, _) = tokio::sync::oneshot::channel();
+                state.preview.preview_jobs.submit_if_empty(PreviewJob {
+                    generation: render_generation,
+                    sequence: None,
+                    adjustments: Arc::unwrap_or_clone(retry_recipe),
+                    is_interactive,
+                    grain_drag,
+                    browser_full_zoom,
+                    target_resolution,
+                    roi,
+                    request_analytics: true,
+                    compute_waveform,
+                    active_waveform_channel: channel,
+                    mask_overlay,
+                    crop_edit,
+                    region_first: false,
+                    responder,
+                });
+            },
+        )
+    });
     let final_processed_image_result =
         crate::image_processing::process_and_get_dynamic_image_with_analytics(
             context,
@@ -3523,6 +3565,7 @@ fn process_preview_job(
             use_wgpu_renderer,
             analytics_config,
             Some(display_identity),
+            check.as_ref(),
         );
 
     let final_processed_image = match final_processed_image_result {
@@ -3542,14 +3585,13 @@ fn process_preview_job(
     };
     state.source.rendered_source.mark(&loaded_image.image);
     if let Some((sender, mut job)) = scope_analytics {
-        job.recipe = adjustments_clone;
         job.masks = mask_definitions;
         sender.send(job);
     } else if !is_interactive
         && !region_only
         && let Some(app) = app_handle
     {
-        rewarm_mask_source(app, state, develop, &loaded_image, adjustments_clone);
+        rewarm_mask_source(app, state, develop, &loaded_image, recipe);
     }
     if use_wgpu_renderer && let Some(app) = app_handle {
         if native_region && region_frame && !is_interactive {
@@ -3875,7 +3917,6 @@ pub(crate) fn start_analytics_worker(app_handle: tauri::AppHandle) {
     let worker_app = app_handle.clone();
     let mut order = crate::scope_analytics::AnalyticsOrder::default();
     let mut layer_weights = crate::scope_view::LayerWeights::default();
-    let mut black_frames = crate::scope_analytics::BlackFrameWatch::default();
     // A drag's scopes (about ten a second) on a few threads below the
     // editor's priority: on every core they took what the drag's next frames
     // need (shared caches, memory bandwidth, the webview's thread): with
@@ -3891,17 +3932,6 @@ pub(crate) fn start_analytics_worker(app_handle: tauri::AppHandle) {
     let sender = gpu_processing::start_latest_job_worker(move |job: AnalyticsJob| {
         if !order.admits(job.generation) {
             return;
-        }
-        if let Some((counts, _)) = &job.image.counts
-            && let Some((before, now)) = black_frames.note(&job.path, &counts.luma)
-        {
-            log::info!(
-                "Preview frame check: {:.0} % of the frame has luma code 0 (near black), \
-                 {:.0} % in the previous frame of this photo; if no edit darkened it, it may \
-                 be incomplete",
-                now * 100.0,
-                before * 100.0
-            );
         }
         #[cfg(feature = "performance-profiling")]
         let _stage = crate::performance::PerformanceStage::new("analytics_compute");
@@ -5464,6 +5494,7 @@ fn develop_split_before(
             roi: None,
         },
         "split_before",
+        None,
     )
     .map_err(render_failed)?;
     Ok(rendered.into_rgba8())
@@ -5798,6 +5829,7 @@ pub(crate) async fn generate_uncropped_preview(
                     roi: None,
                 },
                 "generate_uncropped_preview",
+                None,
             )
         {
             let (width, height) = processed_image.dimensions();
