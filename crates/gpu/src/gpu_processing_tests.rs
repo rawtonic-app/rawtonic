@@ -27269,9 +27269,9 @@ fn coherent_gradients_of_a_dark_stage_are_finite() {
 }
 
 /// Metal compiles our shaders in relaxed math mode (vendored wgpu-hal,
-/// RAWTONIC_PATCH.md part 3; BUG46E) on macOS 15 and later, which keeps NaN
-/// and infinity: a 0 / 0 stays NaN and `clamp` and `max` turn it into their
-/// bound. Under Metal's default fast math the M4 Pro folded `x / x` to 1
+/// RAWTONIC_PATCH.md part 3; BUG46E) on macOS 15 and later, which Apple
+/// documents as preserving NaN and infinity. Measured on an M4 Pro, a 0 / 0
+/// then stays NaN and `clamp` and `max` turn it into their bound. Under Metal's default fast math the M4 Pro folded `x / x` to 1
 /// and `x - x` to 0 for a run-time 0 and infinity, and `clamp`/`max` with
 /// NaN have no defined result, so the outcome depended on how the compiler
 /// arranged the code (notes: benchmark-results/bug46e-2026-12-18).

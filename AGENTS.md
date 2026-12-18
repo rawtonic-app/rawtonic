@@ -82,7 +82,7 @@ Gotcha: workspace `default-members` excludes `src-tauri`, `rawtonic-denoise`, `r
 
 For GPU submission and tile-size benchmarks, start the device through the app or CLI, or use `GpuContext::headless()`. The preview equivalence tests’ `context()` creates its own device without timestamp queries and bypasses the adapter’s short-submission policy. Their render timings cannot measure the cost of those production settings.
 
-Metal compiles our shaders in relaxed math (macOS 15+, `vendor/wgpu-hal/RAWTONIC_PATCH.md` part 3): NaN and infinity follow IEEE 754 and `clamp`/`max` return the bound for NaN, but an `x != x` test can still be removed and `tanh` of a large argument is NaN, so clamp such arguments instead of testing for NaN.
+Metal compiles our shaders in relaxed math (macOS 15+, `vendor/wgpu-hal/RAWTONIC_PATCH.md` part 3): Apple documents that it preserves NaN and infinity (reassociation stays allowed); on an M4 Pro `0 / 0` stayed NaN and `clamp`/`max` returned the bound for it, but an `x != x` test can still be removed and `tanh` of a large argument is NaN, so clamp such arguments instead of testing for NaN.
 
 GPU startup guard updates lock the persistent file beside `gpu-start.json` and atomically replace the JSON. Keep shader waits outside the lock, then compare the saved state under the lock before clearing Vulkan's exclusion.
 
