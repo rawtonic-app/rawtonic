@@ -212,7 +212,12 @@ pub struct PreviewCheck {
 }
 
 impl PreviewCheck {
-    pub(super) fn observation(&self) -> Option<Observation> {
+    pub(super) fn observation(&self, crop_edit: bool) -> Option<Observation> {
+        // Crop mode shows the uncropped source. Its counts describe
+        // neither the saved thumbnail nor the frame on leaving Crop.
+        if crop_edit {
+            return None;
+        }
         let mut observation = self.observation.take()?;
         observation.specialised = self.specialised.get();
         Some(observation)
@@ -431,6 +436,35 @@ mod tests {
             assert!(!watch.general(&other));
             assert_eq!(watch.general(&a()), normal);
         }
+    }
+
+    #[test]
+    fn the_uncropped_view_cannot_make_a_dark_crop_look_corrupt() {
+        let recovery = Arc::new(PreviewRecovery::default());
+        let recipe = Arc::new(json!({"crop": {"x":0, "y":0, "width":64, "height":48}}));
+        let settings = preview_tests::get_all_adjustments_from_json(&recipe, true, Some(3));
+        let display = |generation, crop_edit, black| {
+            let check = recovery.display("a", recipe.clone(), &settings, Some(generation), || {
+                panic!("a change of framing must not trigger a retry")
+            });
+            check.specialised.set(true);
+            if let Some(observation) = check.observation(crop_edit) {
+                let mut counts = [0; 256];
+                counts[0] = black;
+                counts[128] = 100 - black;
+                observation.finish(&counts);
+            }
+        };
+        display(1, true, 4);
+        recovery
+            .thumbnail("a", recipe.clone(), &settings, |check| {
+                assert!(!check.general, "the saved crop is genuinely dark");
+                check.specialised.set(true);
+                Ok(DynamicImage::new_rgba8(64, 48))
+            })
+            .unwrap();
+        display(2, false, 100);
+        assert!(recovery.watch().decisions.is_empty());
     }
 
     #[test]

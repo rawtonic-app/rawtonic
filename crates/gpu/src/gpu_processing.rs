@@ -17939,7 +17939,7 @@ fn render_dynamic_image(
             });
             worker.send(AnalyticsReadbackJob {
                 check: match readback_shader {
-                    ReadbackShader::Checked(check) => check.observation(),
+                    ReadbackShader::Checked(check) => check.observation(analytics.crop_edit),
                     _ => None,
                 },
                 reduced,
