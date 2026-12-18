@@ -108,8 +108,9 @@ operand have no defined result. Whether a 0 / 0 reaches a pixel as NaN
 the compiler arranged the code, which can differ between GPU families: the
 black blocks of BUG46 came only from an 8 GB M1 and never showed on an M4 or
 M5. Relaxed keeps fast math's other freedoms (reassociation, fast math
-functions) but computes NaN and infinity as IEEE 754 says, so
-`clamp(0 / 0, 0, 1)` is 0 on every Apple GPU.
+functions) but, as Apple documents it, preserves NaN and infinity; on the
+M4 Pro `0 / 0` then stayed NaN and `clamp(0 / 0, 0, 1)` was 0. Whether this
+removes BUG46 is not verified on an M1.
 
 Cost on the M4 Pro: preview frames about 1.5 % slower (median over 24
 recipe × size × content cases, at most 6.5 %), full-size exports unchanged

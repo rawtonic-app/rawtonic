@@ -27269,19 +27269,29 @@ fn coherent_gradients_of_a_dark_stage_are_finite() {
 }
 
 /// Metal compiles our shaders in relaxed math mode (vendored wgpu-hal,
-/// RAWTONIC_PATCH.md part 3; BUG46E): NaN and infinity follow IEEE 754, so
-/// a 0 / 0 is NaN and `clamp` and `max` turn it into their bound on every
-/// Apple GPU. Under Metal's default fast math the M4 Pro folded `x / x` to 1
+/// RAWTONIC_PATCH.md part 3; BUG46E) on macOS 15 and later, which keeps NaN
+/// and infinity: a 0 / 0 stays NaN and `clamp` and `max` turn it into their
+/// bound. Under Metal's default fast math the M4 Pro folded `x / x` to 1
 /// and `x - x` to 0 for a run-time 0 and infinity, and `clamp`/`max` with
 /// NaN have no defined result, so the outcome depended on how the compiler
 /// arranged the code (notes: benchmark-results/bug46e-2026-12-18).
 #[test]
 #[ignore = "requires a native GPU"]
 fn metal_shaders_compute_nan_and_infinity_as_ieee() {
-    use wgpu::util::DeviceExt;
     let context = context();
     if context.device.adapter_info().backend != wgpu::Backend::Metal {
         println!("SKIP: relaxed math is a Metal compile option");
+        return;
+    }
+    // Earlier macOS has no math mode and keeps fast math (rawtonic_math.rs).
+    let macos_major = std::process::Command::new("sw_vers")
+        .arg("-productVersion")
+        .output()
+        .ok()
+        .and_then(|out| String::from_utf8(out.stdout).ok())
+        .and_then(|version| version.trim().split('.').next()?.parse::<u32>().ok());
+    if macos_major.is_none_or(|major| major < 15) {
+        println!("SKIP: relaxed math needs macOS 15 ({macos_major:?})");
         return;
     }
     let device = &context.device;
@@ -27317,11 +27327,14 @@ fn main() {
         cache: None,
     });
     // The zero comes from a buffer, so neither naga nor Metal can fold it.
-    let zero = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: None,
-        contents: bytemuck::cast_slice(&[0.0f32]),
-        usage: wgpu::BufferUsages::STORAGE,
-    });
+    let zero = rawtonic_rawdecode::gpu_util::create_buffer_init(
+        device,
+        &wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(&[0.0f32]),
+            usage: wgpu::BufferUsages::STORAGE,
+        },
+    );
     let size = 7 * 4;
     let out = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,

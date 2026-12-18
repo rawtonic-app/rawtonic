@@ -8,8 +8,9 @@
 // (black in an 8-bit frame) or as a harmless number thus depends on how the
 // compiler arranged the code, which can differ between GPU families
 // (problem reports of black blocks from one 8 GB M1 Mac only, BUG46).
-// Relaxed keeps fast math's other freedoms but computes NaN and infinity as
-// IEEE 754 says, so `clamp(0 / 0, 0, 1)` is 0 on every Apple GPU.
+// Relaxed keeps fast math's other freedoms but, as Apple documents it,
+// preserves NaN and infinity; on the M4 Pro `0 / 0` then stayed NaN and
+// `clamp(0 / 0, 0, 1)` was 0. Not verified on an M1.
 //
 // Safe math (no fast-math freedom at all) cost 22 to 115 % more time per
 // preview frame on the M4 Pro (median 63 %); relaxed about 1.5 % (notes
