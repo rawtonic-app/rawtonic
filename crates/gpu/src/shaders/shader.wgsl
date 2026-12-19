@@ -2701,8 +2701,8 @@ const WB_BLACKS_K: f32 = 0.30210208;
 // a channel moves the share min(1, (w / 100)^WB_TOP_POWER · top ·
 // ramp(x)) of its way to L* 100, ramp = exp(−WB_TOP_RATE · (100 − x)) shifted
 // and scaled to run from 0 at L* 0 to 1 at L* 100.
-const WB_TOP_RATE: f32 = 0.12;
-const WB_TOP_POWER: f32 = 2.562;
+const WB_TOP_RATE: f32 = 0.07;
+const WB_TOP_POWER: f32 = 1.6025;
 // A phone DNG's Camera Raw defaults (engine baseline_exposure.rs
 // `PHONE_WHITES`, `PHONE_BLACKS`), from tone version 29 added here to the
 // earlier versions' Whites and Blacks (`phone_defaults`).

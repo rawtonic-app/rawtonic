@@ -48,10 +48,10 @@ pub const FEEDBACK_WIDTH: f32 = 12.0;
 /// (snow, sky, white walls go white), and the lower the photo's brightest
 /// tones `H`, the further down; the bounded shift tables alone never reach
 /// white (notes: benchmark-results/whites1e-2026-12-19).
-pub const TOP_RATE: f32 = 0.12;
-pub const TOP_POWER: f32 = 2.562;
-pub const TOP_BASE: f32 = 2.2368;
-pub const TOP_PER_TEN: f32 = 23.1281;
+pub const TOP_RATE: f32 = 0.07;
+pub const TOP_POWER: f32 = 1.6025;
+pub const TOP_BASE: f32 = 1.5609;
+pub const TOP_PER_TEN: f32 = 1.8338;
 
 /// The photo's factor of Whites' push to white: `TOP_BASE + TOP_PER_TEN ·
 /// (100 − H) / 10` (the renderer passes it to the shader beside `H`).
@@ -529,7 +529,7 @@ mod tests {
         // A dark photo (brightest 2 % at L* 60 on average): Whites +100 makes
         // its brightest tones white.
         let dark = tables(60.0, 1.0, 0.0, 0.0);
-        assert!(apply(&dark, top_factor(60.0), 65.0, 65.0, 100.0, 0.0) > 99.9);
+        assert!(apply(&dark, top_factor(60.0), 75.0, 75.0, 100.0, 0.0) > 99.9);
         // The push grows as the brightest tones fall.
         assert!(top_factor(90.0) > top_factor(99.0));
         assert_eq!(top_ramp(0.0), 0.0);
