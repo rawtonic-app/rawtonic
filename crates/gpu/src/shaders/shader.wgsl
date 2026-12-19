@@ -568,7 +568,8 @@ struct AllAdjustments {
     source_window: vec4<u32>,
     // Tone version 29's Whites/Blacks (`whites_blacks_v29`): x = 1 when
     // `whites_blacks_table` holds this render's shift tables (engine
-    // whites_blacks.rs), y and z the anchors H and T.
+    // whites_blacks.rs), y and z the anchors H and T, w Whites' push to
+    // white for this photo (engine `top_factor`).
     whites_blacks: vec4<f32>,
     // L* 0…100 in steps of 0.1: x = Whites +50, y = Whites +100,
     // z = Blacks −50, w = Blacks −100 (shifts in L*).
@@ -2696,6 +2697,12 @@ const WB_FEEDBACK_WIDTH: f32 = 12.0;
 // The travel 0 → ±50, t · (1 − k + k · t) with t = slider / 50.
 const WB_WHITES_K: f32 = 0.79378326;
 const WB_BLACKS_K: f32 = 0.30210208;
+// Whites' push to white (engine whites_blacks.rs `TOP_RATE`, `TOP_POWER`):
+// a channel moves the share min(1, (w / 100)^WB_TOP_POWER · top ·
+// ramp(x)) of its way to L* 100, ramp = exp(−WB_TOP_RATE · (100 − x)) shifted
+// and scaled to run from 0 at L* 0 to 1 at L* 100.
+const WB_TOP_RATE: f32 = 0.12;
+const WB_TOP_POWER: f32 = 2.562;
 // A phone DNG's Camera Raw defaults (engine baseline_exposure.rs
 // `PHONE_WHITES`, `PHONE_BLACKS`), from tone version 29 added here to the
 // earlier versions' Whites and Blacks (`phone_defaults`).
@@ -2783,6 +2790,12 @@ fn whites_blacks_channel(x: f32, change: f32, whites: f32, blacks: f32) -> f32 {
         // tanh's argument stays within ±100 / 12 (relaxed math).
         let feedback = WB_WHITE50_SCALE * (1.0 - WB_FEEDBACK * tanh(clamp(change, -100.0, 100.0) / WB_FEEDBACK_WIDTH));
         l += whites_blacks_travel(whites, WB_WHITES_K, shifts.x * feedback, shifts.y);
+        // Whites' push to white (WHITES1E, engine `top_share`).
+        let l_top = clamp(l, 0.0, 100.0);
+        let floor = exp(-WB_TOP_RATE * 100.0);
+        let ramp = clamp((exp(-WB_TOP_RATE * (100.0 - clamp(x, 0.0, 100.0))) - floor) / (1.0 - floor), 0.0, 1.0);
+        let share = pow(clamp(whites / 100.0, 0.0, 1.0), WB_TOP_POWER) * adjustments.whites_blacks.w * ramp;
+        l = l_top + (100.0 - l_top) * min(share, 1.0);
     }
     if (blacks > 0.0) {
         let shifts = whites_blacks_shifts(l);

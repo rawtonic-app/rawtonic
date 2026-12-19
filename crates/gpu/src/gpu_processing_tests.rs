@@ -16188,7 +16188,9 @@ fn lstar_to_srgb_code(l: f64) -> f64 {
 #[test]
 #[ignore = "requires a native GPU; tone version 29's Whites/Blacks against the engine's model (WHITES1CN3 J1)"]
 fn whites_blacks_v29_render_the_engine_model() {
-    use rawtonic_engine::whites_blacks::{anchors, apply, lstar, quantize_anchor, tables};
+    use rawtonic_engine::whites_blacks::{
+        anchors, apply, lstar, quantize_anchor, tables, top_factor,
+    };
     let context = context();
     // At most the anchor proxy's long edge: the anchors come from the
     // whole render itself.
@@ -16238,6 +16240,7 @@ fn whites_blacks_v29_render_the_engine_model() {
         let (h, t) = anchors(&lumas).unwrap();
         let (h, t) = (quantize_anchor(h), quantize_anchor(t));
         let table = tables(h, t, exposure, shadows);
+        let top = top_factor(h);
         for (whites, blacks) in [
             (10.0, 0.0),
             (50.0, 0.0),
@@ -16263,6 +16266,7 @@ fn whites_blacks_v29_render_the_engine_model() {
                         .map(|step| {
                             let want = lstar_to_srgb_code(f64::from(apply(
                                 &table,
+                                top,
                                 x,
                                 (tenths + step) * 0.1,
                                 whites as f32,
