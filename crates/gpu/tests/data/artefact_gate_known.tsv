@@ -803,52 +803,51 @@ WHITES1D	whites +100	LED red / cyan wall / blur 4	outline	bottom bar/block 100-1
 WHITES1D	whites +100	LED red / cyan wall / blur 4	outline	bottom bar/block 100-112 right edge	2.9507
 WHITES1D	whites +100	sign letters / blur 12	outline	bottom bar/block 416-464 left edge	2.6073
 WHITES1D	whites +100	sign letters / blur 12	outline	bottom bar/block 416-464 right edge	2.6079
-WHITES1D	whites +100	LED blue wall / blur 12	outline	top background 276-416 right edge	2.5017
-WHITES1D	whites +100	LED blue wall / blur 12	outline	top background 464-624 left edge	2.5135
-WHITES1D	whites +100	LED blue wall / blur 12	outline	top background 464-624 right edge	2.5251
-WHITES1D	whites +100	LED blue wall / blur 12	outline	top background 784-984 left edge	2.5132
-WHITES1D	whites +100	LED blue wall / blur 12	outline	top background 784-984 right edge	2.5138
-WHITES1D	whites +100	LED blue wall / blur 12	outline	top background 1384-1620 left edge	2.5072
+WHITES1E	whites +100	LED blue wall / blur 12	outline	top background 276-416 right edge	2.8725
+WHITES1E	whites +100	LED blue wall / blur 12	outline	top background 464-624 left edge	2.8866
+WHITES1E	whites +100	LED blue wall / blur 12	outline	top background 464-624 right edge	2.9005
+WHITES1E	whites +100	LED blue wall / blur 12	outline	top background 784-984 left edge	2.8855
+WHITES1E	whites +100	LED blue wall / blur 12	outline	top background 784-984 right edge	2.8866
+WHITES1E	whites +100	LED blue wall / blur 12	outline	top background 1384-1620 left edge	2.8786
 WHITES1D	whites +100	flat patches	hue	LED blue	2.8360
-WHITES1E	whites +100	raw: LED blue wall / blur 4	rim	top background 0-100 right edge	2.1315
-WHITES1E	whites +100	raw: LED blue wall / blur 4	rim	top background 112-252 left edge	2.2145
-WHITES1E	whites +50, blacks -50	raw: LED blue wall / blur 4	rim	bottom background 0-100 right edge	3.0726
-WHITES1E	whites +50, blacks -50	raw: LED blue wall / blur 4	rim	bottom background 112-252 left edge	3.0815
-WHITES1E	whites +50, blacks -50	raw: LED blue wall / blur 4	rim	bottom background 112-252 right edge	3.0796
-WHITES1E	whites +50, blacks -50	raw: LED blue wall / blur 4	rim	bottom background 276-416 left edge	3.1635
-WHITES1E	whites +50, blacks -50	raw: LED blue wall / blur 4	rim	bottom background 276-416 right edge	3.1135
-WHITES1E	whites +50, blacks -50	raw: LED blue wall / blur 4	rim	bottom background 464-624 left edge	3.0716
-WHITES1E	whites +50, blacks -50	raw: LED blue wall / blur 4	rim	bottom background 464-624 right edge	3.0225
-WHITES1E	whites +50, blacks -50	raw: LED blue wall / blur 4	rim	bottom background 784-984 left edge	3.1345
-WHITES1E	whites +50, blacks -50	raw: LED blue wall / blur 4	rim	bottom background 784-984 right edge	3.0836
-WHITES1E	whites +50, blacks -50	raw: LED blue wall / blur 4	rim	bottom background 1384-1620 left edge	3.1665
-WHITES1D	whites +100	LED blue wall / blur 4	outline	top background 0-100 right edge	2.3683
-WHITES1D	whites +100	LED blue wall / blur 4	outline	top background 112-252 left edge	2.3765
-WHITES1D	whites +100	LED blue wall / blur 4	outline	top background 112-252 right edge	2.3720
-WHITES1D	whites +100	LED blue wall / blur 4	outline	top background 276-416 left edge	2.3720
-WHITES1D	whites +100	LED blue wall / blur 4	outline	top background 276-416 right edge	2.4028
-WHITES1D	whites +100	LED blue wall / blur 4	outline	top background 464-624 left edge	2.4074
-WHITES1D	whites +100	LED blue wall / blur 4	outline	top background 464-624 right edge	2.4203
-WHITES1D	whites +100	LED blue wall / blur 4	outline	top background 784-984 left edge	2.4114
-WHITES1D	whites +100	LED blue wall / blur 4	outline	top background 784-984 right edge	2.4095
-WHITES1D	whites +100	LED blue wall / blur 4	outline	top background 1384-1620 left edge	2.4043
-WHITES1D	whites +100	LED blue wall / blur 12	outline	top background 112-252 right edge	2.3698
-WHITES1D	whites +100	LED blue wall / blur 12	outline	top background 276-416 left edge	2.4136
+WHITES1E	whites +100	raw: LED blue wall / blur 4	rim	top background 0-100 right edge	2.1395
+WHITES1E	whites +100	raw: LED blue wall / blur 4	rim	top background 112-252 left edge	2.2225
+WHITES1E	whites +50, blacks -50	raw: LED blue wall / blur 4	rim	bottom background 0-100 right edge	3.1545
+WHITES1E	whites +50, blacks -50	raw: LED blue wall / blur 4	rim	bottom background 112-252 left edge	3.1635
+WHITES1E	whites +50, blacks -50	raw: LED blue wall / blur 4	rim	bottom background 112-252 right edge	3.1625
+WHITES1E	whites +50, blacks -50	raw: LED blue wall / blur 4	rim	bottom background 276-416 left edge	3.2486
+WHITES1E	whites +50, blacks -50	raw: LED blue wall / blur 4	rim	bottom background 276-416 right edge	3.1966
+WHITES1E	whites +50, blacks -50	raw: LED blue wall / blur 4	rim	bottom background 464-624 left edge	3.1545
+WHITES1E	whites +50, blacks -50	raw: LED blue wall / blur 4	rim	bottom background 464-624 right edge	3.1036
+WHITES1E	whites +50, blacks -50	raw: LED blue wall / blur 4	rim	bottom background 784-984 left edge	3.2176
+WHITES1E	whites +50, blacks -50	raw: LED blue wall / blur 4	rim	bottom background 784-984 right edge	3.1656
+WHITES1E	whites +50, blacks -50	raw: LED blue wall / blur 4	rim	bottom background 1384-1620 left edge	3.2505
+WHITES1E	whites +100	LED blue wall / blur 4	outline	top background 0-100 right edge	2.6905
+WHITES1E	whites +100	LED blue wall / blur 4	outline	top background 112-252 left edge	2.7006
+WHITES1E	whites +100	LED blue wall / blur 4	outline	top background 112-252 right edge	2.7006
+WHITES1E	whites +100	LED blue wall / blur 4	outline	top background 276-416 left edge	2.6985
+WHITES1E	whites +100	LED blue wall / blur 4	outline	top background 276-416 right edge	2.7315
+WHITES1E	whites +100	LED blue wall / blur 4	outline	top background 464-624 left edge	2.7376
+WHITES1E	whites +100	LED blue wall / blur 4	outline	top background 464-624 right edge	2.7525
+WHITES1E	whites +100	LED blue wall / blur 4	outline	top background 784-984 left edge	2.7416
+WHITES1E	whites +100	LED blue wall / blur 4	outline	top background 784-984 right edge	2.7406
+WHITES1E	whites +100	LED blue wall / blur 4	outline	top background 1384-1620 left edge	2.7336
+WHITES1E	whites +100	LED blue wall / blur 12	outline	top background 112-252 right edge	2.7096
+WHITES1E	whites +100	LED blue wall / blur 12	outline	top background 276-416 left edge	2.7515
 WHITES1D	blacks -100	flat patches	hue	LED blue, dark	2.1564
-# WHITES1E (raised Whites push near-white channels to white, toneVersion 29): the push is a per-pixel curve per channel, monotone, steeper than 1 towards white, without a spatial step. On the saturated LED-blue charts it scales the existing turns WHITES1D recorded (the Whites 0 render's 6.1-6.3 L* turn on the raw LED-blue wall; outlines of LED blue at blur 12) and reaches Whites +50 alone there (rim 2.2-2.3), plus the hue of the dark LED-blue patch at Whites +50 with Blacks -50 (2.26, per-channel curve as WHITES1D's hue cells); no new edge feature. Raised values above carry the task WHITES1E; added cells below.
-WHITES1E	whites +100	LED blue wall / blur 12	outline	top background 112-252 left edge	2.0526
-WHITES1E	whites +100	LED blue wall / blur 12	outline	bottom background 276-416 right edge	2.0076
-WHITES1E	whites +100	LED blue wall / blur 12	outline	bottom background 464-624 left edge	2.0745
-WHITES1E	whites +100	LED blue wall / blur 12	outline	bottom background 784-984 right edge	2.0566
-WHITES1E	whites +100	LED blue wall / blur 12	outline	bottom background 1384-1620 left edge	2.0295
-WHITES1E	whites +50, blacks -50	flat patches	hue	LED blue, dark	2.2635
-WHITES1E	whites +50	raw: LED blue wall / blur 4	rim	bottom background 0-100 right edge	2.2206
-WHITES1E	whites +50	raw: LED blue wall / blur 4	rim	bottom background 112-252 left edge	2.2275
-WHITES1E	whites +50	raw: LED blue wall / blur 4	rim	bottom background 112-252 right edge	2.2265
-WHITES1E	whites +50	raw: LED blue wall / blur 4	rim	bottom background 276-416 left edge	2.2885
-WHITES1E	whites +50	raw: LED blue wall / blur 4	rim	bottom background 276-416 right edge	2.2505
-WHITES1E	whites +50	raw: LED blue wall / blur 4	rim	bottom background 464-624 left edge	2.2206
-WHITES1E	whites +50	raw: LED blue wall / blur 4	rim	bottom background 464-624 right edge	2.1856
-WHITES1E	whites +50	raw: LED blue wall / blur 4	rim	bottom background 784-984 left edge	2.2685
-WHITES1E	whites +50	raw: LED blue wall / blur 4	rim	bottom background 784-984 right edge	2.2305
-WHITES1E	whites +50	raw: LED blue wall / blur 4	rim	bottom background 1384-1620 left edge	2.2906
+# WHITES1E (raised Whites push near-white channels to white, toneVersion 29): the push is a per-pixel curve per channel, monotone, without a spatial step, so it scales the turn the Whites 0 render already has on the raw LED-blue wall (6.1-6.3 L*) instead of adding an edge feature. Whites +50 alone now reaches rim 2.3 there, Whites +50 with Blacks -50 3.2 (WHITES1D 1.5) and Whites +100 at the top background 2.2 (WHITES1D 1.4), all below the 4.8-5.1 that main's Whites +100 already keeps at the same chart's bottom background (ARTG1-RAW lines above); LED-blue outlines at Whites +100 2.0-2.9 (WHITES1D 2.4-2.5). Damping the push by min/max channel (tried) moved the band and raised those 5.1 rims to 5.6. Raised values above carry the task WHITES1E; added cells below (notes: benchmark-results/whites1e-2026-12-19).
+WHITES1E	whites +100	LED blue wall / blur 12	outline	bottom background 276-416 right edge	2.0185
+WHITES1E	whites +100	LED blue wall / blur 12	outline	bottom background 464-624 left edge	2.0855
+WHITES1E	whites +100	LED blue wall / blur 12	outline	bottom background 784-984 right edge	2.0676
+WHITES1E	whites +100	LED blue wall / blur 12	outline	bottom background 1384-1620 left edge	2.0406
+WHITES1E	whites +50, blacks -50	flat patches	hue	LED blue, dark	2.2845
+WHITES1E	whites +50	raw: LED blue wall / blur 4	rim	bottom background 0-100 right edge	2.2955
+WHITES1E	whites +50	raw: LED blue wall / blur 4	rim	bottom background 112-252 left edge	2.3035
+WHITES1E	whites +50	raw: LED blue wall / blur 4	rim	bottom background 112-252 right edge	2.3026
+WHITES1E	whites +50	raw: LED blue wall / blur 4	rim	bottom background 276-416 left edge	2.3656
+WHITES1E	whites +50	raw: LED blue wall / blur 4	rim	bottom background 276-416 right edge	2.3275
+WHITES1E	whites +50	raw: LED blue wall / blur 4	rim	bottom background 464-624 left edge	2.2965
+WHITES1E	whites +50	raw: LED blue wall / blur 4	rim	bottom background 464-624 right edge	2.2595
+WHITES1E	whites +50	raw: LED blue wall / blur 4	rim	bottom background 784-984 left edge	2.3445
+WHITES1E	whites +50	raw: LED blue wall / blur 4	rim	bottom background 784-984 right edge	2.3066
+WHITES1E	whites +50	raw: LED blue wall / blur 4	rim	bottom background 1384-1620 left edge	2.3675

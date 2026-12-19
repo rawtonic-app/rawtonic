@@ -16196,9 +16196,7 @@ fn lstar_to_srgb_code(l: f64) -> f64 {
 #[test]
 #[ignore = "requires a native GPU; tone version 29's Whites/Blacks against the engine's model (WHITES1CN3 J1)"]
 fn whites_blacks_v29_render_the_engine_model() {
-    use rawtonic_engine::whites_blacks::{
-        anchors, apply, lstar, quantize_anchor, tables, top_factor,
-    };
+    use rawtonic_engine::whites_blacks::{anchors, apply, lstar, quantize_anchor, tables};
     let context = context();
     // At most the anchor proxy's long edge: the anchors come from the
     // whole render itself.
@@ -16248,7 +16246,7 @@ fn whites_blacks_v29_render_the_engine_model() {
         let (h, t) = anchors(&lumas).unwrap();
         let (h, t) = (quantize_anchor(h), quantize_anchor(t));
         let table = tables(h, t, exposure, shadows);
-        let top = top_factor(h);
+        let anchor = h as f32;
         for (whites, blacks) in [
             (10.0, 0.0),
             (50.0, 0.0),
@@ -16268,7 +16266,7 @@ fn whites_blacks_v29_render_the_engine_model() {
                 // change of its luminance (`carry_beyond_srgb`), and the
                 // output mapping folds it back into the other channels: the
                 // per-channel model covers colours inside the cube only.
-                if b.iter().any(|&v| v == u16::MAX) {
+                if b.contains(&u16::MAX) {
                     continue;
                 }
                 for c in 0..3 {
@@ -16282,7 +16280,7 @@ fn whites_blacks_v29_render_the_engine_model() {
                         .map(|step| {
                             let want = lstar_to_srgb_code(f64::from(apply(
                                 &table,
-                                top,
+                                anchor,
                                 x,
                                 (tenths + step) * 0.1,
                                 whites as f32,

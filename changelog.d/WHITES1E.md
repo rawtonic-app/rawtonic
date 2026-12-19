@@ -1,3 +1,3 @@
 ### Highlights
 
-- Raised Whites now turn a photo's near-white areas white as Camera Raw does: Whites +50 and +100 make a bright sky, snow, a white wall or a pale background white instead of leaving it slightly grey, and on photos without real whites the slider reaches further. Edits made since the previous change to Whites may look slightly brighter in their highlights.
+- Whites +100 turns a bright photo's near-white areas, such as a pale sky, snow or a light background, white again, as Camera Raw does, instead of leaving them light grey; at lower Whites they come closer to white than before, and a small bright subject in a dark photo, such as the moon, keeps its detail. Edits made since the previous change to Whites may look slightly brighter in their highlights.
