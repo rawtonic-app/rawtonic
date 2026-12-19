@@ -3675,8 +3675,10 @@ struct WholeMeasures {
 /// [`whole_base_key`] (`None`: could not be made).
 static TONE_PROXIES: Mutex<Vec<(u64, Option<Arc<DynamicImage>>)>> = Mutex::new(Vec::new());
 
-/// Anchor sources kept (about 6 MB each).
-const TONE_PROXIES_KEPT: usize = 4;
+/// Anchor sources kept: one per Compare cell (`MAX_CELLS` in
+/// src/utils/multiView.ts), so no photo on screen loses its own and has its
+/// whole base built again (about 6 MB each, at most 9 MB).
+const TONE_PROXIES_KEPT: usize = 12;
 
 /// What [`whole_photo_measures`] has made of the Whites/Blacks anchor source
 /// for a region `base` of `path` with `recipe`, without building anything.
