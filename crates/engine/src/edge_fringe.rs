@@ -1588,11 +1588,48 @@ mod tests {
     #[test]
     fn fringe_correction_fades_below_zero() {
         let after = [0.4, 0.5, 0.25];
-        for (blue, weight) in [(0.0, 1.0), (-0.00025, 0.5), (-0.0005, 0.0)] {
+        // A pixel without a negative channel has full weight and returns the
+        // correction exactly, with no blend step.
+        let before = [0.5, 0.5, 0.0];
+        assert_eq!(fringe_weight(before), 1.0);
+        assert_eq!(
+            fringe_result(before, after, false, 1.0).map(f32::to_bits),
+            after.map(f32::to_bits)
+        );
+        for (blue, weight) in [(-0.00025, 0.5), (-0.0005, 0.0)] {
             let before = [0.5, 0.5, blue];
             let out = fringe_result(before, after, false, fringe_weight(before));
             assert!((out[2] - (blue + weight * (after[2] - blue))).abs() < 1e-7);
         }
+    }
+
+    #[test]
+    fn full_fringe_weight_returns_the_target_exactly() {
+        // All channels non-negative: full fringe weight.
+        let before = [0.05f32, 0.05, 0.15];
+        let after = [0.1f32, 0.3, 0.7];
+        assert_eq!(fringe_weight(before), 1.0);
+        // The old blend `before + 1.0 * (target - before)` rounds the blue
+        // channel one ulp away from the target; the full-weight branch
+        // returns the target itself.
+        let old_blend: [f32; 3] = std::array::from_fn(|c| before[c] + 1.0 * (after[c] - before[c]));
+        assert_ne!(old_blend.map(f32::to_bits), after.map(f32::to_bits));
+        assert_eq!(
+            fringe_result(before, after, false, 1.0).map(f32::to_bits),
+            after.map(f32::to_bits)
+        );
+        // With luminance preservation the target is the scaled correction;
+        // the old blend also rounds it one ulp away there.
+        let before = [0.05f32, 0.05, 0.25];
+        let after = [0.4f32, 0.5, 0.25];
+        let target = keep_luminance(before, after, true);
+        let old_blend: [f32; 3] =
+            std::array::from_fn(|c| before[c] + 1.0 * (target[c] - before[c]));
+        assert_ne!(old_blend.map(f32::to_bits), target.map(f32::to_bits));
+        assert_eq!(
+            fringe_result(before, after, true, 1.0).map(f32::to_bits),
+            target.map(f32::to_bits)
+        );
     }
 
     #[test]
@@ -1937,6 +1974,83 @@ mod tests {
         assert!(
             shared_pixels > 0,
             "fixture must distinguish the two weights"
+        );
+    }
+
+    #[test]
+    fn both_stages_return_the_target_exactly_at_full_weight() {
+        let (w, h) = (67, 50);
+        let plan = Plan {
+            gpu: false,
+            axial: None,
+            ..plan_for(FringeVersion::from_raw(VERSION), 0.0, 1.0)
+        };
+        let input = misregistered_patches(w as u32, h as u32, 0).into_raw();
+        let mut first = input.clone();
+        suppress_with_fades(&mut first, w, h, 3, plan.radius, plan.keep_luminance);
+        let mut combined = input.clone();
+        apply(&mut combined, w, h, 3, plan).unwrap();
+
+        let luminance = suppress_tile(&input, w, h, 3, plan.radius, 0..h, 0..w);
+        let lines = colour_line_tile(
+            &first,
+            w,
+            h,
+            3,
+            plan.radius,
+            0..h,
+            0..w,
+            &mut LineScratch::default(),
+        );
+        let pixel = |data: &[f32], i: usize| [data[i * 3], data[i * 3 + 1], data[i * 3 + 2]];
+        let mut luminance_pixels = 0usize;
+        let mut line_pixels = 0usize;
+        let mut old_rounding = 0usize;
+        let mut check = |before: [f32; 3], after: [f32; 3], got: [f32; 3], what: &str, i: usize| {
+            let target = keep_luminance(before.map(|v| v.max(0.0)), after, plan.keep_luminance);
+            assert_eq!(
+                got.map(f32::to_bits),
+                target.map(f32::to_bits),
+                "{what} at pixel {i}"
+            );
+            let old_blend: [f32; 3] =
+                std::array::from_fn(|c| before[c] + 1.0 * (target[c] - before[c]));
+            old_rounding += usize::from(old_blend.map(f32::to_bits) != target.map(f32::to_bits));
+        };
+        for (i, red, blue) in luminance {
+            let before = pixel(&input, i);
+            if fringe_weight(before) != 1.0 {
+                continue;
+            }
+            luminance_pixels += 1;
+            check(
+                before,
+                [red, before[1].max(0.0), blue],
+                pixel(&first, i),
+                "luminance stage",
+                i,
+            );
+        }
+        for &(i, target) in &lines {
+            let original = pixel(&input, i);
+            let before = pixel(&first, i);
+            if fringe_weight(original) != 1.0 || fringe_weight(before) != 1.0 {
+                continue;
+            }
+            line_pixels += 1;
+            check(before, target, pixel(&combined, i), "colour lines", i);
+        }
+        assert!(
+            luminance_pixels > 0,
+            "fixture must change full-weight pixels in the luminance stage"
+        );
+        assert!(
+            line_pixels > 0,
+            "fixture must change full-weight pixels in the colour-line stage"
+        );
+        assert!(
+            old_rounding > 0,
+            "fixture must expose the old blend's rounding"
         );
     }
 

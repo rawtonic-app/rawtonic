@@ -30916,6 +30916,128 @@ fn edge_fringe_gpu_timing_probe() {
     }
 }
 
+/// At full fringe weight (`weight >= 1.0`) `fringe_result` returns the
+/// corrected value exactly, without the old `before + 1 * (corrected -
+/// before)` blend step whose rounding can move a channel by one ulp. The
+/// Rust function is pinned by the engine tests; this compiles the WGSL
+/// function itself from the edge-fringe shader and checks the same exact
+/// result at full weight.
+#[test]
+#[ignore = "requires a native GPU"]
+fn edge_fringe_wgsl_full_weight_returns_the_corrected_value_exactly() {
+    let context = context();
+    let device = &context.device;
+    let shader = include_str!("../../engine/src/shaders/edge_fringe.wgsl");
+    let start = shader
+        .find("fn fringe_result(")
+        .expect("fringe_result in edge_fringe.wgsl");
+    let end = start + shader[start..].find("\n}").expect("fringe_result end") + 2;
+    let function = &shader[start..end];
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("edge_fringe fringe_result"),
+        source: wgpu::ShaderSource::Wgsl(
+            format!(
+                r#"{function}
+
+@group(0) @binding(0) var<storage, read> input: array<vec4<f32>>;
+@group(0) @binding(1) var<storage, read_write> output: array<vec4<f32>>;
+@compute @workgroup_size(1)
+fn main() {{
+    let before = input[0].xyz;
+    let corrected = input[1].xyz;
+    output[0] = vec4<f32>(fringe_result(before, corrected, input[2].x), 0.0);
+    output[1] = vec4<f32>(fringe_result(before, corrected, input[2].y), 0.0);
+}}
+"#
+            )
+            .into(),
+        ),
+    });
+    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: None,
+        layout: None,
+        module: &module,
+        entry_point: Some("main"),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+    let before = [0.05f32, 0.05, 0.15];
+    let corrected = [0.1f32, 0.3, 0.7];
+    // The old blend at weight 1.0 rounds the blue channel one ulp away from
+    // `corrected`; the shader must return `corrected` itself.
+    let old: [f32; 3] = std::array::from_fn(|c| before[c] + 1.0 * (corrected[c] - before[c]));
+    assert_ne!(old.map(f32::to_bits), corrected.map(f32::to_bits));
+    let input = rawtonic_rawdecode::gpu_util::create_buffer_init(
+        device,
+        &wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(&[
+                before[0],
+                before[1],
+                before[2],
+                0.0f32,
+                corrected[0],
+                corrected[1],
+                corrected[2],
+                0.0,
+                1.0,
+                1.5,
+                0.0,
+                0.0,
+            ]),
+            usage: wgpu::BufferUsages::STORAGE,
+        },
+    );
+    let size = 2 * 4 * 4;
+    let output = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let read = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: input.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: output.as_entire_binding(),
+            },
+        ],
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    {
+        let mut pass = encoder.begin_compute_pass(&Default::default());
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &bind, &[]);
+        pass.dispatch_workgroups(1, 1, 1);
+    }
+    encoder.copy_buffer_to_buffer(&output, 0, &read, 0, size);
+    context.queue.submit([encoder.finish()]);
+    read.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let values: Vec<f32> =
+        bytemuck::cast_slice(&read.slice(..).get_mapped_range().unwrap()).to_vec();
+    for (i, weight) in [1.0f32, 1.5].into_iter().enumerate() {
+        let got = [values[i * 4], values[i * 4 + 1], values[i * 4 + 2]];
+        assert_eq!(
+            got.map(f32::to_bits),
+            corrected.map(f32::to_bits),
+            "weight {weight}: {got:?}"
+        );
+    }
+}
+
 /// The clipping marks in the wide output spaces: the thresholds 0.998 and
 /// 0.002 are encoded values of the space the frame is judged in (the output
 /// space, or the soft-proofed one while proofing), compared as its linear
