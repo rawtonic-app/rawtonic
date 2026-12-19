@@ -4722,7 +4722,7 @@ struct FlareParams {
     _pad: [u32; 2],
 }
 
-const PREVIEW_PIPELINE_COUNT: usize = 1 << 43;
+const PREVIEW_PIPELINE_COUNT: usize = 1 << 44;
 /// The measured noise level above which the luminance noise reduction's
 /// edge-preserving pass fades in (shader.wgsl `LUMA_NR_EDGE_NOISE.x`).
 /// Exports of quieter photos, and of recipes without luminance noise
@@ -4758,7 +4758,8 @@ const LUMA_NR_EDGE_NOISE_START: f32 = 0.005;
 /// 549755813888, raised Shadows' deep lift and median-key gain of tone
 /// version 28 1099511627776, fixed-in-pixels two-scale Texture of structure
 /// version 4 2199023255552, lowered Clarity of clarity version 5
-/// 4398046511104.
+/// 4398046511104, raised Whites and lowered Blacks of tone version 29
+/// 8796093022208.
 const ALL_PREVIEW_FEATURES: usize = PREVIEW_PIPELINE_COUNT - 1;
 /// Contrast, Shadows, Whites or Blacks on the photo or a layer. With the
 /// relight bit, the costliest code for a cold NVIDIA driver cache to compile:
@@ -4951,6 +4952,10 @@ const STRUCTURE_V4_FEATURE: usize = 1 << 41;
 /// `clarity_lower_gain`), compiled only for recipes that lower Clarity so
 /// other recipes keep their bits.
 const CLARITY_LOWER_FEATURE: usize = 1 << 42;
+/// Raised Whites and lowered Blacks of tone version 29 (`WHITES_BLACKS_V29`,
+/// shader `whites_blacks_v29`), compiled only for recipes that use them so
+/// other recipes keep their bits and the display variants their size.
+const WHITES_BLACKS_V29_FEATURE: usize = 1 << 43;
 
 /// Slots per page of a [`VariantTable`]: features that differ only in the
 /// low bits (detail, noise reduction, tone, relight, sharpening responses)
@@ -6819,6 +6824,22 @@ fn clarity_lower(adjustments: &AllAdjustments) -> bool {
                 .any(|m| m.clarity < 0.0))
 }
 
+/// Whether the recipe raises Whites or lowers Blacks under the Camera Raw
+/// look with tone version 29's model, on the photo or a layer
+/// (`WHITES_BLACKS_V29`).
+fn whites_blacks_v29(adjustments: &AllAdjustments) -> bool {
+    let g = &adjustments.global;
+    g.tonemapper_mode == 3
+        && ToneVersion::from_uniform(g.tone_version).adaptive_whites_blacks()
+        && (g.whites > 0.0
+            || g.blacks < 0.0
+            || adjustments
+                .mask_adjustments
+                .iter()
+                .take(adjustments.mask_count as usize)
+                .any(|m| m.whites > 0.0 || m.blacks < 0.0))
+}
+
 /// Whether the recipe lowers Dehaze with dehaze version 2's response, on the
 /// photo or a layer (`DEHAZE_V2`).
 fn dehaze_v2(adjustments: &AllAdjustments) -> bool {
@@ -7263,6 +7284,11 @@ fn preview_features(adjustments: &AllAdjustments) -> usize {
         }
         | if clarity_lower(adjustments) {
             CLARITY_LOWER_FEATURE
+        } else {
+            0
+        }
+        | if whites_blacks_v29(adjustments) {
+            WHITES_BLACKS_V29_FEATURE
         } else {
             0
         }
@@ -9249,6 +9275,7 @@ fn variant_constants(
         ("SHADOWS_V28", ((features >> 40) & 1) as f64),
         ("STRUCTURE_V4", ((features >> 41) & 1) as f64),
         ("CLARITY_LOWER", ((features >> 42) & 1) as f64),
+        ("WHITES_BLACKS_V29", ((features >> 43) & 1) as f64),
     ];
     if deferred {
         constants.push(("DEFER_OUTPUT", 1.0));

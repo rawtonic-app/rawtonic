@@ -556,7 +556,7 @@ describe('Group reset', () => {
     expect(adjustments().masks[0].adjustments.whites).toBe(40);
   });
 
-  it("the photo's Dynamic range reset takes a new edit's tone version and keeps its layers' raised Whites", () => {
+  it("the photo's Dynamic range reset keeps the tone version its layers' raised Whites render with", () => {
     const layerOf = (adjustments: Record<string, number>) => ({
       ...structuredClone(INITIAL_MASK_CONTAINER),
       id: 'l',
@@ -568,10 +568,11 @@ describe('Group reset', () => {
     mount();
     openGroups();
     fireEvent.click(screen.getByRole('button', { name: 'Reset Dynamic range' }));
-    expect(adjustments().toneVersion).toBe(TONE_VERSION);
+    // Version 29's raised Whites adapt to the photo, which no slider value
+    // re-expresses: the layer keeps rendering as under version 20.
+    expect(adjustments().toneVersion).toBe(20);
     expect(adjustments().exposure).toBe(0.5);
     expect(adjustments().shadows).toBe(0);
-    // Whites travel alike in 20 and later; lowered Shadows are unchanged.
     expect(adjustments().masks[0].adjustments.whites).toBe(40);
     expect(adjustments().masks[0].adjustments.shadows).toBe(-20);
   });

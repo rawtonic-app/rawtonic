@@ -1652,10 +1652,11 @@ fn variant_table_directories_stay_small() {
     // level, and each directory touched adds one second-level list. The top
     // level doubles every second feature bit: 2^9 directories at 2^39
     // variants (12 KB), 2^10 since tone version 27's bit (24 KB), 2^11 since
-    // structure version 4's bit (48 KB).
+    // structure version 4's bit (48 KB), 2^12 since tone version 29's
+    // Whites and Blacks bit (96 KB).
     let table = variant_table::<std::sync::OnceLock<wgpu::ComputePipeline>>();
     let fresh = table.directory_bytes();
-    assert!(fresh <= 48 << 10, "fresh table directory {fresh} B");
+    assert!(fresh <= 96 << 10, "fresh table directory {fresh} B");
     assert!(table.pages().next().is_none());
     for features in [
         RAW_DEFAULT_PREVIEW_FEATURES,
@@ -1678,9 +1679,10 @@ fn variant_table_directories_stay_small() {
         used <= fresh + 3 * directory,
         "used table directory {used} B"
     );
-    // Twelve such tables in a processor stay near 4 MB of directories (a
-    // flat directory took 6 MB each at 2^38).
-    assert!(12 * used <= 4 << 20, "12 tables: {} B", 12 * used);
+    // Twelve such tables in a processor stay under 5 MB of directories (a
+    // flat directory took 6 MB each at 2^38; 4.5 MB since tone version 29's
+    // Whites and Blacks bit).
+    assert!(12 * used <= 5 << 20, "12 tables: {} B", 12 * used);
 }
 
 /// `features` without the tone-version-5 bit, which every keyless recipe of
@@ -36083,6 +36085,58 @@ fn path_to_white_adds_little_to_display_variants() {
         let (with, without) = (size(features), size(features & !PATH_TO_WHITE_FEATURE));
         eprintln!("variant {features}: {without} → {with} inlined expressions");
         assert!(with > without && with - without < 200, "{without} → {with}");
+    }
+}
+
+/// Tone version 29's raised Whites and lowered Blacks compile only into the
+/// variants of recipes that use them (`WHITES_BLACKS_V29_FEATURE`), and add
+/// a bounded share there (the Radeon 680M's compile budget, G76/WCC): the
+/// model's default rendering repeats the camera profile, white balance, tone
+/// map and the look's finish (measured 2026-12-19: 134.8k -> 147.0k
+/// inlined expressions in the Basic-panel superset, which a tone version 29
+/// recipe of the Camera Raw look plans with it, `basic_features`).
+#[test]
+fn whites_blacks_v29_compile_only_where_a_recipe_uses_them() {
+    let shader = crate::display_variant_ir::DisplayShader::new(include_str!("shaders/shader.wgsl"));
+    let size = |features: usize| {
+        let module = shader
+            .variant_module(&variant_constants(features, false, true, true, false))
+            .unwrap();
+        crate::display_variant_ir::inlined_size(&module)
+    };
+    let basic = 7335999 | BASE_COLOUR_FEATURE | PATH_TO_WHITE_FEATURE;
+    let (with, without) = (size(basic | WHITES_BLACKS_V29_FEATURE), size(basic));
+    eprintln!("variant {basic}: {without} → {with} inlined expressions");
+    assert!(
+        with > without && with - without < 12_500,
+        "{without} → {with}"
+    );
+    // Under the Camera Raw look (tonemapper mode 3) from tone version 29.
+    let features = |profile: serde_json::Value, mode: u32| {
+        let mut adjustments = get_all_adjustments_from_json(&profile, true, Some(2));
+        adjustments.global.tonemapper_mode = mode;
+        preview_features(&adjustments) & WHITES_BLACKS_V29_FEATURE
+    };
+    for edit in [
+        json!({"whites": 30, "toneVersion": 29}),
+        json!({"blacks": -30, "shadows": 50, "toneVersion": 29}),
+    ] {
+        assert_eq!(
+            features(edit.clone(), 3),
+            WHITES_BLACKS_V29_FEATURE,
+            "{edit}"
+        );
+        assert_eq!(features(edit, 2), 0);
+    }
+    let mut layer = local_profile(json!({"whites": 40}));
+    layer["toneVersion"] = json!(29);
+    assert_eq!(features(layer, 3), WHITES_BLACKS_V29_FEATURE);
+    for edit in [
+        json!({"whites": 30, "toneVersion": 28}),
+        json!({"whites": -30, "blacks": 30, "toneVersion": 29}),
+        json!({"toneVersion": 29}),
+    ] {
+        assert_eq!(features(edit.clone(), 3), 0, "{edit}");
     }
 }
 

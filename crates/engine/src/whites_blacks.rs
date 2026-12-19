@@ -369,10 +369,9 @@ mod tests {
         assert!((h - expect_h).abs() < 1e-3, "{h} {expect_h}");
         assert!((t - expect_t).abs() < 1e-3, "{t} {expect_t}");
         assert_eq!(anchors(&[f32::NAN]), None);
-        assert_eq!(
-            anchors(&[0.18]).map(|(h, t)| (h.round(), t.round())),
-            Some((50.0, 50.0))
-        );
+        // One pixel is both anchors: 18 % grey is L* 49.5.
+        let (h, t) = anchors(&[0.18]).unwrap();
+        assert!((h - 49.496).abs() < 1e-3 && h == t, "{h} {t}");
     }
 
     #[test]
@@ -431,6 +430,34 @@ mod tests {
         }
         assert!((apply(&table, 100.0, 100.0, 100.0, 100.0) - 100.0).abs() < 1e-3);
         assert!(apply(&table, 0.0, 0.0, 100.0, 100.0) < 1e-3);
+    }
+
+    /// Pure white stays white and pure black stays black over the whole
+    /// anchor range at every strength of both sliders (WHITES1C2: a fitted
+    /// global curve had lowered white to 96.5 L* at Whites +100 on bright
+    /// photos), whatever the channel's default-rendering L*.
+    #[test]
+    fn white_and_black_stay_over_every_anchor_and_strength() {
+        for h in [30.0, 50.0, 70.0, 85.0, 95.0, 99.0, 100.0] {
+            for t in [0.0, 0.5, 2.0, 8.0, 20.0, 40.0] {
+                for (ev, sh) in [(0.0, 0.0), (-3.0, 0.0), (3.0, 100.0), (0.0, 50.0)] {
+                    let table = tables(h, t, ev, sh);
+                    for step in 0..=20 {
+                        let whites = step as f32 * 5.0;
+                        for blacks in [0.0, 25.0, 50.0, 75.0, 100.0] {
+                            for a in [0.0, 50.0, 100.0] {
+                                let white = apply(&table, 100.0, a, whites, blacks);
+                                let black = apply(&table, 0.0, a, whites, blacks);
+                                assert!(
+                                    white > 100.0 - 1e-3 && black < 1e-3,
+                                    "H {h} T {t} EV {ev} Sh {sh} W{whites} B{blacks} a {a}: white {white}, black {black}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

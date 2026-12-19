@@ -120,6 +120,11 @@ override STRUCTURE_V4: bool = false;
 // for recipes that lower Clarity so other recipes keep their bits
 // (gpu_processing.rs `CLARITY_LOWER_FEATURE`).
 override CLARITY_LOWER: bool = false;
+// Tone version 29's raised Whites and lowered Blacks (`whites_blacks_v29`),
+// compiled into display variants only for recipes that use them
+// (gpu_processing.rs `WHITES_BLACKS_V29_FEATURE`); the other pipelines,
+// which pass no value, keep them.
+override WHITES_BLACKS_V29: bool = true;
 // Lowered Dehaze of `dehazeVersion` 2 (`apply_dehaze_lower_v2`), for the
 // same reason (gpu_processing.rs `DEHAZE_V2_FEATURE`).
 override DEHAZE_V2: bool = false;
@@ -2698,7 +2703,7 @@ const PHONE_WHITES: f32 = 8.0 / 30.0;
 const PHONE_BLACKS: f32 = -5.0 / 40.0;
 
 fn whites_blacks_v29_on(is_raw: u32) -> bool {
-    return is_raw == 1u && base_look_is_camera_raw() && adjustments.global.tone_version > 28.5;
+    return WHITES_BLACKS_V29 && is_raw == 1u && base_look_is_camera_raw() && adjustments.global.tone_version > 28.5;
 }
 
 // The Whites slider value (0…100) of the renderer's Whites `wh`: the
@@ -2917,13 +2922,14 @@ fn whites_blacks_lstar(display: vec3<f32>) -> vec3<f32> {
 
 // Tone version 29's Whites and Blacks on the tone-mapped (sRGB-encoded)
 // colour `rgb`; `change` per channel as `whites_blacks_channel` takes it,
-// `wh` and `bl` the renderer's raised Whites and lowered Blacks.
-fn whites_blacks_v29(rgb: vec3<f32>, change: vec3<f32>, wh: f32, bl: f32) -> vec3<f32> {
+// `sliders` the raised Whites' and lowered Blacks' slider magnitudes
+// (`whites_slider_v29`, `blacks_slider_v29`, taken once per pixel).
+fn whites_blacks_v29(rgb: vec3<f32>, change: vec3<f32>, sliders: vec2<f32>) -> vec3<f32> {
     if (adjustments.whites_blacks.x < 0.5) {
         return rgb;
     }
-    let whites = whites_slider_v29(wh);
-    let blacks = blacks_slider_v29(bl);
+    let whites = sliders.x;
+    let blacks = sliders.y;
     let clipped = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
     let l = whites_blacks_lstar(clipped);
     let out_l = vec3<f32>(
@@ -12920,8 +12926,8 @@ fn lut_amount(base: vec3<f32>, lut: vec3<f32>, amount: f32) -> vec3<f32> {
 // From tone version 29 raised Whites and lowered Blacks act on it too
 // (`whites_blacks_v29`, with the pixel's change `wb_change`).
 fn scene_look_black_point(lut_color: vec3<f32>, t_blacks: f32, is_raw: u32, wb: vec2<f32>, wb_change: vec3<f32>) -> vec3<f32> {
-    if (ENABLE_TONE && (wb.x > 0.0 || wb.y < 0.0)) {
-        return whites_blacks_v29(display_whites_blacks(lut_color, 0.0, t_blacks, is_raw), wb_change, wb.x, wb.y);
+    if (WHITES_BLACKS_V29 && ENABLE_TONE && (wb.x > 0.0 || wb.y > 0.0)) {
+        return whites_blacks_v29(display_whites_blacks(lut_color, 0.0, t_blacks, is_raw), wb_change, wb);
     }
     if (ENABLE_TONE && blacks_v9_active(t_blacks, is_raw)) {
         if (BLACKS_V16 && adjustments.global.tone_version > 17.5) {
@@ -14342,23 +14348,28 @@ fn main(
     // Tone version 29: raised Whites and lowered Blacks (the photo's and its
     // layers') leave the earlier responses (the scene stage's Whites,
     // version 8's white point, version 18's black point) for
-    // `whites_blacks_v29` on the look's finished colour (`look_finish`); a phone DNG's defaults stay
-    // with the earlier responses. Glow and Halation read the whole
-    // Whites, as before. `wb_default_l`: the channels' L* in the photo's
-    // default rendering (`whites_blacks_default_lstar`), set before Clarity.
+    // `whites_blacks_v29` on the look's finished colour (`look_finish`); a
+    // phone DNG's defaults, which the engine keeps out of the sliders from
+    // that version on (`phone_defaults`), stay with the earlier responses.
+    // Glow and Halation read the whole Whites, as before. `wb_default_l`:
+    // the channels' L* in the photo's default rendering
+    // (`whites_blacks_default_lstar`), set before Clarity.
     var wb_whites = 0.0;
     var wb_blacks = 0.0;
     var wb_change = vec3<f32>(0.0);
     var wb_default_l = vec3<f32>(0.0);
-    if (whites_blacks_v29_on(is_raw)) {
+    var wb_sliders = vec2<f32>(0.0);
+    // (`WHITES_BLACKS_V29` here too, so variants without it compile none of it.)
+    if (WHITES_BLACKS_V29 && whites_blacks_v29_on(is_raw)) {
         wb_whites = max(t_whites, 0.0);
         wb_blacks = min(t_blacks, 0.0);
         t_whites -= wb_whites;
         t_blacks -= wb_blacks;
-        if (adjustments.global.phone_defaults != 0u) {
-            t_whites += PHONE_WHITES;
-            t_blacks += PHONE_BLACKS;
-        }
+        wb_sliders = vec2<f32>(whites_slider_v29(wb_whites), blacks_slider_v29(wb_blacks));
+    }
+    if (adjustments.global.phone_defaults != 0u) {
+        t_whites += PHONE_WHITES;
+        t_blacks += PHONE_BLACKS;
     }
 
     let final_hsl = array<HslColor, 8>(
@@ -14428,7 +14439,7 @@ fn main(
             band_amount(t_structure, STRUCTURE_GAIN_RAISE, STRUCTURE_GAIN_LOWER), is_raw, exposure_gain);
     }
     // Tone version 29's default rendering starts here (`whites_blacks_default`).
-    if (ENABLE_TONE && (wb_whites > 0.0 || wb_blacks < 0.0)) {
+    if (WHITES_BLACKS_V29 && ENABLE_TONE && (wb_whites > 0.0 || wb_blacks < 0.0)) {
         wb_default_l = whites_blacks_default_lstar(locally_contrasted_rgb, t_temperature, t_tint, is_raw);
     }
     if (PRESENCE_V3 && adjustments.global.clarity_version >= 5u) {
@@ -14715,7 +14726,7 @@ fn main(
             textureStore(output_texture, id.xy, whites_blacks_probe_pixel(default_tonemapped));
             return;
         }
-        if (ENABLE_TONE && (wb_whites > 0.0 || wb_blacks < 0.0)) {
+        if (WHITES_BLACKS_V29 && ENABLE_TONE && (wb_whites > 0.0 || wb_blacks < 0.0)) {
             // The colour before the colour controls where they changed it,
             // so only the tone controls count as change.
             var before_colour = whites_blacks_lstar(default_tonemapped);
@@ -14725,7 +14736,7 @@ fn main(
                     t_whites, t_blacks, is_raw), is_raw, shoulder_amount, t_clarity, t_dehaze));
             }
             wb_change = before_colour - wb_default_l;
-            default_tonemapped = whites_blacks_v29(default_tonemapped, wb_change, wb_whites, wb_blacks);
+            default_tonemapped = whites_blacks_v29(default_tonemapped, wb_change, wb_sliders);
         }
     }
     var range_view = -1.0;
@@ -14790,9 +14801,9 @@ fn main(
         // (the look block after grading leaves uniform 2 alone). A look
         // whose file did not load (`has_lut` 0) leaves the plain photo.
         if (adjustments.global.bw_enabled != 0u) {
-            default_tonemapped = bw_scene_look(default_tonemapped, composite_rgb_linear, t_blacks, is_raw, vec2<f32>(wb_whites, wb_blacks), wb_change);
+            default_tonemapped = bw_scene_look(default_tonemapped, composite_rgb_linear, t_blacks, is_raw, wb_sliders, wb_change);
         } else {
-            default_tonemapped = colour_scene_look(default_tonemapped, composite_rgb_linear, t_blacks, is_raw, vec2<f32>(wb_whites, wb_blacks), wb_change);
+            default_tonemapped = colour_scene_look(default_tonemapped, composite_rgb_linear, t_blacks, is_raw, wb_sliders, wb_change);
         }
     } else if (adjustments.global.bw_enabled == 1u) {
         default_tonemapped = apply_black_and_white(default_tonemapped);
@@ -14822,8 +14833,8 @@ fn main(
         // The LUT reads the scene colour, which version 9's lowered Blacks
         // no longer darkens: its black point acts on the LUT's colour too
         // (from tone version 29 raised Whites and lowered Blacks).
-        if (ENABLE_TONE && (wb_whites > 0.0 || wb_blacks < 0.0)) {
-            lut_color = whites_blacks_v29(display_whites_blacks(lut_color, 0.0, t_blacks, is_raw), wb_change, wb_whites, wb_blacks);
+        if (WHITES_BLACKS_V29 && ENABLE_TONE && (wb_whites > 0.0 || wb_blacks < 0.0)) {
+            lut_color = whites_blacks_v29(display_whites_blacks(lut_color, 0.0, t_blacks, is_raw), wb_change, wb_sliders);
         } else if (ENABLE_TONE && blacks_v9_active(t_blacks, is_raw)) {
             if (BLACKS_V16 && adjustments.global.tone_version > 17.5) {
                 lut_color = blacks_v18_black_point(lut_color, clamp(-t_blacks * 0.4, 0.0, 2.0));
