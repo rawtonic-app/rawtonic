@@ -2881,6 +2881,157 @@ pub(crate) struct RegionNoise {
     measured: rawtonic_engine::color_noise::NoiseMeasurement,
 }
 
+/// Whether the recipe changes nothing between `loaded_image.image` and the
+/// export's render input (no retouching or AI patches, negative
+/// conversion, edge-fringe pass, lens blur, lens or perspective warp,
+/// rotation, flip or crop): that image is then the export's source itself.
+fn recipe_has_no_base_image_transform(adjustments: &serde_json::Value, is_raw: bool) -> bool {
+    if crate::image_loader::has_base_retouch(adjustments)
+        || rawtonic_engine::negative::is_active(adjustments)
+        || rawtonic_engine::recipe_versions::FringeVersion::of(adjustments).enabled()
+        || rawtonic_engine::lens_blur::may_apply(adjustments)
+    {
+        return false;
+    }
+    let geo_params = rawtonic_engine::image_processing::geometry_params_for(adjustments, is_raw);
+    if !rawtonic_engine::image_processing::is_geometry_identity(&geo_params) {
+        return false;
+    }
+    let spatial = rawtonic_recipe::geometry::resolve(rawtonic_recipe::StoredRef::new(adjustments));
+    let has_crop = spatial
+        .crop
+        .is_some_and(|c| c.width > 0.0 && c.height > 0.0);
+    let has_rotation = (spatial.rotation.get() as f32) % 360.0 != 0.0;
+    let has_reorient = matches!(spatial.orientation_steps.get(), 1..=3)
+        || spatial.flip_horizontal
+        || spatial.flip_vertical;
+    !has_crop && !has_rotation && !has_reorient
+}
+
+/// The image whose downsampled copy gives tone version 29's Whites/Blacks
+/// anchors in the preview, closest to the export's source first: the
+/// full-resolution transformed source when built for this preparation,
+/// the full decode when the recipe does not transform it, else the preview
+/// base (while decoding, a draft, or a transform not yet built in full).
+/// With its preparation key (0 for the plain decode).
+fn preview_tone_proxy_source(
+    develop: &DevelopSession,
+    loaded_image: &LoadedImage,
+    source_scale: f32,
+    base_preparation_key: u64,
+    base_draft: bool,
+    adjustments: &serde_json::Value,
+    final_preview_base: &Arc<DynamicImage>,
+) -> (Arc<DynamicImage>, u64) {
+    if source_scale >= 1.0 && !base_draft {
+        let source_hash = source_transform_hash(&loaded_image.image, base_preparation_key);
+        if let Some((hash, img, _)) = develop
+            .full_transformed_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            && *hash == source_hash
+        {
+            return (Arc::clone(img), base_preparation_key);
+        }
+        if recipe_has_no_base_image_transform(adjustments, loaded_image.is_raw) {
+            return (Arc::clone(&loaded_image.image), 0);
+        }
+    }
+    (Arc::clone(final_preview_base), base_preparation_key)
+}
+
+/// The open photograph's tone version 29 anchor source, downsampled
+/// (`rawtonic_gpu::tone_proxy`), and the anchors of its recent recipe
+/// states before Whites and Blacks.
+pub(crate) struct ToneProxySessionCache {
+    base: std::sync::Weak<DynamicImage>,
+    preparation_key: u64,
+    proxy_image: Arc<DynamicImage>,
+    entries: Vec<(u64, (f64, f64))>,
+}
+
+/// Builds tone version 29's Whites/Blacks tables of `adjustments` from the
+/// anchors of `base_image` (the whole photograph), measured once per
+/// recipe state before Whites and Blacks: dragging Whites, Blacks or a
+/// later control, panning or zooming to 100 % reuses them. A drag frame
+/// (`is_interactive`) of another state takes the latest anchors instead of
+/// a proxy render (about 15 ms on an M4 Pro, +54 % of a Fit frame); the
+/// settled frame measures its own.
+#[allow(clippy::too_many_arguments)]
+fn ensure_preview_tone_proxy(
+    context: &gpu_processing::GpuContext,
+    gpu: &crate::state::gpu::GpuState,
+    develop: &DevelopSession,
+    base_image: &Arc<DynamicImage>,
+    preparation_key: u64,
+    is_interactive: bool,
+    adjustments: &mut rawtonic_engine::image_processing::PreparedAdjustments,
+) -> Result<(), CommandError> {
+    if !rawtonic_gpu::tone_proxy::needs_proxy(&adjustments.uniforms) {
+        return Ok(());
+    }
+    let key = rawtonic_gpu::tone_proxy::proxy_key(
+        &rawtonic_gpu::tone_proxy::build_proxy_adjustments(adjustments),
+    );
+    let base_weak = Arc::downgrade(base_image);
+    let existing_proxy = {
+        let mut guard = develop
+            .tone_proxy_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        match guard.as_mut() {
+            Some(cache)
+                if cache.preparation_key == preparation_key && cache.base.ptr_eq(&base_weak) =>
+            {
+                if let Some((h, t)) = rawtonic_gpu::tone_proxy::get_entry(&mut cache.entries, key) {
+                    adjustments.uniforms.set_whites_blacks_anchors(h, t);
+                    return Ok(());
+                }
+                if let Some(&(_, (h, t))) = cache.entries.first().filter(|_| is_interactive) {
+                    adjustments.uniforms.set_whites_blacks_anchors(h, t);
+                    return Ok(());
+                }
+                Some(Arc::clone(&cache.proxy_image))
+            }
+            _ => None,
+        }
+    };
+    let proxy_image = existing_proxy
+        .unwrap_or_else(|| Arc::new(rawtonic_gpu::tone_proxy::area_downsample_cpu(base_image)));
+    let anchors = gpu_processing::measure_tone_proxy_for_image(
+        context,
+        &gpu.processor,
+        &proxy_image,
+        adjustments,
+        "apply_adjustments",
+    )
+    .map_err(preview_render_error)?;
+    let mut guard = develop
+        .tone_proxy_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    match guard.as_mut() {
+        Some(cache)
+            if cache.preparation_key == preparation_key && cache.base.ptr_eq(&base_weak) =>
+        {
+            rawtonic_gpu::tone_proxy::insert_entry(&mut cache.entries, key, anchors);
+        }
+        _ => {
+            *guard = Some(ToneProxySessionCache {
+                base: base_weak,
+                preparation_key,
+                proxy_image,
+                entries: vec![(key, anchors)],
+            });
+        }
+    }
+    adjustments
+        .uniforms
+        .set_whites_blacks_anchors(anchors.0, anchors.1);
+    Ok(())
+}
+
 fn prepare_native_region(
     context: &gpu_processing::GpuContext,
     gpu: &crate::state::gpu::GpuState,
@@ -3329,6 +3480,26 @@ fn process_preview_job(
         crate::photo_library::library_of_str(&loaded_image.path).as_deref(),
     );
     final_adjustments.global.detail_scale = effective_scale;
+    // Tone version 29's Whites/Blacks anchors come from the whole photo, as
+    // the export's: every frame, region and scope render below carries them.
+    let (tone_proxy_source, tone_proxy_key) = preview_tone_proxy_source(
+        develop,
+        &loaded_image,
+        source_scale,
+        base_preparation_key,
+        base_draft,
+        &adjustments_clone,
+        &final_preview_base,
+    );
+    ensure_preview_tone_proxy(
+        context,
+        gpu,
+        develop,
+        &tone_proxy_source,
+        tone_proxy_key,
+        is_interactive,
+        &mut final_adjustments,
+    )?;
     // A final fit frame of the full decode shows the export's render input
     // reduced (warp, edge-fringe pass and colour noise reduction at full
     // resolution), rendered at Color 0 (`color_noise_view`).

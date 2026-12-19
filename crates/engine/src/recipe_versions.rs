@@ -313,6 +313,11 @@ pub const SHADOWS_REGION_TONE_VERSION: u64 = 27;
 /// mid-shadow reach and cut, and lifts dark areas up to their edge without
 /// version 27's step or near-clip bounds (`toneVersion` 28).
 pub const SHADOWS_DEEP_TONE_VERSION: u64 = 28;
+/// The tone-slider response from which the RAW look's raised Whites and
+/// lowered Blacks act per channel after the tone map, adapted to the photo
+/// and to the change the other sliders made (`whites_blacks`;
+/// `toneVersion` 29).
+pub const ADAPTIVE_WHITES_BLACKS_TONE_VERSION: u64 = 29;
 
 /// `toneVersion` (`image_processing::TONE_VERSION`): 1 when missing, never
 /// newer than this renderer knows.
@@ -417,6 +422,12 @@ impl ToneVersion {
     /// adaptation and unbounded dark-area level.
     pub fn shadows_deep(self) -> bool {
         self.0 >= SHADOWS_DEEP_TONE_VERSION
+    }
+
+    /// The RAW look's raised Whites and lowered Blacks use tone version
+    /// 29's adaptive per-channel model (`whites_blacks`).
+    pub fn adaptive_whites_blacks(self) -> bool {
+        self.0 >= ADAPTIVE_WHITES_BLACKS_TONE_VERSION
     }
 
     /// The Whites amount (recipe units) the renderer applies for the slider

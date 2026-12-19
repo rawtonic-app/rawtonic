@@ -1265,6 +1265,7 @@ fn render_browser_whole(
             noise_measurement: None,
             placement: None,
             flare_samples: None,
+            tone_proxy: None,
             roi: None,
             // Its base, not the recipe: a kept source serves the next edit.
             key: whole_source_id(&prepared),
@@ -1954,6 +1955,10 @@ struct DevelopInput<'a> {
     /// For a region: Light flare's samples of the whole photograph
     /// (`PreparedAdjustments::flare_samples`).
     flare_samples: Option<Arc<image_processing::FlareSamples>>,
+    /// For a region with tone version 29's raised Whites or lowered Blacks:
+    /// the whole photograph downsampled (`rawtonic_gpu::tone_proxy`), the
+    /// source of its Whites/Blacks anchors.
+    tone_proxy: Option<Arc<DynamicImage>>,
     /// What of `image` is developed (all of it when `None`).
     roi: Option<gpu_processing::Roi>,
     /// What identifies `image`'s pixels in the image cache (its
@@ -2155,6 +2160,19 @@ fn develop_rgba(
     if let Some(probe) = input.probe {
         adjustments.global.output_space[3] = probe;
     }
+    // A region's Whites/Blacks anchors are the whole photograph's.
+    if let Some(proxy) = &input.tone_proxy
+        && rawtonic_gpu::tone_proxy::needs_proxy(&adjustments.uniforms)
+    {
+        let (h, t) = gpu_processing::measure_tone_proxy_for_image(
+            context,
+            &gpu.processor,
+            proxy,
+            &adjustments,
+            input.caller,
+        )?;
+        adjustments.uniforms.set_whites_blacks_anchors(h, t);
+    }
     let lut = recipe[effects::LUT_PATH.into_name()]
         .as_str()
         .and_then(|p| crate::lut_processing::get_or_load_lut(&luts, p).ok());
@@ -2295,6 +2313,7 @@ fn develop(
             noise_measurement: None,
             placement: None,
             flare_samples: None,
+            tone_proxy: None,
             roi: None,
             key: prepared.key,
             caller,
@@ -2416,6 +2435,7 @@ pub(crate) fn develop_whole(
             noise_measurement: None,
             placement: None,
             flare_samples: None,
+            tone_proxy: None,
             roi: None,
             key: source_id,
             caller,
@@ -3641,6 +3661,57 @@ fn kept_whole_flare(path: &str, recipe: &serde_json::Value, base: &RegionBase) -
     }
 }
 
+/// What [`whole_photo_measures`] gives a region of the whole photograph.
+#[derive(Default)]
+struct WholeMeasures {
+    noise: Option<rawtonic_engine::color_noise::NoiseMeasurement>,
+    flare: Option<Arc<image_processing::FlareSamples>>,
+    tone: Option<Arc<DynamicImage>>,
+}
+
+/// Tone version 29's Whites/Blacks anchor source of the whole photographs
+/// whose regions were developed with raised Whites or lowered Blacks
+/// lately: the whole base downsampled (`rawtonic_gpu::tone_proxy`), by
+/// [`whole_base_key`] (`None`: could not be made).
+static TONE_PROXIES: Mutex<Vec<(u64, Option<Arc<DynamicImage>>)>> = Mutex::new(Vec::new());
+
+/// Anchor sources kept: one per Compare cell (`MAX_CELLS` in
+/// src/utils/multiView.ts), so no photo on screen loses its own and has its
+/// whole base built again (about 6 MB each, at most 9 MB).
+const TONE_PROXIES_KEPT: usize = 12;
+
+/// What [`whole_photo_measures`] has made of the Whites/Blacks anchor source
+/// for a region `base` of `path` with `recipe`, without building anything.
+enum WholeTone {
+    /// `recipe` neither raises Whites nor lowers Blacks with tone version 29.
+    NotWanted,
+    /// Made before (`None`: could not be made).
+    Kept(Option<Arc<DynamicImage>>),
+    /// Not made yet.
+    Missing,
+}
+
+/// Whether a render of `recipe` may need tone version 29's anchors of the
+/// whole photograph: the base look is applied later (`apply_base_look`), so
+/// any look counts.
+fn wants_tone_proxy(recipe: &serde_json::Value, is_raw: bool) -> bool {
+    let mut adjustments = get_all_adjustments_from_json(recipe, is_raw, None);
+    adjustments.global.tonemapper_mode = rawtonic_engine::baseline_exposure::CAMERA_RAW_MODE;
+    adjustments.uniforms.whites_blacks_v29()
+}
+
+fn kept_whole_tone(path: &str, recipe: &serde_json::Value, base: &RegionBase) -> WholeTone {
+    if !wants_tone_proxy(recipe, base.facts.is_raw) {
+        return WholeTone::NotWanted;
+    }
+    let key = whole_base_key(path, base);
+    let kept = TONE_PROXIES.lock().unwrap_or_else(|e| e.into_inner());
+    match kept.iter().find(|(k, _)| *k == key) {
+        Some((_, proxy)) => WholeTone::Kept(proxy.clone()),
+        None => WholeTone::Missing,
+    }
+}
+
 /// The kept measurement of `key` (`Some(None)`: kept as not to be had).
 fn kept_noise_measurement(
     key: u64,
@@ -3694,7 +3765,10 @@ fn shown_part(developed: [f32; 4], visible: [f32; 4], scale: f32, size: (u32, u3
 ///   benchmark-results/nrr1-2026-11-20/REPORT.md);
 /// - Light flare's samples, with Light flare on: gathered from the region
 ///   alone, its map misses the lights beyond the region (notes:
-///   benchmark-results/nrr3-2026-11-21/REPORT.md).
+///   benchmark-results/nrr3-2026-11-21/REPORT.md);
+/// - tone version 29's Whites/Blacks anchor source, with raised Whites or
+///   lowered Blacks: the anchors are the whole photograph's, and a region
+///   render without them fails.
 ///
 /// Made once per photograph, decode, geometry and scale from one whole base
 /// (as `prepare_region` makes a base, bit for bit the pixels regions are cut
@@ -3706,45 +3780,46 @@ fn whole_photo_measures(
     path: &str,
     recipe: &serde_json::Value,
     base: &RegionBase,
-) -> (
-    Option<rawtonic_engine::color_noise::NoiseMeasurement>,
-    Option<Arc<image_processing::FlareSamples>>,
-) {
+) -> WholeMeasures {
     let adjustments = get_all_adjustments_from_json(recipe, base.facts.is_raw, None);
-    let wanted = |noise: &WholeNoise, flare: &WholeFlare| {
+    let wanted = |(noise, flare, tone): &(WholeNoise, WholeFlare, WholeTone)| {
         (
             matches!(noise, WholeNoise::Missing),
             matches!(flare, WholeFlare::Missing),
+            matches!(tone, WholeTone::Missing),
         )
     };
     let kept = || {
         (
             kept_whole_noise(path, recipe, base),
             kept_whole_flare(path, recipe, base),
+            kept_whole_tone(path, recipe, base),
         )
     };
-    let made = |(noise, flare): (WholeNoise, WholeFlare)| {
-        (
-            match noise {
-                WholeNoise::Kept(measured) => measured,
-                _ => None,
-            },
-            match flare {
-                WholeFlare::Kept(samples) => samples,
-                _ => None,
-            },
-        )
+    let made = |(noise, flare, tone): (WholeNoise, WholeFlare, WholeTone)| WholeMeasures {
+        noise: match noise {
+            WholeNoise::Kept(measured) => measured,
+            _ => None,
+        },
+        flare: match flare {
+            WholeFlare::Kept(samples) => samples,
+            _ => None,
+        },
+        tone: match tone {
+            WholeTone::Kept(proxy) => proxy,
+            _ => None,
+        },
     };
-    let (noise, flare) = kept();
-    if wanted(&noise, &flare) == (false, false) {
-        return made((noise, flare));
+    let parts = kept();
+    if wanted(&parts) == (false, false, false) {
+        return made(parts);
     }
     let _measuring = MEASURING.lock().unwrap_or_else(|e| e.into_inner());
     // Made by another region while this one waited.
-    let (noise, flare) = kept();
-    let (measure, gather) = wanted(&noise, &flare);
-    if !measure && !gather {
-        return made((noise, flare));
+    let parts = kept();
+    let (measure, gather, downsample) = wanted(&parts);
+    if !measure && !gather && !downsample {
+        return made(parts);
     }
     let start = Instant::now();
     let zoom = CellZoom {
@@ -3802,24 +3877,27 @@ fn whole_photo_measures(
                     whole.whole_size,
                 ))
             });
+            let proxy = downsample.then(|| {
+                Arc::new(rawtonic_gpu::tone_proxy::area_downsample_cpu(&whole.image))
+            });
             let (w, h) = whole.image.dimensions();
             // A save while the whole base was read: not this region's file.
             if file_stamp(path) != base.file_stamp {
                 return Err(format!("{path} changed while it was measured"));
             }
             log::info!(
-                "[multi_view] {path}: whole-photograph noise measurement {measure} and flare samples {gather} of {w}x{h} ({kind}) in {:.1} ms (base {prepare_ms:.1} ms)",
+                "[multi_view] {path}: whole-photograph noise measurement {measure}, flare samples {gather} and Whites/Blacks anchor source {downsample} of {w}x{h} ({kind}) in {:.1} ms (base {prepare_ms:.1} ms)",
                 start.elapsed().as_secs_f64() * 1e3
             );
-            Ok((measured, samples))
+            Ok((measured, samples, proxy))
         },
     );
     // A failure is kept too: the photograph's regions then measure
     // themselves, as before, rather than building the whole base again for
     // every region.
-    let (measured, samples) = measured
+    let (measured, samples, proxy) = measured
         .inspect_err(|e| log::warn!("[multi_view] {path}: no whole-photograph measures: {e}"))
-        .unwrap_or((None, None));
+        .unwrap_or((None, None, None));
     if measure {
         let (_, tuning) = gpu_processing::color_noise_tuning(&adjustments.global);
         let key = noise_measurement_key(path, base, &tuning);
@@ -3835,6 +3913,13 @@ fn whole_photo_measures(
             kept.remove(0);
         }
         kept.push((whole_base_key(path, base), samples));
+    }
+    if downsample {
+        let mut kept = TONE_PROXIES.lock().unwrap_or_else(|e| e.into_inner());
+        if kept.len() >= TONE_PROXIES_KEPT {
+            kept.remove(0);
+        }
+        kept.push((whole_base_key(path, base), proxy));
     }
     made(kept())
 }
@@ -4126,25 +4211,40 @@ fn develop_region_in(
     );
     // The live path (the primary's preview worker) never builds a whole
     // base: `live_region` leaves a region without a kept measurement (or
-    // flare samples) to the region worker.
-    let (noise_measurement, flare_samples) = match (
+    // flare samples, or Whites/Blacks anchor source) to the region worker.
+    let measures = match (
         kept_whole_noise(path, &recipe, &base),
         kept_whole_flare(path, &recipe, &base),
+        kept_whole_tone(path, &recipe, &base),
     ) {
-        (WholeNoise::Missing, _) | (_, WholeFlare::Missing) if caller != LIVE_RENDER => {
+        (WholeNoise::Missing, _, _) | (_, WholeFlare::Missing, _) | (_, _, WholeTone::Missing)
+            if caller != LIVE_RENDER =>
+        {
             whole_photo_measures(app_handle, context, path, &recipe, &base)
         }
-        (noise, flare) => (
-            match noise {
+        (noise, flare, tone) => WholeMeasures {
+            noise: match noise {
                 WholeNoise::Kept(measured) => measured,
                 _ => None,
             },
-            match flare {
+            flare: match flare {
                 WholeFlare::Kept(samples) => samples,
                 _ => None,
             },
-        ),
+            tone: match tone {
+                WholeTone::Kept(proxy) => proxy,
+                _ => None,
+            },
+        },
     };
+    let (noise_measurement, flare_samples) = (measures.noise, measures.flare);
+    // Without the whole photograph's (a provisional live region until the
+    // region worker made it, or none could be made), the anchors come from
+    // the region's own base.
+    let tone_proxy = measures.tone.or_else(|| {
+        wants_tone_proxy(&recipe, base.facts.is_raw)
+            .then(|| Arc::new(rawtonic_gpu::tone_proxy::area_downsample_cpu(&base.image)))
+    });
     // Where it lies in the whole base (as `origin`), whose size is the
     // shown photograph's at this scale.
     let (shown_w, shown_h) = shown_size(&recipe, base.facts);
@@ -4185,6 +4285,7 @@ fn develop_region_in(
             noise_measurement,
             placement: Some(placement),
             flare_samples,
+            tone_proxy,
             roi: Some(gpu_processing::Roi {
                 x: cx,
                 y: cy,
@@ -4519,6 +4620,9 @@ fn develop_interim_region(
                 (base_w, base_h),
             ))
         });
+    // So do tone version 29's Whites/Blacks anchors.
+    let tone_proxy = wants_tone_proxy(recipe, facts.is_raw)
+        .then(|| Arc::new(rawtonic_gpu::tone_proxy::area_downsample_cpu(&base.image)));
     let key = interim_key(key);
     let rgba = develop_rgba(
         app_handle,
@@ -4544,6 +4648,7 @@ fn develop_interim_region(
                 y,
             }),
             flare_samples,
+            tone_proxy,
             roi: Some(gpu_processing::Roi {
                 x: cx,
                 y: cy,
@@ -5201,14 +5306,15 @@ fn live_region(
             None => return LiveRegion::Unavailable,
         },
     };
-    // The whole photograph's noise measurement and flare samples are made
-    // by the region worker, not here (it would hold the preview worker): until then, or
+    // The whole photograph's noise measurement, flare samples and
+    // Whites/Blacks anchor source are made by the region worker, not here (it would hold the preview worker): until then, or
     // without the reach, the region follows the drag as a provisional one
     // under an interim key, so the region worker still develops it and
     // replaces it.
     let provisional = !reaching
         || matches!(kept_whole_noise(path, recipe, &base), WholeNoise::Missing)
-        || matches!(kept_whole_flare(path, recipe, &base), WholeFlare::Missing);
+        || matches!(kept_whole_flare(path, recipe, &base), WholeFlare::Missing)
+        || matches!(kept_whole_tone(path, recipe, &base), WholeTone::Missing);
     let key = if provisional {
         if shown_key == Some(interim_key(key)) {
             return LiveRegion::Current;

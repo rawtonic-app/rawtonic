@@ -270,9 +270,9 @@ const EFFECT_TERMS_EDITS: [(&str, &str); 5] = [
          var glow = vec3<f32>(0.0);\n        \
          var halation = vec3<f32>(0.0);\n        \
          if (ENABLE_GLOW && t_glow > 0.0) {\n            \
-         glow = glow_term(structure_blurred, is_raw, t_exposure, t_brightness, t_whites);\n        }\n        \
+         glow = glow_term(structure_blurred, is_raw, t_exposure, t_brightness, t_whites + wb_whites);\n        }\n        \
          if (ENABLE_HALATION && t_halation > 0.0) {\n            \
-         halation = halation_term(clarity_blurred, is_raw, t_exposure, t_brightness, t_whites);\n        }\n        \
+         halation = halation_term(clarity_blurred, is_raw, t_exposure, t_brightness, t_whites + wb_whites);\n        }\n        \
          textureStore(glow_terms_out, terms_index(id.xy), vec4<f32>(glow, 0.0));\n        \
          textureStore(halation_terms_out, terms_index(id.xy), vec4<f32>(halation, 0.0));\n    \
          } else {\n",
@@ -282,21 +282,21 @@ const EFFECT_TERMS_EDITS: [(&str, &str); 5] = [
         "        if (ENABLE_GLOW && t_glow > 0.0) {\n            \
          processed_rgb = apply_glow_bloom(\n                \
          processed_rgb, structure_blurred, t_glow, is_raw,\n                \
-         t_exposure, t_brightness, t_contrast, t_whites\n            );\n        }\n        \
+         t_exposure, t_brightness, t_contrast, t_whites + wb_whites\n            );\n        }\n        \
          if (ENABLE_HALATION && t_halation > 0.0) {\n            \
          processed_rgb = apply_halation(\n                \
          processed_rgb, clarity_blurred, t_halation, is_raw,\n                \
-         t_exposure, t_brightness, t_contrast, t_whites\n            );\n        }\n",
+         t_exposure, t_brightness, t_contrast, t_whites + wb_whites\n            );\n        }\n",
         "        if (ENABLE_GLOW && t_glow > 0.0) {\n            \
          if (EFFECT_TERMS) {\n                \
          processed_rgb = apply_glow_term(processed_rgb, textureLoad(glow_terms, terms_index(id.xy), 0).rgb, t_glow);\n            \
          } else {\n                \
-         processed_rgb = apply_glow_bloom(processed_rgb, structure_blurred, t_glow, is_raw, t_exposure, t_brightness, t_contrast, t_whites);\n            }\n        }\n        \
+         processed_rgb = apply_glow_bloom(processed_rgb, structure_blurred, t_glow, is_raw, t_exposure, t_brightness, t_contrast, t_whites + wb_whites);\n            }\n        }\n        \
          if (ENABLE_HALATION && t_halation > 0.0) {\n            \
          if (EFFECT_TERMS) {\n                \
          processed_rgb = apply_halation_term(processed_rgb, textureLoad(halation_terms, terms_index(id.xy), 0).rgb, t_halation);\n            \
          } else {\n                \
-         processed_rgb = apply_halation(processed_rgb, clarity_blurred, t_halation, is_raw, t_exposure, t_brightness, t_contrast, t_whites);\n            }\n        }\n",
+         processed_rgb = apply_halation(processed_rgb, clarity_blurred, t_halation, is_raw, t_exposure, t_brightness, t_contrast, t_whites + wb_whites);\n            }\n        }\n",
     ),
 ];
 
@@ -511,7 +511,8 @@ const SPLIT_CUT2: &str = "    composite_rgb_linear = apply_color_calibration(com
 /// part before the tone stage, 25.9k, 2.6 s / 449 MB; the tone stage and
 /// Highlights, 13.9k, 3.2 s / 732 MB; the rest, 33.3k, 4.5 s / 543 MB;
 /// compile_probe round 21). `SPLIT_STORE1` makes `main` the pass before the
-/// tone stage, which stores the colour and the sharpening view's mask in an
+/// tone stage, which stores the colour and the sharpening view's mask (or
+/// tone version 29's default L*, shader.wgsl `split_alpha`) in an
 /// Rgba32Float tile; `SPLIT_LOAD1` + `SPLIT_STORE2` the tone pass, which
 /// reads that tile and stores the colour after Highlights; `SPLIT_LOAD2` the
 /// main pass that reads it and does the rest. Every pass sums the layers'
@@ -549,13 +550,14 @@ fn with_tone_split(source: &str) -> Option<String> {
             "    if (SPLIT_LOAD{n}) {{\n        \
              let stored = textureLoad(split_in{n}, id.xy, 0);\n        \
              composite_rgb_linear = stored.rgb;\n        \
-             sharpen_view_mask = stored.a;\n    }}\n"
+             sharpen_view_mask = split_mask(stored.a);\n        \
+             wb_default_l = split_default_l(stored.a);\n    }}\n"
         )
     };
     let store = |n: u32| {
         format!(
             "    if (SPLIT_STORE{n}) {{\n        \
-             textureStore(split_out{n}, id.xy, vec4<f32>(composite_rgb_linear, sharpen_view_mask));\n    \
+             textureStore(split_out{n}, id.xy, vec4<f32>(composite_rgb_linear, split_alpha(sharpen_view_mask, wb_default_l)));\n    \
              }} else {{\n"
         )
     };

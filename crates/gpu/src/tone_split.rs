@@ -8,7 +8,8 @@
 //! display source (`display_variant_ir::with_tone_split`):
 //!
 //! - the part before the tone stage (25.9k: 2.6 s / 449 MB) stores the
-//!   colour and the sharpening view's mask in an Rgba32Float tile;
+//!   colour and in alpha the sharpening view's mask or tone version 29's
+//!   default L* (shader.wgsl `split_alpha`) in an Rgba32Float tile;
 //! - the tone stage and Highlights (13.9k: 3.2 s / 732 MB) read it and
 //!   store the colour after them in a second tile;
 //! - the main pass (33.3k: 4.5 s / 543 MB) reads that and does the rest
