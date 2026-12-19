@@ -798,19 +798,19 @@ HLH1	exposure +2, highlights -100, whites -50	clipped highlights / blur 3.125	ri
 HLH1	exposure +2, highlights -100, whites -50	clipped highlights / blur 3.125	rim	bottom background 784-984 left edge	1.4938
 HLH1	exposure +2, highlights -100, whites -50	clipped highlights / blur 3.125	rim	bottom background 784-984 right edge	1.4974
 HLH1	exposure +2, highlights -100, whites -50	clipped highlights / blur 3.125	rim	bottom background 1384-1620 left edge	1.5374
-# WHITES1D (toneVersion 29, per-channel Whites/Blacks of WHITES1CN3): raised ARTG1-RAW whites +100 LED-blue rims (an existing 6.1 L* turn of the default render, amplified by the steeper midtones, 1.2 -> 4.9-5.1) and added the cells below: hue and outline of saturated LED colours at Whites +100 (per-channel curve; Camera Raw turns saturated hues further, median 12-31 deg vs ours 4-12 deg on 7 photos) and the same LED-blue rim at Whites +50 with Blacks -50 (1.5).
+# WHITES1D (toneVersion 29, per-channel Whites/Blacks of WHITES1CN3 on the look's finished colour): raised ARTG1-RAW whites +100 LED-blue rims (an existing 6.3 L* turn of the default render 38 px from the edge, steepened by the midtone lift, 1.2 -> 4.9-5.1) and added the cells below: hue and outline (2.0-2.6) of saturated LED colours at Whites +100 and LED blue, dark at Blacks -100 (2.16) (per-channel curve; Camera Raw turns saturated hues further, median 12-31 deg vs ours 4-12 deg on 7 photos), and the same LED-blue rim at Whites +50 with Blacks -50 (1.5).
 WHITES1D	whites +100	sign letters / blur 4	outline	bottom bar/block 100-112 left edge	2.2644
 WHITES1D	whites +100	sign letters / blur 4	outline	bottom bar/block 100-112 right edge	2.2642
 WHITES1D	whites +100	LED red / cyan wall / blur 4	outline	bottom bar/block 100-112 left edge	2.9454
 WHITES1D	whites +100	LED red / cyan wall / blur 4	outline	bottom bar/block 100-112 right edge	2.9507
 WHITES1D	whites +100	sign letters / blur 12	outline	bottom bar/block 416-464 left edge	2.6073
 WHITES1D	whites +100	sign letters / blur 12	outline	bottom bar/block 416-464 right edge	2.6079
-WHITES1D	whites +100	LED blue wall / blur 12	outline	top background 276-416 right edge	2.0331
-WHITES1D	whites +100	LED blue wall / blur 12	outline	top background 464-624 left edge	2.0422
-WHITES1D	whites +100	LED blue wall / blur 12	outline	top background 464-624 right edge	2.0414
-WHITES1D	whites +100	LED blue wall / blur 12	outline	top background 784-984 left edge	2.0380
-WHITES1D	whites +100	LED blue wall / blur 12	outline	top background 784-984 right edge	2.0400
-WHITES1D	whites +100	LED blue wall / blur 12	outline	top background 1384-1620 left edge	2.0352
+WHITES1D	whites +100	LED blue wall / blur 12	outline	top background 276-416 right edge	2.5017
+WHITES1D	whites +100	LED blue wall / blur 12	outline	top background 464-624 left edge	2.5135
+WHITES1D	whites +100	LED blue wall / blur 12	outline	top background 464-624 right edge	2.5251
+WHITES1D	whites +100	LED blue wall / blur 12	outline	top background 784-984 left edge	2.5132
+WHITES1D	whites +100	LED blue wall / blur 12	outline	top background 784-984 right edge	2.5138
+WHITES1D	whites +100	LED blue wall / blur 12	outline	top background 1384-1620 left edge	2.5072
 WHITES1D	whites +100	flat patches	hue	LED blue	2.8360
 WHITES1D	whites +100	raw: LED blue wall / blur 4	rim	top background 0-100 right edge	1.3174
 WHITES1D	whites +100	raw: LED blue wall / blur 4	rim	top background 112-252 left edge	1.3868
@@ -824,3 +824,16 @@ WHITES1D	whites +50, blacks -50	raw: LED blue wall / blur 4	rim	bottom backgroun
 WHITES1D	whites +50, blacks -50	raw: LED blue wall / blur 4	rim	bottom background 784-984 left edge	1.5274
 WHITES1D	whites +50, blacks -50	raw: LED blue wall / blur 4	rim	bottom background 784-984 right edge	1.5015
 WHITES1D	whites +50, blacks -50	raw: LED blue wall / blur 4	rim	bottom background 1384-1620 left edge	1.5432
+WHITES1D	whites +100	LED blue wall / blur 4	outline	top background 0-100 right edge	2.3683
+WHITES1D	whites +100	LED blue wall / blur 4	outline	top background 112-252 left edge	2.3765
+WHITES1D	whites +100	LED blue wall / blur 4	outline	top background 112-252 right edge	2.3720
+WHITES1D	whites +100	LED blue wall / blur 4	outline	top background 276-416 left edge	2.3720
+WHITES1D	whites +100	LED blue wall / blur 4	outline	top background 276-416 right edge	2.4028
+WHITES1D	whites +100	LED blue wall / blur 4	outline	top background 464-624 left edge	2.4074
+WHITES1D	whites +100	LED blue wall / blur 4	outline	top background 464-624 right edge	2.4203
+WHITES1D	whites +100	LED blue wall / blur 4	outline	top background 784-984 left edge	2.4114
+WHITES1D	whites +100	LED blue wall / blur 4	outline	top background 784-984 right edge	2.4095
+WHITES1D	whites +100	LED blue wall / blur 4	outline	top background 1384-1620 left edge	2.4043
+WHITES1D	whites +100	LED blue wall / blur 12	outline	top background 112-252 right edge	2.3698
+WHITES1D	whites +100	LED blue wall / blur 12	outline	top background 276-416 left edge	2.4136
+WHITES1D	blacks -100	flat patches	hue	LED blue, dark	2.1564

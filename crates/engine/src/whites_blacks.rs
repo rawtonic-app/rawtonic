@@ -3,8 +3,10 @@
 //! benchmark-results/whites1cn3-2026-12-19/REPORT.md and frozen.json).
 //!
 //! Both act per sRGB channel in L* (the channel's linear value read as a
-//! luminance) on the colour after the tone map, Whites first, then Blacks
-//! on the whitened value. Each slider has two shift functions of the
+//! luminance) on the look's finished colour (after the tone map, the base colour table,
+//! the highlight shoulder and the base curve; before the colour controls),
+//! where the study measured it: Whites first, then Blacks on the whitened
+//! value. Each slider has two shift functions of the
 //! channel's L*: one for ±50, one for ±100. A shift function is a sum of
 //! five inner Bernstein polynomials of degree 6 whose weights follow two
 //! image statistics of the photo with Whites and Blacks at 0 (B): `H`, the
@@ -306,7 +308,7 @@ pub fn tables(h: f64, t: f64, exposure: f64, shadows: f64) -> Table {
 
 /// The per-channel mapping the shader applies (`whites_blacks_v29`), for
 /// tests and measurements: channel L* `x`, its L* `a` in the default
-/// rendering, Whites `whites` (0…100) and Blacks magnitude `blacks`
+/// rendering (the shader keeps it in tenths of L*), Whites `whites` (0…100) and Blacks magnitude `blacks`
 /// (0…100, the slider's −value).
 pub fn apply(table: &Table, x: f32, a: f32, whites: f32, blacks: f32) -> f32 {
     let sample = |l: f32, c: usize| -> f32 {

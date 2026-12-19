@@ -13088,6 +13088,9 @@ fn display_tone_stage_matches_exports_for_every_tone_version() {
                         // As RAW files render under the Camera Raw look.
                         adjustments.global.profile_curve[15][3] = 2.0;
                     }
+                    // Tone version 29's Whites + / Blacks − need the photo's
+                    // anchors (render paths measure them; `run` does not).
+                    adjustments.set_whites_blacks_anchors(88.0, 2.0);
                     prepare_preview_pipeline(&processor, preview_features(&adjustments));
                     let render = |display: bool| {
                         processor
@@ -16249,15 +16252,25 @@ fn whites_blacks_v29_render_the_engine_model() {
             for (i, ((r, b), a)) in rendered.iter().zip(&base).zip(&default).enumerate() {
                 for c in 0..3 {
                     let x = lstar(srgb_code_to_linear(b[c])) as f32;
-                    let a = lstar(srgb_code_to_linear(a[c])) as f32;
-                    let want = lstar_to_srgb_code(f64::from(apply(
-                        &table,
-                        x,
-                        a,
-                        whites as f32,
-                        blacks as f32,
-                    )));
-                    let off = (f64::from(r[c]) - want).abs();
+                    // In tenths, as the shader keeps it
+                    // (`whites_blacks_default_lstar`); the shader rounds its
+                    // f32 colour, this its 16-bit code, so near a half tenth
+                    // either neighbour is right.
+                    let tenths = (lstar(srgb_code_to_linear(a[c])) * 10.0).round() as f32;
+                    let (off, want) = [-1.0f32, 0.0, 1.0]
+                        .map(|step| {
+                            let want = lstar_to_srgb_code(f64::from(apply(
+                                &table,
+                                x,
+                                (tenths + step) * 0.1,
+                                whites as f32,
+                                blacks as f32,
+                            )));
+                            ((f64::from(r[c]) - want).abs(), want)
+                        })
+                        .into_iter()
+                        .min_by(|a, b| a.0.total_cmp(&b.0))
+                        .unwrap();
                     if off > worst.0 {
                         worst = (
                             off,

@@ -2842,11 +2842,71 @@ fn whites_blacks_default(pre_clarity: vec3<f32>, t_temperature: f32, t_tint: f32
     if (adjustments.global.calibration_active.x != 0u) {
         c = apply_camera_raw_calibration(c);
     }
-    let toned = camera_raw_tonemap_at(c * exp2(adjustments.global.baseline_exposure), camera_raw_black_at(0.0), 0.0);
+    var toned = camera_raw_tonemap_at(c * exp2(adjustments.global.baseline_exposure), camera_raw_black_at(0.0), 0.0);
     if (adjustments.global.phone_defaults != 0u) {
-        return display_whites_blacks(toned, PHONE_WHITES, PHONE_BLACKS, is_raw);
+        toned = display_whites_blacks(toned, PHONE_WHITES, PHONE_BLACKS, is_raw);
     }
-    return toned;
+    return look_finish(toned, is_raw, 0.0, 0.0, 0.0);
+}
+
+// The look's display colour up to the colour controls, as `main` finishes
+// it after the tone map (and tone version 29's references with it):
+// renderVersion 22's base colour table of the neutral RAW look (engine
+// base_colour.rs), the highlight shoulder (the look can push a single
+// channel back above white: roll off its last part before the output clips
+// it), the base curve choice and version 6's Clarity/Dehaze (RAW only).
+fn look_finish(display: vec3<f32>, is_raw: u32, shoulder_amount: f32, t_clarity: f32, t_dehaze: f32) -> vec3<f32> {
+    var c = display;
+    if (BASE_COLOUR && base_colour_active(is_raw)) {
+        c = apply_base_colour(c);
+    }
+    if (HIGHLIGHTS_V14 && shoulder_amount > 0.0) {
+        c = highlight_shoulder(c, 0.93, 0.07, shoulder_amount);
+    }
+    if (is_raw == 1u && adjustments.global.tonemapper_mode >= 2u) {
+        c = apply_base_curve(c, u32(adjustments.global.base_curve + 0.5));
+        if (clarity_dehaze_v6_active(t_clarity * 125.0, t_dehaze * 750.0, is_raw)) {
+            c = apply_clarity_dehaze_v6(c, t_clarity * 125.0, t_dehaze * 750.0);
+        }
+    }
+    return c;
+}
+
+// `whites_blacks_default`'s channels' L* in tenths, so the display
+// variants' tone split carries them exactly (`split_alpha`). A tenth moves
+// Whites' lift by at most 0.05 · 0.043 of its shift.
+fn whites_blacks_default_lstar(pre_clarity: vec3<f32>, t_temperature: f32, t_tint: f32, is_raw: u32) -> vec3<f32> {
+    let l = whites_blacks_lstar(whites_blacks_default(pre_clarity, t_temperature, t_tint, is_raw));
+    return round(l * 10.0) * 0.1;
+}
+
+// The alpha of the display variants' tone split tiles
+// (display_variant_ir.rs `with_tone_split`): the sharpening view's mask in
+// that view, else `wb_default_l` as three 10-bit tenths of L*. Bit 30 set
+// and the top field at most 1000 keep the exponent below 255: the value is
+// a finite normal float, stored and read back unchanged.
+fn split_alpha(mask: f32, default_l: vec3<f32>) -> f32 {
+    if (SHARPEN_VIEW && adjustments.global.show_clipping == SHARPEN_VIEW_MASK) {
+        return mask;
+    }
+    let q = vec3<u32>(clamp(round(default_l * 10.0), vec3<f32>(0.0), vec3<f32>(1000.0)));
+    return bitcast<f32>(q.x | (q.y << 10u) | (q.z << 20u) | (1u << 30u));
+}
+
+fn split_mask(alpha: f32) -> f32 {
+    if (SHARPEN_VIEW && adjustments.global.show_clipping == SHARPEN_VIEW_MASK) {
+        return alpha;
+    }
+    return 1.0;
+}
+
+// In the mask view the photo is replaced and its default L* is not kept.
+fn split_default_l(alpha: f32) -> vec3<f32> {
+    if (SHARPEN_VIEW && adjustments.global.show_clipping == SHARPEN_VIEW_MASK) {
+        return vec3<f32>(0.0);
+    }
+    let q = bitcast<u32>(alpha);
+    return vec3<f32>(vec3<u32>(q & 1023u, (q >> 10u) & 1023u, (q >> 20u) & 1023u)) * 0.1;
 }
 
 // The channels' L* of a display colour clipped to the sRGB cube.
@@ -14282,12 +14342,14 @@ fn main(
     // Tone version 29: raised Whites and lowered Blacks (the photo's and its
     // layers') leave the earlier responses (the scene stage's Whites,
     // version 8's white point, version 18's black point) for
-    // `whites_blacks_v29` after the tone map; a phone DNG's defaults stay
+    // `whites_blacks_v29` on the look's finished colour (`look_finish`); a phone DNG's defaults stay
     // with the earlier responses. Glow and Halation read the whole
-    // Whites, as before.
+    // Whites, as before. `wb_default_l`: the channels' L* in the photo's
+    // default rendering (`whites_blacks_default_lstar`), set before Clarity.
     var wb_whites = 0.0;
     var wb_blacks = 0.0;
     var wb_change = vec3<f32>(0.0);
+    var wb_default_l = vec3<f32>(0.0);
     if (whites_blacks_v29_on(is_raw)) {
         wb_whites = max(t_whites, 0.0);
         wb_blacks = min(t_blacks, 0.0);
@@ -14366,7 +14428,9 @@ fn main(
             band_amount(t_structure, STRUCTURE_GAIN_RAISE, STRUCTURE_GAIN_LOWER), is_raw, exposure_gain);
     }
     // Tone version 29's default rendering starts here (`whites_blacks_default`).
-    let wb_pre_clarity = locally_contrasted_rgb;
+    if (ENABLE_TONE && (wb_whites > 0.0 || wb_blacks < 0.0)) {
+        wb_default_l = whites_blacks_default_lstar(locally_contrasted_rgb, t_temperature, t_tint, is_raw);
+    }
     if (PRESENCE_V3 && adjustments.global.clarity_version >= 5u) {
         // Lowered Clarity acts after Exposure instead (`clarity_lower_gain`).
         var clarity5 = t_clarity;
@@ -14625,25 +14689,6 @@ fn main(
     } else if (adjustments.global.tonemapper_mode >= 2u && is_raw == 1u) {
         default_tonemapped = camera_raw_tonemap(composite_rgb_linear * exp2(adjustments.global.baseline_exposure));
         default_tonemapped = display_whites_blacks(default_tonemapped, t_whites, t_blacks, is_raw);
-        // The photo's luminance with tone version 29's Whites and Blacks at
-        // 0, for their anchors (`whites_blacks_probe_pixel`).
-        if (adjustments.global.output_space.w == WHITES_BLACKS_PROBE) {
-            textureStore(output_texture, id.xy, whites_blacks_probe_pixel(default_tonemapped));
-            return;
-        }
-        if (ENABLE_TONE && (wb_whites > 0.0 || wb_blacks < 0.0)) {
-            let x = whites_blacks_lstar(default_tonemapped);
-            // The colour before the colour controls where they changed it,
-            // so only the tone controls count as change.
-            var before_colour = x;
-            if (any(wb_pre_colour != composite_rgb_linear)) {
-                before_colour = whites_blacks_lstar(display_whites_blacks(
-                    camera_raw_tonemap(wb_pre_colour * exp2(adjustments.global.baseline_exposure)),
-                    t_whites, t_blacks, is_raw));
-            }
-            wb_change = before_colour - whites_blacks_lstar(whites_blacks_default(wb_pre_clarity, t_temperature, t_tint, is_raw));
-            default_tonemapped = whites_blacks_v29(default_tonemapped, wb_change, wb_whites, wb_blacks);
-        }
     } else if (is_raw == 1u) {
         var srgb_emulated = linear_to_srgb(composite_rgb_linear);
         const BRIGHTNESS_GAMMA: f32 = 1.1;
@@ -14662,21 +14707,25 @@ fn main(
     } else {
         default_tonemapped = linear_to_display(composite_rgb_linear);
     }
-    // renderVersion 22: the neutral RAW look's base colour table, on the
-    // look's output before the curve choice (engine base_colour.rs).
-    if (BASE_COLOUR && base_colour_active(is_raw)) {
-        default_tonemapped = apply_base_colour(default_tonemapped);
-    }
-    // The look can push a single channel back above white. Roll off the
-    // last part of that channel before the output clips it.
-    if (HIGHLIGHTS_V14 && shoulder_amount > 0.0) {
-        default_tonemapped = highlight_shoulder(default_tonemapped, 0.93, 0.07, shoulder_amount);
-    }
-    // Curve choice on top of the base look (RAW only).
-    if (is_raw == 1u && adjustments.global.tonemapper_mode >= 2u) {
-        default_tonemapped = apply_base_curve(default_tonemapped, u32(adjustments.global.base_curve + 0.5));
-        if (clarity_dehaze_v6_active(t_clarity * 125.0, t_dehaze * 750.0, is_raw)) {
-            default_tonemapped = apply_clarity_dehaze_v6(default_tonemapped, t_clarity * 125.0, t_dehaze * 750.0);
+    default_tonemapped = look_finish(default_tonemapped, is_raw, shoulder_amount, t_clarity, t_dehaze);
+    if (adjustments.global.tonemapper_mode >= 2u && is_raw == 1u) {
+        // The photo's luminance with tone version 29's Whites and Blacks at
+        // 0, for their anchors (`whites_blacks_probe_pixel`).
+        if (adjustments.global.output_space.w == WHITES_BLACKS_PROBE) {
+            textureStore(output_texture, id.xy, whites_blacks_probe_pixel(default_tonemapped));
+            return;
+        }
+        if (ENABLE_TONE && (wb_whites > 0.0 || wb_blacks < 0.0)) {
+            // The colour before the colour controls where they changed it,
+            // so only the tone controls count as change.
+            var before_colour = whites_blacks_lstar(default_tonemapped);
+            if (any(wb_pre_colour != composite_rgb_linear)) {
+                before_colour = whites_blacks_lstar(look_finish(display_whites_blacks(
+                    camera_raw_tonemap(wb_pre_colour * exp2(adjustments.global.baseline_exposure)),
+                    t_whites, t_blacks, is_raw), is_raw, shoulder_amount, t_clarity, t_dehaze));
+            }
+            wb_change = before_colour - wb_default_l;
+            default_tonemapped = whites_blacks_v29(default_tonemapped, wb_change, wb_whites, wb_blacks);
         }
     }
     var range_view = -1.0;
