@@ -134,7 +134,18 @@ pub fn exposure_weights(ev: f32, raised: f32) -> (f32, f32, f32) {
     (1.0 - wp - wn, wp, wn)
 }
 
-/// Step A: the exponent `m` Highlights' luminance change is raised to.
+/// The gain the renderer applies for the model's gain `gain` on a colour
+/// whose brightest linear channel is `peak`: a brightening gain stops where
+/// that channel reaches white, so a saturated colour keeps its hue instead
+/// of clipping one channel (darkening gains apply in full).
+pub fn headroom_gain(gain: f64, peak: f64) -> f64 {
+    if gain <= 1.0 {
+        return gain;
+    }
+    gain.min(1.0 / peak.max(1e-6)).max(1.0)
+}
+
+/// Step A: the share `m` of Highlights' change in display L* that stays.
 pub fn highlights_strength(h: f32, ev: f32, raised: f32) -> f32 {
     let (_, wp, _) = exposure_weights(ev, raised);
     1.0 - STRENGTH_DROP * h.clamp(0.0, 1.0) * wp

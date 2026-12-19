@@ -16368,7 +16368,7 @@ fn linear_to_srgb_code(y: f64) -> f64 {
 #[ignore = "requires a native GPU; tone version 30's Highlights/Shadows gain against the engine's model (HLSH1 L)"]
 fn hlsh_v30_render_the_engine_model() {
     use rawtonic_engine::highlights_shadows::{
-        gain_ev, gate, highlights_strength, quantize_median,
+        gain_ev, gate, headroom_gain, highlights_strength, quantize_median,
     };
     use rawtonic_engine::whites_blacks::lstar;
     let y_of = |l: f64| {
@@ -16484,6 +16484,9 @@ fn hlsh_v30_render_the_engine_model() {
                 } else if m < 1.0 {
                     continue;
                 }
+                // A brightening gain stops at the brightest channel's white.
+                let peak = o.iter().map(|&v| srgb_code_to_linear(v)).fold(0.0, f64::max);
+                let gain = headroom_gain(gain, peak);
                 for c in 0..3 {
                     let want = linear_to_srgb_code(srgb_code_to_linear(o[c]) * gain);
                     let off = (f64::from(n[c]) - want).abs();
