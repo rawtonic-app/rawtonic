@@ -1622,7 +1622,7 @@ export const KEYLESS_EDIT_COLOR_NOISE_VERSION = 11;
 export const MULTISCALE_COLOR_NOISE_VERSION = 2;
 
 /** The tone-slider response new edits start with (notes: reference/highlight-recovery-gfx.md). */
-export const TONE_VERSION = 28;
+export const TONE_VERSION = 29;
 
 /** The tone-slider response from which raised Whites move at the reference
  * editors' pace (`whites_amount_v17` in crates/engine/src/image_processing.rs). */
@@ -1699,6 +1699,11 @@ export const SHADOWS_REGION_TONE_VERSION = 27;
  * deep-shadow lift, median-key adaptation and unbounded dark-area level
  * (`SHADOWS_DEEP_TONE_VERSION` in crates/engine/src/recipe_versions.rs). */
 export const SHADOWS_DEEP_TONE_VERSION = 28;
+
+/** The tone-slider response from which the RAW look's raised Whites and
+ * lowered Blacks use version 29's adaptive per-channel model
+ * (`ADAPTIVE_WHITES_BLACKS_TONE_VERSION` in crates/engine/src/recipe_versions.rs). */
+export const ADAPTIVE_WHITES_BLACKS_TONE_VERSION = 29;
 
 const SHADOWS_V21_KNOTS: [number, number, number][] = [
   [0, 0, 1.61],

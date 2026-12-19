@@ -202,6 +202,9 @@ const COLOR_RANGE_INPUT_PROBE: u32 = 4u;
 // LEVELS_PRECISE_PROBE | part << 4 (crates/engine `levels_precise_probe`),
 // see `levels_precise_probe_pixel`.
 const LEVELS_PRECISE_PROBE: u32 = 5u;
+// Tone version 29's anchor probe (crates/engine `WHITES_BLACKS_PROBE`), see
+// `whites_blacks_probe_pixel`.
+const WHITES_BLACKS_PROBE: u32 = 6u;
 const SHARPEN_VIEW_MASK: u32 = 0x40000004u;
 const SHARPEN_VIEW_GREY: u32 = 0x40000008u;
 // The clipping view's sides (`CLIPPING_VIEW`): crates/engine `CLIPPING_VIEW_*`.
@@ -477,7 +480,9 @@ struct GlobalAdjustments {
     // 1: the manual CA sliders sample red and blue bilinearly (manualCaVersion 2);
     // 0: at the shifted position rounded to a whole pixel.
     ca_subpixel: u32,
-    _pad_luma_nr1: u32,
+    // 1: a phone DNG's Camera Raw defaults (PHONE_WHITES, PHONE_BLACKS)
+    // stay out of `whites` / `blacks` (tone version 29, `whites_blacks_split`).
+    phone_defaults: u32,
     bw_toning_lut: array<vec4<f32>, 32>,
 }
 
@@ -556,6 +561,13 @@ struct AllAdjustments {
     // the photo's size (zw). Renders larger than the GPU's texture limit go
     // through in windows; coordinates stay in photo pixels.
     source_window: vec4<u32>,
+    // Tone version 29's Whites/Blacks (`whites_blacks_v29`): x = 1 when
+    // `whites_blacks_table` holds this render's shift tables (engine
+    // whites_blacks.rs), y and z the anchors H and T.
+    whites_blacks: vec4<f32>,
+    // L* 0…100 in steps of 0.1: x = Whites +50, y = Whites +100,
+    // z = Blacks −50, w = Blacks −100 (shifts in L*).
+    whites_blacks_table: array<vec4<f32>, 1001>,
 }
 
 @group(0) @binding(0) var input_texture: texture_2d<f32>;
@@ -2658,6 +2670,209 @@ fn blacks_v18_black_point(rgb: vec3<f32>, amount: f32) -> vec3<f32> {
     }
     let out_l = mix(blacks_v18_curve(l, BLACKS_V16_SHIFT), blacks_v18_curve(l, BLACKS_V18_SHIFT), min(amount - 1.0, 1.0));
     return encode_signed(lin * (luma_of_lstar(max(out_l, 0.0)) / y));
+}
+
+// Tone version 29 (RAW look): raised Whites and lowered Blacks act per sRGB
+// channel in L* on the tone-mapped colour, Whites first, then Blacks on the
+// whitened value, through four shift tables the renderer builds per photo
+// (engine whites_blacks.rs: from the mean L* of the brightest 2 % and the
+// darkest 0.1 % of the photo with both at 0, Exposure and Shadows). Whites
+// +50's shift scales by WB_WHITE50_SCALE · (1 − WB_FEEDBACK ·
+// tanh(change / WB_FEEDBACK_WIDTH)), `change` the channel's L* minus its L*
+// in the photo's default rendering (`whites_blacks_default`): a channel
+// the other sliders already brightened gets less of Whites' lift, a
+// darkened one more. They replace version 8's white point, version 18's
+// black point and the scene stage's raised Whites; lowered Whites and
+// raised Blacks keep their responses (notes:
+// benchmark-results/whites1cn3-2026-12-19, model J1).
+const WB_WHITE50_SCALE: f32 = 0.8;
+const WB_FEEDBACK: f32 = 0.65;
+const WB_FEEDBACK_WIDTH: f32 = 12.0;
+// The travel 0 → ±50, t · (1 − k + k · t) with t = slider / 50.
+const WB_WHITES_K: f32 = 0.79378326;
+const WB_BLACKS_K: f32 = 0.30210208;
+// A phone DNG's Camera Raw defaults (engine baseline_exposure.rs
+// `PHONE_WHITES`, `PHONE_BLACKS`), from tone version 29 added here to the
+// earlier versions' Whites and Blacks (`phone_defaults`).
+const PHONE_WHITES: f32 = 8.0 / 30.0;
+const PHONE_BLACKS: f32 = -5.0 / 40.0;
+
+fn whites_blacks_v29_on(is_raw: u32) -> bool {
+    return is_raw == 1u && base_look_is_camera_raw() && adjustments.global.tone_version > 28.5;
+}
+
+// The Whites slider value (0…100) of the renderer's Whites `wh`: the
+// inverse of engine `whites_amount_v17` (a monotone cubic Hermite through
+// (0, 0), (50, 74), (100, 100)), which the model must not shape a second
+// time.
+fn whites_slider_v29(wh: f32) -> f32 {
+    let y = clamp(wh * 0.3, 0.0, 1.0) * 100.0;
+    if (y <= 0.0) {
+        return 0.0;
+    }
+    if (y >= 100.0) {
+        return 100.0;
+    }
+    let lo_seg = y <= 74.0;
+    let y0 = select(74.0, 0.0, lo_seg);
+    let y1 = select(100.0, 74.0, lo_seg);
+    let m0 = select(0.77, 1.96, lo_seg) * 50.0;
+    let m1 = select(0.26, 0.77, lo_seg) * 50.0;
+    var t = clamp((y - y0) / (y1 - y0), 0.0, 1.0);
+    for (var i = 0u; i < 6u; i = i + 1u) {
+        let t2 = t * t;
+        let t3 = t2 * t;
+        let f = (2.0 * t3 - 3.0 * t2 + 1.0) * y0
+            + (t3 - 2.0 * t2 + t) * m0
+            + (-2.0 * t3 + 3.0 * t2) * y1
+            + (t3 - t2) * m1;
+        let df = (6.0 * t2 - 6.0 * t) * (y0 - y1)
+            + (3.0 * t2 - 4.0 * t + 1.0) * m0
+            + (3.0 * t2 - 2.0 * t) * m1;
+        t = clamp(t - (f - y) / max(df, 1e-4), 0.0, 1.0);
+    }
+    return select(50.0 + 50.0 * t, 50.0 * t, lo_seg);
+}
+
+// The Blacks slider's magnitude (0…100) of the renderer's lowered Blacks
+// `bl`: the inverse of engine `blacks_amount_v18`.
+fn blacks_slider_v29(bl: f32) -> f32 {
+    let a = clamp(-bl * 0.4, 0.0, 2.0);
+    if (a <= 0.5) {
+        return 100.0 * a;
+    }
+    let half = 1.0 - pow(0.5, BLACKS_V16_EASE);
+    let pace = BLACKS_V16_EASE * pow(0.5, BLACKS_V16_EASE - 1.0);
+    let whole = 0.5 + (1.0 - half) / pace;
+    if (a <= 1.0) {
+        let share = 1.0 - pow(1.0 - a, BLACKS_V16_EASE);
+        return 100.0 * clamp(0.5 + (share - half) / pace, 0.0, 1.0);
+    }
+    return 100.0 * clamp(whole + (a - 1.0) * (1.0 - whole), 0.0, 1.0);
+}
+
+// The shift tables at L* `l`, linearly between their 0.1 L* steps.
+fn whites_blacks_shifts(l: f32) -> vec4<f32> {
+    let p = clamp(l, 0.0, 100.0) * 10.0;
+    let i = min(u32(p), 999u);
+    return mix(adjustments.whites_blacks_table[i], adjustments.whites_blacks_table[i + 1u], p - f32(i));
+}
+
+// A slider's shift from its ±50 (`d50`) and ±100 (`d100`) functions: up to
+// 50 a share t · (1 − k + k · t) of the first, then linearly to the second,
+// at least the first.
+fn whites_blacks_travel(amount: f32, k: f32, d50: f32, d100: f32) -> f32 {
+    if (amount <= 50.0) {
+        let t = amount / 50.0;
+        return d50 * t * (1.0 - k + k * t);
+    }
+    return mix(d50, max(d100, d50), min((amount - 50.0) / 50.0, 1.0));
+}
+
+// One channel's L* `x`; `change` its L* minus the default rendering's;
+// `whites` and `blacks` the sliders' magnitudes (0…100).
+fn whites_blacks_channel(x: f32, change: f32, whites: f32, blacks: f32) -> f32 {
+    var l = x;
+    if (whites > 0.0) {
+        let shifts = whites_blacks_shifts(x);
+        // tanh's argument stays within ±100 / 12 (relaxed math).
+        let feedback = WB_WHITE50_SCALE * (1.0 - WB_FEEDBACK * tanh(clamp(change, -100.0, 100.0) / WB_FEEDBACK_WIDTH));
+        l += whites_blacks_travel(whites, WB_WHITES_K, shifts.x * feedback, shifts.y);
+    }
+    if (blacks > 0.0) {
+        let shifts = whites_blacks_shifts(l);
+        l -= whites_blacks_travel(blacks, WB_BLACKS_K, shifts.z, shifts.w);
+    }
+    return clamp(l, 0.0, 100.0);
+}
+
+// Version 8's white point and version 9's (16's, 18's) black point on the
+// tone-mapped colour of the RAW look; `t_whites` / `t_blacks` the
+// renderer's values (from tone version 29 only lowered Whites, raised
+// Blacks and a phone DNG's defaults reach them).
+fn display_whites_blacks(color: vec3<f32>, t_whites: f32, t_blacks: f32, is_raw: u32) -> vec3<f32> {
+    var c = color;
+    if (ENABLE_TONE && t_whites > 0.0 && adjustments.global.tone_version > 7.5 && base_look_is_camera_raw()) {
+        // Renderer value is slider / 30.
+        c = whites_v8_white_point(c, clamp(t_whites * 0.3, 0.0, 1.0));
+    }
+    if (ENABLE_TONE && blacks_v9_active(t_blacks, is_raw)) {
+        // Renderer value is slider / 40.
+        if (BLACKS_V16 && adjustments.global.tone_version > 17.5) {
+            c = blacks_v18_black_point(c, clamp(-t_blacks * 0.4, 0.0, 2.0));
+        } else if (BLACKS_V16 && adjustments.global.tone_version > 15.5) {
+            c = blacks_v16_black_point(c, clamp(-t_blacks * 0.4, 0.0, 1.0));
+        } else {
+            c = blacks_v9_black_point(c, clamp(-t_blacks * 0.4, 0.0, 1.0));
+        }
+    }
+    return c;
+}
+
+// The probe the anchors H and T are measured with (engine
+// `WHITES_BLACKS_PROBE`): the tone-mapped colour's luminance (channels
+// clipped to the sRGB cube, Rec. 709 weights) as exact f32 bits, the low
+// and high 16 bits in red and green.
+fn whites_blacks_probe_pixel(display: vec3<f32>) -> vec4<f32> {
+    let lin = srgb_to_linear(clamp(display, vec3<f32>(0.0), vec3<f32>(1.0)));
+    let y = clamp(dot(lin, vec3<f32>(0.2126729, 0.7151522, 0.0721750)), 0.0, 1.0);
+    let bits = bitcast<u32>(y);
+    return vec4<f32>(f32(bits & 0xffffu) / 65535.0, f32(bits >> 16u) / 65535.0, 0.0, 1.0);
+}
+
+// The photo's default rendering at a pixel (tone version 29's change
+// reference): its colour before Clarity (`pre_clarity`, after noise
+// reduction, sharpening and Structure) with the camera profile, white
+// balance and calibration, but without Exposure, Clarity, Dehaze, the tone
+// sliders and Highlights, tone-mapped at Exposure 0. A phone DNG's
+// defaults belong to it.
+fn whites_blacks_default(pre_clarity: vec3<f32>, t_temperature: f32, t_tint: f32, is_raw: u32) -> vec3<f32> {
+    var c = pre_clarity;
+    if (adjustments.global.camera_profile.w != 0u && is_raw != 0u) {
+        c = apply_camera_profile(c);
+    }
+    let temperature_coupled = (adjustments.global.temperature_version & 0xffu) >= 2u;
+    let tint_travel = ((adjustments.global.temperature_version >> 8u) & 0xffu) >= 2u;
+    if (temperature_coupled || tint_travel) {
+        c = apply_white_balance_v2(c, t_temperature, t_tint, temperature_coupled, tint_travel);
+    } else {
+        c = apply_white_balance(c, t_temperature, t_tint);
+    }
+    c = apply_color_calibration(c, adjustments.global.color_calibration);
+    if (adjustments.global.calibration_active.x != 0u) {
+        c = apply_camera_raw_calibration(c);
+    }
+    let toned = camera_raw_tonemap_at(c * exp2(adjustments.global.baseline_exposure), camera_raw_black_at(0.0), 0.0);
+    if (adjustments.global.phone_defaults != 0u) {
+        return display_whites_blacks(toned, PHONE_WHITES, PHONE_BLACKS, is_raw);
+    }
+    return toned;
+}
+
+// The channels' L* of a display colour clipped to the sRGB cube.
+fn whites_blacks_lstar(display: vec3<f32>) -> vec3<f32> {
+    let lin = srgb_to_linear(clamp(display, vec3<f32>(0.0), vec3<f32>(1.0)));
+    return vec3<f32>(lstar_of_luma(lin.r), lstar_of_luma(lin.g), lstar_of_luma(lin.b));
+}
+
+// Tone version 29's Whites and Blacks on the tone-mapped (sRGB-encoded)
+// colour `rgb`; `change` per channel as `whites_blacks_channel` takes it,
+// `wh` and `bl` the renderer's raised Whites and lowered Blacks.
+fn whites_blacks_v29(rgb: vec3<f32>, change: vec3<f32>, wh: f32, bl: f32) -> vec3<f32> {
+    if (adjustments.whites_blacks.x < 0.5) {
+        return rgb;
+    }
+    let whites = whites_slider_v29(wh);
+    let blacks = blacks_slider_v29(bl);
+    let clipped = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    let l = whites_blacks_lstar(clipped);
+    let out_l = vec3<f32>(
+        whites_blacks_channel(l.r, change.r, whites, blacks),
+        whites_blacks_channel(l.g, change.g, whites, blacks),
+        whites_blacks_channel(l.b, change.b, whites, blacks),
+    );
+    let mapped = linear_to_srgb(vec3<f32>(luma_of_lstar(out_l.r), luma_of_lstar(out_l.g), luma_of_lstar(out_l.b)));
+    return carry_beyond_srgb(rgb, clipped, mapped);
 }
 
 // Tone version 10: lowered Whites keeps the bright areas' texture, as
@@ -11733,8 +11948,7 @@ fn camera_raw_black_at(exposure: f32) -> f32 {
     return CAMERA_RAW_BLACK;
 }
 
-fn camera_raw_black_ramp(x: f32) -> f32 {
-    let black = camera_raw_black();
+fn camera_raw_black_ramp(x: f32, black: f32) -> f32 {
     let slope = 1.0 / (1.0 - black);
     let radius = min(0.5 * black, 0.0625 / slope);
     if (x <= black - radius) {
@@ -11749,11 +11963,11 @@ fn camera_raw_black_ramp(x: f32) -> f32 {
 
 // renderVersion 10's black point of the base tone: it follows a quarter of
 // baseline + Exposure (`CR_SCENE_BLACK_FOLLOW`); 0 without a black.
-fn camera_raw_scene_black_level() -> f32 {
+fn camera_raw_scene_black_level(exposure: f32) -> f32 {
     if (adjustments.global.profile_curve[15].z > 0.5) {
         return 0.0;
     }
-    let ev = adjustments.global.exposure + adjustments.global.baseline_exposure - CR_SCENE_BLACK_REFERENCE_EV;
+    let ev = exposure + adjustments.global.baseline_exposure - CR_SCENE_BLACK_REFERENCE_EV;
     return min(CAMERA_RAW_BLACK_NEUTRAL * exp2(CR_SCENE_BLACK_FOLLOW * ev), 0.05);
 }
 
@@ -11969,10 +12183,17 @@ fn path_to_white(ramped: vec3<f32>, toned: vec3<f32>, hi: f32, lo: f32, hi_t: f3
 }
 
 fn camera_raw_tonemap(scene: vec3<f32>) -> vec3<f32> {
+    return camera_raw_tonemap_at(scene, camera_raw_black(), adjustments.global.exposure);
+}
+
+// `camera_raw_tonemap` with the black ramp's black `ramp_black` and the
+// base tone's black following Exposure `exposure`: the photo's default
+// rendering (`whites_blacks_default`) takes both at Exposure 0.
+fn camera_raw_tonemap_at(scene: vec3<f32>, ramp_black: f32, exposure: f32) -> vec3<f32> {
     let p = max(srgb_to_prophoto(scene), vec3<f32>(0.0));
-    var ramped = vec3<f32>(camera_raw_black_ramp(p.r), camera_raw_black_ramp(p.g), camera_raw_black_ramp(p.b));
+    var ramped = vec3<f32>(camera_raw_black_ramp(p.r, ramp_black), camera_raw_black_ramp(p.g, ramp_black), camera_raw_black_ramp(p.b, ramp_black));
     if (camera_raw_scene_black()) {
-        let black = camera_raw_scene_black_level();
+        let black = camera_raw_scene_black_level(exposure);
         ramped = vec3<f32>(camera_raw_scene_black_ramp(p.r, black), camera_raw_scene_black_ramp(p.g, black), camera_raw_scene_black_ramp(p.b, black));
     }
     // A camera profile's LookTable acts after exposure, before the curve.
@@ -12636,7 +12857,12 @@ fn lut_amount(base: vec3<f32>, lut: vec3<f32>, amount: f32) -> vec3<f32> {
 
 // The look's black point where version 9's lowered Blacks (or 16's, 18's)
 // no longer darken its input: it acts on the look's colour too.
-fn scene_look_black_point(lut_color: vec3<f32>, t_blacks: f32, is_raw: u32) -> vec3<f32> {
+// From tone version 29 raised Whites and lowered Blacks act on it too
+// (`whites_blacks_v29`, with the pixel's change `wb_change`).
+fn scene_look_black_point(lut_color: vec3<f32>, t_blacks: f32, is_raw: u32, wb: vec2<f32>, wb_change: vec3<f32>) -> vec3<f32> {
+    if (ENABLE_TONE && (wb.x > 0.0 || wb.y < 0.0)) {
+        return whites_blacks_v29(display_whites_blacks(lut_color, 0.0, t_blacks, is_raw), wb_change, wb.x, wb.y);
+    }
     if (ENABLE_TONE && blacks_v9_active(t_blacks, is_raw)) {
         if (BLACKS_V16 && adjustments.global.tone_version > 17.5) {
             return blacks_v18_black_point(lut_color, clamp(-t_blacks * 0.4, 0.0, 2.0));
@@ -12657,7 +12883,7 @@ fn scene_look_black_point(lut_color: vec3<f32>, t_blacks: f32, is_raw: u32) -> v
 // by Amount as on a colour photo; colour grading follows (the caller).
 // Earlier recipes' looks read the scene colour after grading and brought the
 // colour back (notes: benchmark-results/bwlut1-2026-12-07).
-fn bw_scene_look(display: vec3<f32>, scene: vec3<f32>, t_blacks: f32, is_raw: u32) -> vec3<f32> {
+fn bw_scene_look(display: vec3<f32>, scene: vec3<f32>, t_blacks: f32, is_raw: u32, wb: vec2<f32>, wb_change: vec3<f32>) -> vec3<f32> {
     var grey: vec3<f32>;
     if (adjustments.global.bw_enabled == 1u) {
         grey = apply_black_and_white(display);
@@ -12673,7 +12899,7 @@ fn bw_scene_look(display: vec3<f32>, scene: vec3<f32>, t_blacks: f32, is_raw: u3
     // white, which drops that grading's tint with or without a look (as
     // before lutVersion 3); the look reads the plain grey there too.
     let look = sample_lut_tetrahedral(lut_table_input(linear_to_vlog(vec3<f32>(scene_grey))));
-    return lut_amount(grey, scene_look_black_point(look, t_blacks, is_raw), adjustments.global.lut_intensity);
+    return lut_amount(grey, scene_look_black_point(look, t_blacks, is_raw, wb, wb_change), adjustments.global.lut_intensity);
 }
 
 // `lutVersion` 4 (`SCENE_LOOK_FIRST`): a built-in look on a colour photo.
@@ -12683,9 +12909,9 @@ fn bw_scene_look(display: vec3<f32>, scene: vec3<f32>, t_blacks: f32, is_raw: u3
 // caller; Camera Raw's order, as on a black-and-white photo of version 3).
 // Earlier recipes' looks came after them and replaced them at Amount 100 %
 // (notes: benchmark-results/lookgr1-2026-12-07).
-fn colour_scene_look(display: vec3<f32>, scene: vec3<f32>, t_blacks: f32, is_raw: u32) -> vec3<f32> {
+fn colour_scene_look(display: vec3<f32>, scene: vec3<f32>, t_blacks: f32, is_raw: u32, wb: vec2<f32>, wb_change: vec3<f32>) -> vec3<f32> {
     let look = sample_lut_tetrahedral(lut_table_input(linear_to_vlog(scene)));
-    return lut_amount(display, scene_look_black_point(look, t_blacks, is_raw), adjustments.global.lut_intensity);
+    return lut_amount(display, scene_look_black_point(look, t_blacks, is_raw, wb, wb_change), adjustments.global.lut_intensity);
 }
 
 fn apply_glow_bloom(
@@ -14053,6 +14279,26 @@ fn main(
         }
     }
 
+    // Tone version 29: raised Whites and lowered Blacks (the photo's and its
+    // layers') leave the earlier responses (the scene stage's Whites,
+    // version 8's white point, version 18's black point) for
+    // `whites_blacks_v29` after the tone map; a phone DNG's defaults stay
+    // with the earlier responses. Glow and Halation read the whole
+    // Whites, as before.
+    var wb_whites = 0.0;
+    var wb_blacks = 0.0;
+    var wb_change = vec3<f32>(0.0);
+    if (whites_blacks_v29_on(is_raw)) {
+        wb_whites = max(t_whites, 0.0);
+        wb_blacks = min(t_blacks, 0.0);
+        t_whites -= wb_whites;
+        t_blacks -= wb_blacks;
+        if (adjustments.global.phone_defaults != 0u) {
+            t_whites += PHONE_WHITES;
+            t_blacks += PHONE_BLACKS;
+        }
+    }
+
     let final_hsl = array<HslColor, 8>(
         HslColor(h0_h, h0_s, h0_l, 0.0), HslColor(h1_h, h1_s, h1_l, 0.0),
         HslColor(h2_h, h2_s, h2_l, 0.0), HslColor(h3_h, h3_s, h3_l, 0.0),
@@ -14119,6 +14365,8 @@ fn main(
         locally_contrasted_rgb = apply_band_contrast(locally_contrasted_rgb, clarity_blurred,
             band_amount(t_structure, STRUCTURE_GAIN_RAISE, STRUCTURE_GAIN_LOWER), is_raw, exposure_gain);
     }
+    // Tone version 29's default rendering starts here (`whites_blacks_default`).
+    let wb_pre_clarity = locally_contrasted_rgb;
     if (PRESENCE_V3 && adjustments.global.clarity_version >= 5u) {
         // Lowered Clarity acts after Exposure instead (`clarity_lower_gain`).
         var clarity5 = t_clarity;
@@ -14152,13 +14400,13 @@ fn main(
         if (t_glow > 0.0) {
             processed_rgb = apply_glow_bloom(
                 processed_rgb, structure_blurred, t_glow, is_raw,
-                t_exposure, t_brightness, t_contrast, t_whites
+                t_exposure, t_brightness, t_contrast, t_whites + wb_whites
             );
         }
         if (t_halation > 0.0) {
             processed_rgb = apply_halation(
                 processed_rgb, clarity_blurred, t_halation, is_raw,
-                t_exposure, t_brightness, t_contrast, t_whites
+                t_exposure, t_brightness, t_contrast, t_whites + wb_whites
             );
         }
     }
@@ -14290,6 +14538,8 @@ fn main(
     if (adjustments.global.calibration_active.x != 0u) {
         composite_rgb_linear = apply_camera_raw_calibration(composite_rgb_linear);
     }
+    // Before the colour controls: tone version 29's change reference.
+    let wb_pre_colour = composite_rgb_linear;
     // The colour the mixer selects bands by (`apply_hsl_panel`).
     if (MIXER_PROBES && adjustments.global.output_space.w == MIXER_INPUT_PROBE) {
         textureStore(output_texture, id.xy, mixer_probe_pixel(gamut_floor(composite_rgb_linear)));
@@ -14374,19 +14624,25 @@ fn main(
         default_tonemapped = agx_full_transform(composite_rgb_linear);
     } else if (adjustments.global.tonemapper_mode >= 2u && is_raw == 1u) {
         default_tonemapped = camera_raw_tonemap(composite_rgb_linear * exp2(adjustments.global.baseline_exposure));
-        if (ENABLE_TONE && t_whites > 0.0 && adjustments.global.tone_version > 7.5 && base_look_is_camera_raw()) {
-            // Renderer value is slider / 30.
-            default_tonemapped = whites_v8_white_point(default_tonemapped, clamp(t_whites * 0.3, 0.0, 1.0));
+        default_tonemapped = display_whites_blacks(default_tonemapped, t_whites, t_blacks, is_raw);
+        // The photo's luminance with tone version 29's Whites and Blacks at
+        // 0, for their anchors (`whites_blacks_probe_pixel`).
+        if (adjustments.global.output_space.w == WHITES_BLACKS_PROBE) {
+            textureStore(output_texture, id.xy, whites_blacks_probe_pixel(default_tonemapped));
+            return;
         }
-        if (ENABLE_TONE && blacks_v9_active(t_blacks, is_raw)) {
-            // Renderer value is slider / 40.
-            if (BLACKS_V16 && adjustments.global.tone_version > 17.5) {
-                default_tonemapped = blacks_v18_black_point(default_tonemapped, clamp(-t_blacks * 0.4, 0.0, 2.0));
-            } else if (BLACKS_V16 && adjustments.global.tone_version > 15.5) {
-                default_tonemapped = blacks_v16_black_point(default_tonemapped, clamp(-t_blacks * 0.4, 0.0, 1.0));
-            } else {
-                default_tonemapped = blacks_v9_black_point(default_tonemapped, clamp(-t_blacks * 0.4, 0.0, 1.0));
+        if (ENABLE_TONE && (wb_whites > 0.0 || wb_blacks < 0.0)) {
+            let x = whites_blacks_lstar(default_tonemapped);
+            // The colour before the colour controls where they changed it,
+            // so only the tone controls count as change.
+            var before_colour = x;
+            if (any(wb_pre_colour != composite_rgb_linear)) {
+                before_colour = whites_blacks_lstar(display_whites_blacks(
+                    camera_raw_tonemap(wb_pre_colour * exp2(adjustments.global.baseline_exposure)),
+                    t_whites, t_blacks, is_raw));
             }
+            wb_change = before_colour - whites_blacks_lstar(whites_blacks_default(wb_pre_clarity, t_temperature, t_tint, is_raw));
+            default_tonemapped = whites_blacks_v29(default_tonemapped, wb_change, wb_whites, wb_blacks);
         }
     } else if (is_raw == 1u) {
         var srgb_emulated = linear_to_srgb(composite_rgb_linear);
@@ -14485,9 +14741,9 @@ fn main(
         // (the look block after grading leaves uniform 2 alone). A look
         // whose file did not load (`has_lut` 0) leaves the plain photo.
         if (adjustments.global.bw_enabled != 0u) {
-            default_tonemapped = bw_scene_look(default_tonemapped, composite_rgb_linear, t_blacks, is_raw);
+            default_tonemapped = bw_scene_look(default_tonemapped, composite_rgb_linear, t_blacks, is_raw, vec2<f32>(wb_whites, wb_blacks), wb_change);
         } else {
-            default_tonemapped = colour_scene_look(default_tonemapped, composite_rgb_linear, t_blacks, is_raw);
+            default_tonemapped = colour_scene_look(default_tonemapped, composite_rgb_linear, t_blacks, is_raw, vec2<f32>(wb_whites, wb_blacks), wb_change);
         }
     } else if (adjustments.global.bw_enabled == 1u) {
         default_tonemapped = apply_black_and_white(default_tonemapped);
@@ -14515,8 +14771,11 @@ fn main(
         let vlog_encoded = linear_to_vlog(composite_rgb_linear);
         var lut_color = sample_lut_tetrahedral(lut_table_input(vlog_encoded));
         // The LUT reads the scene colour, which version 9's lowered Blacks
-        // no longer darkens: its black point acts on the LUT's colour too.
-        if (ENABLE_TONE && blacks_v9_active(t_blacks, is_raw)) {
+        // no longer darkens: its black point acts on the LUT's colour too
+        // (from tone version 29 raised Whites and lowered Blacks).
+        if (ENABLE_TONE && (wb_whites > 0.0 || wb_blacks < 0.0)) {
+            lut_color = whites_blacks_v29(display_whites_blacks(lut_color, 0.0, t_blacks, is_raw), wb_change, wb_whites, wb_blacks);
+        } else if (ENABLE_TONE && blacks_v9_active(t_blacks, is_raw)) {
             if (BLACKS_V16 && adjustments.global.tone_version > 17.5) {
                 lut_color = blacks_v18_black_point(lut_color, clamp(-t_blacks * 0.4, 0.0, 2.0));
             } else if (BLACKS_V16 && adjustments.global.tone_version > 15.5) {

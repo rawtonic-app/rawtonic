@@ -138,6 +138,11 @@ pub struct DevelopSession {
     pub(crate) reusable_previews: Mutex<crate::preview_cache::PreviewBaseCache>,
     /// Noise statistics shared by all native regions of one preview base.
     pub(crate) region_noise: Mutex<Option<crate::editor_preview::RegionNoise>>,
+    /// Tone version 29's Whites/Blacks anchors of the open photograph:
+    /// its downsampled export source and the anchors per recipe state
+    /// (`editor_preview::ensure_preview_tone_proxy`), shared by the fit
+    /// view, drags and 100 % regions.
+    pub(crate) tone_proxy_cache: Mutex<Option<crate::editor_preview::ToneProxySessionCache>>,
     /// The preview base's GPU upload.
     pub gpu_image_cache: Mutex<Option<GpuImageCache>>,
     /// Mask bitmaps for the preview.
@@ -193,6 +198,7 @@ impl Default for DevelopSession {
             cached_preview: Mutex::new(None),
             reusable_previews: Mutex::new(Default::default()),
             region_noise: Mutex::new(None),
+            tone_proxy_cache: Mutex::new(None),
             gpu_image_cache: Mutex::new(None),
             mask_cache: Mutex::new(Default::default()),
             mask_thumbnail_cache: Mutex::new(Default::default()),
@@ -264,6 +270,7 @@ impl DevelopSession {
                 *lock_recover(&self.patched_warped_cache) = None;
                 *lock_recover(&self.negative_measures_cache) = None;
                 *lock_recover(&self.negative_draft_scan) = None;
+                *lock_recover(&self.tone_proxy_cache) = None;
                 lock_recover(&self.mask_cache).clear();
                 lock_recover(&self.mask_thumbnail_cache).clear();
                 lock_recover(&self.geometry_cache).clear();
@@ -280,6 +287,7 @@ impl DevelopSession {
                 *lock_recover(&self.full_transformed_cache) = None;
                 *lock_recover(&self.negative_measures_cache) = None;
                 *lock_recover(&self.negative_draft_scan) = None;
+                *lock_recover(&self.tone_proxy_cache) = None;
                 self.color_noise_view.clear();
                 // The multi view's decodes held for its 1:1 previews.
                 crate::multi_view_prefetch::forget_decodes();

@@ -283,6 +283,9 @@ pub struct GpuImageCache {
     /// memory (the first draft of every drag took 70–150 ms on the Linux PC;
     /// notes: parity-gaps/G55-performance.md). Cleared with this cache.
     spare: Option<Box<GpuImageCache>>,
+    /// The source downsampled for tone version 29's Whites/Blacks anchors
+    /// and the anchors of its last recipes (`tone_proxy`).
+    tone_proxy: Option<Box<crate::tone_proxy::ToneProxyCache>>,
 }
 
 /// Sources up to this size (Rgba16Float) are kept as the spare.
@@ -610,7 +613,7 @@ fn submit_and_wait(
 /// blocking poll holds wgpu's fence lock while it waits and so stalls every
 /// other thread's submissions meanwhile (other export workers' passes,
 /// display frames).
-fn wait_without_blocking<T>(
+pub(crate) fn wait_without_blocking<T>(
     device: &wgpu::Device,
     done: &std::sync::mpsc::Receiver<T>,
 ) -> Result<T, String> {
@@ -5411,6 +5414,8 @@ pub struct GpuProcessor {
     /// The multi-scale colour noise reduction's passes (None if they failed
     /// to compile: the cross-bilateral filter runs).
     chroma_pipelines: Option<ChromaPipelines>,
+    /// The area downsample of tone version 29's anchor proxy (`tone_proxy`).
+    tone_proxy_downsample: std::sync::OnceLock<crate::tone_proxy::DownsamplePipeline>,
     /// Its slot is background-only: CPU-readback renders pause between
     /// their tiles while foreground renders run (`processor_turns`). Set
     /// each time the slot is locked.
@@ -6577,6 +6582,8 @@ fn vibrance_level(adjustments: &AllAdjustments) -> usize {
 fn blacks_v16(adjustments: &AllAdjustments) -> bool {
     ToneVersion::from_uniform(adjustments.global.tone_version).blacks_reach()
         && (adjustments.global.blacks < 0.0
+            // A phone DNG's lowered Blacks default (tone version 29).
+            || adjustments.global.phone_defaults != 0
             || adjustments
                 .mask_adjustments
                 .iter()
@@ -7049,6 +7056,7 @@ fn required_blurs(adjustments: &AllAdjustments) -> [bool; 5] {
         g.sharpness != 0.0
             || g.shadows != 0.0
             || g.blacks != 0.0
+            || g.phone_defaults != 0
             || g.color_noise_reduction != 0.0
             || luma_nr
             || (edge_v25 && g.whites < 0.0),
@@ -7134,7 +7142,9 @@ fn preview_features(adjustments: &AllAdjustments) -> usize {
     let tone_of = |contrast: f32, shadows: f32, whites: f32, blacks: f32| {
         contrast != 0.0 || shadows != 0.0 || whites != 0.0 || blacks != 0.0
     };
-    let mut tone = tone_of(g.contrast, g.shadows, g.whites, g.blacks);
+    // A phone DNG's Whites/Blacks defaults stay out of `whites` / `blacks`
+    // from tone version 29 (shader `PHONE_WHITES`).
+    let mut tone = tone_of(g.contrast, g.shadows, g.whites, g.blacks) || g.phone_defaults != 0;
     // Without a light and a depth surface the relight stage multiplies by 1
     // and adds 0 (shader `apply_relight`).
     let relight =
@@ -10473,6 +10483,7 @@ impl GpuProcessor {
             blur_cache: Mutex::new(BlurCache::default()),
             readback_pool: ReadbackPool::default(),
             chroma_pipelines,
+            tone_proxy_downsample: std::sync::OnceLock::new(),
             pauses_for_foreground: false,
             #[cfg(test)]
             tile_pauses: std::sync::atomic::AtomicUsize::new(0),
@@ -12947,6 +12958,150 @@ impl GpuProcessor {
         Ok((pixels.remove(0), out_width, out_height, x, y))
     }
 
+    /// Tone version 29's Whites/Blacks anchors `(H, T)` of `adjustments`,
+    /// measured on an already downsampled proxy source (`pw` × `ph`).
+    fn measure_tone_proxy_on_proxy_view(
+        &self,
+        proxy_view: &wgpu::TextureView,
+        pw: u32,
+        ph: u32,
+        adjustments: &crate::image_processing::PreparedAdjustments,
+    ) -> Result<(f64, f64), String> {
+        let proxy = crate::tone_proxy::build_proxy_adjustments(adjustments);
+        let (pixels, ..) = self.run_in_window(
+            proxy_view,
+            pw,
+            ph,
+            Roi {
+                x: 0,
+                y: 0,
+                width: pw,
+                height: ph,
+            },
+            RenderRequest {
+                adjustments: proxy,
+                mask_bitmaps: &[],
+                lut: None,
+                roi: None,
+            },
+            false,
+            RenderOutputPrecision::SixteenBit,
+            ReadbackShader::Export,
+            None,
+            None,
+            None,
+        )?;
+        let RenderedPixels::U16(pixels) = pixels else {
+            return Err("The Whites/Blacks anchor render returned no 16-bit pixels.".to_string());
+        };
+        crate::tone_proxy::anchors_from_u16_rgba(&pixels)
+            .ok_or_else(|| "The Whites/Blacks anchor render has no finite pixel.".to_string())
+    }
+
+    /// The anchors measured on a CPU image (the whole photo), downsampled
+    /// here; on this already locked processor.
+    fn measure_tone_proxy_on_cpu_image(
+        &self,
+        image: &DynamicImage,
+        adjustments: &crate::image_processing::PreparedAdjustments,
+    ) -> Result<(f64, f64), String> {
+        let input = self.upload_tone_proxy(&crate::tone_proxy::area_downsample_cpu(image))?;
+        self.measure_tone_proxy_on_proxy_view(&input.view, input.width, input.height, adjustments)
+    }
+
+    /// A downsampled proxy uploaded as every render input is (f16, rounded
+    /// to nearest on the CPU), so the CPU and GPU downsamples reach the
+    /// proxy render with the same values.
+    fn upload_tone_proxy(
+        &self,
+        proxy_image: &DynamicImage,
+    ) -> Result<crate::tone_proxy::ToneProxyInput, String> {
+        let (width, height) = proxy_image.dimensions();
+        let texture = create_input_texture(
+            &self.context.device,
+            &self.context.queue,
+            proxy_image,
+            INPUT_UPLOAD_BAND_ROWS,
+        )?;
+        let view = texture.create_view(&Default::default());
+        Ok(crate::tone_proxy::ToneProxyInput {
+            _texture: texture,
+            view,
+            width,
+            height,
+        })
+    }
+
+    /// The anchors measured on the whole photo `input_view` (`width` ×
+    /// `height`), downsampled on the GPU (or a proxy cached for it).
+    fn measure_tone_proxy_from_view(
+        &self,
+        input_view: &wgpu::TextureView,
+        width: u32,
+        height: u32,
+        adjustments: &crate::image_processing::PreparedAdjustments,
+        cached: Option<&mut crate::tone_proxy::ToneProxyCache>,
+    ) -> Result<(f64, f64), String> {
+        let (pw, ph) = crate::tone_proxy::dims(width, height);
+        if (pw, ph) == (width, height) {
+            return self.measure_tone_proxy_on_proxy_view(input_view, pw, ph, adjustments);
+        }
+        let downsample = self
+            .tone_proxy_downsample
+            .get_or_init(|| crate::tone_proxy::DownsamplePipeline::new(&self.context.device));
+        let mut own = None;
+        let input = match cached {
+            Some(cache) => match &mut cache.input {
+                Some(input) => input,
+                empty => empty.insert(self.upload_tone_proxy(&downsample.run(
+                    &self.context,
+                    input_view,
+                    width,
+                    height,
+                )?)?),
+            },
+            None => own.insert(self.upload_tone_proxy(&downsample.run(
+                &self.context,
+                input_view,
+                width,
+                height,
+            )?)?),
+        };
+        self.measure_tone_proxy_on_proxy_view(&input.view, input.width, input.height, adjustments)
+    }
+
+    /// Builds tone version 29's Whites/Blacks tables of `adjustments` from
+    /// the anchors of the image `cache` holds (the whole photo), measured
+    /// once per recipe state before Whites and Blacks.
+    fn ensure_tone_proxy_cached(
+        &self,
+        cache: &mut GpuImageCache,
+        adjustments: &mut crate::image_processing::PreparedAdjustments,
+    ) -> Result<(), String> {
+        if !crate::tone_proxy::needs_proxy(&adjustments.uniforms) {
+            return Ok(());
+        }
+        let key =
+            crate::tone_proxy::proxy_key(&crate::tone_proxy::build_proxy_adjustments(adjustments));
+        let proxy_cache = cache.tone_proxy.get_or_insert_default();
+        let (h, t) = match proxy_cache.get(key) {
+            Some(anchors) => anchors,
+            None => {
+                let anchors = self.measure_tone_proxy_from_view(
+                    &cache.texture_view,
+                    cache.width,
+                    cache.height,
+                    adjustments,
+                    Some(&mut **proxy_cache),
+                )?;
+                proxy_cache.insert(key, anchors);
+                anchors
+            }
+        };
+        adjustments.uniforms.set_whites_blacks_anchors(h, t);
+        Ok(())
+    }
+
     /// [`Self::run_in_window`], or with `outputs` an export render that runs
     /// the main pass once (`DEFER_OUTPUT`) and encodes it for each output
     /// (`encode_deferred`); then `output_precision` and the request's output
@@ -13002,6 +13157,21 @@ impl GpuProcessor {
         if !whole_photo && request.roi.is_none() {
             return Err("A render from a photo window needs a region.".to_string());
         }
+        // Tone version 29's Whites/Blacks: a whole photo whose caller did
+        // not measure the anchors measures them here; a window cannot
+        // (they belong to the whole photo) and renders without.
+        if whole_photo && crate::tone_proxy::needs_proxy(&request.adjustments.uniforms) {
+            let (h, t) = self.measure_tone_proxy_from_view(
+                input_texture_view,
+                width,
+                height,
+                &request.adjustments,
+                None,
+            )?;
+            request.adjustments.uniforms.set_whites_blacks_anchors(h, t);
+        }
+        let anchor_probe = request.adjustments.global.output_space[3]
+            == crate::image_processing::WHITES_BLACKS_PROBE;
         // The flare map reads the whole photo: windows bring its samples.
         let flare_source = if whole_photo {
             Some(input_texture_view)
@@ -13017,6 +13187,7 @@ impl GpuProcessor {
         // the main pass as display frames write theirs.
         let export_display = readback_shader == ReadbackShader::Export
             && !output_to_display
+            && !anchor_probe
             && outputs.is_empty()
             && output_precision == RenderOutputPrecision::EightBit
             && request.adjustments.global.region_curve_active[1] == 0
@@ -13025,6 +13196,7 @@ impl GpuProcessor {
         // write float colours for the finish pass to encode.
         let export_with_display_finish = readback_shader == ReadbackShader::Export
             && !output_to_display
+            && !anchor_probe
             && !export_display
             && self.effect_passes.is_some()
             && self.prefer_display_for_exports();
@@ -13115,6 +13287,8 @@ impl GpuProcessor {
             && !output_to_display
             && readback_shader == ReadbackShader::Export
             && !export_display
+            // The anchor probe stores its bits from `main` itself.
+            && !anchor_probe
         {
             own_output = [RenderOutput {
                 precision: output_precision,
@@ -15447,6 +15621,7 @@ pub fn upload_render_source(
             chroma_levels: None,
             chroma_given: None,
             spare: None,
+            tone_proxy: None,
         }),
         None,
     )))
@@ -15505,6 +15680,7 @@ pub fn upload_fringed_render_source(
             chroma_levels: None,
             chroma_given: None,
             spare: None,
+            tone_proxy: None,
         }),
         None,
     )))
@@ -15609,6 +15785,7 @@ pub fn upload_warped_render_source(
             chroma_levels: None,
             chroma_given: None,
             spare: None,
+            tone_proxy: None,
         }),
         None,
     )))
@@ -15979,6 +16156,11 @@ fn render_in_windows(
     // photo; each window gets its part of level 1 (rebuilt on the CPU, as a
     // whole render's export does).
     let mut request = request;
+    // So do tone version 29's Whites/Blacks anchors.
+    if crate::tone_proxy::needs_proxy(&request.adjustments.uniforms) {
+        let (h, t) = processor.measure_tone_proxy_on_cpu_image(image, &request.adjustments)?;
+        request.adjustments.uniforms.set_whites_blacks_anchors(h, t);
+    }
     let is_raw = request.adjustments.global.is_raw_image != 0;
     let versioned = color_noise_tuning(&request.adjustments.uniforms.global);
     let tuning = versioned.1;
@@ -16408,6 +16590,36 @@ pub fn measures_noise(global: &crate::image_processing::GlobalAdjustments) -> bo
     color_noise_settings(&mut copy).is_some() || luma_profile_wanted(global)
 }
 
+/// Tone version 29's Whites/Blacks anchors `(H, T)` of `adjustments` on
+/// `proxy_image`, the whole photo already downsampled with
+/// [`crate::tone_proxy::area_downsample_cpu`] (renders of regions of a
+/// photo take them from the whole photo,
+/// `AllAdjustments::set_whites_blacks_anchors`).
+pub fn measure_tone_proxy_for_image(
+    context: &GpuContext,
+    processor_slot: &GpuProcessorSlot,
+    proxy_image: &DynamicImage,
+    adjustments: &crate::image_processing::PreparedAdjustments,
+    caller_id: &str,
+) -> Result<(f64, f64), String> {
+    let (pw, ph) = proxy_image.dimensions();
+    if crate::tone_proxy::dims(pw, ph) != (pw, ph) {
+        return Err("The Whites/Blacks anchors need a downsampled proxy.".to_string());
+    }
+    let measure = || {
+        let processor_lock = lock_processor(
+            context,
+            processor_slot,
+            pw,
+            ph,
+            foreground_turn(caller_id, false),
+        )?;
+        let processor = &processor_lock.as_ref().unwrap().processor;
+        processor.measure_tone_proxy_on_cpu_image(proxy_image, adjustments)
+    };
+    processor_slot.scoped(|| gpu_scoped(&context.device, measure).and_then(|anchors| anchors))
+}
+
 /// The colour noise measurement of `image` as a render of it with
 /// `adjustments` takes it (its `colorNoiseVersion`: on the GPU from the
 /// uploaded texels for version 11, else on the CPU), for renders of regions
@@ -16816,6 +17028,9 @@ fn render_outputs(
             prepare_color_noise(context, processor, cache, None, adjustments, false, rebuilt)
         })
     })??;
+    // Tone version 29's Whites/Blacks anchors, once per recipe state for
+    // the kept upload.
+    processor.ensure_tone_proxy_cached(cache, &mut request.adjustments)?;
 
     #[cfg(feature = "performance-profiling")]
     let run_stage = crate::performance::PerformanceStage::new("gpu_run");
@@ -17524,6 +17739,7 @@ fn render_dynamic_image(
             chroma_levels: None,
             chroma_given: None,
             spare,
+            tone_proxy: None,
         });
     }
 
@@ -17550,6 +17766,25 @@ fn render_dynamic_image(
     };
     #[cfg(feature = "performance-profiling")]
     qa_marks.mark("colour_noise");
+    // Tone version 29's Whites/Blacks anchors, when the caller did not
+    // bring them: from the kept upload of a whole photo (cached per
+    // recipe state), from a placed region's whole photo, else the render
+    // fails rather than show Whites and Blacks without their effect.
+    if crate::tone_proxy::needs_proxy(&request.adjustments.uniforms) {
+        match &placed {
+            None => processor.ensure_tone_proxy_cached(cache, &mut request.adjustments)?,
+            Some(placed)
+                if placed.image.dimensions() == (placed.photo_width, placed.photo_height) =>
+            {
+                let (h, t) = processor
+                    .measure_tone_proxy_on_cpu_image(&placed.image, &request.adjustments)?;
+                request.adjustments.uniforms.set_whites_blacks_anchors(h, t);
+            }
+            Some(_) => {
+                return Err("A region render with tone version 29's Whites or Blacks needs the photo's anchors.".to_string());
+            }
+        }
+    }
     // Level 1 of the window's pyramid, placed in the photograph's.
     if let Some(placed) = &placed
         && chroma.is_some()

@@ -74,6 +74,7 @@ pub mod spot_removal;
 pub mod upright;
 pub mod warp_gpu;
 pub mod white_balance_estimate;
+pub mod whites_blacks;
 
 use rawtonic_rawdecode::{
     airlight, camera_exposure, capture_info, color_calibration, dng_color, dng_opcodes, image_key,

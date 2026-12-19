@@ -94,4 +94,10 @@ describe('toneVersionAfterReset', () => {
     expect(toneVersionAfterReset([layer({ shadows: 50 })], 27, 28)).toBe(27);
     expect(toneVersionAfterReset([layer({ shadows: -50, blacks: 30 })], 27, 28)).toBe(28);
   });
+  it("keeps the photo's version where a layer raises Whites or lowers Blacks across version 29", () => {
+    // Version 29 gives raised Whites and lowered Blacks an adaptive per-channel model.
+    expect(toneVersionAfterReset([layer({ whites: 20 })], 28, 29)).toBe(28);
+    expect(toneVersionAfterReset([layer({ blacks: -20 })], 28, 29)).toBe(28);
+    expect(toneVersionAfterReset([layer({ whites: -20, blacks: 30 })], 28, 29)).toBe(29);
+  });
 });

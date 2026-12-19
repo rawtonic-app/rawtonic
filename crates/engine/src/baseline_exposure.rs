@@ -168,9 +168,19 @@ impl BaseLook {
                 global.profile_curve[15][0] = 1.0;
             }
             if self.phone_defaults {
-                global.whites += PHONE_WHITES;
-                global.blacks += PHONE_BLACKS;
                 global.clarity += PHONE_CLARITY;
+                if crate::recipe_versions::ToneVersion::from_uniform(global.tone_version)
+                    .adaptive_whites_blacks()
+                {
+                    // Tone version 29: the shader adds the defaults to the
+                    // earlier versions' Whites and Blacks itself (shader
+                    // `PHONE_WHITES`), so only the user's sliders reach the
+                    // adaptive Whites/Blacks and 0 / 0 renders as before.
+                    global.phone_defaults = 1;
+                } else {
+                    global.whites += PHONE_WHITES;
+                    global.blacks += PHONE_BLACKS;
+                }
             }
         }
     }

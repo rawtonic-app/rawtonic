@@ -5056,7 +5056,13 @@ pub struct GlobalAdjustments {
     /// at their sub-pixel position (`manualCaVersion` 2,
     /// `ManualCaVersion::subpixel`); 0 rounds it to a whole pixel.
     pub ca_subpixel: u32,
-    _pad_luma_nr: u32,
+    /// 1 when `BaseLook::apply` gave a phone DNG Camera Raw's phone defaults
+    /// on `toneVersion` 29 or later: they stay out of `whites` / `blacks`
+    /// (the user's sliders, which the shader then passes to
+    /// `whites_blacks_v29`) and the shader adds them to the earlier
+    /// versions' Whites and Blacks, so an edit with both sliders at 0
+    /// renders as before.
+    pub phone_defaults: u32,
     /// B&W Toning as Oklab (dL, da, db) shifts by the grey's Oklab L at
     /// i / (BW_TONING_LUT_SIZE − 1), added after the curves.
     pub bw_toning_lut: [[f32; 4]; crate::bw_toning::BW_TONING_LUT_SIZE],
@@ -5187,6 +5193,11 @@ pub fn color_range_input_probe(slot: u32, low: bool) -> u32 {
 }
 /// `output_space[3]` of the Levels pickers' probe ([`levels_precise_probe`]).
 pub const LEVELS_PRECISE_PROBE: u32 = 5;
+/// `output_space[3]` of tone version 29's anchor probe: the RAW look's
+/// tone-mapped luminance before Whites and Blacks as exact f32 bits, the low
+/// and high 16 bits in red and green of a 16-bit render (shader
+/// `whites_blacks_probe_pixel`; `rawtonic_gpu::tone_proxy`).
+pub const WHITES_BLACKS_PROBE: u32 = 6;
 
 /// The Levels pickers' probe's `output_space[3]`: as [`LEVELS_INPUT_PROBE`],
 /// Levels' input clipped to the sRGB cube, as 16-bit codes (rounded half up)
@@ -5216,6 +5227,57 @@ pub struct AllAdjustments {
     /// Origin (x, y) of the photo window the input texture holds and the
     /// photo's size (width, height); the renderer sets it for every tile.
     pub source_window: [u32; 4],
+    /// Raised Whites and lowered Blacks of `toneVersion` 29
+    /// (`whites_blacks`): x = 1 when `whites_blacks_table` holds this
+    /// render's shift tables, y and z the anchors `H` and `T` they were
+    /// built from (L*), w = 0. Set by the renderer from the photo's
+    /// rendering with Whites and Blacks at 0 (`rawtonic_gpu::tone_proxy`).
+    pub whites_blacks: [f32; 4],
+    pub whites_blacks_table: crate::whites_blacks::Table,
+}
+
+impl AllAdjustments {
+    /// Whether the shader's `whites_blacks_v29` acts on this render: a RAW
+    /// in the Camera Raw look at `toneVersion` 29 or later with raised
+    /// Whites or lowered Blacks on the photo or a layer.
+    pub fn whites_blacks_v29(&self) -> bool {
+        let g = &self.global;
+        if g.is_raw_image == 0
+            || g.tonemapper_mode != crate::baseline_exposure::CAMERA_RAW_MODE
+            || !crate::recipe_versions::ToneVersion::from_uniform(g.tone_version)
+                .adaptive_whites_blacks()
+        {
+            return false;
+        }
+        let count = (self.mask_count as usize).min(MAX_MASKS);
+        g.whites > 0.0
+            || g.blacks < 0.0
+            || self.mask_adjustments[..count]
+                .iter()
+                .any(|m| m.whites > 0.0 || m.blacks < 0.0)
+    }
+
+    /// Builds this render's Whites/Blacks shift tables from the anchors
+    /// `h` and `t` of the photo's rendering with Whites and Blacks at 0, at
+    /// the recipe's Exposure and Shadows sliders. The anchors are rounded to
+    /// 1/64 L* ([`crate::whites_blacks::quantize_anchor`]): the preview,
+    /// windowed exports and whole exports downsample the photo on different
+    /// paths (CPU or GPU, f32 sums in another order), and the rounding gives
+    /// them the same tables.
+    pub fn set_whites_blacks_anchors(&mut self, h: f64, t: f64) {
+        let (h, t) = (
+            crate::whites_blacks::quantize_anchor(h),
+            crate::whites_blacks::quantize_anchor(t),
+        );
+        let g = &self.global;
+        let tone = crate::recipe_versions::ToneVersion::from_uniform(g.tone_version);
+        // The Camera Raw look's Exposure is the slider (one unit one stop);
+        // Shadows the slider value its amount came from.
+        let exposure = f64::from(g.exposure);
+        let shadows = tone.shadows_value(f64::from(g.shadows) * f64::from(SCALES.shadows));
+        self.whites_blacks_table = crate::whites_blacks::tables(h, t, exposure, shadows);
+        self.whites_blacks = [1.0, h as f32, t as f32, 0.0];
+    }
 }
 
 /// CPU-owned render inputs. Uniforms remain POD; the geometry allocation stays
@@ -6234,7 +6296,7 @@ fn get_global_adjustments_resolved(
         luma_nr_noise: 0.0,
         luma_noise_blocks: u32::from(versions.luma_noise.block_level()),
         ca_subpixel: u32::from(versions.manual_ca.subpixel()),
-        _pad_luma_nr: 0,
+        phone_defaults: 0,
         bw_toning_lut: [[0.0; 4]; crate::bw_toning::BW_TONING_LUT_SIZE],
         relight_surface: [
             (js_adjustments["relightDepthAmount"]
@@ -7498,6 +7560,8 @@ fn get_all_adjustments_with_locals<'a>(
             render_region: [0; 4],
             detail_cache: [0; 4],
             source_window: [0; 4],
+            whites_blacks: [0.0; 4],
+            whites_blacks_table: Default::default(),
         }),
     }
 }
@@ -8696,9 +8760,13 @@ pub const TONE_VERSION_KEY: &str = "toneVersion";
 /// point), and drops version 27's step and near-clip bounds on the dark-area
 /// level so dark subjects lift cleanly up to their edge even beside light
 /// near the clip (notes: benchmark-results/shc2-2026-12-10).
+/// 29 (2026-12-19) gives the RAW look's raised Whites and lowered Blacks
+/// one image-adaptive per-channel model after the tone map, Whites before
+/// Blacks, that lifts a channel the other sliders already brightened less
+/// (`whites_blacks`; notes: benchmark-results/whites1cn3-2026-12-19).
 /// New edits record it; recipes without the key keep version 1, the
 /// response they were made with.
-pub const TONE_VERSION: u64 = 28;
+pub const TONE_VERSION: u64 = 29;
 
 /// Whites up to tone version 16: the slider value is the amount.
 pub fn whites_amount_v1(value: f64) -> f64 {
