@@ -568,7 +568,8 @@ struct AllAdjustments {
     source_window: vec4<u32>,
     // Tone version 29's Whites/Blacks (`whites_blacks_v29`): x = 1 when
     // `whites_blacks_table` holds this render's shift tables (engine
-    // whites_blacks.rs), y and z the anchors H and T.
+    // whites_blacks.rs), y and z the anchors H and T, w the push to white's
+    // ramp at H + TOP_REACH (engine `top_cap`).
     whites_blacks: vec4<f32>,
     // L* 0…100 in steps of 0.1: x = Whites +50, y = Whites +100,
     // z = Blacks −50, w = Blacks −100 (shifts in L*).
@@ -2696,6 +2697,23 @@ const WB_FEEDBACK_WIDTH: f32 = 12.0;
 // The travel 0 → ±50, t · (1 − k + k · t) with t = slider / 50.
 const WB_WHITES_K: f32 = 0.79378326;
 const WB_BLACKS_K: f32 = 0.30210208;
+// Whites' push to white (engine whites_blacks.rs `TOP_*`, `top_share`): a
+// channel at L* x moves the share min(1, (w / 100)^WB_TOP_POWER ·
+// (WB_TOP_BASE · ramp(x) + WB_TOP_PER_TEN · (100 − H) / 10 ·
+// ramp(min(x, H + TOP_REACH)))) of its way to L* 100; the ramp rises,
+// so the last factor is min(ramp(x), ramp(H + TOP_REACH)), which the
+// renderer passes in `whites_blacks.w`.
+const WB_TOP_RATE: f32 = 0.071;
+const WB_TOP_POWER: f32 = 1.6058;
+const WB_TOP_BASE: f32 = 1.4741;
+const WB_TOP_PER_TEN: f32 = 2.0573;
+
+// exp(−WB_TOP_RATE · (100 − x)) shifted and scaled to run from 0 at L* 0 to
+// 1 at L* 100 (engine `top_ramp`).
+fn whites_blacks_top_ramp(x: f32) -> f32 {
+    let floor = exp(-WB_TOP_RATE * 100.0);
+    return clamp((exp(-WB_TOP_RATE * (100.0 - clamp(x, 0.0, 100.0))) - floor) / (1.0 - floor), 0.0, 1.0);
+}
 // A phone DNG's Camera Raw defaults (engine baseline_exposure.rs
 // `PHONE_WHITES`, `PHONE_BLACKS`), from tone version 29 added here to the
 // earlier versions' Whites and Blacks (`phone_defaults`).
@@ -2783,6 +2801,14 @@ fn whites_blacks_channel(x: f32, change: f32, whites: f32, blacks: f32) -> f32 {
         // tanh's argument stays within ±100 / 12 (relaxed math).
         let feedback = WB_WHITE50_SCALE * (1.0 - WB_FEEDBACK * tanh(clamp(change, -100.0, 100.0) / WB_FEEDBACK_WIDTH));
         l += whites_blacks_travel(whites, WB_WHITES_K, shifts.x * feedback, shifts.y);
+        // Whites' push to white (WHITES1E, engine `top_share`).
+        let l_top = clamp(l, 0.0, 100.0);
+        let h = adjustments.whites_blacks.y;
+        let extra = WB_TOP_PER_TEN * max(100.0 - h, 0.0) / 10.0;
+        let ramp = whites_blacks_top_ramp(x);
+        let share = pow(clamp(whites / 100.0, 0.0, 1.0), WB_TOP_POWER)
+            * (WB_TOP_BASE * ramp + extra * min(ramp, adjustments.whites_blacks.w));
+        l = l_top + (100.0 - l_top) * min(share, 1.0);
     }
     if (blacks > 0.0) {
         let shifts = whites_blacks_shifts(l);

@@ -5230,7 +5230,8 @@ pub struct AllAdjustments {
     /// Raised Whites and lowered Blacks of `toneVersion` 29
     /// (`whites_blacks`): x = 1 when `whites_blacks_table` holds this
     /// render's shift tables, y and z the anchors `H` and `T` they were
-    /// built from (L*), w = 0. Set by the renderer from the photo's
+    /// built from (L*), w Whites' push to white's ramp at `H` plus its
+    /// reach (`whites_blacks::top_cap`). Set by the renderer from the photo's
     /// rendering with Whites and Blacks at 0 (`rawtonic_gpu::tone_proxy`).
     pub whites_blacks: [f32; 4],
     pub whites_blacks_table: crate::whites_blacks::Table,
@@ -5276,7 +5277,12 @@ impl AllAdjustments {
         let exposure = f64::from(g.exposure);
         let shadows = tone.shadows_value(f64::from(g.shadows) * f64::from(SCALES.shadows));
         self.whites_blacks_table = crate::whites_blacks::tables(h, t, exposure, shadows);
-        self.whites_blacks = [1.0, h as f32, t as f32, 0.0];
+        self.whites_blacks = [
+            1.0,
+            h as f32,
+            t as f32,
+            crate::whites_blacks::top_cap(h as f32),
+        ];
     }
 }
 

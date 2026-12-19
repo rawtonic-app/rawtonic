@@ -16131,15 +16131,23 @@ fn tone_sliders_keep_tones_in_order_at_every_step() {
             // black): the recipe without Blacks must keep the limit, and with
             // them only that render's falls may grow, to
             // BEFORE_STAGE_ALLOWANCE times the limit.
+            // From version 29, raised Whites' push to white (WHITES1E) is
+            // such a stage too: monotone per channel, steeper than 1 towards
+            // white, so it magnifies a wobble of the colour it is given:
+            // Exposure +2, Shadows and raised Blacks +100, Highlights and
+            // Contrast −100 already fall 1.0 times the limit without Whites
+            // (the recipe is not in the list), slightly more with them.
             let lowered_blacks = matches!(recipe["toneVersion"].as_u64(), Some(9) | Some(16))
                 && recipe["blacks"].as_f64().unwrap_or(0.0) < 0.0;
-            let before_stage = lowered_blacks.then(|| {
+            let raised_whites = recipe["toneVersion"].as_u64().is_some_and(|v| v >= 29)
+                && recipe["whites"].as_f64().unwrap_or(0.0) > 0.0;
+            let before_stage = (lowered_blacks || raised_whites).then(|| {
                 let mut without = recipe.clone();
-                without["blacks"] = json!(0);
+                without[if lowered_blacks { "blacks" } else { "whites" }] = json!(0);
                 render_raw_look(&processor, &view, (width, height), &without, (mode, flag))
             });
             let before_stage = before_stage.as_ref().map(|p| &p[row..row + width as usize]);
-            if let Some(before) = before_stage
+            if let Some(before) = before_stage.filter(|_| lowered_blacks)
                 && let Some((excess, x, k, c, ev)) =
                     worst_tone_reversal(before, columns.clone(), 24)
             {
@@ -16238,6 +16246,7 @@ fn whites_blacks_v29_render_the_engine_model() {
         let (h, t) = anchors(&lumas).unwrap();
         let (h, t) = (quantize_anchor(h), quantize_anchor(t));
         let table = tables(h, t, exposure, shadows);
+        let anchor = h as f32;
         for (whites, blacks) in [
             (10.0, 0.0),
             (50.0, 0.0),
@@ -16252,6 +16261,14 @@ fn whites_blacks_v29_render_the_engine_model() {
             recipe["blacks"] = json!(-blacks);
             let rendered = render(&recipe);
             for (i, ((r, b), a)) in rendered.iter().zip(&base).zip(&default).enumerate() {
+                // A colour beyond the sRGB cube (a channel clipped in the
+                // base) carries its excess past the model, scaled by the
+                // change of its luminance (`carry_beyond_srgb`), and the
+                // output mapping folds it back into the other channels: the
+                // per-channel model covers colours inside the cube only.
+                if b.contains(&u16::MAX) {
+                    continue;
+                }
                 for c in 0..3 {
                     let x = lstar(srgb_code_to_linear(b[c])) as f32;
                     // In tenths, as the shader keeps it
@@ -16263,6 +16280,7 @@ fn whites_blacks_v29_render_the_engine_model() {
                         .map(|step| {
                             let want = lstar_to_srgb_code(f64::from(apply(
                                 &table,
+                                anchor,
                                 x,
                                 (tenths + step) * 0.1,
                                 whites as f32,

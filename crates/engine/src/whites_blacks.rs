@@ -40,6 +40,52 @@ pub const TABLE_SIZE: usize = 1001;
 pub const WHITE50_SCALE: f32 = 0.8;
 pub const FEEDBACK: f32 = 0.65;
 pub const FEEDBACK_WIDTH: f32 = 12.0;
+/// Raised Whites' push to white (WHITES1E): after the lift above, a
+/// channel moves towards L* 100 by the share [`top_share`] of its distance
+/// to white,
+/// `min(1, (w / 100)^TOP_POWER · (TOP_BASE · ramp(x) + TOP_PER_TEN ·
+/// (100 − H) / 10 · ramp(min(x, H + TOP_REACH))))`
+/// (`x` the channel's L* before Whites, `w` the slider, `H` the anchor).
+/// Camera Raw clips a bright photo's near-white areas at Whites +50/+100
+/// (snow, sky, white walls go white), and the lower the photo's brightest
+/// tones `H`, the further down; the bounded shift tables alone never reach
+/// white. The part that grows as `H` falls stops at `H + TOP_REACH`, so a
+/// small bright subject far above a dark photo's brightest 2 % (a moon in
+/// a night sky) keeps its detail. Fitted on the 21 SLIDE1 photos with
+/// Camera Raw's tones at L* 85 and above weighing 0.85 per case, so the
+/// near-white areas decide rather than the more numerous midtones (notes:
+/// benchmark-results/whites1e-2026-12-19).
+pub const TOP_RATE: f32 = 0.071;
+pub const TOP_POWER: f32 = 1.6058;
+pub const TOP_BASE: f32 = 1.4741;
+pub const TOP_PER_TEN: f32 = 2.0573;
+pub const TOP_REACH: f32 = 15.9221;
+
+/// The share of the distance to white that Whites `whites` (0…100) adds
+/// for a channel at L* `x` (before Whites) of a photo with anchor `h`.
+/// The ramp rises with `x`, so `ramp(min(x, H + TOP_REACH))` is
+/// `min(ramp(x), top_cap(H))`.
+pub fn top_share(x: f32, whites: f32, h: f32) -> f32 {
+    let w = (whites / 100.0).clamp(0.0, 1.0);
+    let extra = TOP_PER_TEN * (100.0 - h).max(0.0) / 10.0;
+    let ramp = top_ramp(x);
+    w.powf(TOP_POWER) * (TOP_BASE * ramp + extra * ramp.min(top_cap(h)))
+}
+
+/// The ramp at `H + TOP_REACH`, where the part of the push that grows as
+/// `H` falls stops (the renderer passes it to the shader beside `H`).
+pub fn top_cap(h: f32) -> f32 {
+    top_ramp(h + TOP_REACH)
+}
+
+/// `exp(−TOP_RATE · (100 − x))`, shifted and scaled to run from 0 at L* 0
+/// (black stays black) to 1 at L* 100.
+pub fn top_ramp(x: f32) -> f32 {
+    let floor = (-TOP_RATE * 100.0).exp();
+    let r = ((-TOP_RATE * (100.0 - x.clamp(0.0, 100.0))).exp() - floor) / (1.0 - floor);
+    r.clamp(0.0, 1.0)
+}
+
 /// The curvature `k` of the travel from 0 to ±50, `t · (1 − k + k · t)`.
 pub const WHITES_TRAVEL_K: f32 = 0.793_783_26;
 pub const BLACKS_TRAVEL_K: f32 = 0.302_102_1;
@@ -309,8 +355,8 @@ pub fn tables(h: f64, t: f64, exposure: f64, shadows: f64) -> Table {
 /// The per-channel mapping the shader applies (`whites_blacks_v29`), for
 /// tests and measurements: channel L* `x`, its L* `a` in the default
 /// rendering (the shader keeps it in tenths of L*), Whites `whites` (0…100) and Blacks magnitude `blacks`
-/// (0…100, the slider's −value).
-pub fn apply(table: &Table, x: f32, a: f32, whites: f32, blacks: f32) -> f32 {
+/// (0…100, the slider's −value), `h` the anchor `H` of the tables.
+pub fn apply(table: &Table, h: f32, x: f32, a: f32, whites: f32, blacks: f32) -> f32 {
     let sample = |l: f32, c: usize| -> f32 {
         let p = (l.clamp(0.0, 100.0)) * 10.0;
         let i = (p.floor() as usize).min(TABLE_SIZE - 2);
@@ -335,6 +381,8 @@ pub fn apply(table: &Table, x: f32, a: f32, whites: f32, blacks: f32) -> f32 {
             sample(x, 0) * feedback,
             sample(x, 1),
         );
+        let l_top = l.clamp(0.0, 100.0);
+        l = l_top + (100.0 - l_top) * top_share(x, whites, h).min(1.0);
     }
     if blacks > 0.0 {
         l -= travel(blacks, BLACKS_TRAVEL_K, sample(l, 2), sample(l, 3));
@@ -401,6 +449,7 @@ mod tests {
             (99.0, 12.0, 2.0, 30.0),
         ] {
             let table = tables(h, t, ev, sh);
+            let anchor = h as f32;
             for whites in [0.0, 10.0, 30.0, 50.0, 75.0, 100.0] {
                 for blacks in [0.0, 10.0, 30.0, 50.0, 75.0, 100.0] {
                     for offset in [-30.0f32, -5.0, 0.0, 5.0, 30.0] {
@@ -408,7 +457,7 @@ mod tests {
                         for i in 0..=2000 {
                             let x = i as f32 * 0.05;
                             let a = (x - offset).clamp(0.0, 100.0);
-                            let y = apply(&table, x, a, whites, blacks);
+                            let y = apply(&table, anchor, x, a, whites, blacks);
                             assert!(
                                 y >= last - 1e-4,
                                 "{h} {t} {ev} {sh} W{whites} B{blacks} offset {offset} at {x}: {y} < {last}"
@@ -424,12 +473,13 @@ mod tests {
     #[test]
     fn zero_sliders_change_nothing_and_the_ends_stay() {
         let table = tables(92.0, 1.0, 0.0, 0.0);
+        let anchor = 92.0;
         for i in 0..=100 {
             let x = i as f32;
-            assert_eq!(apply(&table, x, x, 0.0, 0.0), x);
+            assert_eq!(apply(&table, anchor, x, x, 0.0, 0.0), x);
         }
-        assert!((apply(&table, 100.0, 100.0, 100.0, 100.0) - 100.0).abs() < 1e-3);
-        assert!(apply(&table, 0.0, 0.0, 100.0, 100.0) < 1e-3);
+        assert!((apply(&table, anchor, 100.0, 100.0, 100.0, 100.0) - 100.0).abs() < 1e-3);
+        assert!(apply(&table, anchor, 0.0, 0.0, 100.0, 100.0) < 1e-3);
     }
 
     /// Pure white stays white and pure black stays black over the whole
@@ -442,12 +492,13 @@ mod tests {
             for t in [0.0, 0.5, 2.0, 8.0, 20.0, 40.0] {
                 for (ev, sh) in [(0.0, 0.0), (-3.0, 0.0), (3.0, 100.0), (0.0, 50.0)] {
                     let table = tables(h, t, ev, sh);
+                    let anchor = h as f32;
                     for step in 0..=20 {
                         let whites = step as f32 * 5.0;
                         for blacks in [0.0, 25.0, 50.0, 75.0, 100.0] {
                             for a in [0.0, 50.0, 100.0] {
-                                let white = apply(&table, 100.0, a, whites, blacks);
-                                let black = apply(&table, 0.0, a, whites, blacks);
+                                let white = apply(&table, anchor, 100.0, a, whites, blacks);
+                                let black = apply(&table, anchor, 0.0, a, whites, blacks);
                                 assert!(
                                     white > 100.0 - 1e-3 && black < 1e-3,
                                     "H {h} T {t} EV {ev} Sh {sh} W{whites} B{blacks} a {a}: white {white}, black {black}"
@@ -474,13 +525,41 @@ mod tests {
         }
     }
 
+    /// WHITES1E: Camera Raw's Whites +100 turns a bright photo's near-white
+    /// areas white (snow, sky, white backgrounds), and Whites +50 most of
+    /// the way; the lower the photo's brightest tones, the further down.
+    #[test]
+    fn raised_whites_push_near_white_to_white() {
+        let bright = tables(99.0, 1.0, 0.0, 0.0);
+        let anchor = 99.0;
+        assert!(apply(&bright, anchor, 93.0, 93.0, 100.0, 0.0) > 99.0);
+        let at50 = apply(&bright, anchor, 93.0, 93.0, 50.0, 0.0);
+        assert!(at50 > 95.0 && at50 < 99.0, "{at50}");
+        // Low Whites stay a gentle lift.
+        assert!(apply(&bright, anchor, 93.0, 93.0, 15.0, 0.0) < 95.0);
+        // A dark photo (brightest 2 % at L* 60 on average): Whites +100 makes
+        // its brightest tones white.
+        let dark = tables(60.0, 1.0, 0.0, 0.0);
+        assert!(apply(&dark, 60.0, 75.0, 75.0, 100.0, 0.0) > 99.9);
+        // The push grows as the brightest tones fall, but its growing part
+        // stops at H + TOP_REACH: above that only the base push is added.
+        assert!(top_share(85.0, 50.0, 90.0) > top_share(85.0, 50.0, 99.0));
+        let q = 0.3f32.powf(TOP_POWER);
+        let above = top_share(95.0, 30.0, 45.0) - top_share(80.0, 30.0, 45.0);
+        let base = q * TOP_BASE * (top_ramp(95.0) - top_ramp(80.0));
+        assert!((above - base).abs() < 1e-5, "{above} {base}");
+        assert_eq!(top_ramp(0.0), 0.0);
+        assert!((top_ramp(100.0) - 1.0).abs() < 1e-6);
+    }
+
     #[test]
     fn whites_lift_less_where_the_channel_was_already_brightened() {
         let table = tables(92.0, 1.0, 0.0, 0.0);
+        let anchor = 92.0;
         let x = 60.0;
-        let same = apply(&table, x, x, 50.0, 0.0) - x;
-        let brightened = apply(&table, x, x - 10.0, 50.0, 0.0) - x;
-        let darkened = apply(&table, x, x + 10.0, 50.0, 0.0) - x;
+        let same = apply(&table, anchor, x, x, 50.0, 0.0) - x;
+        let brightened = apply(&table, anchor, x, x - 10.0, 50.0, 0.0) - x;
+        let darkened = apply(&table, anchor, x, x + 10.0, 50.0, 0.0) - x;
         assert!(same > 0.0);
         assert!(
             brightened < same && same < darkened,
