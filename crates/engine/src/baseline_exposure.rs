@@ -51,7 +51,10 @@ const PRORAW_OFFSET_EV: f32 = 0.0;
 /// Rawtonic's Whites lifts the midtones more than Camera Raw's, so +8
 /// matched its +15 on those phones (18 models: mean dE 1.32 -> 1.06).
 /// In shader units (`SCALES` in image_processing.rs: 30, 40, 125).
-const PHONE_WHITES: f32 = 8.0 / 30.0;
+/// A phone DNG's Whites default in renderer units (shader `PHONE_WHITES`);
+/// from tone version 29 kept out of `global.whites`, so readers of the
+/// whole Whites outside the shader add it (`global.phone_defaults`).
+pub const PHONE_WHITES: f32 = 8.0 / 30.0;
 const PHONE_BLACKS: f32 = -5.0 / 40.0;
 const PHONE_CLARITY: f32 = 8.0 / 125.0;
 /// iPhone DNGs (before ProRAW) sat 0.1 EV above Camera Raw's midtones with

@@ -6828,16 +6828,7 @@ fn clarity_lower(adjustments: &AllAdjustments) -> bool {
 /// look with tone version 29's model, on the photo or a layer
 /// (`WHITES_BLACKS_V29`).
 fn whites_blacks_v29(adjustments: &AllAdjustments) -> bool {
-    let g = &adjustments.global;
-    g.tonemapper_mode == 3
-        && ToneVersion::from_uniform(g.tone_version).adaptive_whites_blacks()
-        && (g.whites > 0.0
-            || g.blacks < 0.0
-            || adjustments
-                .mask_adjustments
-                .iter()
-                .take(adjustments.mask_count as usize)
-                .any(|m| m.whites > 0.0 || m.blacks < 0.0))
+    adjustments.whites_blacks_v29()
 }
 
 /// Whether the recipe lowers Dehaze with dehaze version 2's response, on the
@@ -13835,7 +13826,14 @@ impl GpuProcessor {
                 exposure: adjustments.global.exposure,
                 brightness: adjustments.global.brightness,
                 contrast: adjustments.global.contrast,
-                whites: adjustments.global.whites,
+                // The whole Whites, a phone DNG's default included (kept out of
+                // `whites` from tone version 29, `phone_defaults`).
+                whites: adjustments.global.whites
+                    + if adjustments.global.phone_defaults != 0 {
+                        rawtonic_engine::baseline_exposure::PHONE_WHITES
+                    } else {
+                        0.0
+                    },
                 aspect_ratio,
                 gathered: u32::from(!whole_photo),
                 source_width: width,
