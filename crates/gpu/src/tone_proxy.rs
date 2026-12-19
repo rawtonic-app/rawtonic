@@ -12,10 +12,16 @@
 //! Whites and Blacks are cached, so dragging Whites, Blacks or any later
 //! control does not measure again.
 //!
+//! The same render gives tone version 30's base median (engine
+//! `highlights_shadows::gate`): the median luminance of the photo with the
+//! tone stage left out (`ToneProxyMeasures`), from the probe's blue channel.
+//!
 //! Derived from WHITES1B's tone proxy (`648ca91d2`, 512 px quantiles).
 
 use crate::gpu_processing::GpuContext;
-use crate::image_processing::{AllAdjustments, PreparedAdjustments, WHITES_BLACKS_PROBE};
+use crate::image_processing::{
+    AllAdjustments, PreparedAdjustments, ToneProxyMeasures, WHITES_BLACKS_PROBE,
+};
 use bytemuck::{Pod, Zeroable};
 use image::{DynamicImage, GenericImageView, Rgb32FImage};
 use rawtonic_rawdecode::gpu_submit;
@@ -41,12 +47,11 @@ pub fn dims(width: u32, height: u32) -> (u32, u32) {
     )
 }
 
-/// Whether `adjustments` uses tone version 29's Whites or Blacks and its
-/// tables are not built yet.
+/// Whether `adjustments` uses tone version 29's Whites or Blacks or tone
+/// version 30's Highlights or Shadows and their measures are not set yet
+/// (`AllAdjustments::needs_tone_proxy`).
 pub fn needs_proxy(adjustments: &AllAdjustments) -> bool {
-    adjustments.whites_blacks[0] < 0.5
-        && adjustments.global.output_space[3] != WHITES_BLACKS_PROBE
-        && adjustments.whites_blacks_v29()
+    adjustments.needs_tone_proxy()
 }
 
 /// The proxy render's adjustments: the photo's own with Whites and Blacks
@@ -104,6 +109,26 @@ pub fn proxy_key(proxy: &PreparedAdjustments) -> u64 {
     proxy.whole_blur_radius.hash(&mut hasher);
     proxy.specialized_export.hash(&mut hasher);
     hasher.finish()
+}
+
+/// The measures of a `WHITES_BLACKS_PROBE` readback (16-bit RGBA): the
+/// anchors from red and green, the base median from blue where the probe
+/// wrote it (tone version 30; all zero otherwise, then `None` and the shader
+/// keeps its estimate from the key median).
+pub fn measures_from_u16_rgba(pixels: &[u16]) -> Option<ToneProxyMeasures> {
+    let anchors = anchors_from_u16_rgba(pixels)?;
+    let mut blue: Vec<u16> = pixels.as_chunks::<4>().0.iter().map(|px| px[2]).collect();
+    let base_median = if blue.iter().any(|&b| b != 0) {
+        let mid = blue.len() / 2;
+        let (_, median, _) = blue.select_nth_unstable(mid);
+        Some(f64::from(*median) / 65535.0)
+    } else {
+        None
+    };
+    Some(ToneProxyMeasures {
+        anchors: Some(anchors),
+        base_median,
+    })
 }
 
 /// `H` and `T` from a `WHITES_BLACKS_PROBE` readback (16-bit RGBA: the
@@ -200,26 +225,29 @@ pub struct ToneProxyInput {
     pub height: u32,
 }
 
-/// Per source (`GpuImageCache`): its downsampled input and the anchors of
+/// Per source (`GpuImageCache`): its downsampled input and the measures of
 /// the last proxy renders.
 #[derive(Default)]
 pub struct ToneProxyCache {
     pub input: Option<ToneProxyInput>,
-    entries: Vec<(u64, (f64, f64))>,
+    entries: Vec<(u64, ToneProxyMeasures)>,
 }
 
 impl ToneProxyCache {
-    pub fn get(&mut self, key: u64) -> Option<(f64, f64)> {
+    pub fn get(&mut self, key: u64) -> Option<ToneProxyMeasures> {
         get_entry(&mut self.entries, key)
     }
 
-    pub fn insert(&mut self, key: u64, anchors: (f64, f64)) {
-        insert_entry(&mut self.entries, key, anchors);
+    pub fn insert(&mut self, key: u64, measures: ToneProxyMeasures) {
+        insert_entry(&mut self.entries, key, measures);
     }
 }
 
 /// The most recent first: a hit moves to the front.
-pub fn get_entry(entries: &mut Vec<(u64, (f64, f64))>, key: u64) -> Option<(f64, f64)> {
+pub fn get_entry(
+    entries: &mut Vec<(u64, ToneProxyMeasures)>,
+    key: u64,
+) -> Option<ToneProxyMeasures> {
     let pos = entries.iter().position(|(k, _)| *k == key)?;
     let entry = entries.remove(pos);
     entries.insert(0, entry);
@@ -228,9 +256,13 @@ pub fn get_entry(entries: &mut Vec<(u64, (f64, f64))>, key: u64) -> Option<(f64,
 
 /// Adds or refreshes `key` at the front, keeping at most
 /// `MAX_CACHE_ENTRIES`.
-pub fn insert_entry(entries: &mut Vec<(u64, (f64, f64))>, key: u64, anchors: (f64, f64)) {
+pub fn insert_entry(
+    entries: &mut Vec<(u64, ToneProxyMeasures)>,
+    key: u64,
+    measures: ToneProxyMeasures,
+) {
     entries.retain(|(k, _)| *k != key);
-    entries.insert(0, (key, anchors));
+    entries.insert(0, (key, measures));
     entries.truncate(MAX_CACHE_ENTRIES);
 }
 
@@ -435,6 +467,19 @@ mod tests {
             rawtonic_engine::whites_blacks::anchors(&lumas).unwrap()
         );
         assert!(h > 99.0 && t == 0.0, "{h} {t}");
+        // Blue all zero: no base median.
+        assert_eq!(
+            measures_from_u16_rgba(&pack(&lumas)).unwrap().base_median,
+            None
+        );
+        // Blue holds the base luminance: its median.
+        let mut packed = pack(&lumas);
+        for (i, px) in packed.chunks_mut(4).enumerate() {
+            px[2] = (i * 60) as u16;
+        }
+        let measures = measures_from_u16_rgba(&packed).unwrap();
+        assert_eq!(measures.anchors, Some((h, t)));
+        assert_eq!(measures.base_median, Some(500.0 * 60.0 / 65535.0));
     }
 
     #[test]
@@ -489,12 +534,16 @@ mod tests {
     #[test]
     fn the_cache_keeps_the_most_recent_entries() {
         let mut cache = ToneProxyCache::default();
+        let measures = |i: u64| ToneProxyMeasures {
+            anchors: Some((i as f64, 0.5)),
+            base_median: Some(0.1),
+        };
         for i in 0..10u64 {
-            cache.insert(i, (i as f64, 0.5));
+            cache.insert(i, measures(i));
         }
         assert_eq!(cache.get(0), None);
         assert_eq!(cache.get(1), None);
-        assert_eq!(cache.get(2), Some((2.0, 0.5)));
-        assert_eq!(cache.get(9), Some((9.0, 0.5)));
+        assert_eq!(cache.get(2), Some(measures(2)));
+        assert_eq!(cache.get(9), Some(measures(9)));
     }
 }

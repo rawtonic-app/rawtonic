@@ -100,4 +100,10 @@ describe('toneVersionAfterReset', () => {
     expect(toneVersionAfterReset([layer({ blacks: -20 })], 28, 29)).toBe(28);
     expect(toneVersionAfterReset([layer({ whites: -20, blacks: 30 })], 28, 29)).toBe(29);
   });
+  it("keeps the photo's version where a layer lowers Highlights or raises Shadows across version 30", () => {
+    // Version 30 corrects lowered Highlights and raised Shadows by the pixel's tone.
+    expect(toneVersionAfterReset([layer({ highlights: -20 })], 29, 30)).toBe(29);
+    expect(toneVersionAfterReset([layer({ shadows: 20 })], 29, 30)).toBe(29);
+    expect(toneVersionAfterReset([layer({ highlights: 20, shadows: -20, whites: -10 })], 29, 30)).toBe(30);
+  });
 });

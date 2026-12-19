@@ -125,6 +125,11 @@ override CLARITY_LOWER: bool = false;
 // (gpu_processing.rs `WHITES_BLACKS_V29_FEATURE`); the other pipelines,
 // which pass no value, keep them.
 override WHITES_BLACKS_V29: bool = true;
+// Tone version 30's lowered Highlights and raised Shadows (`hlsh_v30_gain_ev`,
+// `hlsh_v30_strength`), compiled into display variants only for recipes that
+// use them (gpu_processing.rs `HLSH_V30_FEATURE`); the other pipelines, which
+// pass no value, keep them.
+override HLSH_V30: bool = true;
 // Lowered Dehaze of `dehazeVersion` 2 (`apply_dehaze_lower_v2`), for the
 // same reason (gpu_processing.rs `DEHAZE_V2_FEATURE`).
 override DEHAZE_V2: bool = false;
@@ -571,6 +576,11 @@ struct AllAdjustments {
     // whites_blacks.rs), y and z the anchors H and T, w the push to white's
     // ramp at H + TOP_REACH (engine `top_cap`).
     whites_blacks: vec4<f32>,
+    // Tone version 30's Highlights/Shadows (`hlsh_v30_weights`): x = 1 when
+    // y holds the photo's `raised` (engine `highlights_shadows::gate`), from
+    // the median display luminance z of its rendering with the tone sliders
+    // at 0 (rawtonic_gpu::tone_proxy).
+    highlights_shadows: vec4<f32>,
     // L* 0…100 in steps of 0.1: x = Whites +50, y = Whites +100,
     // z = Blacks −50, w = Blacks −100 (shifts in L*).
     whites_blacks_table: array<vec4<f32>, 1001>,
@@ -2844,11 +2854,13 @@ fn display_whites_blacks(color: vec3<f32>, t_whites: f32, t_blacks: f32, is_raw:
 // `WHITES_BLACKS_PROBE`): the tone-mapped colour's luminance (channels
 // clipped to the sRGB cube, Rec. 709 weights) as exact f32 bits, the low
 // and high 16 bits in red and green.
-fn whites_blacks_probe_pixel(display: vec3<f32>) -> vec4<f32> {
+// Blue carries tone version 30's base luminance `base_y` (0 where it is not
+// measured; rawtonic_gpu::tone_proxy, engine `highlights_shadows::gate`).
+fn whites_blacks_probe_pixel(display: vec3<f32>, base_y: f32) -> vec4<f32> {
     let lin = srgb_to_linear(clamp(display, vec3<f32>(0.0), vec3<f32>(1.0)));
     let y = clamp(dot(lin, vec3<f32>(0.2126729, 0.7151522, 0.0721750)), 0.0, 1.0);
     let bits = bitcast<u32>(y);
-    return vec4<f32>(f32(bits & 0xffffu) / 65535.0, f32(bits >> 16u) / 65535.0, 0.0, 1.0);
+    return vec4<f32>(f32(bits & 0xffffu) / 65535.0, f32(bits >> 16u) / 65535.0, clamp(base_y, 0.0, 1.0), 1.0);
 }
 
 // The photo's default rendering at a pixel (tone version 29's change
@@ -2965,6 +2977,147 @@ fn whites_blacks_v29(rgb: vec3<f32>, change: vec3<f32>, sliders: vec2<f32>) -> v
     );
     let mapped = linear_to_srgb(vec3<f32>(luma_of_lstar(out_l.r), luma_of_lstar(out_l.g), luma_of_lstar(out_l.b)));
     return carry_beyond_srgb(rgb, clipped, mapped);
+}
+
+// Tone version 30: lowered Highlights and raised Shadows on the RAW look
+// (engine highlights_shadows.rs, the model of study HLSH1 variant L; notes:
+// benchmark-results/hlsh1-2026-12-19). Step A weakens Highlights' change in
+// display L* to m times (`hlsh_v30_strength`) where raised Exposure
+// brightened the photo; step B multiplies the look's finished colour, after tone version
+// 29's Whites and Blacks, by 2^e(x) (`hlsh_v30_gain_ev`), x the pixel's L*
+// with the tone stage left out (`hlsh_v30_tone`). e(x) per Exposure anchor
+// (0, +2, −2 EV) = h · HL + s · SH + h · s · INT on the knots below (EV at
+// L* 0, 5, …, 100; Shadows' own curves are zero at ±2 EV), h and s the
+// lowered Highlights' and raised Shadows' slider shares.
+const HLSH_HL_E0 = array<f32, 21>(0.0, -0.145, -0.169, -0.225, -0.284, -0.322, -0.289, -0.286, -0.305, -0.293, -0.268, -0.222, -0.205, -0.199, -0.181, -0.133, -0.062, 0.008, -0.028, -0.044, 0.0);
+const HLSH_SH_E0 = array<f32, 21>(0.0, -0.083, -0.056, -0.188, -0.21, -0.172, -0.147, -0.051, 0.028, 0.016, -0.006, -0.002, 0.018, 0.041, 0.047, 0.038, 0.027, 0.023, 0.026, 0.014, 0.0);
+const HLSH_INT_E0 = array<f32, 21>(0.0, 0.131, 0.062, 0.197, 0.231, 0.182, 0.086, 0.031, 0.048, 0.083, 0.102, 0.108, 0.123, 0.137, 0.136, 0.122, 0.118, 0.081, 0.071, 0.062, 0.0);
+const HLSH_HL_EP2 = array<f32, 21>(0.0, 0.111, 0.036, 0.008, -0.007, -0.013, -0.018, -0.023, -0.018, 0.001, 0.013, 0.005, -0.006, 0.012, 0.038, 0.042, 0.038, 0.058, 0.064, 0.03, 0.0);
+const HLSH_INT_EP2 = array<f32, 21>(0.0, -0.232, -0.147, -0.111, -0.091, -0.08, -0.071, -0.062, -0.052, -0.018, 0.008, 0.013, 0.022, 0.037, 0.044, 0.029, 0.012, -0.022, -0.043, -0.029, 0.0);
+const HLSH_HL_EM2 = array<f32, 21>(0.0, -0.308, -0.27, -0.335, -0.381, -0.423, -0.453, -0.471, -0.49, -0.513, -0.544, -0.563, -0.578, -0.604, -0.638, -0.666, -0.653, -0.668, -0.588, -0.56, -0.587);
+const HLSH_INT_EM2 = array<f32, 21>(0.0, 0.24, 0.042, 0.045, 0.048, 0.045, 0.038, 0.028, 0.02, 0.015, 0.012, 0.008, 0.004, 0.002, 0.001, 0.039, 0.11, 0.14, 0.138, 0.132, 0.125);
+const HLSH_STRENGTH_DROP: f32 = 0.5;
+
+fn hlsh_v30_on(is_raw: u32) -> bool {
+    return HLSH_V30 && is_raw == 1u && base_look_is_camera_raw() && adjustments.global.tone_version > 29.5;
+}
+
+// The Exposure anchors' weights (w0, w+2, w−2) at Exposure `ev` (engine
+// `exposure_weights`): linear up to ±2 EV, the +2 anchor gated by the
+// photo's `raised` (how bright its rendering at the photo's Exposure is,
+// measured by the renderer: `highlights_shadows.y`), the −2 anchor by
+// 1 − raised. Without that measure (a window rendered on its own) HLFIX1's
+// estimate from the key median stands in (`lifted_midtone_weight`).
+fn hlsh_v30_weights(ev: f32) -> vec3<f32> {
+    var raised = smoothstep(0.09, 0.18, adjustments.global.image_key_median * exp2(adjustments.global.baseline_exposure + ev));
+    if (adjustments.highlights_shadows.x > 0.5) {
+        raised = adjustments.highlights_shadows.y;
+    }
+    let wp = clamp(ev * 0.5, 0.0, 1.0) * raised;
+    let wn = clamp(-ev * 0.5, 0.0, 1.0) * (1.0 - raised);
+    return vec3<f32>(1.0 - wp - wn, wp, wn);
+}
+
+// Lowered Highlights' share h (0…1) of the renderer's Highlights.
+fn hlsh_v30_highlights(t_highlights: f32) -> f32 {
+    return clamp(-t_highlights / HL_K100, 0.0, 1.0);
+}
+
+const HLSH_SHADOWS_AMOUNT = array<f32, 5>(0.0, 35.4, 61.0, 83.0, 100.0);
+const HLSH_SHADOWS_PACE = array<f32, 5>(1.61, 1.19, 0.95, 0.77, 0.58);
+
+// Raised Shadows' slider share s (0…1) of the renderer's Shadows: the
+// inverse of engine `shadows_amount_v21` (a monotone cubic Hermite through
+// (0, 0), (25, 35.4), (50, 61), (75, 83), (100, 100)).
+fn hlsh_v30_shadows(t_shadows: f32) -> f32 {
+    let y = clamp(t_shadows * 120.0, 0.0, 100.0);
+    if (y <= 0.0) {
+        return 0.0;
+    }
+    if (y >= 100.0) {
+        return 1.0;
+    }
+    var seg = 3u;
+    if (y < 35.4) {
+        seg = 0u;
+    } else if (y < 61.0) {
+        seg = 1u;
+    } else if (y < 83.0) {
+        seg = 2u;
+    }
+    let y0 = HLSH_SHADOWS_AMOUNT[seg];
+    let y1 = HLSH_SHADOWS_AMOUNT[seg + 1u];
+    let m0 = HLSH_SHADOWS_PACE[seg] * 25.0;
+    let m1 = HLSH_SHADOWS_PACE[seg + 1u] * 25.0;
+    var t = clamp((y - y0) / (y1 - y0), 0.0, 1.0);
+    for (var i = 0u; i < 6u; i = i + 1u) {
+        let t2 = t * t;
+        let t3 = t2 * t;
+        let f = (2.0 * t3 - 3.0 * t2 + 1.0) * y0
+            + (t3 - 2.0 * t2 + t) * m0
+            + (-2.0 * t3 + 3.0 * t2) * y1
+            + (t3 - t2) * m1;
+        let df = (6.0 * t2 - 6.0 * t) * (y0 - y1)
+            + (3.0 * t2 - 4.0 * t + 1.0) * m0
+            + (3.0 * t2 - 2.0 * t) * m1;
+        t = clamp(t - (f - y) / max(df, 1e-4), 0.0, 1.0);
+    }
+    return (f32(seg) + t) * 0.25;
+}
+
+// Step A as a display-linear luminance gain: Highlights' change in display
+// L*, from `lb` (the look's colour without Highlights) to `la` (with them),
+// taken m = 1 − 0.5 · h · w+2 times (engine `highlights_strength`), where
+// the study measured it.
+fn hlsh_v30_strength(la: f32, lb: f32, t_highlights: f32, ev: f32) -> f32 {
+    let m = 1.0 - HLSH_STRENGTH_DROP * hlsh_v30_highlights(t_highlights) * hlsh_v30_weights(ev).y;
+    if (m >= 1.0 || la <= 0.05) {
+        return 1.0;
+    }
+    return luma_of_lstar(lb + m * (la - lb)) / luma_of_lstar(la);
+}
+
+// Step B's x: the L* of the luminance of the look's display colour (clipped
+// to the sRGB cube) of `pre_tone`, the colour entering the tone stage, as
+// `main` renders it with the tone stage, Highlights and the colour controls
+// left out.
+fn hlsh_v30_tone(pre_tone: vec3<f32>, t_whites: f32, t_blacks: f32, is_raw: u32, t_clarity: f32, t_dehaze: f32) -> f32 {
+    let display = look_finish(display_whites_blacks(
+        camera_raw_tonemap(pre_tone * exp2(adjustments.global.baseline_exposure)),
+        t_whites, t_blacks, is_raw), is_raw, 0.0, t_clarity, t_dehaze);
+    return lstar_of_luma(get_luma(srgb_to_linear(clamp(display, vec3<f32>(0.0), vec3<f32>(1.0)))));
+}
+
+// Step B's gain in EV at L* `x` (engine `gain_ev`).
+fn hlsh_v30_gain_ev(x: f32, t_highlights: f32, t_shadows: f32, ev: f32) -> f32 {
+    let h = hlsh_v30_highlights(t_highlights);
+    let s = hlsh_v30_shadows(t_shadows);
+    let w = hlsh_v30_weights(ev);
+    let p = clamp(x, 0.0, 100.0) * 0.2;
+    let i = min(u32(p), 19u);
+    let t = p - f32(i);
+    let hs = h * s;
+    let e0 = h * mix(HLSH_HL_E0[i], HLSH_HL_E0[i + 1u], t)
+        + s * mix(HLSH_SH_E0[i], HLSH_SH_E0[i + 1u], t)
+        + hs * mix(HLSH_INT_E0[i], HLSH_INT_E0[i + 1u], t);
+    let ep2 = h * mix(HLSH_HL_EP2[i], HLSH_HL_EP2[i + 1u], t)
+        + hs * mix(HLSH_INT_EP2[i], HLSH_INT_EP2[i + 1u], t);
+    let em2 = h * mix(HLSH_HL_EM2[i], HLSH_HL_EM2[i + 1u], t)
+        + hs * mix(HLSH_INT_EM2[i], HLSH_INT_EM2[i + 1u], t);
+    return w.x * e0 + w.y * ep2 + w.z * em2;
+}
+
+// Step B's gain of the pixel (`main` sets it; 1 elsewhere), for the looks
+// that read the scene colour too (`hlsh_v30_apply`).
+var<private> hlsh_gain: f32 = 1.0;
+
+// The display colour `rgb` with its linear value multiplied by `hlsh_gain`
+// (channels beyond the sRGB cube keep their sign; the output clips).
+fn hlsh_v30_apply(rgb: vec3<f32>) -> vec3<f32> {
+    if (!HLSH_V30 || hlsh_gain == 1.0) {
+        return rgb;
+    }
+    return encode_signed(decode_signed(rgb) * hlsh_gain);
 }
 
 // Tone version 10: lowered Whites keeps the bright areas' texture, as
@@ -12991,7 +13144,7 @@ fn bw_scene_look(display: vec3<f32>, scene: vec3<f32>, t_blacks: f32, is_raw: u3
     // white, which drops that grading's tint with or without a look (as
     // before lutVersion 3); the look reads the plain grey there too.
     let look = sample_lut_tetrahedral(lut_table_input(linear_to_vlog(vec3<f32>(scene_grey))));
-    return lut_amount(grey, scene_look_black_point(look, t_blacks, is_raw, wb, wb_change), adjustments.global.lut_intensity);
+    return lut_amount(grey, hlsh_v30_apply(scene_look_black_point(look, t_blacks, is_raw, wb, wb_change)), adjustments.global.lut_intensity);
 }
 
 // `lutVersion` 4 (`SCENE_LOOK_FIRST`): a built-in look on a colour photo.
@@ -13003,7 +13156,7 @@ fn bw_scene_look(display: vec3<f32>, scene: vec3<f32>, t_blacks: f32, is_raw: u3
 // (notes: benchmark-results/lookgr1-2026-12-07).
 fn colour_scene_look(display: vec3<f32>, scene: vec3<f32>, t_blacks: f32, is_raw: u32, wb: vec2<f32>, wb_change: vec3<f32>) -> vec3<f32> {
     let look = sample_lut_tetrahedral(lut_table_input(linear_to_vlog(scene)));
-    return lut_amount(display, scene_look_black_point(look, t_blacks, is_raw, wb, wb_change), adjustments.global.lut_intensity);
+    return lut_amount(display, hlsh_v30_apply(scene_look_black_point(look, t_blacks, is_raw, wb, wb_change)), adjustments.global.lut_intensity);
 }
 
 fn apply_glow_bloom(
@@ -14385,6 +14538,12 @@ fn main(
     var wb_change = vec3<f32>(0.0);
     var wb_default_l = vec3<f32>(0.0);
     var wb_sliders = vec2<f32>(0.0);
+    // Tone version 30's x reads the colour entering the tone stage
+    // (`hlsh_v30_tone`).
+    var hlsh_pre_tone = vec3<f32>(0.0);
+    // Step A's L* of the colour before Highlights as the look renders it
+    // (`hlsh_v30_tone`); negative where step A does not act.
+    var hlsh_hl_base = -1.0;
     // (`WHITES_BLACKS_V29` here too, so variants without it compile none of it.)
     if (WHITES_BLACKS_V29 && whites_blacks_v29_on(is_raw)) {
         wb_whites = max(t_whites, 0.0);
@@ -14561,6 +14720,7 @@ fn main(
         composite_rgb_linear = apply_white_balance(composite_rgb_linear, t_temperature, t_tint);
     }
     composite_rgb_linear = apply_centre_tonal_and_color(composite_rgb_linear, adjustments.global.centre, absolute_coord_i);
+    hlsh_pre_tone = composite_rgb_linear;
     if (ENABLE_TONE) {
         var wide_luma = 0.0;
         // The tonal blur the tone stage reads; tone version 25 scales it
@@ -14630,7 +14790,15 @@ fn main(
     }
     if (ENABLE_HIGHLIGHTS) {
         if (HIGHLIGHTS_V14 && adjustments.global.tone_version > 13.5) {
+            let hl_before = composite_rgb_linear;
             composite_rgb_linear = apply_highlights_adjustment_v14(composite_rgb_linear, absolute_coord_i, scale, is_raw, t_highlights, lifted_ev, lift_weight, shoulder_amount);
+            // Tone version 30's step A compares with the colour before
+            // Highlights. (The colour after them with their luminance ratio
+            // taken back is lighter where Highlights pull a bright channel
+            // in more than the others: the tone map clips less of it.)
+            if (HLSH_V30 && hlsh_v30_on(is_raw) && t_highlights < 0.0 && t_exposure > 0.0) {
+                hlsh_hl_base = hlsh_v30_tone(hl_before, t_whites, t_blacks, is_raw, t_clarity, t_dehaze);
+            }
         } else {
             composite_rgb_linear = apply_highlights_adjustment(composite_rgb_linear, absolute_coord_i, scale, is_raw, t_highlights);
         }
@@ -14746,10 +14914,18 @@ fn main(
     }
     default_tonemapped = look_finish(default_tonemapped, is_raw, shoulder_amount, t_clarity, t_dehaze);
     if (adjustments.global.tonemapper_mode >= 2u && is_raw == 1u) {
+        // Tone version 30's step A compares with the look's colour here.
+        let hlsh_look = default_tonemapped;
         // The photo's luminance with tone version 29's Whites and Blacks at
         // 0, for their anchors (`whites_blacks_probe_pixel`).
+        // With tone version 30 also the luminance of step B's x, whose
+        // median gives the photo's `raised` (`highlights_shadows.y`).
         if (adjustments.global.output_space.w == WHITES_BLACKS_PROBE) {
-            textureStore(output_texture, id.xy, whites_blacks_probe_pixel(default_tonemapped));
+            var base_y = 0.0;
+            if (HLSH_V30 && hlsh_v30_on(is_raw)) {
+                base_y = luma_of_lstar(hlsh_v30_tone(hlsh_pre_tone, t_whites, t_blacks, is_raw, t_clarity, t_dehaze));
+            }
+            textureStore(output_texture, id.xy, whites_blacks_probe_pixel(default_tonemapped, base_y));
             return;
         }
         if (WHITES_BLACKS_V29 && ENABLE_TONE && (wb_whites > 0.0 || wb_blacks < 0.0)) {
@@ -14763,6 +14939,19 @@ fn main(
             }
             wb_change = before_colour - wb_default_l;
             default_tonemapped = whites_blacks_v29(default_tonemapped, wb_change, wb_sliders);
+        }
+        // Tone version 30's step B, after Whites and Blacks; the looks that
+        // read the scene colour take the same gain (`hlsh_v30_apply`).
+        if (HLSH_V30 && hlsh_v30_on(is_raw) && (t_highlights < 0.0 || t_shadows > 0.0)) {
+            hlsh_gain = exp2(hlsh_v30_gain_ev(
+                hlsh_v30_tone(hlsh_pre_tone, t_whites, t_blacks, is_raw, t_clarity, t_dehaze),
+                t_highlights, t_shadows, t_exposure));
+            // Step A: Highlights' change from the colour before them.
+            if (hlsh_hl_base >= 0.0) {
+                let la = lstar_of_luma(get_luma(srgb_to_linear(clamp(hlsh_look, vec3<f32>(0.0), vec3<f32>(1.0)))));
+                hlsh_gain *= hlsh_v30_strength(la, hlsh_hl_base, t_highlights, t_exposure);
+            }
+            default_tonemapped = hlsh_v30_apply(default_tonemapped);
         }
     }
     var range_view = -1.0;
@@ -14870,6 +15059,7 @@ fn main(
                 lut_color = blacks_v9_black_point(lut_color, clamp(-t_blacks * 0.4, 0.0, 1.0));
             }
         }
+        lut_color = hlsh_v30_apply(lut_color);
         base_srgb = lut_amount(default_tonemapped, lut_color, adjustments.global.lut_intensity);
     } else {
         base_srgb = default_tonemapped;

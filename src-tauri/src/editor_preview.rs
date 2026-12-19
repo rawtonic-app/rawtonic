@@ -2941,18 +2941,20 @@ fn preview_tone_proxy_source(
     (Arc::clone(final_preview_base), base_preparation_key)
 }
 
-/// The open photograph's tone version 29 anchor source, downsampled
-/// (`rawtonic_gpu::tone_proxy`), and the anchors of its recent recipe
-/// states before Whites and Blacks.
+/// The open photograph's tone proxy source, downsampled
+/// (`rawtonic_gpu::tone_proxy`), and the measures (tone version 29's
+/// anchors, tone version 30's base median) of its recent recipe states
+/// before Whites and Blacks.
 pub(crate) struct ToneProxySessionCache {
     base: std::sync::Weak<DynamicImage>,
     preparation_key: u64,
     proxy_image: Arc<DynamicImage>,
-    entries: Vec<(u64, (f64, f64))>,
+    entries: Vec<(u64, rawtonic_engine::image_processing::ToneProxyMeasures)>,
 }
 
-/// Builds tone version 29's Whites/Blacks tables of `adjustments` from the
-/// anchors of `base_image` (the whole photograph), measured once per
+/// Builds tone version 29's Whites/Blacks tables (and tone version 30's
+/// `raised`) of `adjustments` from the tone proxy measures of `base_image`
+/// (the whole photograph), measured once per
 /// recipe state before Whites and Blacks: dragging Whites, Blacks or a
 /// later control, panning or zooming to 100 % reuses them. A drag frame
 /// (`is_interactive`) of another state takes the latest anchors instead of
@@ -2984,12 +2986,13 @@ fn ensure_preview_tone_proxy(
             Some(cache)
                 if cache.preparation_key == preparation_key && cache.base.ptr_eq(&base_weak) =>
             {
-                if let Some((h, t)) = rawtonic_gpu::tone_proxy::get_entry(&mut cache.entries, key) {
-                    adjustments.uniforms.set_whites_blacks_anchors(h, t);
+                if let Some(measures) = rawtonic_gpu::tone_proxy::get_entry(&mut cache.entries, key)
+                {
+                    adjustments.uniforms.set_tone_proxy(measures);
                     return Ok(());
                 }
-                if let Some(&(_, (h, t))) = cache.entries.first().filter(|_| is_interactive) {
-                    adjustments.uniforms.set_whites_blacks_anchors(h, t);
+                if let Some(&(_, measures)) = cache.entries.first().filter(|_| is_interactive) {
+                    adjustments.uniforms.set_tone_proxy(measures);
                     return Ok(());
                 }
                 Some(Arc::clone(&cache.proxy_image))
@@ -2999,7 +3002,7 @@ fn ensure_preview_tone_proxy(
     };
     let proxy_image = existing_proxy
         .unwrap_or_else(|| Arc::new(rawtonic_gpu::tone_proxy::area_downsample_cpu(base_image)));
-    let anchors = gpu_processing::measure_tone_proxy_for_image(
+    let measures = gpu_processing::measure_tone_proxy_for_image(
         context,
         &gpu.processor,
         &proxy_image,
@@ -3015,20 +3018,18 @@ fn ensure_preview_tone_proxy(
         Some(cache)
             if cache.preparation_key == preparation_key && cache.base.ptr_eq(&base_weak) =>
         {
-            rawtonic_gpu::tone_proxy::insert_entry(&mut cache.entries, key, anchors);
+            rawtonic_gpu::tone_proxy::insert_entry(&mut cache.entries, key, measures);
         }
         _ => {
             *guard = Some(ToneProxySessionCache {
                 base: base_weak,
                 preparation_key,
                 proxy_image,
-                entries: vec![(key, anchors)],
+                entries: vec![(key, measures)],
             });
         }
     }
-    adjustments
-        .uniforms
-        .set_whites_blacks_anchors(anchors.0, anchors.1);
+    adjustments.uniforms.set_tone_proxy(measures);
     Ok(())
 }
 

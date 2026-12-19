@@ -4722,7 +4722,7 @@ struct FlareParams {
     _pad: [u32; 2],
 }
 
-const PREVIEW_PIPELINE_COUNT: usize = 1 << 44;
+const PREVIEW_PIPELINE_COUNT: usize = 1 << 45;
 /// The measured noise level above which the luminance noise reduction's
 /// edge-preserving pass fades in (shader.wgsl `LUMA_NR_EDGE_NOISE.x`).
 /// Exports of quieter photos, and of recipes without luminance noise
@@ -4956,6 +4956,11 @@ const CLARITY_LOWER_FEATURE: usize = 1 << 42;
 /// shader `whites_blacks_v29`), compiled only for recipes that use them so
 /// other recipes keep their bits and the display variants their size.
 const WHITES_BLACKS_V29_FEATURE: usize = 1 << 43;
+/// Lowered Highlights and raised Shadows of tone version 30 (`HLSH_V30`,
+/// shader `hlsh_v30_gain_ev`, `hlsh_v30_strength`), compiled only for
+/// recipes that use them so other recipes keep their bits and the display
+/// variants their size.
+const HLSH_V30_FEATURE: usize = 1 << 44;
 
 /// Slots per page of a [`VariantTable`]: features that differ only in the
 /// low bits (detail, noise reduction, tone, relight, sharpening responses)
@@ -6831,6 +6836,13 @@ fn whites_blacks_v29(adjustments: &AllAdjustments) -> bool {
     adjustments.whites_blacks_v29()
 }
 
+/// Whether the recipe lowers Highlights or raises Shadows under the Camera
+/// Raw look with tone version 30's correction, on the photo or a layer
+/// (`HLSH_V30`).
+fn hlsh_v30(adjustments: &AllAdjustments) -> bool {
+    adjustments.highlights_shadows_v30()
+}
+
 /// Whether the recipe lowers Dehaze with dehaze version 2's response, on the
 /// photo or a layer (`DEHAZE_V2`).
 fn dehaze_v2(adjustments: &AllAdjustments) -> bool {
@@ -7280,6 +7292,11 @@ fn preview_features(adjustments: &AllAdjustments) -> usize {
         }
         | if whites_blacks_v29(adjustments) {
             WHITES_BLACKS_V29_FEATURE
+        } else {
+            0
+        }
+        | if hlsh_v30(adjustments) {
+            HLSH_V30_FEATURE
         } else {
             0
         }
@@ -9267,6 +9284,7 @@ fn variant_constants(
         ("STRUCTURE_V4", ((features >> 41) & 1) as f64),
         ("CLARITY_LOWER", ((features >> 42) & 1) as f64),
         ("WHITES_BLACKS_V29", ((features >> 43) & 1) as f64),
+        ("HLSH_V30", ((features >> 44) & 1) as f64),
     ];
     if deferred {
         constants.push(("DEFER_OUTPUT", 1.0));
@@ -12976,7 +12994,8 @@ impl GpuProcessor {
         Ok((pixels.remove(0), out_width, out_height, x, y))
     }
 
-    /// Tone version 29's Whites/Blacks anchors `(H, T)` of `adjustments`,
+    /// The tone proxy measures of `adjustments` (tone version 29's
+    /// Whites/Blacks anchors `(H, T)`, tone version 30's base median),
     /// measured on an already downsampled proxy source (`pw` × `ph`).
     fn measure_tone_proxy_on_proxy_view(
         &self,
@@ -12984,7 +13003,7 @@ impl GpuProcessor {
         pw: u32,
         ph: u32,
         adjustments: &crate::image_processing::PreparedAdjustments,
-    ) -> Result<(f64, f64), String> {
+    ) -> Result<crate::image_processing::ToneProxyMeasures, String> {
         let proxy = crate::tone_proxy::build_proxy_adjustments(adjustments);
         let (pixels, ..) = self.run_in_window(
             proxy_view,
@@ -13012,7 +13031,7 @@ impl GpuProcessor {
         let RenderedPixels::U16(pixels) = pixels else {
             return Err("The Whites/Blacks anchor render returned no 16-bit pixels.".to_string());
         };
-        crate::tone_proxy::anchors_from_u16_rgba(&pixels)
+        crate::tone_proxy::measures_from_u16_rgba(&pixels)
             .ok_or_else(|| "The Whites/Blacks anchor render has no finite pixel.".to_string())
     }
 
@@ -13022,7 +13041,7 @@ impl GpuProcessor {
         &self,
         image: &DynamicImage,
         adjustments: &crate::image_processing::PreparedAdjustments,
-    ) -> Result<(f64, f64), String> {
+    ) -> Result<crate::image_processing::ToneProxyMeasures, String> {
         let input = self.upload_tone_proxy(&crate::tone_proxy::area_downsample_cpu(image))?;
         self.measure_tone_proxy_on_proxy_view(&input.view, input.width, input.height, adjustments)
     }
@@ -13059,7 +13078,7 @@ impl GpuProcessor {
         height: u32,
         adjustments: &crate::image_processing::PreparedAdjustments,
         cached: Option<&mut crate::tone_proxy::ToneProxyCache>,
-    ) -> Result<(f64, f64), String> {
+    ) -> Result<crate::image_processing::ToneProxyMeasures, String> {
         let (pw, ph) = crate::tone_proxy::dims(width, height);
         if (pw, ph) == (width, height) {
             return self.measure_tone_proxy_on_proxy_view(input_view, pw, ph, adjustments);
@@ -13102,21 +13121,21 @@ impl GpuProcessor {
         let key =
             crate::tone_proxy::proxy_key(&crate::tone_proxy::build_proxy_adjustments(adjustments));
         let proxy_cache = cache.tone_proxy.get_or_insert_default();
-        let (h, t) = match proxy_cache.get(key) {
-            Some(anchors) => anchors,
+        let measures = match proxy_cache.get(key) {
+            Some(measures) => measures,
             None => {
-                let anchors = self.measure_tone_proxy_from_view(
+                let measures = self.measure_tone_proxy_from_view(
                     &cache.texture_view,
                     cache.width,
                     cache.height,
                     adjustments,
                     Some(&mut **proxy_cache),
                 )?;
-                proxy_cache.insert(key, anchors);
-                anchors
+                proxy_cache.insert(key, measures);
+                measures
             }
         };
-        adjustments.uniforms.set_whites_blacks_anchors(h, t);
+        adjustments.uniforms.set_tone_proxy(measures);
         Ok(())
     }
 
@@ -13179,14 +13198,14 @@ impl GpuProcessor {
         // not measure the anchors measures them here; a window cannot
         // (they belong to the whole photo) and renders without.
         if whole_photo && crate::tone_proxy::needs_proxy(&request.adjustments.uniforms) {
-            let (h, t) = self.measure_tone_proxy_from_view(
+            let measures = self.measure_tone_proxy_from_view(
                 input_texture_view,
                 width,
                 height,
                 &request.adjustments,
                 None,
             )?;
-            request.adjustments.uniforms.set_whites_blacks_anchors(h, t);
+            request.adjustments.uniforms.set_tone_proxy(measures);
         }
         let anchor_probe = request.adjustments.global.output_space[3]
             == crate::image_processing::WHITES_BLACKS_PROBE;
@@ -16181,10 +16200,11 @@ fn render_in_windows(
     // photo; each window gets its part of level 1 (rebuilt on the CPU, as a
     // whole render's export does).
     let mut request = request;
-    // So do tone version 29's Whites/Blacks anchors.
+    // So do tone version 29's Whites/Blacks anchors and tone version 30's
+    // base median.
     if crate::tone_proxy::needs_proxy(&request.adjustments.uniforms) {
-        let (h, t) = processor.measure_tone_proxy_on_cpu_image(image, &request.adjustments)?;
-        request.adjustments.uniforms.set_whites_blacks_anchors(h, t);
+        let measures = processor.measure_tone_proxy_on_cpu_image(image, &request.adjustments)?;
+        request.adjustments.uniforms.set_tone_proxy(measures);
     }
     let is_raw = request.adjustments.global.is_raw_image != 0;
     let versioned = color_noise_tuning(&request.adjustments.uniforms.global);
@@ -16626,7 +16646,7 @@ pub fn measure_tone_proxy_for_image(
     proxy_image: &DynamicImage,
     adjustments: &crate::image_processing::PreparedAdjustments,
     caller_id: &str,
-) -> Result<(f64, f64), String> {
+) -> Result<crate::image_processing::ToneProxyMeasures, String> {
     let (pw, ph) = proxy_image.dimensions();
     if crate::tone_proxy::dims(pw, ph) != (pw, ph) {
         return Err("The Whites/Blacks anchors need a downsampled proxy.".to_string());
@@ -17791,20 +17811,23 @@ fn render_dynamic_image(
     };
     #[cfg(feature = "performance-profiling")]
     qa_marks.mark("colour_noise");
-    // Tone version 29's Whites/Blacks anchors, when the caller did not
-    // bring them: from the kept upload of a whole photo (cached per
-    // recipe state), from a placed region's whole photo, else the render
-    // fails rather than show Whites and Blacks without their effect.
+    // Tone version 29's Whites/Blacks anchors (and tone version 30's base
+    // median), when the caller did not bring them: from the kept upload of a
+    // whole photo (cached per recipe state), from a placed region's whole
+    // photo, else the render fails rather than show Whites and Blacks
+    // without their effect (Highlights and Shadows alone fall back to the
+    // shader's estimate from the key median).
     if crate::tone_proxy::needs_proxy(&request.adjustments.uniforms) {
         match &placed {
             None => processor.ensure_tone_proxy_cached(cache, &mut request.adjustments)?,
             Some(placed)
                 if placed.image.dimensions() == (placed.photo_width, placed.photo_height) =>
             {
-                let (h, t) = processor
+                let measures = processor
                     .measure_tone_proxy_on_cpu_image(&placed.image, &request.adjustments)?;
-                request.adjustments.uniforms.set_whites_blacks_anchors(h, t);
+                request.adjustments.uniforms.set_tone_proxy(measures);
             }
+            Some(_) if !request.adjustments.uniforms.whites_blacks_v29() => {}
             Some(_) => {
                 return Err("A region render with tone version 29's Whites or Blacks needs the photo's anchors.".to_string());
             }

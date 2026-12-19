@@ -32,6 +32,7 @@ import {
   SHADOWS_REGION_TONE_VERSION,
   SHADOWS_DEEP_TONE_VERSION,
   ADAPTIVE_WHITES_BLACKS_TONE_VERSION,
+  HIGHLIGHTS_SHADOWS_TONE_VERSION,
   WHITES_TRAVEL_TONE_VERSION,
   isNewRecipe,
   shadowsAmountV21,
@@ -253,8 +254,9 @@ const KEYS: VersionKey[] = [
  * version 24 lowered Highlights, version 25 raised Blacks and lowered
  * Whites, version 26 raised Shadows after lowered Exposure, version 27
  * raised Shadows' level, version 28 raised Shadows' deep-shadow lift and
- * unbounded dark-area level and version 29 raised Whites and lowered Blacks,
- * which no value re-expresses): then the layers keep
+ * unbounded dark-area level, version 29 raised Whites and lowered Blacks
+ * and version 30 lowered Highlights and raised Shadows, which no value
+ * re-expresses): then the layers keep
  * rendering as they did under the photo's own version `from`. */
 export function toneVersionAfterReset(
   masks: { adjustments?: object }[],
@@ -286,7 +288,9 @@ export function toneVersionAfterReset(
       (across(SHADOWS_REGION_TONE_VERSION) && slider === 'shadows' && value > 0) ||
       (across(SHADOWS_DEEP_TONE_VERSION) && slider === 'shadows' && value > 0) ||
       (across(ADAPTIVE_WHITES_BLACKS_TONE_VERSION) &&
-        ((slider === 'whites' && value > 0) || (slider === 'blacks' && value < 0)));
+        ((slider === 'whites' && value > 0) || (slider === 'blacks' && value < 0))) ||
+      (across(HIGHLIGHTS_SHADOWS_TONE_VERSION) &&
+        ((slider === 'highlights' && value < 0) || (slider === 'shadows' && value > 0)));
     return layerUses(changed) ? from : to;
   }
   return layerUses((slider) => slider !== 'contrast' || contrastChanges) ? from : to;

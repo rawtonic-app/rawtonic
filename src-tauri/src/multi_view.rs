@@ -2160,18 +2160,19 @@ fn develop_rgba(
     if let Some(probe) = input.probe {
         adjustments.global.output_space[3] = probe;
     }
-    // A region's Whites/Blacks anchors are the whole photograph's.
+    // A region's Whites/Blacks anchors and base median are the whole
+    // photograph's.
     if let Some(proxy) = &input.tone_proxy
         && rawtonic_gpu::tone_proxy::needs_proxy(&adjustments.uniforms)
     {
-        let (h, t) = gpu_processing::measure_tone_proxy_for_image(
+        let measures = gpu_processing::measure_tone_proxy_for_image(
             context,
             &gpu.processor,
             proxy,
             &adjustments,
             input.caller,
         )?;
-        adjustments.uniforms.set_whites_blacks_anchors(h, t);
+        adjustments.uniforms.set_tone_proxy(measures);
     }
     let lut = recipe[effects::LUT_PATH.into_name()]
         .as_str()
@@ -3691,13 +3692,13 @@ enum WholeTone {
     Missing,
 }
 
-/// Whether a render of `recipe` may need tone version 29's anchors of the
-/// whole photograph: the base look is applied later (`apply_base_look`), so
-/// any look counts.
+/// Whether a render of `recipe` may need tone version 29's anchors or tone
+/// version 30's base median of the whole photograph: the base look is
+/// applied later (`apply_base_look`), so any look counts.
 fn wants_tone_proxy(recipe: &serde_json::Value, is_raw: bool) -> bool {
     let mut adjustments = get_all_adjustments_from_json(recipe, is_raw, None);
     adjustments.global.tonemapper_mode = rawtonic_engine::baseline_exposure::CAMERA_RAW_MODE;
-    adjustments.uniforms.whites_blacks_v29()
+    adjustments.uniforms.whites_blacks_v29() || adjustments.uniforms.highlights_shadows_v30()
 }
 
 fn kept_whole_tone(path: &str, recipe: &serde_json::Value, base: &RegionBase) -> WholeTone {

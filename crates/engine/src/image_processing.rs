@@ -5234,6 +5234,12 @@ pub struct AllAdjustments {
     /// reach (`whites_blacks::top_cap`). Set by the renderer from the photo's
     /// rendering with Whites and Blacks at 0 (`rawtonic_gpu::tone_proxy`).
     pub whites_blacks: [f32; 4],
+    /// Lowered Highlights and raised Shadows of `toneVersion` 30
+    /// (`highlights_shadows`): x = 1 when y holds the photo's `raised`
+    /// ([`crate::highlights_shadows::gate`]), z the median display
+    /// luminance it came from (the photo rendered with the tone sliders at
+    /// 0, `rawtonic_gpu::tone_proxy`).
+    pub highlights_shadows: [f32; 4],
     pub whites_blacks_table: crate::whites_blacks::Table,
 }
 
@@ -5256,6 +5262,53 @@ impl AllAdjustments {
             || self.mask_adjustments[..count]
                 .iter()
                 .any(|m| m.whites > 0.0 || m.blacks < 0.0)
+    }
+
+    /// Whether the recipe lowers Highlights or raises Shadows under the
+    /// Camera Raw look of a RAW with tone version 30's correction, on the
+    /// photo or a layer (shader `HLSH_V30`, `highlights_shadows`).
+    pub fn highlights_shadows_v30(&self) -> bool {
+        let g = &self.global;
+        if g.is_raw_image == 0
+            || g.tonemapper_mode != crate::baseline_exposure::CAMERA_RAW_MODE
+            || !crate::recipe_versions::ToneVersion::from_uniform(g.tone_version)
+                .highlights_shadows()
+        {
+            return false;
+        }
+        let count = (self.mask_count as usize).min(MAX_MASKS);
+        g.highlights < 0.0
+            || g.shadows > 0.0
+            || self.mask_adjustments[..count]
+                .iter()
+                .any(|m| m.highlights < 0.0 || m.shadows > 0.0)
+    }
+
+    /// Whether the renderer still has to measure the photo's tone proxy
+    /// ([`ToneProxyMeasures`]) for this render: tone version 29's Whites or
+    /// Blacks or tone version 30's Highlights or Shadows act and their
+    /// measures are not set yet.
+    pub fn needs_tone_proxy(&self) -> bool {
+        self.whites_blacks[0] < 0.5
+            && self.global.output_space[3] != WHITES_BLACKS_PROBE
+            && (self.whites_blacks_v29() || self.highlights_shadows_v30())
+    }
+
+    /// Sets the photo's tone proxy measures: tone version 29's Whites/Blacks
+    /// tables from the anchors and tone version 30's `raised` from the base
+    /// median, where measured.
+    pub fn set_tone_proxy(&mut self, measures: ToneProxyMeasures) {
+        let (h, t) = measures.anchors.unwrap_or((100.0, 0.0));
+        self.set_whites_blacks_anchors(h, t);
+        if let Some(median) = measures.base_median {
+            let median = crate::highlights_shadows::quantize_median(median);
+            self.highlights_shadows = [
+                1.0,
+                crate::highlights_shadows::gate(median as f32),
+                median as f32,
+                0.0,
+            ];
+        }
     }
 
     /// Builds this render's Whites/Blacks shift tables from the anchors
@@ -5284,6 +5337,18 @@ impl AllAdjustments {
             crate::whites_blacks::top_cap(h as f32),
         ];
     }
+}
+
+/// What the renderer measures on a downsampled copy of the whole photo
+/// (`rawtonic_gpu::tone_proxy`) for the tone sliders that adapt to it:
+/// tone version 29's Whites/Blacks anchors `(H, T)` (L*) and tone version
+/// 30's base median, the median display luminance (linear, 0…1) of the
+/// photo rendered with the tone sliders at 0. `None` where the recipe does
+/// not use them.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ToneProxyMeasures {
+    pub anchors: Option<(f64, f64)>,
+    pub base_median: Option<f64>,
 }
 
 /// CPU-owned render inputs. Uniforms remain POD; the geometry allocation stays
@@ -7567,6 +7632,7 @@ fn get_all_adjustments_with_locals<'a>(
             detail_cache: [0; 4],
             source_window: [0; 4],
             whites_blacks: [0.0; 4],
+            highlights_shadows: [0.0; 4],
             whites_blacks_table: Default::default(),
         }),
     }
@@ -8770,9 +8836,16 @@ pub const TONE_VERSION_KEY: &str = "toneVersion";
 /// one image-adaptive per-channel model after the tone map, Whites before
 /// Blacks, that lifts a channel the other sliders already brightened less
 /// (`whites_blacks`; notes: benchmark-results/whites1cn3-2026-12-19).
+/// 30 (2026-12-19) corrects the RAW look's lowered Highlights and raised
+/// Shadows towards Camera Raw: Highlights pull less where raised Exposure
+/// brightened the photo, and a luminance gain by the pixel's tone before
+/// the tone stage takes back Shadows' excess lift in the dark midtones,
+/// lets Highlights reach into the midtones and makes the two combine
+/// sub-additively (`highlights_shadows`; notes:
+/// benchmark-results/hlsh1-2026-12-19).
 /// New edits record it; recipes without the key keep version 1, the
 /// response they were made with.
-pub const TONE_VERSION: u64 = 29;
+pub const TONE_VERSION: u64 = 30;
 
 /// Whites up to tone version 16: the slider value is the amount.
 pub fn whites_amount_v1(value: f64) -> f64 {

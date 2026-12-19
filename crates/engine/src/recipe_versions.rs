@@ -318,6 +318,12 @@ pub const SHADOWS_DEEP_TONE_VERSION: u64 = 28;
 /// and to the change the other sliders made (`whites_blacks`;
 /// `toneVersion` 29).
 pub const ADAPTIVE_WHITES_BLACKS_TONE_VERSION: u64 = 29;
+/// The tone-slider response from which the RAW look's lowered Highlights
+/// and raised Shadows get a global correction towards Camera Raw: a weaker
+/// Highlights pull where raised Exposure brightened the photo and a
+/// luminance gain by the pixel's tone before the tone stage
+/// (`highlights_shadows`; `toneVersion` 30).
+pub const HIGHLIGHTS_SHADOWS_TONE_VERSION: u64 = 30;
 
 /// `toneVersion` (`image_processing::TONE_VERSION`): 1 when missing, never
 /// newer than this renderer knows.
@@ -428,6 +434,12 @@ impl ToneVersion {
     /// 29's adaptive per-channel model (`whites_blacks`).
     pub fn adaptive_whites_blacks(self) -> bool {
         self.0 >= ADAPTIVE_WHITES_BLACKS_TONE_VERSION
+    }
+
+    /// The RAW look's lowered Highlights and raised Shadows get tone
+    /// version 30's correction (`highlights_shadows`).
+    pub fn highlights_shadows(self) -> bool {
+        self.0 >= HIGHLIGHTS_SHADOWS_TONE_VERSION
     }
 
     /// The Whites amount (recipe units) the renderer applies for the slider

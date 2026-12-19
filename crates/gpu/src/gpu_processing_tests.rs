@@ -16351,6 +16351,253 @@ fn whites_blacks_v29_leave_other_edits_as_version_28() {
     assert!(render(29) == render(28));
 }
 
+/// The 16-bit sRGB code of a linear channel, clipped to the cube.
+fn linear_to_srgb_code(y: f64) -> f64 {
+    let y = y.clamp(0.0, 1.0);
+    let e = if y <= 0.003_130_8 {
+        12.92 * y
+    } else {
+        1.055 * y.powf(1.0 / 2.4) - 0.055
+    };
+    e * 65535.0
+}
+
+#[test]
+#[ignore = "requires a native GPU; tone version 30's Highlights/Shadows gain against the engine's model (HLSH1 L)"]
+fn hlsh_v30_render_the_engine_model() {
+    use rawtonic_engine::highlights_shadows::{
+        gain_ev, gate, highlights_strength, quantize_median,
+    };
+    use rawtonic_engine::whites_blacks::lstar;
+    let y_of = |l: f64| {
+        let f = (l + 16.0) / 116.0;
+        if l > 8.0 {
+            f * f * f
+        } else {
+            l / (24389.0 / 27.0)
+        }
+    };
+    let context = context();
+    let (width, height) = (512u32, 8u32);
+    let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
+    // Scene luminance from 2^-11 to 2^3 across the columns, grey, warm,
+    // cool and green rows.
+    let tints = [
+        [1.0f32, 1.0, 1.0],
+        [1.0, 0.7, 0.4],
+        [0.5, 0.8, 1.0],
+        [0.3, 1.0, 0.2],
+    ];
+    // `scale` darkens the whole photo: one that raised Exposure leaves dark.
+    let photo = |scale: f32| {
+        let colours: Vec<[f32; 3]> = (0..height)
+            .flat_map(|y| {
+                let tint = tints[(y / 2) as usize];
+                (0..width).map(move |x| {
+                    let v = scale * (2.0f32).powf(-11.0 + 14.0 * x as f32 / (width - 1) as f32);
+                    [v * tint[0], v * tint[1], v * tint[2]]
+                })
+            })
+            .collect();
+        rgb_texture(&context, width, height, &colours)
+    };
+    let look = (3, 2.0);
+    let luma = |p: &[u16; 3]| {
+        let [r, g, b] = p.map(srgb_code_to_linear);
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    };
+    let mut worst = (0.0f64, String::new());
+    let mut checked = 0usize;
+    // The whole-photo render measures the photo's base median on its tone
+    // proxy (here the photo itself): `raised` from the median luminance of
+    // the render with the tone sliders at 0, for photos that raised
+    // Exposure brightens and ones it leaves dark or half way.
+    for (exposure, scale) in [
+        (0.0, 1.0),
+        (-2.0, 1.0),
+        (-1.0, 1.0),
+        (-0.5, 1.0),
+        (2.0, 1.0),
+        (1.0, 1.0),
+        (2.0, 0.02),
+        (2.0, 0.08),
+        (1.0, 0.15),
+    ] {
+        let view = photo(scale);
+        let render = |recipe: &serde_json::Value, version: u64| -> Vec<[u16; 3]> {
+            let mut recipe = recipe.clone();
+            recipe["toneVersion"] = json!(version);
+            render_raw_look(&processor, &view, (width, height), &recipe, look)
+        };
+        let base_recipe = json!({ "exposure": exposure });
+        let base = render(&base_recipe, 30);
+        let mut lumas: Vec<f64> = base.iter().map(luma).collect();
+        let mid = lumas.len() / 2;
+        lumas.select_nth_unstable_by(mid, f64::total_cmp);
+        let raised = gate(quantize_median(lumas[mid]) as f32);
+        let exposure_ev = exposure as f32;
+        eprintln!("exposure {exposure} scale {scale}: raised {raised:.3}");
+        for (highlights, shadows, whites) in [
+            (-100.0, 0.0, 0.0),
+            (0.0, 100.0, 0.0),
+            (-100.0, 100.0, 0.0),
+            (-60.0, 50.0, 0.0),
+            (-50.0, 100.0, 0.0),
+            (-100.0, 30.0, 0.0),
+            (-100.0, 100.0, 30.0),
+        ] {
+            let mut recipe = base_recipe.clone();
+            recipe["highlights"] = json!(highlights);
+            recipe["shadows"] = json!(shadows);
+            recipe["whites"] = json!(whites);
+            let (before, after) = (render(&recipe, 29), render(&recipe, 30));
+            // Step A's colour before Highlights: version 29 without them.
+            let mut no_highlights = recipe.clone();
+            no_highlights["highlights"] = json!(0);
+            let unpulled = render(&no_highlights, 29);
+            let (h, s) = (-highlights as f32 / 100.0, shadows as f32 / 100.0);
+            let m = f64::from(highlights_strength(h, exposure_ev, raised));
+            for (i, (((o, n), b), u)) in before
+                .iter()
+                .zip(&after)
+                .zip(&base)
+                .zip(&unpulled)
+                .enumerate()
+            {
+                // Colours beyond the sRGB cube carry their excess past the
+                // gain, and the output mapping folds it into the other
+                // channels: the model covers colours inside the cube only.
+                if o.contains(&u16::MAX) || n.contains(&u16::MAX) || b.contains(&u16::MAX) {
+                    continue;
+                }
+                let x = lstar(luma(b)) as f32;
+                let mut gain = 2f64.powf(f64::from(gain_ev(x, h, s, exposure_ev, raised)));
+                // Step A: Highlights' change in L* taken m times (Whites at
+                // 0 here, so version 29's output is the look's colour).
+                if m < 1.0 && whites == 0.0 {
+                    let (la, lb) = (lstar(luma(o)), lstar(luma(u)));
+                    if la > 0.05 {
+                        gain *= y_of(lb + m * (la - lb)) / y_of(la);
+                    }
+                } else if m < 1.0 {
+                    continue;
+                }
+                for c in 0..3 {
+                    let want = linear_to_srgb_code(srgb_code_to_linear(o[c]) * gain);
+                    let off = (f64::from(n[c]) - want).abs();
+                    checked += 1;
+                    if off > worst.0 {
+                        worst = (
+                            off,
+                            format!(
+                                "{recipe} raised {raised:.2} pixel {i} channel {c}: {} vs {want:.1} (version 29 {}, x {x:.2})",
+                                n[c], o[c]
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("worst of {checked}: {:.2} codes, {}", worst.0, worst.1);
+    assert!(checked > 50_000);
+    // The model reads the 16-bit codes of version 29's render where the
+    // shader multiplies its f32 colour (half a code times the gain).
+    assert!(worst.0 <= 2.0, "{:.2} codes off: {}", worst.0, worst.1);
+}
+
+#[test]
+#[ignore = "requires a native GPU; tone version 30 renders as 29 without lowered Highlights or raised Shadows"]
+fn hlsh_v30_leave_other_edits_as_version_29() {
+    let context = context();
+    let (width, height) = (512u32, 8u32);
+    let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
+    let colours: Vec<[f32; 3]> = (0..height)
+        .flat_map(|y| {
+            (0..width).map(move |x| {
+                let v = (2.0f32).powf(-11.0 + 14.0 * x as f32 / (width - 1) as f32);
+                [v, v * (0.5 + 0.1 * y as f32), v * 0.7]
+            })
+        })
+        .collect();
+    let view = rgb_texture(&context, width, height, &colours);
+    for recipe in [
+        json!({}),
+        json!({ "exposure": 1.2, "highlights": 40, "shadows": -60, "imageKeyMedian": 0.1 }),
+        json!({ "whites": 40, "blacks": -35, "contrast": 20 }),
+        json!({ "exposure": -1.0, "clarity": 30, "dehaze": 15, "whites": -100, "blacks": 100 }),
+    ] {
+        for look in [(3, 2.0), (3, 1.0), (2, 0.0)] {
+            let render = |version: u64| {
+                let mut recipe = recipe.clone();
+                recipe["toneVersion"] = json!(version);
+                render_raw_look(&processor, &view, (width, height), &recipe, look)
+            };
+            assert!(render(30) == render(29), "{recipe} {look:?}");
+        }
+    }
+    // Standard look (no Camera Raw look): lowered Highlights and raised
+    // Shadows keep version 29's response.
+    let recipe =
+        json!({ "exposure": 1.0, "highlights": -80, "shadows": 70, "imageKeyMedian": 0.1 });
+    let render = |version: u64| {
+        let mut recipe = recipe.clone();
+        recipe["toneVersion"] = json!(version);
+        render_raw_look(&processor, &view, (width, height), &recipe, (2, 0.0))
+    };
+    assert!(render(30) == render(29));
+}
+
+/// Tone version 30's step A: at raised Exposure on a photo that it
+/// brightens, lowered Highlights pull less than version 29's (the bright
+/// end comes out lighter), and on a photo that stays dark they pull as
+/// before up to step B's gain.
+#[test]
+#[ignore = "requires a native GPU; tone version 30's Highlights strength at raised Exposure"]
+fn hlsh_v30_weakens_highlights_where_raised_exposure_brightened_the_photo() {
+    let context = context();
+    let (width, height) = (512u32, 2u32);
+    let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
+    let colours: Vec<[f32; 3]> = (0..height)
+        .flat_map(|_| {
+            (0..width).map(move |x| {
+                let v = (2.0f32).powf(-11.0 + 14.0 * x as f32 / (width - 1) as f32);
+                [v, v, v]
+            })
+        })
+        .collect();
+    let view = rgb_texture(&context, width, height, &colours);
+    let luma = |p: &[u16; 3]| {
+        let [r, g, b] = p.map(srgb_code_to_linear);
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    };
+    let pull = |key: f64, version: u64| {
+        let recipe = json!({ "exposure": 2.0, "imageKeyMedian": key, "toneVersion": version });
+        let base = render_raw_look(&processor, &view, (width, height), &recipe, (3, 2.0));
+        let mut lowered = recipe.clone();
+        lowered["highlights"] = json!(-100);
+        let low = render_raw_look(&processor, &view, (width, height), &lowered, (3, 2.0));
+        // The mean log luminance change over the columns that are bright but
+        // below white in the base.
+        let (mut sum, mut n) = (0.0, 0usize);
+        for (b, l) in base.iter().zip(&low) {
+            let (yb, yl) = (luma(b), luma(l));
+            if yb > 0.3 && yb < 0.95 && yl > 0.0 {
+                sum += (yl / yb).log2();
+                n += 1;
+            }
+        }
+        sum / n.max(1) as f64
+    };
+    // Bright after +2 EV (`raised` 1): about half the pull.
+    let (v29, v30) = (pull(0.18, 29), pull(0.18, 30));
+    eprintln!("bright photo: version 29 {v29:.3} EV, version 30 {v30:.3} EV");
+    assert!(
+        v29 < -0.05 && v30 > 0.7 * v29 && v30 < 0.3 * v29,
+        "{v29} {v30}"
+    );
+}
+
 #[test]
 #[ignore = "requires a native GPU; manual timing of tone version 29's Whites/Blacks against version 28 (WHITES1D)"]
 fn whites_blacks_v29_render_cost() {
@@ -36275,6 +36522,51 @@ fn whites_blacks_v29_compile_only_where_a_recipe_uses_them() {
         json!({"whites": 30, "toneVersion": 28}),
         json!({"whites": -30, "blacks": 30, "toneVersion": 29}),
         json!({"toneVersion": 29}),
+    ] {
+        assert_eq!(features(edit.clone(), 3), 0, "{edit}");
+    }
+}
+
+/// Tone version 30's lowered Highlights and raised Shadows compile only into
+/// the variants of recipes that use them (`HLSH_V30_FEATURE`), and add a
+/// bounded share there (the Radeon 680M's compile budget, G76/WCC): step B
+/// repeats the tone map and the look's finish for its x.
+#[test]
+fn hlsh_v30_compile_only_where_a_recipe_uses_them() {
+    let shader = crate::display_variant_ir::DisplayShader::new(include_str!("shaders/shader.wgsl"));
+    let size = |features: usize| {
+        let module = shader
+            .variant_module(&variant_constants(features, false, true, true, false))
+            .unwrap();
+        crate::display_variant_ir::inlined_size(&module)
+    };
+    let basic = 7335999 | BASE_COLOUR_FEATURE | PATH_TO_WHITE_FEATURE | WHITES_BLACKS_V29_FEATURE;
+    let (with, without) = (size(basic | HLSH_V30_FEATURE), size(basic));
+    eprintln!("variant {basic}: {without} → {with} inlined expressions");
+    assert!(
+        with > without && with - without < 8_000,
+        "{without} → {with}"
+    );
+    // Under the Camera Raw look (tonemapper mode 3) from tone version 30.
+    let features = |profile: serde_json::Value, mode: u32| {
+        let mut adjustments = get_all_adjustments_from_json(&profile, true, Some(2));
+        adjustments.global.tonemapper_mode = mode;
+        preview_features(&adjustments) & HLSH_V30_FEATURE
+    };
+    for edit in [
+        json!({"highlights": -30, "toneVersion": 30}),
+        json!({"shadows": 50, "toneVersion": 30}),
+    ] {
+        assert_eq!(features(edit.clone(), 3), HLSH_V30_FEATURE, "{edit}");
+        assert_eq!(features(edit, 2), 0);
+    }
+    let mut layer = local_profile(json!({"shadows": 40}));
+    layer["toneVersion"] = json!(30);
+    assert_eq!(features(layer, 3), HLSH_V30_FEATURE);
+    for edit in [
+        json!({"highlights": -30, "toneVersion": 29}),
+        json!({"highlights": 30, "shadows": -30, "toneVersion": 30}),
+        json!({"toneVersion": 30}),
     ] {
         assert_eq!(features(edit.clone(), 3), 0, "{edit}");
     }
