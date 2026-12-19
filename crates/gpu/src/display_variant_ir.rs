@@ -578,14 +578,19 @@ fn with_tone_split(source: &str) -> Option<String> {
         )
     };
     let store = |n: u32| {
-        let alpha = if n == 2 {
-            "select(split_alpha(sharpen_view_mask, wb_default_l), hlsh_hl_base, HLSH_V30)"
+        // (An `if` on the override, not a `select`, so variants without
+        // `HLSH_V30` compile none of it.)
+        let hlsh = if n == 2 {
+            "        if (HLSH_V30) {\n            \
+             alpha = hlsh_v30_split_base(hlsh_step_a, hlsh_before_highlights, t_whites, t_blacks, is_raw, t_clarity, t_dehaze);\n        \
+             }\n"
         } else {
-            "split_alpha(sharpen_view_mask, wb_default_l)"
+            ""
         };
         format!(
             "    if (SPLIT_STORE{n}) {{\n        \
-             textureStore(split_out{n}, id.xy, vec4<f32>(composite_rgb_linear, {alpha}));\n    \
+             var alpha = split_alpha(sharpen_view_mask, wb_default_l);\n{hlsh}        \
+             textureStore(split_out{n}, id.xy, vec4<f32>(composite_rgb_linear, alpha));\n    \
              }} else {{\n"
         )
     };
@@ -1525,7 +1530,9 @@ pub(crate) mod tests {
         assert_eq!(split_bindings(&one), Vec::<u32>::new());
         assert_eq!(split_bindings(&before), [36]);
         assert_eq!(split_bindings(&tone), [37, 38]);
-        assert_eq!(split_bindings(&main), [39]);
+        // The main pass reads the tile before the tone stage too (tone
+        // version 30's step B input, `hlsh_pre_tone`).
+        assert_eq!(split_bindings(&main), [37, 39]);
         // The scene shoulder and the post-look shoulder need the same
         // slider strength on opposite sides of the second split.
         for pass in [

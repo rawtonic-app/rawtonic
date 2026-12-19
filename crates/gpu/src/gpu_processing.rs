@@ -5004,7 +5004,11 @@ type VariantDirectory<T> = Box<[std::sync::OnceLock<Box<[T]>>]>;
 
 const _: () = assert!(VARIANT_PAGES.is_power_of_two());
 /// Bits of the page number that select the page within its directory.
-const VARIANT_DIRECTORY_BITS: u32 = VARIANT_PAGES.trailing_zeros().div_ceil(2);
+/// With an odd page-number width the top level takes the extra bit: an
+/// empty top-level slot costs as much as an empty page slot, but a variant
+/// touches one top level and up to three second-level lists (tone version
+/// 30's bit: 5.6 MB of directories a processor instead of 7.9 MB).
+const VARIANT_DIRECTORY_BITS: u32 = VARIANT_PAGES.trailing_zeros() / 2;
 const VARIANT_DIRECTORY_SLOTS: usize = 1 << VARIANT_DIRECTORY_BITS;
 const VARIANT_DIRECTORIES: usize = VARIANT_PAGES >> VARIANT_DIRECTORY_BITS;
 
