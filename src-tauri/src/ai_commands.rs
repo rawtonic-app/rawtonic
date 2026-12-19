@@ -4148,13 +4148,18 @@ pub async fn generate_relight_depth(
     // The subject's matte separates it from its background (version five);
     // people's normals light them better than the scene depth and let a new
     // light take the photo's own lighting off them. People normals load only
-    // for photos with faces. If the subject-model load fails or is cancelled,
-    // Relight stops here: the command returns an error instead of a depth
-    // result, so the editor saves no depth and the user can retry. The
-    // scene-depth fallback (the result carries the scene depth alone, with
-    // faces if found, and lights the photo from it) is used when the loader
-    // returns no subject model or the matte or its analysis fails on this
-    // photo.
+    // with a subject model, and when the face analysis found faces or, if it
+    // found none, the people parse found skin (people the face detector
+    // misses, e.g. a profile). If the subject-model load fails or is
+    // cancelled, Relight stops here: the command returns an error instead of
+    // a depth result, so the editor saves no depth and the user can retry.
+    // This call passes `true` (downloads on), so the loader returns a model
+    // or an error, never `None`; the no-subject-model fallback is reachable
+    // only when model downloads are off (then the fallback also covers a
+    // missing model). The scene-depth fallback (the result carries the scene
+    // depth and the detected faces, whose landmarks still refine the lighting
+    // surface in `surface_textures`, and lights the photo from it) is used
+    // when the matte or its analysis fails on this photo.
     let subject_model = relight_subject_load(
         crate::ai_processing::get_or_init_subject_model(&app_handle, &ai_state, true).await,
     )?;
