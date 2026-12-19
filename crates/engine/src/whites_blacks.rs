@@ -47,7 +47,10 @@ pub const FEEDBACK_WIDTH: f32 = 12.0;
 /// Camera Raw clips a bright photo's near-white areas at Whites +50/+100
 /// (snow, sky, white walls go white), and the lower the photo's brightest
 /// tones `H`, the further down; the bounded shift tables alone never reach
-/// white (notes: benchmark-results/whites1e-2026-12-19).
+/// white. Fitted on the 21 SLIDE1 photos with Camera Raw's tones at L* 85
+/// and above weighing 0.85 per case, so the near-white areas decide rather
+/// than the more numerous midtones (notes:
+/// benchmark-results/whites1e-2026-12-19).
 pub const TOP_RATE: f32 = 0.07;
 pub const TOP_POWER: f32 = 1.6025;
 pub const TOP_BASE: f32 = 1.5609;
