@@ -3158,7 +3158,9 @@ var<private> hlsh_gain: f32 = 1.0;
 // (channels beyond the sRGB cube keep their sign). A brightening gain
 // scales all channels alike and rolls the brightest one off from
 // `HLSH_KNEE` towards `HLSH_CAP` instead of clipping it, so colours keep
-// their hue and bright skies stay below white (engine `headroom_gain`).
+// their hue and bright skies stay below white; a darkening gain widens the
+// colour's distance from its grey by `gain^(-1/3)`, so its chroma stays
+// (engine `apply_gain`).
 fn hlsh_v30_apply(rgb: vec3<f32>) -> vec3<f32> {
     if (!HLSH_V30 || hlsh_gain == 1.0) {
         return rgb;
@@ -3173,6 +3175,9 @@ fn hlsh_v30_apply(rgb: vec3<f32>) -> vec3<f32> {
             let rolled = HLSH_KNEE + room * (1.0 - exp(-(p - HLSH_KNEE) / room));
             g = max(1.0, rolled / peak);
         }
+    } else if (g < 1.0) {
+        let y = get_luma(lin);
+        return encode_signed(g * (vec3<f32>(y) + (lin - vec3<f32>(y)) * pow(g, -1.0 / 3.0)));
     }
     return encode_signed(lin * g);
 }

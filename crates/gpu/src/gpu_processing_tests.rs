@@ -16368,7 +16368,7 @@ fn linear_to_srgb_code(y: f64) -> f64 {
 #[ignore = "requires a native GPU; tone version 30's Highlights/Shadows gain against the engine's model (HLSH1 L)"]
 fn hlsh_v30_render_the_engine_model() {
     use rawtonic_engine::highlights_shadows::{
-        gain_ev, gate, headroom_gain, highlights_strength, quantize_median,
+        apply_gain, gain_ev, gate, highlights_strength, quantize_median,
     };
     use rawtonic_engine::whites_blacks::lstar;
     let y_of = |l: f64| {
@@ -16484,14 +16484,16 @@ fn hlsh_v30_render_the_engine_model() {
                 } else if m < 1.0 {
                     continue;
                 }
-                // A brightening gain rolls the brightest channel off.
-                let peak = o
-                    .iter()
-                    .map(|&v| srgb_code_to_linear(v))
-                    .fold(0.0, f64::max);
-                let gain = headroom_gain(gain, peak);
+                // A brightening gain rolls the brightest channel off, a
+                // darkening one keeps the colour's chroma.
+                let lin = apply_gain([0, 1, 2].map(|c| srgb_code_to_linear(o[c])), gain);
+                // Kept chroma can leave the cube; the output mapping folds
+                // that channel into the others (as above).
+                if lin.iter().any(|&v| !(0.0..=1.0).contains(&v)) {
+                    continue;
+                }
                 for c in 0..3 {
-                    let want = linear_to_srgb_code(srgb_code_to_linear(o[c]) * gain);
+                    let want = linear_to_srgb_code(lin[c]);
                     let off = (f64::from(n[c]) - want).abs();
                     checked += 1;
                     if off > worst.0 {
@@ -16510,8 +16512,10 @@ fn hlsh_v30_render_the_engine_model() {
     eprintln!("worst of {checked}: {:.2} codes, {}", worst.0, worst.1);
     assert!(checked > 50_000);
     // The model reads the 16-bit codes of version 29's render where the
-    // shader multiplies its f32 colour (half a code times the gain).
-    assert!(worst.0 <= 2.0, "{:.2} codes off: {}", worst.0, worst.1);
+    // shader multiplies its f32 colour (half a code times the gain, and a
+    // darkening gain widens a channel's distance from grey by up to about
+    // twice at Exposure -2 / Highlights -100).
+    assert!(worst.0 <= 3.0, "{:.2} codes off: {}", worst.0, worst.1);
 }
 
 #[test]

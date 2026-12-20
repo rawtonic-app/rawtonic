@@ -151,7 +151,7 @@ pub const HEADROOM_CAP: f64 = 0.99;
 /// pushed bright skies of brightened photos to white (r2206/r2317 exph:
 /// 36-44 % of the pixels clipped where Camera Raw clips none); a hard stop
 /// at white flattened bright lights and gave them a halo. Darkening gains
-/// apply in full.
+/// return unchanged (see [`apply_gain`]).
 pub fn headroom_gain(gain: f64, peak: f64) -> f64 {
     if gain <= 1.0 {
         return gain;
@@ -164,6 +164,29 @@ pub fn headroom_gain(gain: f64, peak: f64) -> f64 {
     let room = HEADROOM_CAP - HEADROOM_KNEE;
     let rolled = HEADROOM_KNEE + room * (1.0 - (-(p - HEADROOM_KNEE) / room).exp());
     (rolled / peak).max(1.0)
+}
+
+/// Rec. 709 luminance of linear RGB (shader `get_luma`).
+fn luma709(c: [f64; 3]) -> f64 {
+    0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+}
+
+/// The renderer's colour for the model's gain `gain` on display-linear
+/// `lin` (shader `hlsh_v30_apply`): a brightening gain through
+/// [`headroom_gain`]; a darkening gain scales the luminance and widens the
+/// colour's distance from its grey by `gain^(-1/3)`, so its chroma (C*)
+/// stays as before instead of falling with L*. Scaling RGB alone made
+/// saturated colours paler than Camera Raw at Highlights -100 (photo gate
+/// chk: chroma ratio down 0.04-0.06 on 20 photo x edits).
+pub fn apply_gain(lin: [f64; 3], gain: f64) -> [f64; 3] {
+    if gain < 1.0 {
+        let y = luma709(lin);
+        let k = gain.powf(-1.0 / 3.0);
+        return lin.map(|c| gain * (y + (c - y) * k));
+    }
+    let peak = lin[0].max(lin[1]).max(lin[2]);
+    let g = headroom_gain(gain, peak);
+    lin.map(|c| c * g)
 }
 
 /// Step A: the share `m` of Highlights' change in display L* that stays.
