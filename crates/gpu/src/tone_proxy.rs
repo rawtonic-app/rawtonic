@@ -60,6 +60,7 @@ pub fn needs_proxy(adjustments: &AllAdjustments) -> bool {
 /// after the tone map and the output mapping off, `WHITES_BLACKS_PROBE` as
 /// output.
 pub fn build_proxy_adjustments(adjustments: &PreparedAdjustments) -> PreparedAdjustments {
+    let wants_median = adjustments.uniforms.highlights_shadows_v30();
     let mut proxy = adjustments.clone();
     proxy.photo_placement = None;
     proxy.flare_samples = None;
@@ -68,6 +69,8 @@ pub fn build_proxy_adjustments(adjustments: &PreparedAdjustments) -> PreparedAdj
     let u = &mut *proxy.uniforms;
     u.mask_count = 0;
     u.whites_blacks = [0.0; 4];
+    // The median is measured even when only a layer needs it (`HLSH_V30`).
+    u.highlights_shadows = [0.0, 0.0, 0.0, if wants_median { 1.0 } else { 0.0 }];
     u.whites_blacks_table = Default::default();
     let g = &mut u.global;
     g.whites = 0.0;
@@ -106,6 +109,7 @@ pub fn build_proxy_adjustments(adjustments: &PreparedAdjustments) -> PreparedAdj
 pub fn proxy_key(proxy: &PreparedAdjustments) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     bytemuck::bytes_of(&proxy.uniforms.global).hash(&mut hasher);
+    bytemuck::bytes_of(&proxy.uniforms.highlights_shadows).hash(&mut hasher);
     proxy.whole_blur_radius.hash(&mut hasher);
     proxy.specialized_export.hash(&mut hasher);
     hasher.finish()
@@ -512,6 +516,34 @@ mod tests {
         ] {
             assert_ne!(key(differs.clone()), base, "{differs}");
         }
+    }
+
+    #[test]
+    fn the_probe_measures_the_median_when_only_a_layer_lowers_highlights() {
+        // The Camera Raw look (`CAMERA_RAW_MODE`) of a RAW at tone version 30.
+        let prepared = |recipe: serde_json::Value| {
+            get_all_adjustments_from_json(
+                &recipe,
+                true,
+                Some(rawtonic_engine::baseline_exposure::CAMERA_RAW_MODE),
+            )
+        };
+        let mut masked = prepared(json!({"toneVersion": 30, "exposure": 2.0}));
+        assert!(!masked.uniforms.highlights_shadows_v30());
+        // One layer lowers Highlights, the photo does not.
+        masked.uniforms.mask_count = 1;
+        masked.uniforms.mask_adjustments[0].highlights = -1.0;
+        assert!(masked.uniforms.highlights_shadows_v30());
+        let probe = build_proxy_adjustments(&masked);
+        assert_eq!(probe.uniforms.mask_count, 0);
+        // The probe compiles `HLSH_V30` and writes the median.
+        assert!(probe.uniforms.highlights_shadows_v30());
+        // Without a layer needing it the probe does not, and the two probes
+        // (equal globals) keep their own cache entries.
+        let plain = prepared(json!({"toneVersion": 30, "exposure": 2.0, "whites": 50}));
+        let plain_probe = build_proxy_adjustments(&plain);
+        assert!(!plain_probe.uniforms.highlights_shadows_v30());
+        assert_ne!(proxy_key(&probe), proxy_key(&plain_probe));
     }
 
     #[test]

@@ -2992,7 +2992,15 @@ fn ensure_preview_tone_proxy(
                     return Ok(());
                 }
                 if let Some(&(_, measures)) = cache.entries.first().filter(|_| is_interactive) {
-                    adjustments.uniforms.set_tone_proxy(measures);
+                    // An older state's base median belongs to its Exposure:
+                    // without it `raised` follows this frame's Exposure
+                    // from the decode's key (tone version 30).
+                    adjustments.uniforms.set_tone_proxy(
+                        rawtonic_engine::image_processing::ToneProxyMeasures {
+                            base_median: None,
+                            ..measures
+                        },
+                    );
                     return Ok(());
                 }
                 Some(Arc::clone(&cache.proxy_image))

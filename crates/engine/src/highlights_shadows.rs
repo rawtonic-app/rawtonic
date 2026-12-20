@@ -27,8 +27,12 @@
 //! to 0.3 / 0.1 / 0.25 L* per L* at 0 / +2 / −2 EV (the limits that kept the
 //! halo rule at ±2 EV), scaled by 0.8 and turned into EV; the knots below
 //! are that frozen result on L* 0, 5, …, 100, interpolated linearly.
-//! Shadows' own curves are zero at ±2 EV (Shadows +100 alone keeps the
-//! earlier response there, a named gap of G02).
+//! Shadows' own curves are zero at ±2 EV, so Shadows +100 alone keeps the
+//! earlier response where that anchor has full weight: +2 EV on a photo
+//! the gate counts as brightened (`raised` = 1), −2 EV on one it counts as
+//! dark (`raised` = 0). Elsewhere the 0 EV curve keeps its share (a dark
+//! photo at +2 EV takes the whole 0 EV correction, −0.17 EV at L* 25);
+//! Shadows +100 alone at ±2 EV is a named gap of G02.
 //!
 //! The numbers are our own fit to Camera Raw's output on our own test
 //! photos (21 training photos, leave-one-photo-out; checked on 9 + 6

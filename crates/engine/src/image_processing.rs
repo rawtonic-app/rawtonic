@@ -5238,7 +5238,9 @@ pub struct AllAdjustments {
     /// (`highlights_shadows`): x = 1 when y holds the photo's `raised`
     /// ([`crate::highlights_shadows::gate`]), z the median display
     /// luminance it came from (the photo rendered with the tone sliders at
-    /// 0, `rawtonic_gpu::tone_proxy`).
+    /// 0, `rawtonic_gpu::tone_proxy`); w = 1 on that probe render when the
+    /// photo's render needs the median (the probe drops the layers, which
+    /// may be the only ones lowering Highlights or raising Shadows).
     pub highlights_shadows: [f32; 4],
     pub whites_blacks_table: crate::whites_blacks::Table,
 }
@@ -5275,6 +5277,9 @@ impl AllAdjustments {
                 .highlights_shadows()
         {
             return false;
+        }
+        if g.output_space[3] == WHITES_BLACKS_PROBE && self.highlights_shadows[3] > 0.5 {
+            return true;
         }
         let count = (self.mask_count as usize).min(MAX_MASKS);
         g.highlights < 0.0
