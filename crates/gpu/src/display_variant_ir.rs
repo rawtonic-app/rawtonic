@@ -545,52 +545,31 @@ fn with_tone_split(source: &str) -> Option<String> {
     if !(start < cut1 && cut1 < cut2 && cut2 < source.find(EFFECT_TERMS_MAIN_END)?) {
         return None;
     }
-    // With tone version 30 (`HLSH_V30`) the tone part stores step A's
-    // gain (`hlsh_split_gain`) as its tile's alpha, and the main
-    // pass reads the tile before the tone stage too: its colour is step B's
-    // input (`hlsh_pre_tone`), its alpha the mask or default L* as before.
+    // With tone version 30 (`HLSH_V30`) the main pass reads the tile
+    // before the tone stage too: its colour is the correction's X input
+    // (`hlsh_pre_tone`). (An `if` on the override, so variants without it
+    // compile none of it.)
     let load = |n: u32| {
-        let alpha = |tile: &str| {
-            format!(
-                "sharpen_view_mask = split_mask({tile}.a);\n        \
-                 wb_default_l = split_default_l({tile}.a);\n"
-            )
+        let pre_tone = if n == 1 {
+            "hlsh_pre_tone = stored.rgb;\n        "
+        } else {
+            "if (HLSH_V30) {\n            \
+             hlsh_pre_tone = textureLoad(split_in1, id.xy, 0).rgb;\n        \
+             }\n        "
         };
-        if n == 1 {
-            return format!(
-                "    if (SPLIT_LOAD1) {{\n        \
-                 let stored = textureLoad(split_in1, id.xy, 0);\n        \
-                 composite_rgb_linear = stored.rgb;\n        \
-                 hlsh_pre_tone = stored.rgb;\n        {}    }}\n",
-                alpha("stored")
-            );
-        }
         format!(
-            "    if (SPLIT_LOAD2) {{\n        \
-             let stored = textureLoad(split_in2, id.xy, 0);\n        \
+            "    if (SPLIT_LOAD{n}) {{\n        \
+             let stored = textureLoad(split_in{n}, id.xy, 0);\n        \
              composite_rgb_linear = stored.rgb;\n        \
-             if (HLSH_V30) {{\n            \
-             let before_tone = textureLoad(split_in1, id.xy, 0);\n            \
-             hlsh_pre_tone = before_tone.rgb;\n            \
-             hlsh_split_gain = stored.a;\n            {}        }} else {{\n            {}        }}\n    }}\n",
-            alpha("before_tone"),
-            alpha("stored")
+             {pre_tone}\
+             sharpen_view_mask = split_mask(stored.a);\n        \
+             wb_default_l = split_default_l(stored.a);\n    }}\n"
         )
     };
     let store = |n: u32| {
-        // (An `if` on the override, not a `select`, so variants without
-        // `HLSH_V30` compile none of it.)
-        let hlsh = if n == 2 {
-            "        if (HLSH_V30) {\n            \
-             alpha = hlsh_v30_split_gain(hlsh_step_a, hlsh_before_highlights, hlsh_after_highlights, t_highlights, t_exposure, t_whites, t_blacks, is_raw, t_clarity, t_dehaze);\n        \
-             }\n"
-        } else {
-            ""
-        };
         format!(
             "    if (SPLIT_STORE{n}) {{\n        \
-             var alpha = split_alpha(sharpen_view_mask, wb_default_l);\n{hlsh}        \
-             textureStore(split_out{n}, id.xy, vec4<f32>(composite_rgb_linear, alpha));\n    \
+             textureStore(split_out{n}, id.xy, vec4<f32>(composite_rgb_linear, split_alpha(sharpen_view_mask, wb_default_l)));\n    \
              }} else {{\n"
         )
     };
@@ -1531,7 +1510,7 @@ pub(crate) mod tests {
         assert_eq!(split_bindings(&before), [36]);
         assert_eq!(split_bindings(&tone), [37, 38]);
         // The main pass reads the tile before the tone stage too (tone
-        // version 30's step B input, `hlsh_pre_tone`).
+        // version 30's X input, `hlsh_pre_tone`).
         assert_eq!(split_bindings(&main), [37, 39]);
         // The scene shoulder and the post-look shoulder need the same
         // slider strength on opposite sides of the second split.

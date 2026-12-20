@@ -2942,48 +2942,36 @@ fn preview_tone_proxy_source(
 }
 
 /// The open photograph's tone proxy source, downsampled
-/// (`rawtonic_gpu::tone_proxy`), and the measures (tone version 29's
-/// anchors, tone version 30's base median) of its recent recipe states
-/// before Whites and Blacks.
+/// (`rawtonic_gpu::tone_proxy::ProxyImages`), and the measures (tone
+/// version 29's anchors, tone version 30's guard step) of its recent recipe
+/// states.
 pub(crate) struct ToneProxySessionCache {
     base: std::sync::Weak<DynamicImage>,
     preparation_key: u64,
-    proxy_image: Arc<DynamicImage>,
+    proxy_images: rawtonic_gpu::tone_proxy::ProxyImages,
     entries: Vec<(u64, rawtonic_engine::image_processing::ToneProxyMeasures)>,
-    /// Base medians by `tone_proxy::median_key` with the Exposure (EV) they
-    /// were measured at, the most recent first.
-    medians: Vec<(u64, f32, f64)>,
 }
 
-const MAX_MEDIANS: usize = 8;
-
-fn remember_median(medians: &mut Vec<(u64, f32, f64)>, key: u64, ev: f32, median: Option<f64>) {
-    if let Some(median) = median {
-        medians.retain(|&(k, e, _)| (k, e) != (key, ev));
-        medians.insert(0, (key, ev, median));
-        medians.truncate(MAX_MEDIANS);
-    }
-}
-
-/// A drag frame's base median from those measured for its colour before the
-/// tone stage: the one at its Exposure, else the latest carried over to it
-/// (`tone_proxy::median_at_exposure`).
-fn drag_median(medians: &[(u64, f32, f64)], key: u64, ev: f32) -> Option<f64> {
-    medians
-        .iter()
-        .find(|&&(k, e, _)| (k, e) == (key, ev))
-        .or_else(|| medians.iter().find(|&&(k, _, _)| k == key))
-        .map(|&(_, e, m)| rawtonic_gpu::tone_proxy::median_at_exposure(m, e, ev))
+/// A drag frame's measures from those of earlier recipe states: the latest
+/// anchors and the latest guard step (any state's), so a drag never
+/// measures and the correction keeps its strength until the settled frame
+/// measures its own.
+fn drag_measures(
+    entries: &[(u64, rawtonic_engine::image_processing::ToneProxyMeasures)],
+) -> Option<rawtonic_engine::image_processing::ToneProxyMeasures> {
+    let &(_, latest) = entries.first()?;
+    Some(rawtonic_engine::image_processing::ToneProxyMeasures {
+        guard_step: entries.iter().find_map(|(_, m)| m.guard_step),
+        ..latest
+    })
 }
 
 /// Builds tone version 29's Whites/Blacks tables (and tone version 30's
-/// `raised`) of `adjustments` from the tone proxy measures of `base_image`
-/// (the whole photograph), measured once per
-/// recipe state before Whites and Blacks: dragging Whites, Blacks or a
-/// later control, panning or zooming to 100 % reuses them. A drag frame
-/// (`is_interactive`) of another state takes the latest anchors instead of
-/// a proxy render (about 15 ms on an M4 Pro, +54 % of a Fit frame); the
-/// settled frame measures its own.
+/// guard step) of `adjustments` from the tone proxy measures of
+/// `base_image` (the whole photograph), measured once per recipe state they
+/// depend on: dragging a later control, panning or zooming to 100 % reuses
+/// them. A drag frame (`is_interactive`) of another state takes the latest
+/// ones instead of measuring ([`drag_measures`]); the settled frame measures.
 #[allow(clippy::too_many_arguments)]
 fn ensure_preview_tone_proxy(
     context: &gpu_processing::GpuContext,
@@ -2997,12 +2985,10 @@ fn ensure_preview_tone_proxy(
     if !rawtonic_gpu::tone_proxy::needs_proxy(&adjustments.uniforms) {
         return Ok(());
     }
-    let proxy = rawtonic_gpu::tone_proxy::build_proxy_adjustments(adjustments);
-    let key = rawtonic_gpu::tone_proxy::proxy_key(&proxy);
-    let median_key = rawtonic_gpu::tone_proxy::median_key(&proxy);
-    let ev = proxy.uniforms.global.exposure;
+    let key = rawtonic_gpu::tone_proxy::measures_key(adjustments);
+    let wants_guard = rawtonic_gpu::tone_proxy::needs_guard(&adjustments.uniforms);
     let base_weak = Arc::downgrade(base_image);
-    let existing_proxy = {
+    let existing_images = {
         let mut guard = develop
             .tone_proxy_cache
             .lock()
@@ -3016,33 +3002,30 @@ fn ensure_preview_tone_proxy(
                     adjustments.uniforms.set_tone_proxy(measures);
                     return Ok(());
                 }
-                if let Some(&(_, measures)) = cache.entries.first().filter(|_| is_interactive) {
-                    // Tone version 30's base median only where it was measured
-                    // for this frame's colour before the tone stage (a drag
-                    // of Contrast, Highlights or Shadows keeps it, one of
-                    // Exposure carries it over); after another change
-                    // `raised` follows the decode's key until the settled
-                    // frame measures its own.
-                    let base_median = drag_median(&cache.medians, median_key, ev);
-                    adjustments.uniforms.set_tone_proxy(
-                        rawtonic_engine::image_processing::ToneProxyMeasures {
-                            base_median,
-                            ..measures
-                        },
-                    );
+                if is_interactive && let Some(measures) = drag_measures(&cache.entries) {
+                    adjustments.uniforms.set_tone_proxy(measures);
                     return Ok(());
                 }
-                Some(Arc::clone(&cache.proxy_image))
+                Some(rawtonic_gpu::tone_proxy::ProxyImages {
+                    tone: Arc::clone(&cache.proxy_images.tone),
+                    guard: cache.proxy_images.guard.clone(),
+                })
             }
             _ => None,
         }
     };
-    let proxy_image = existing_proxy
-        .unwrap_or_else(|| Arc::new(rawtonic_gpu::tone_proxy::area_downsample_cpu(base_image)));
+    let mut images = existing_images
+        .unwrap_or_else(|| rawtonic_gpu::tone_proxy::ProxyImages::of(base_image, wants_guard));
+    if wants_guard && images.guard.is_none() {
+        images.guard = Some(Arc::new(rawtonic_gpu::tone_proxy::area_downsample_cpu_to(
+            base_image,
+            rawtonic_gpu::tone_proxy::GUARD_LONG_EDGE,
+        )));
+    }
     let measures = gpu_processing::measure_tone_proxy_for_image(
         context,
         &gpu.processor,
-        &proxy_image,
+        &images,
         adjustments,
         "apply_adjustments",
     )
@@ -3056,18 +3039,14 @@ fn ensure_preview_tone_proxy(
             if cache.preparation_key == preparation_key && cache.base.ptr_eq(&base_weak) =>
         {
             rawtonic_gpu::tone_proxy::insert_entry(&mut cache.entries, key, measures);
-            remember_median(&mut cache.medians, median_key, ev, measures.base_median);
+            cache.proxy_images = images;
         }
         _ => {
             *guard = Some(ToneProxySessionCache {
                 base: base_weak,
                 preparation_key,
-                proxy_image,
+                proxy_images: images,
                 entries: vec![(key, measures)],
-                medians: measures
-                    .base_median
-                    .map(|m| vec![(median_key, ev, m)])
-                    .unwrap_or_default(),
             });
         }
     }
@@ -6235,25 +6214,36 @@ mod preview_error_tests {
 }
 
 #[cfg(test)]
-mod tone_proxy_median_tests {
-    use super::{drag_median, remember_median};
+mod tone_proxy_drag_tests {
+    use super::drag_measures;
+    use rawtonic_engine::image_processing::ToneProxyMeasures;
 
     #[test]
-    fn a_drag_frame_takes_the_median_of_its_exposure_or_carries_the_latest_over() {
-        let mut medians = Vec::new();
-        remember_median(&mut medians, 7, 0.0, Some(0.05));
-        remember_median(&mut medians, 7, 1.0, Some(0.11));
-        remember_median(&mut medians, 9, 2.0, Some(0.3));
-        // Measured at this Exposure.
-        assert_eq!(drag_median(&medians, 7, 0.0), Some(0.05));
-        // Another Exposure: the latest of this key, scaled by the change.
-        assert_eq!(drag_median(&medians, 7, 2.0), Some(0.22));
-        // Another colour before the tone stage: none.
-        assert_eq!(drag_median(&medians, 8, 1.0), None);
-        // A second measure at the same key and Exposure replaces the first.
-        remember_median(&mut medians, 7, 0.0, Some(0.06));
-        assert_eq!(medians.iter().filter(|m| (m.0, m.1) == (7, 0.0)).count(), 1);
-        assert_eq!(drag_median(&medians, 7, 0.0), Some(0.06));
+    fn a_drag_frame_takes_the_latest_anchors_and_guard_step() {
+        assert_eq!(drag_measures(&[]), None);
+        let entries = [
+            (
+                1,
+                ToneProxyMeasures {
+                    anchors: Some((90.0, 1.0)),
+                    guard_step: None,
+                },
+            ),
+            (
+                2,
+                ToneProxyMeasures {
+                    anchors: Some((80.0, 2.0)),
+                    guard_step: Some(0.55),
+                },
+            ),
+        ];
+        assert_eq!(
+            drag_measures(&entries),
+            Some(ToneProxyMeasures {
+                anchors: Some((90.0, 1.0)),
+                guard_step: Some(0.55),
+            })
+        );
     }
 }
 

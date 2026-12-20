@@ -12,18 +12,25 @@
 //! Whites and Blacks are cached, so dragging Whites, Blacks or any later
 //! control does not measure again.
 //!
-//! The same render gives tone version 30's base median (engine
-//! `highlights_shadows::gate`): the median luminance of the photo with the
-//! tone stage left out (`ToneProxyMeasures`), from the probe's blue channel.
+//! Tone version 30's guard step (engine `highlights_shadows_guard`) is
+//! measured on a second proxy, the source area-downsampled to a 1200 px
+//! long edge (the study's render size, notes:
+//! benchmark-results/hlsh5-2026-12-20): two renders of the edit with the
+//! layers and the pixel-scale detail steps off (`HLSH_GUARD_PROBE`) give
+//! its display colour before the correction, its default L* and the
+//! correction per pixel, from which the CPU picks the step. It belongs to
+//! the whole edit (Whites and Blacks included) and is cached by
+//! [`guard_key`].
 //!
 //! Derived from WHITES1B's tone proxy (`648ca91d2`, 512 px quantiles).
 
 use crate::gpu_processing::GpuContext;
 use crate::image_processing::{
-    AllAdjustments, PreparedAdjustments, ToneProxyMeasures, WHITES_BLACKS_PROBE,
+    AllAdjustments, HLSH_GUARD_PROBE, PreparedAdjustments, ToneProxyMeasures, WHITES_BLACKS_PROBE,
 };
 use bytemuck::{Pod, Zeroable};
 use image::{DynamicImage, GenericImageView, Rgb32FImage};
+use rawtonic_engine::highlights_shadows_guard::GuardProxy;
 use rawtonic_rawdecode::gpu_submit;
 use rayon::prelude::*;
 use std::hash::{Hash, Hasher};
@@ -34,13 +41,22 @@ pub const LONG_EDGE: u32 = 768;
 /// Cached `(recipe key, anchors)` entries per source.
 const MAX_CACHE_ENTRIES: usize = 8;
 
+/// Fixed long edge (pixels) of tone version 30's guard proxy.
+pub const GUARD_LONG_EDGE: u32 = 1200;
+
 /// The proxy's size for a `width` × `height` source (never upscaled).
 pub fn dims(width: u32, height: u32) -> (u32, u32) {
+    dims_to(width, height, LONG_EDGE)
+}
+
+/// A `width` × `height` source's size at most `long_edge` long (never
+/// upscaled).
+pub fn dims_to(width: u32, height: u32, long_edge: u32) -> (u32, u32) {
     let long = width.max(height);
-    if long <= LONG_EDGE {
+    if long <= long_edge {
         return (width.max(1), height.max(1));
     }
-    let scale = f64::from(LONG_EDGE) / f64::from(long);
+    let scale = f64::from(long_edge) / f64::from(long);
     (
         ((f64::from(width) * scale).round() as u32).max(1),
         ((f64::from(height) * scale).round() as u32).max(1),
@@ -60,7 +76,6 @@ pub fn needs_proxy(adjustments: &AllAdjustments) -> bool {
 /// after the tone map and the output mapping off, `WHITES_BLACKS_PROBE` as
 /// output.
 pub fn build_proxy_adjustments(adjustments: &PreparedAdjustments) -> PreparedAdjustments {
-    let wants_median = adjustments.uniforms.highlights_shadows_v30();
     let mut proxy = adjustments.clone();
     proxy.photo_placement = None;
     proxy.flare_samples = None;
@@ -69,8 +84,7 @@ pub fn build_proxy_adjustments(adjustments: &PreparedAdjustments) -> PreparedAdj
     let u = &mut *proxy.uniforms;
     u.mask_count = 0;
     u.whites_blacks = [0.0; 4];
-    // The median is measured even when only a layer needs it (`HLSH_V30`).
-    u.highlights_shadows = [0.0, 0.0, 0.0, if wants_median { 1.0 } else { 0.0 }];
+    u.highlights_shadows = [0.0; 4];
     u.whites_blacks_table = Default::default();
     let g = &mut u.global;
     g.whites = 0.0;
@@ -115,53 +129,6 @@ pub fn proxy_key(proxy: &PreparedAdjustments) -> u64 {
     hasher.finish()
 }
 
-/// The key of the probe's base median (tone version 30): `proxy_key`
-/// without Contrast, Highlights, Shadows and Exposure. The median is read
-/// from the colour entering the tone stage (shader `hlsh_pre_tone`), which
-/// the first three do not touch, so a drag of one of them keeps it; a median
-/// of another Exposure is carried over with [`median_at_exposure`].
-pub fn median_key(proxy: &PreparedAdjustments) -> u64 {
-    let mut global = proxy.uniforms.global;
-    global.contrast = 0.0;
-    global.highlights = 0.0;
-    global.shadows = 0.0;
-    global.exposure = 0.0;
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    bytemuck::bytes_of(&global).hash(&mut hasher);
-    bytemuck::bytes_of(&proxy.uniforms.highlights_shadows).hash(&mut hasher);
-    proxy.whole_blur_radius.hash(&mut hasher);
-    proxy.specialized_export.hash(&mut hasher);
-    hasher.finish()
-}
-
-/// A base median measured at Exposure `measured_ev` carried over to `ev`
-/// (both in EV, the uniform's `exposure`): scaled by the Exposure change
-/// like the shader's estimate from the key median, so a drag frame stays in
-/// the measured luminance domain until the settled frame measures its own.
-pub fn median_at_exposure(median: f64, measured_ev: f32, ev: f32) -> f64 {
-    (median * f64::from(ev - measured_ev).exp2()).clamp(0.0, 1.0)
-}
-
-/// The measures of a `WHITES_BLACKS_PROBE` readback (16-bit RGBA): the
-/// anchors from red and green, the base median from blue where the probe
-/// wrote it (tone version 30; all zero otherwise, then `None` and the shader
-/// keeps its estimate from the key median).
-pub fn measures_from_u16_rgba(pixels: &[u16]) -> Option<ToneProxyMeasures> {
-    let anchors = anchors_from_u16_rgba(pixels)?;
-    let mut blue: Vec<u16> = pixels.as_chunks::<4>().0.iter().map(|px| px[2]).collect();
-    let base_median = if blue.iter().any(|&b| b != 0) {
-        let mid = blue.len() / 2;
-        let (_, median, _) = blue.select_nth_unstable(mid);
-        Some(f64::from(*median) / 65535.0)
-    } else {
-        None
-    };
-    Some(ToneProxyMeasures {
-        anchors: Some(anchors),
-        base_median,
-    })
-}
-
 /// `H` and `T` from a `WHITES_BLACKS_PROBE` readback (16-bit RGBA: the
 /// luminance's f32 bits, low half in red, high half in green).
 pub fn anchors_from_u16_rgba(pixels: &[u16]) -> Option<(f64, f64)> {
@@ -174,12 +141,110 @@ pub fn anchors_from_u16_rgba(pixels: &[u16]) -> Option<(f64, f64)> {
     rawtonic_engine::whites_blacks::anchors(&lumas)
 }
 
+/// Whether `adjustments` needs tone version 30's guard step and it is not
+/// set yet (`AllAdjustments::needs_highlights_shadows_guard`).
+pub fn needs_guard(adjustments: &AllAdjustments) -> bool {
+    adjustments.needs_highlights_shadows_guard()
+}
+
+/// The guard probe's adjustments (`probe_pass` 0 or 1, shader
+/// `hlsh_v30_probe_pixel`): the edit's own, Whites and Blacks and their
+/// tables included, without the layers, the pixel-scale detail steps
+/// (sharpening, noise reduction, chromatic aberration, defringe, moiré,
+/// grain), the look table, the clipping view and the guard step.
+pub fn build_guard_adjustments(
+    adjustments: &PreparedAdjustments,
+    probe_pass: u32,
+) -> PreparedAdjustments {
+    let mut probe = adjustments.clone();
+    probe.photo_placement = None;
+    probe.flare_samples = None;
+    probe.color_noise_measurement = None;
+    probe.drag_effects = Default::default();
+    let u = &mut *probe.uniforms;
+    u.mask_count = 0;
+    u.highlights_shadows = [0.0; 4];
+    let g = &mut u.global;
+    g.sharpness = 0.0;
+    g.luma_noise_reduction = 0.0;
+    g.color_noise_reduction = 0.0;
+    g.color_noise = [0.0; 4];
+    g.luma_noise_profile = [[0.0; 4]; 2];
+    g.chromatic_aberration_red_cyan = 0.0;
+    g.chromatic_aberration_blue_yellow = 0.0;
+    g.defringe = [[0.0; 4]; 2];
+    g.moire = [0.0; 4];
+    g.grain_amount = 0.0;
+    g.show_clipping = 0;
+    g.detail_scale = 0.0;
+    g.has_lut = 0;
+    g.output_space = [0, 0, probe_pass, HLSH_GUARD_PROBE];
+    probe
+}
+
+/// The cache key of the guard step: every uniform its probe reads (the
+/// Whites/Blacks anchors and tables come from the global sliders).
+pub fn guard_key(adjustments: &PreparedAdjustments) -> u64 {
+    let probe = build_guard_adjustments(adjustments, 0);
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytemuck::bytes_of(&probe.uniforms.global).hash(&mut hasher);
+    probe.whole_blur_radius.hash(&mut hasher);
+    probe.specialized_export.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The cache key of the measures `adjustments` still needs: the anchors'
+/// [`proxy_key`] and the guard's [`guard_key`], each where needed.
+pub fn measures_key(adjustments: &PreparedAdjustments) -> u64 {
+    let u = &adjustments.uniforms;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    if u.needs_whites_blacks_anchors() {
+        (1u8, proxy_key(&build_proxy_adjustments(adjustments))).hash(&mut hasher);
+    }
+    if u.needs_highlights_shadows_guard() {
+        (2u8, guard_key(adjustments)).hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+/// The guard proxy of the guard probe's two 16-bit RGBA readbacks
+/// (`width` × `height`).
+pub fn guard_proxy_from_u16(
+    pass0: &[u16],
+    pass1: &[u16],
+    width: u32,
+    height: u32,
+) -> Option<GuardProxy> {
+    let n = width as usize * height as usize;
+    if pass0.len() != n * 4 || pass1.len() != n * 4 {
+        return None;
+    }
+    let unit = |v: u16| f32::from(v) / 65535.0;
+    let a = pass0.as_chunks::<4>().0;
+    let b = pass1.as_chunks::<4>().0;
+    Some(GuardProxy {
+        width: width as usize,
+        height: height as usize,
+        rgb: a
+            .iter()
+            .map(|px| [unit(px[0]), unit(px[1]), unit(px[2])])
+            .collect(),
+        z: a.iter().map(|px| unit(px[3]) * 100.0).collect(),
+        q: b.iter().map(|px| unit(px[0]) * 256.0 - 128.0).collect(),
+    })
+}
+
 /// Area downsample of a CPU linear image to [`dims`], as
 /// `tone_proxy_downsample.wgsl` does on the GPU (the input rounded to f16
 /// as its upload). Keeps channels beyond the gamut.
 pub fn area_downsample_cpu(image: &DynamicImage) -> DynamicImage {
+    area_downsample_cpu_to(image, LONG_EDGE)
+}
+
+/// [`area_downsample_cpu`] to at most `long_edge` pixels.
+pub fn area_downsample_cpu_to(image: &DynamicImage, long_edge: u32) -> DynamicImage {
     let (src_w, src_h) = image.dimensions();
-    let (dst_w, dst_h) = dims(src_w, src_h);
+    let (dst_w, dst_h) = dims_to(src_w, src_h, long_edge);
     if dst_w == src_w && dst_h == src_h {
         return match image {
             DynamicImage::ImageRgb32F(_) => image.clone(),
@@ -256,11 +321,32 @@ pub struct ToneProxyInput {
     pub height: u32,
 }
 
-/// Per source (`GpuImageCache`): its downsampled input and the measures of
+/// The whole photo downsampled for the tone proxy measures: to
+/// [`LONG_EDGE`] for the anchors and, where tone version 30's guard needs
+/// it, to [`GUARD_LONG_EDGE`].
+pub struct ProxyImages {
+    pub tone: std::sync::Arc<DynamicImage>,
+    pub guard: Option<std::sync::Arc<DynamicImage>>,
+}
+
+impl ProxyImages {
+    /// `image` (the whole photo) downsampled; the guard's copy only with
+    /// `with_guard`.
+    pub fn of(image: &DynamicImage, with_guard: bool) -> Self {
+        Self {
+            tone: std::sync::Arc::new(area_downsample_cpu(image)),
+            guard: with_guard
+                .then(|| std::sync::Arc::new(area_downsample_cpu_to(image, GUARD_LONG_EDGE))),
+        }
+    }
+}
+
+/// Per source (`GpuImageCache`): its downsampled inputs and the measures of
 /// the last proxy renders.
 #[derive(Default)]
 pub struct ToneProxyCache {
     pub input: Option<ToneProxyInput>,
+    pub guard_input: Option<ToneProxyInput>,
     entries: Vec<(u64, ToneProxyMeasures)>,
 }
 
@@ -363,17 +449,19 @@ impl DownsamplePipeline {
         Self { bgl, pipeline }
     }
 
-    /// Downsamples `src_view` (`src_w` × `src_h`) to [`dims`] and reads the
-    /// f32 averages back as an RGB image, which the caller uploads as every
-    /// input (`area_downsample_cpu` gives the same image up to f32 rounding).
+    /// Downsamples `src_view` (`src_w` × `src_h`) to [`dims_to`]
+    /// `long_edge` and reads the f32 averages back as an RGB image, which
+    /// the caller uploads as every input (`area_downsample_cpu_to` gives the
+    /// same image up to f32 rounding).
     pub fn run(
         &self,
         context: &GpuContext,
         src_view: &wgpu::TextureView,
         src_w: u32,
         src_h: u32,
+        long_edge: u32,
     ) -> Result<DynamicImage, String> {
-        let (dst_w, dst_h) = dims(src_w, src_h);
+        let (dst_w, dst_h) = dims_to(src_w, src_h, long_edge);
         let device = &context.device;
         let queue = &context.queue;
         let size = u64::from(dst_w) * u64::from(dst_h) * 16;
@@ -498,19 +586,6 @@ mod tests {
             rawtonic_engine::whites_blacks::anchors(&lumas).unwrap()
         );
         assert!(h > 99.0 && t == 0.0, "{h} {t}");
-        // Blue all zero: no base median.
-        assert_eq!(
-            measures_from_u16_rgba(&pack(&lumas)).unwrap().base_median,
-            None
-        );
-        // Blue holds the base luminance: its median.
-        let mut packed = pack(&lumas);
-        for (i, px) in packed.chunks_mut(4).enumerate() {
-            px[2] = (i * 60) as u16;
-        }
-        let measures = measures_from_u16_rgba(&packed).unwrap();
-        assert_eq!(measures.anchors, Some((h, t)));
-        assert_eq!(measures.base_median, Some(500.0 * 60.0 / 65535.0));
     }
 
     #[test]
@@ -546,7 +621,7 @@ mod tests {
     }
 
     #[test]
-    fn the_probe_measures_the_median_when_only_a_layer_lowers_highlights() {
+    fn the_guard_is_needed_and_keyed_by_the_whole_edit() {
         // The Camera Raw look (`CAMERA_RAW_MODE`) of a RAW at tone version 30.
         let prepared = |recipe: serde_json::Value| {
             get_all_adjustments_from_json(
@@ -555,56 +630,56 @@ mod tests {
                 Some(rawtonic_engine::baseline_exposure::CAMERA_RAW_MODE),
             )
         };
-        let mut masked = prepared(json!({"toneVersion": 30, "exposure": 2.0}));
-        assert!(!masked.uniforms.highlights_shadows_v30());
-        // One layer lowers Highlights, the photo does not.
-        masked.uniforms.mask_count = 1;
-        masked.uniforms.mask_adjustments[0].highlights = -1.0;
-        assert!(masked.uniforms.highlights_shadows_v30());
-        let probe = build_proxy_adjustments(&masked);
+        let plain = prepared(json!({"toneVersion": 30, "exposure": 2.0}));
+        assert!(!needs_guard(&plain.uniforms));
+        let lowered = prepared(json!({"toneVersion": 30, "exposure": 2.0, "highlights": -60}));
+        assert!(needs_guard(&lowered.uniforms));
+        // Tone version 29 has no guard.
+        let older = prepared(json!({"toneVersion": 29, "highlights": -60}));
+        assert!(!needs_guard(&older.uniforms));
+        // The probe keeps the edit's tone sliders, drops layers and detail.
+        let probe = build_guard_adjustments(&lowered, 1);
+        assert_eq!(
+            probe.uniforms.global.output_space,
+            [0, 0, 1, HLSH_GUARD_PROBE]
+        );
         assert_eq!(probe.uniforms.mask_count, 0);
-        // The probe compiles `HLSH_V30` and writes the median.
-        assert!(probe.uniforms.highlights_shadows_v30());
-        // Without a layer needing it the probe does not, and the two probes
-        // (equal globals) keep their own cache entries.
-        let plain = prepared(json!({"toneVersion": 30, "exposure": 2.0, "whites": 50}));
-        let plain_probe = build_proxy_adjustments(&plain);
-        assert!(!plain_probe.uniforms.highlights_shadows_v30());
-        assert_ne!(proxy_key(&probe), proxy_key(&plain_probe));
+        assert_eq!(
+            probe.uniforms.global.highlights,
+            lowered.uniforms.global.highlights
+        );
+        assert!(!needs_guard(&probe.uniforms));
+        // A measured step is kept and ends the need.
+        let mut measured = lowered.clone();
+        measured.uniforms.set_tone_proxy(ToneProxyMeasures {
+            anchors: None,
+            guard_step: Some(0.55),
+        });
+        assert!(!needs_guard(&measured.uniforms));
+        assert_eq!(measured.uniforms.highlights_shadows, [1.0, 0.55, 0.0, 0.0]);
+        // Whites and Blacks change the guard's key (unlike the anchors').
+        let key = |recipe: serde_json::Value| guard_key(&prepared(recipe));
+        let base = key(json!({"toneVersion": 30, "highlights": -60}));
+        assert_ne!(
+            key(json!({"toneVersion": 30, "highlights": -60, "whites": 30})),
+            base
+        );
+        assert_ne!(key(json!({"toneVersion": 30, "highlights": -80})), base);
+        assert_eq!(
+            key(json!({"toneVersion": 30, "highlights": -60, "sharpness": 40})),
+            base
+        );
     }
 
     #[test]
-    fn the_median_key_ignores_the_tone_stage_and_exposure() {
-        let key = |recipe: serde_json::Value| {
-            median_key(&build_proxy_adjustments(&get_all_adjustments_from_json(
-                &recipe,
-                true,
-                Some(rawtonic_engine::baseline_exposure::CAMERA_RAW_MODE),
-            )))
-        };
-        let base = key(json!({ "toneVersion": 30, "exposure": 2.0, "highlights": -30 }));
-        for same in [
-            json!({ "toneVersion": 30, "exposure": 2.0, "highlights": -100 }),
-            json!({ "toneVersion": 30, "exposure": 2.0, "highlights": -30, "shadows": 80 }),
-            json!({ "toneVersion": 30, "exposure": 2.0, "highlights": -30, "contrast": 40 }),
-            json!({ "toneVersion": 30, "exposure": 1.0, "highlights": -30 }),
-        ] {
-            assert_eq!(key(same.clone()), base, "{same}");
-        }
-        for differs in [
-            json!({ "toneVersion": 30, "exposure": 2.0, "highlights": -30, "clarity": 30 }),
-            json!({ "toneVersion": 30, "exposure": 2.0, "highlights": -30, "temperature": 20 }),
-        ] {
-            assert_ne!(key(differs.clone()), base, "{differs}");
-        }
-    }
-
-    #[test]
-    fn a_median_follows_the_exposure_change() {
-        assert_eq!(median_at_exposure(0.05, 0.0, 1.5), 0.05 * 1.5f64.exp2());
-        assert_eq!(median_at_exposure(0.12, 1.0, 1.0), 0.12);
-        assert_eq!(median_at_exposure(0.12, 1.0, 0.0), 0.06);
-        assert_eq!(median_at_exposure(0.5, 0.0, 2.0), 1.0);
+    fn the_guard_proxy_unpacks_the_probe() {
+        let pass0 = [65535u16, 0, 32768, 32768];
+        let pass1 = [32768u16, 0, 0, 65535];
+        let p = guard_proxy_from_u16(&pass0, &pass1, 1, 1).unwrap();
+        assert_eq!(p.rgb[0][0], 1.0);
+        assert!((p.z[0] - 50.0).abs() < 1e-2);
+        assert!(p.q[0].abs() < 1e-2);
+        assert!(guard_proxy_from_u16(&pass0, &pass1, 2, 1).is_none());
     }
 
     #[test]
@@ -629,7 +704,7 @@ mod tests {
         let mut cache = ToneProxyCache::default();
         let measures = |i: u64| ToneProxyMeasures {
             anchors: Some((i as f64, 0.5)),
-            base_median: Some(0.1),
+            guard_step: Some(0.7),
         };
         for i in 0..10u64 {
             cache.insert(i, measures(i));

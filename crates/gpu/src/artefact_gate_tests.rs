@@ -148,15 +148,17 @@ fn limit(row: &str, chart: &str, metric: &str) -> f64 {
 /// the `ARTG1-…` ids are the gate's own first findings (notes:
 /// benchmark-results/artg1-2026-11-28). Tone version 27 (SHC1, 2026-12-10)
 /// dropped 175 of raised Shadows' 682 `ARTG1-SH` cells and added none
-/// (notes: benchmark-results/shc1-2026-12-10). Tone version 30 (HLSH2,
-/// 2026-12-20) dropped 144 cells (137 HLH1 rims with Highlights −100 at +1
-/// and +2 EV, seven `ARTG1-SH` rims) and re-recorded six HLH1 cells and
-/// added 18 under `HLSH2`: rims of 1.05-1.36 at
-/// saturated LED edges at +2 EV with Highlights −100, where step A gives
-/// back part of Highlights' darkening but a channel already at white cannot
-/// take it, and three of 1.01-1.03 with Highlights −100 and Shadows +100.
-/// Version 29 with Highlights −50 at +2 EV shows rims up to 8.6 on the
-/// same LED blue wall (notes: parity-gaps/G02-base-curve-process.md).
+/// (notes: benchmark-results/shc1-2026-12-10). Tone version 30 (model H5,
+/// HLSH6, 2026-12-20) dropped 107 cells (87 HLH1 rims of grey steps and
+/// clipped highlights with Highlights −100 at +1 and +2 EV, 19 `ARTG1-SH`
+/// and one `ARTG1-WH` rim) and added 78 under `HLSH6`: rims of 1.03-2.19
+/// and Oklab outlines just above 2 at saturated LED edges (blue, red/cyan)
+/// at +2 EV with Highlights −100. There H5 brightens the LED by up to
+/// 15 L*, the channel bound (`hlsh_v30_apply`) keeps only part of it on the
+/// saturated plateau, and lets more through where the edge's falling chroma
+/// leaves room: a light band beside the darker side. Version 29 with
+/// Highlights −50 at +2 EV shows rims up to 8.6 on the same LED blue wall
+/// (notes: benchmark-results/hlsh6-2026-12-20).
 const KNOWN_FILE: &str = include_str!("../tests/data/artefact_gate_known.tsv");
 /// The same for `custom_white_balance_is_smooth_at_low_kelvin`, the chart
 /// column holding the camera model.
@@ -2545,20 +2547,21 @@ fn black_bands(lab: &LabImage) -> Vec<([f64; 2], f64)> {
 /// ratio (3.29 → 3.76) through its luminance band alone (8-24 px luminance
 /// 1.355 → 1.192 L* while chroma stayed 0.652 → 0.660 L* and a* stayed
 /// −3.11): without version 27's step bound the 2.0 % band follows the
-/// finer `from_own` level. Tone version 30 (HLSH2) raised it again (3.76 →
-/// 4.09, chroma/luma band 0.56 → 0.60 against the reference's 0.15, a*
-/// −3.11 → −3.04): its raised Shadows curve lifts that band's L* towards
-/// Camera Raw's (notes: parity-gaps/G02-base-curve-process.md).
+/// finer `from_own` level. Tone version 30 (model H5, HLSH6) raised the
+/// Shadows row's chroma bands (0.2 % 2.51 → 3.28, 1.0 % 1.78 → 2.37, 2.0 %
+/// 3.76 → 5.26; a* of the 2.0 % band −3.11 unchanged): its raised Shadows
+/// lifts these near-black bands' L* towards Camera Raw's, and the chroma
+/// grain they carry with it (notes: benchmark-results/hlsh6-2026-12-20).
 const BLACK_KNOWN: &[(&str, &str, usize, &str, f64)] = &[
     ("BLKB1", "defaults", 0, "chroma band", 3.12),
     ("BLKB1", "defaults", 1, "chroma band", 1.71),
     ("BLKB1", "defaults", 2, "chroma band", 1.84),
     ("BLKB1", "defaults", 3, "a*", 1.56),
     ("BLKB1", "defaults", 3, "chroma band", 2.39),
-    ("BLKB1", "shadows +100 / blacks +30", 0, "chroma band", 2.51),
-    ("BLKB1", "shadows +100 / blacks +30", 2, "chroma band", 1.78),
+    ("HLSH6", "shadows +100 / blacks +30", 0, "chroma band", 3.28),
+    ("HLSH6", "shadows +100 / blacks +30", 2, "chroma band", 2.37),
     ("BLKB1", "shadows +100 / blacks +30", 3, "a*", 3.11),
-    ("HLSH2", "shadows +100 / blacks +30", 3, "chroma band", 4.09),
+    ("HLSH6", "shadows +100 / blacks +30", 3, "chroma band", 5.26),
 ];
 
 /// Lifted high-ISO blacks stay neutral and grain-like (BLKB1, VAUD2 F5):

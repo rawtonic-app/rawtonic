@@ -33,6 +33,7 @@ pub mod guided_perspective;
 pub mod hdr_source;
 pub mod heif;
 pub mod highlights_shadows;
+pub mod highlights_shadows_guard;
 pub mod icc_profile;
 pub mod image_loader;
 pub mod image_processing;

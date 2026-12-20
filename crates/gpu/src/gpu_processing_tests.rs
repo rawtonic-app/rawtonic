@@ -16353,32 +16353,49 @@ fn whites_blacks_v29_leave_other_edits_as_version_28() {
     assert!(render(29) == render(28));
 }
 
-/// The 16-bit sRGB code of a linear channel, clipped to the cube.
-fn linear_to_srgb_code(y: f64) -> f64 {
-    let y = y.clamp(0.0, 1.0);
-    let e = if y <= 0.003_130_8 {
-        12.92 * y
-    } else {
-        1.055 * y.powf(1.0 / 2.4) - 0.055
+/// A whole-photo render of `recipe` under the RAW look `look` with tone
+/// version 30's guard step set to `step` (no proxy measured), as 16-bit
+/// codes.
+fn render_raw_look_with_guard(
+    processor: &GpuProcessor,
+    view: &wgpu::TextureView,
+    (width, height): (u32, u32),
+    recipe: &serde_json::Value,
+    look: (u32, f32),
+    step: f32,
+) -> Vec<[u16; 3]> {
+    let mut adjustments = raw_look_adjustments(recipe, look);
+    adjustments.uniforms.highlights_shadows = [1.0, step, 0.0, 0.0];
+    let (pixels, ..) = processor
+        .run(
+            view,
+            width,
+            height,
+            RenderRequest {
+                adjustments,
+                mask_bitmaps: &[],
+                lut: None,
+                roi: None,
+            },
+            false,
+            RenderOutputPrecision::SixteenBit,
+        )
+        .unwrap();
+    let RenderedPixels::U16(pixels) = pixels else {
+        unreachable!()
     };
-    e * 65535.0
+    pixels.chunks(4).map(|p| [p[0], p[1], p[2]]).collect()
 }
 
+/// Tone version 30's correction (model H5) against the engine's model: the
+/// render of an edit equals version 29's render of it with L* moved by
+/// `highlights_shadows::apply`, `q` from Z (version 29's default render), X
+/// (its default render at the edit's Exposure) and U (the edit), taken the
+/// guard step times.
 #[test]
-#[ignore = "requires a native GPU; tone version 30's Highlights/Shadows gain against the engine's model (HLSH1 L)"]
+#[ignore = "requires a native GPU; tone version 30's Highlights/Shadows correction against the engine's model (H5)"]
 fn hlsh_v30_render_the_engine_model() {
-    use rawtonic_engine::highlights_shadows::{
-        apply_gain, gain_ev, gate, highlights_strength, quantize_median,
-    };
-    use rawtonic_engine::whites_blacks::lstar;
-    let y_of = |l: f64| {
-        let f = (l + 16.0) / 116.0;
-        if l > 8.0 {
-            f * f * f
-        } else {
-            l / (24389.0 / 27.0)
-        }
-    };
+    use rawtonic_engine::highlights_shadows::{Sliders, apply, coefficients, raw_q, to_lab};
     let context = context();
     let (width, height) = (512u32, 8u32);
     let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
@@ -16390,117 +16407,80 @@ fn hlsh_v30_render_the_engine_model() {
         [0.5, 0.8, 1.0],
         [0.3, 1.0, 0.2],
     ];
-    // `scale` darkens the whole photo: one that raised Exposure leaves dark.
-    let photo = |scale: f32| {
-        let colours: Vec<[f32; 3]> = (0..height)
-            .flat_map(|y| {
-                let tint = tints[(y / 2) as usize];
-                (0..width).map(move |x| {
-                    let v = scale * (2.0f32).powf(-11.0 + 14.0 * x as f32 / (width - 1) as f32);
-                    [v * tint[0], v * tint[1], v * tint[2]]
-                })
+    let colours: Vec<[f32; 3]> = (0..height)
+        .flat_map(|y| {
+            let tint = tints[(y / 2) as usize];
+            (0..width).map(move |x| {
+                let v = (2.0f32).powf(-11.0 + 14.0 * x as f32 / (width - 1) as f32);
+                [v * tint[0], v * tint[1], v * tint[2]]
             })
-            .collect();
-        rgb_texture(&context, width, height, &colours)
-    };
+        })
+        .collect();
+    let view = rgb_texture(&context, width, height, &colours);
     let look = (3, 2.0);
-    let luma = |p: &[u16; 3]| {
-        let [r, g, b] = p.map(srgb_code_to_linear);
-        0.2126 * r + 0.7152 * g + 0.0722 * b
+    let unit = |p: &[u16; 3]| p.map(|c| f32::from(c) / 65535.0);
+    let render = |recipe: &serde_json::Value, version: u64, step: f32| -> Vec<[u16; 3]> {
+        let mut recipe = recipe.clone();
+        recipe["toneVersion"] = json!(version);
+        render_raw_look_with_guard(&processor, &view, (width, height), &recipe, look, step)
     };
+    let default = render(&json!({}), 29, 1.0);
     let mut worst = (0.0f64, String::new());
+    let mut moved = 0.0f64;
     let mut checked = 0usize;
-    // The whole-photo render measures the photo's base median on its tone
-    // proxy (here the photo itself): `raised` from the median luminance of
-    // the render with the tone sliders at 0, for photos that raised
-    // Exposure brightens and ones it leaves dark or half way.
-    for (exposure, scale) in [
-        (0.0, 1.0),
-        (-2.0, 1.0),
-        (-1.0, 1.0),
-        (-0.5, 1.0),
-        (2.0, 1.0),
-        (1.0, 1.0),
-        (2.0, 0.02),
-        (2.0, 0.08),
-        (1.0, 0.15),
-    ] {
-        let view = photo(scale);
-        let render = |recipe: &serde_json::Value, version: u64| -> Vec<[u16; 3]> {
-            let mut recipe = recipe.clone();
-            recipe["toneVersion"] = json!(version);
-            render_raw_look(&processor, &view, (width, height), &recipe, look)
-        };
-        let base_recipe = json!({ "exposure": exposure });
-        let base = render(&base_recipe, 30);
-        let mut lumas: Vec<f64> = base.iter().map(luma).collect();
-        let mid = lumas.len() / 2;
-        lumas.select_nth_unstable_by(mid, f64::total_cmp);
-        let raised = gate(quantize_median(lumas[mid]) as f32);
-        let exposure_ev = exposure as f32;
-        eprintln!("exposure {exposure} scale {scale}: raised {raised:.3}");
-        for (highlights, shadows, whites) in [
-            (-100.0, 0.0, 0.0),
-            (0.0, 100.0, 0.0),
-            (-100.0, 100.0, 0.0),
-            (-60.0, 50.0, 0.0),
-            (-50.0, 100.0, 0.0),
-            (-100.0, 30.0, 0.0),
-            (-100.0, 100.0, 30.0),
+    for exposure in [0.0, -2.0, -1.0, -0.5, 1.0, 1.5, 2.0] {
+        let exposed = render(&json!({ "exposure": exposure }), 29, 1.0);
+        for (highlights, shadows, whites, step) in [
+            (-100.0, 0.0, 0.0, 1.0),
+            (0.0, 100.0, 0.0, 1.0),
+            (-100.0, 100.0, 0.0, 1.0),
+            (-60.0, 50.0, 0.0, 1.0),
+            (-100.0, 30.0, 0.0, 0.55),
+            (-100.0, 100.0, 30.0, 1.0),
         ] {
-            let mut recipe = base_recipe.clone();
-            recipe["highlights"] = json!(highlights);
-            recipe["shadows"] = json!(shadows);
-            recipe["whites"] = json!(whites);
-            let (before, after) = (render(&recipe, 29), render(&recipe, 30));
-            // Step A's colour before Highlights: version 29 without them.
-            let mut no_highlights = recipe.clone();
-            no_highlights["highlights"] = json!(0);
-            let unpulled = render(&no_highlights, 29);
-            let (h, s) = (-highlights as f32 / 100.0, shadows as f32 / 100.0);
-            let m = f64::from(highlights_strength(h, exposure_ev, raised));
-            for (i, (((o, n), b), u)) in before
+            let recipe = json!({
+                "exposure": exposure,
+                "highlights": highlights,
+                "shadows": shadows,
+                "whites": whites,
+            });
+            let (before, after) = (render(&recipe, 29, 1.0), render(&recipe, 30, step));
+            let b = coefficients(&Sliders {
+                highlights,
+                shadows,
+                exposure,
+                dehaze: 0.0,
+            })
+            .unwrap();
+            for (i, (((o, n), z), x)) in before
                 .iter()
                 .zip(&after)
-                .zip(&base)
-                .zip(&unpulled)
+                .zip(&default)
+                .zip(&exposed)
                 .enumerate()
             {
                 // Colours beyond the sRGB cube carry their excess past the
-                // gain, and the output mapping folds it into the other
+                // correction, and the output mapping folds it into the other
                 // channels: the model covers colours inside the cube only.
-                if o.contains(&u16::MAX) || n.contains(&u16::MAX) || b.contains(&u16::MAX) {
+                if [o, n, z, x]
+                    .iter()
+                    .any(|p| p.contains(&u16::MAX) || p.contains(&0))
+                {
                     continue;
                 }
-                let x = lstar(luma(b)) as f32;
-                let mut gain = 2f64.powf(f64::from(gain_ev(x, h, s, exposure_ev, raised)));
-                // Step A: Highlights' change in L* taken m times (Whites at
-                // 0 here, so version 29's output is the look's colour).
-                if m < 1.0 && whites == 0.0 {
-                    let (la, lb) = (lstar(luma(o)), lstar(luma(u)));
-                    if la > 0.05 {
-                        gain *= y_of(lb + m * (la - lb)) / y_of(la);
-                    }
-                } else if m < 1.0 {
-                    continue;
-                }
-                // A brightening gain rolls the brightest channel off, a
-                // darkening one keeps the colour's chroma.
-                let lin = apply_gain([0, 1, 2].map(|c| srgb_code_to_linear(o[c])), gain);
-                // Kept chroma can leave the cube; the output mapping folds
-                // that channel into the others (as above).
-                if lin.iter().any(|&v| !(0.0..=1.0).contains(&v)) {
-                    continue;
-                }
+                let (rgb, lab) = (unit(o), to_lab(unit(o)));
+                let q = raw_q(&b, to_lab(unit(z))[0], lab[0], to_lab(unit(x))[0]);
+                let want = apply(rgb, lab, step * q);
                 for c in 0..3 {
-                    let want = linear_to_srgb_code(lin[c]);
+                    let want = f64::from(want[c]) * 65535.0;
                     let off = (f64::from(n[c]) - want).abs();
+                    moved = moved.max((f64::from(n[c]) - f64::from(o[c])).abs());
                     checked += 1;
                     if off > worst.0 {
                         worst = (
                             off,
                             format!(
-                                "{recipe} raised {raised:.2} pixel {i} channel {c}: {} vs {want:.1} (version 29 {}, x {x:.2})",
+                                "{recipe} step {step} pixel {i} channel {c}: {} vs {want:.1} (version 29 {}, q {q:.2})",
                                 n[c], o[c]
                             ),
                         );
@@ -16509,13 +16489,17 @@ fn hlsh_v30_render_the_engine_model() {
             }
         }
     }
-    eprintln!("worst of {checked}: {:.2} codes, {}", worst.0, worst.1);
+    eprintln!(
+        "worst of {checked}: {:.2} codes, {}; largest move {moved:.0} codes",
+        worst.0, worst.1
+    );
     assert!(checked > 50_000);
-    // The model reads the 16-bit codes of version 29's render where the
-    // shader multiplies its f32 colour (half a code times the gain, and a
-    // darkening gain widens a channel's distance from grey by up to about
-    // twice at Exposure -2 / Highlights -100).
-    assert!(worst.0 <= 3.0, "{:.2} codes off: {}", worst.0, worst.1);
+    assert!(moved > 1000.0, "the correction acts");
+    // The model reads version 29's 16-bit codes where the shader reads its
+    // f32 colours, and Z and X come from the shader's own default colours
+    // (the default L* per channel in tenths, the colour entering the tone
+    // stage) where the model reads the default renders.
+    assert!(worst.0 <= 32.0, "{:.2} codes off: {}", worst.0, worst.1);
 }
 
 #[test]
@@ -16535,9 +16519,11 @@ fn hlsh_v30_leave_other_edits_as_version_29() {
     let view = rgb_texture(&context, width, height, &colours);
     for recipe in [
         json!({}),
-        json!({ "exposure": 1.2, "highlights": 40, "shadows": -60, "imageKeyMedian": 0.1 }),
+        json!({ "exposure": 1.2, "highlights": 40, "shadows": -60 }),
         json!({ "whites": 40, "blacks": -35, "contrast": 20 }),
         json!({ "exposure": -1.0, "clarity": 30, "dehaze": 15, "whites": -100, "blacks": 100 }),
+        // Raised Dehaze fades the correction out from +50.
+        json!({ "dehaze": 50, "highlights": -100 }),
     ] {
         for look in [(3, 2.0), (3, 1.0), (2, 0.0)] {
             let render = |version: u64| {
@@ -16550,8 +16536,7 @@ fn hlsh_v30_leave_other_edits_as_version_29() {
     }
     // Standard look (no Camera Raw look): lowered Highlights and raised
     // Shadows keep version 29's response.
-    let recipe =
-        json!({ "exposure": 1.0, "highlights": -80, "shadows": 70, "imageKeyMedian": 0.1 });
+    let recipe = json!({ "exposure": 1.0, "highlights": -80, "shadows": 70 });
     let render = |version: u64| {
         let mut recipe = recipe.clone();
         recipe["toneVersion"] = json!(version);
@@ -16560,54 +16545,109 @@ fn hlsh_v30_leave_other_edits_as_version_29() {
     assert!(render(30) == render(29));
 }
 
-/// Tone version 30's step A: at raised Exposure on a photo that it
-/// brightens, lowered Highlights pull less than version 29's (the bright
-/// end comes out lighter), and on a photo that stays dark they pull as
-/// before up to step B's gain.
+/// Tone version 30's guard probe reads the edit before the correction: its
+/// first pass is version 29's render of the edit with the default L* as
+/// alpha, its second the correction the render takes; a guard step of 0
+/// leaves version 29's render.
 #[test]
-#[ignore = "requires a native GPU; tone version 30's Highlights strength at raised Exposure"]
-fn hlsh_v30_weakens_highlights_where_raised_exposure_brightened_the_photo() {
+#[ignore = "requires a native GPU; tone version 30's guard probe"]
+fn hlsh_v30_guard_probe_reads_the_edit_before_the_correction() {
+    use rawtonic_engine::highlights_shadows::to_lab;
     let context = context();
-    let (width, height) = (512u32, 2u32);
+    let (width, height) = (512u32, 4u32);
     let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
     let colours: Vec<[f32; 3]> = (0..height)
-        .flat_map(|_| {
+        .flat_map(|y| {
             (0..width).map(move |x| {
                 let v = (2.0f32).powf(-11.0 + 14.0 * x as f32 / (width - 1) as f32);
-                [v, v, v]
+                [v, v * (0.6 + 0.1 * y as f32), v * 0.8]
             })
         })
         .collect();
     let view = rgb_texture(&context, width, height, &colours);
-    let luma = |p: &[u16; 3]| {
-        let [r, g, b] = p.map(srgb_code_to_linear);
-        0.2126 * r + 0.7152 * g + 0.0722 * b
+    let look = (3, 2.0);
+    let recipe = json!({ "exposure": 1.0, "highlights": -100, "shadows": 60, "whites": 20 });
+    let with_version = |version: u64| {
+        let mut recipe = recipe.clone();
+        recipe["toneVersion"] = json!(version);
+        recipe
     };
-    let pull = |key: f64, version: u64| {
-        let recipe = json!({ "exposure": 2.0, "imageKeyMedian": key, "toneVersion": version });
-        let base = render_raw_look(&processor, &view, (width, height), &recipe, (3, 2.0));
-        let mut lowered = recipe.clone();
-        lowered["highlights"] = json!(-100);
-        let low = render_raw_look(&processor, &view, (width, height), &lowered, (3, 2.0));
-        // The mean log luminance change over the columns that are bright but
-        // below white in the base.
-        let (mut sum, mut n) = (0.0, 0usize);
-        for (b, l) in base.iter().zip(&low) {
-            let (yb, yl) = (luma(b), luma(l));
-            if yb > 0.3 && yb < 0.95 && yl > 0.0 {
-                sum += (yl / yb).log2();
-                n += 1;
-            }
-        }
-        sum / n.max(1) as f64
-    };
-    // Bright after +2 EV (`raised` 1): about half the pull.
-    let (v29, v30) = (pull(0.18, 29), pull(0.18, 30));
-    eprintln!("bright photo: version 29 {v29:.3} EV, version 30 {v30:.3} EV");
-    assert!(
-        v29 < -0.05 && v30 > 0.7 * v29 && v30 < 0.3 * v29,
-        "{v29} {v30}"
+    let v29 = render_raw_look_with_guard(
+        &processor,
+        &view,
+        (width, height),
+        &with_version(29),
+        look,
+        1.0,
     );
+    let v30_off = render_raw_look_with_guard(
+        &processor,
+        &view,
+        (width, height),
+        &with_version(30),
+        look,
+        0.0,
+    );
+    assert!(v29 == v30_off, "a guard step of 0 renders version 29");
+    let default = render_raw_look(
+        &processor,
+        &view,
+        (width, height),
+        &json!({"toneVersion": 29}),
+        look,
+    );
+    let mut adjustments = raw_look_adjustments(&with_version(30), look);
+    // The Whites/Blacks anchors as the render measures them.
+    let measures = processor
+        .measure_tone_proxy_on_cpu_image(
+            &image::DynamicImage::ImageRgb32F(
+                image::Rgb32FImage::from_raw(
+                    width,
+                    height,
+                    colours.iter().flatten().copied().collect(),
+                )
+                .unwrap(),
+            ),
+            &adjustments,
+        )
+        .unwrap();
+    assert!(measures.guard_step.is_some());
+    adjustments
+        .uniforms
+        .set_tone_proxy(crate::image_processing::ToneProxyMeasures {
+            anchors: measures.anchors,
+            guard_step: None,
+        });
+    let probe = |pass: u32| {
+        processor
+            .render_tone_probe(
+                &view,
+                width,
+                height,
+                crate::tone_proxy::build_guard_adjustments(&adjustments, pass),
+            )
+            .unwrap()
+    };
+    let proxy =
+        crate::tone_proxy::guard_proxy_from_u16(&probe(0), &probe(1), width, height).unwrap();
+    let (mut rgb_off, mut z_off, mut q_max) = (0.0f32, 0.0f32, 0.0f32);
+    for (i, (o, d)) in v29.iter().zip(&default).enumerate() {
+        if o.contains(&u16::MAX) || d.contains(&u16::MAX) {
+            continue;
+        }
+        for (p, &v) in proxy.rgb[i].iter().zip(o.iter()) {
+            rgb_off = rgb_off.max((p * 65535.0 - f32::from(v)).abs());
+        }
+        let z = to_lab(d.map(|c| f32::from(c) / 65535.0))[0];
+        z_off = z_off.max((proxy.z[i] - z).abs());
+        q_max = q_max.max(proxy.q[i].abs());
+    }
+    eprintln!(
+        "probe vs version 29: rgb {rgb_off:.1} codes, Z {z_off:.3} L*, largest |q| {q_max:.2}"
+    );
+    assert!(rgb_off <= 2.0, "{rgb_off}");
+    assert!(z_off <= 0.5, "{z_off}");
+    assert!(q_max > 1.0);
 }
 
 #[test]
@@ -36541,8 +36581,8 @@ fn whites_blacks_v29_compile_only_where_a_recipe_uses_them() {
 
 /// Tone version 30's lowered Highlights and raised Shadows compile only into
 /// the variants of recipes that use them (`HLSH_V30_FEATURE`), and add a
-/// bounded share there (the Radeon 680M's compile budget, G76/WCC): step B
-/// repeats the tone map and the look's finish for its x.
+/// bounded share there (the Radeon 680M's compile budget, G76/WCC): the
+/// correction repeats the tone map and the look's finish for its X.
 #[test]
 fn hlsh_v30_compile_only_where_a_recipe_uses_them() {
     let shader = crate::display_variant_ir::DisplayShader::new(include_str!("shaders/shader.wgsl"));

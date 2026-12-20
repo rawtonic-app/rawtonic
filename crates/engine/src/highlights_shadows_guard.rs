@@ -1,0 +1,554 @@
+//! The two per-photo guards of tone version 30's Highlights/Shadows
+//! correction (`highlights_shadows`, model H5 of study HLSH5; notes:
+//! benchmark-results/hlsh5-2026-12-20, `py/evalm.py` `combined_guard`).
+//!
+//! Both need no reference. On a proxy of the whole photo (the renderer's
+//! 1200 px rendering of the edit with the correction off, with its default
+//! L* `Z` and the correction `q` per pixel) [`guard_step`] picks the largest
+//! of [`GUARD_STEPS`] at which the correction, taken that many times,
+//!
+//! - **band guard:** draws no stronger bands beside edges than the edit
+//!   itself: Halo90 (the photo gate's edge band measure, p90 over both
+//!   sides of the default rendering's strongest edges of |change near −
+//!   change far|, on sides that are flat in the default) of the corrected
+//!   change from `Z` stays within [`BAND_GUARD`] L* of the edit's own;
+//! - **spot guard:** leaves no spot: every connected area of at least
+//!   [`SPOT_MIN_PX`] pixels where it moves the image at least
+//!   [`SPOT_MOVE`] dE00 from the edit (smoothed σ 1.5 px as the gate) gains
+//!   at most [`SPOT_GUARD`] (Lab) of contrast against an 8 px collar over
+//!   the edit's own. Every spot the photo gate counts lies inside such an
+//!   area, and its excess over both the edit and the reference is at most
+//!   the one over the edit.
+//!
+//! The renderer runs it once per recipe state, never per preview frame,
+//! and passes the step to the shader. The study sampled the edge points
+//! with NumPy's generator; this samples them evenly in scan order, and
+//! interpolates exactly where OpenCV's remap rounds to 1/32 px.
+
+use crate::highlights_shadows::{apply, to_lab};
+use rayon::prelude::*;
+
+/// The steps tried, largest first; 0 leaves the edit as it is.
+pub const GUARD_STEPS: [f32; 8] = [1.0, 0.85, 0.7, 0.55, 0.4, 0.25, 0.1, 0.0];
+/// Halo90 growth (L*) the band guard allows over the edit's own.
+pub const BAND_GUARD: f32 = 0.3;
+/// Extra collar contrast (Lab) the spot guard allows over the edit's own.
+pub const SPOT_GUARD: f64 = 4.0;
+/// dE00 from the edit from which a pixel counts as moved.
+pub const SPOT_MOVE: f32 = 5.0;
+/// Smallest moved area (pixels) the spot guard judges.
+pub const SPOT_MIN_PX: usize = 80;
+/// The gate's spot smoothing σ (pixels).
+pub const SPOT_SIGMA: f32 = 1.5;
+
+const HALO_NEAR: [f32; 5] = [4.0, 5.0, 6.0, 7.0, 8.0];
+const HALO_FAR: [f32; 5] = [16.0, 18.0, 20.0, 22.0, 24.0];
+const HALO_EDGE_PCT: f32 = 95.0;
+const HALO_SAMPLES: usize = 3000;
+const HALO_FLAT_L: f32 = 6.0;
+const HALO_MIN: usize = 50;
+const HALO_BORDER: usize = 30;
+
+/// The proxy the guards read: the edit rendered with the correction off
+/// (sRGB, 0 … 1, as 16-bit values become), its default L* `z` and the
+/// correction `q` (before its limits) per pixel, row by row.
+#[derive(Debug, Clone, Default)]
+pub struct GuardProxy {
+    pub width: usize,
+    pub height: usize,
+    pub rgb: Vec<[f32; 3]>,
+    pub z: Vec<f32>,
+    pub q: Vec<f32>,
+}
+
+/// A single-channel float image.
+struct Plane<'a> {
+    w: usize,
+    h: usize,
+    v: &'a [f32],
+}
+
+/// OpenCV's BORDER_REFLECT_101 index.
+fn reflect101(i: isize, n: usize) -> usize {
+    let n = n as isize;
+    if n == 1 {
+        return 0;
+    }
+    let mut i = i;
+    while i < 0 || i >= n {
+        i = if i < 0 { -i } else { 2 * n - 2 - i };
+    }
+    i as usize
+}
+
+/// OpenCV's BORDER_REFLECT index.
+fn reflect(i: isize, n: usize) -> usize {
+    let n = n as isize;
+    let mut i = i;
+    while i < 0 || i >= n {
+        i = if i < 0 { -i - 1 } else { 2 * n - 1 - i };
+    }
+    i as usize
+}
+
+/// `cv2.getGaussianKernel` of a float image's `GaussianBlur(…, (0, 0), σ)`.
+fn gaussian_kernel(sigma: f32) -> Vec<f32> {
+    let size = ((sigma * 4.0 * 2.0 + 1.0).round() as usize) | 1;
+    let c = (size / 2) as f32;
+    let mut k: Vec<f32> = (0..size)
+        .map(|i| (-((i as f32 - c) * (i as f32 - c)) / (2.0 * sigma * sigma)).exp())
+        .collect();
+    let sum: f32 = k.iter().sum();
+    k.iter_mut().for_each(|x| *x /= sum);
+    k
+}
+
+/// A separable filter (`kx` along rows, `ky` along columns), border
+/// reflected as OpenCV's default.
+fn separable(p: &Plane, kx: &[f32], ky: &[f32]) -> Vec<f32> {
+    let (w, h) = (p.w, p.h);
+    let rx = (kx.len() / 2) as isize;
+    let ry = (ky.len() / 2) as isize;
+    let mut tmp = vec![0.0f32; w * h];
+    tmp.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        let src = &p.v[y * w..(y + 1) * w];
+        for (x, out) in row.iter_mut().enumerate() {
+            let mut acc = 0.0;
+            for (j, k) in kx.iter().enumerate() {
+                acc += k * src[reflect101(x as isize + j as isize - rx, w)];
+            }
+            *out = acc;
+        }
+    });
+    let mut out = vec![0.0f32; w * h];
+    out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        for (j, k) in ky.iter().enumerate() {
+            let sy = reflect101(y as isize + j as isize - ry, h);
+            let src = &tmp[sy * w..(sy + 1) * w];
+            for (o, s) in row.iter_mut().zip(src) {
+                *o += k * s;
+            }
+        }
+    });
+    out
+}
+
+fn gaussian_blur(p: &Plane, sigma: f32) -> Vec<f32> {
+    let k = gaussian_kernel(sigma);
+    separable(p, &k, &k)
+}
+
+/// The value at `(x, y)` interpolated bilinearly, border reflected.
+fn bilinear(p: &Plane, x: f32, y: f32) -> f32 {
+    let x0 = x.floor();
+    let y0 = y.floor();
+    let fx = x - x0;
+    let fy = y - y0;
+    let at = |xi: isize, yi: isize| p.v[reflect(yi, p.h) * p.w + reflect(xi, p.w)];
+    let (xi, yi) = (x0 as isize, y0 as isize);
+    let top = at(xi, yi) * (1.0 - fx) + at(xi + 1, yi) * fx;
+    let bottom = at(xi, yi + 1) * (1.0 - fx) + at(xi + 1, yi + 1) * fx;
+    top * (1.0 - fy) + bottom * fy
+}
+
+/// NumPy's default (linear) percentile of `values`.
+fn percentile(values: &mut [f32], pct: f32) -> f32 {
+    values.sort_unstable_by(f32::total_cmp);
+    let rank = pct / 100.0 * (values.len() - 1) as f32;
+    let lo = rank.floor() as usize;
+    let hi = (lo + 1).min(values.len() - 1);
+    let t = rank - lo as f32;
+    values[lo] + (values[hi] - values[lo]) * t
+}
+
+/// Edge points of a default L* image with their unit normals (the photo
+/// gate's `edge_profiles`): the top 5 % of the gradient of L* blurred 1 px,
+/// 30 px from the border, at most [`HALO_SAMPLES`] taken evenly.
+struct Profiles {
+    points: Vec<(f32, f32, f32, f32)>,
+}
+
+fn edge_profiles(z: &Plane) -> Option<Profiles> {
+    let (w, h) = (z.w, z.h);
+    if w <= 2 * HALO_BORDER || h <= 2 * HALO_BORDER {
+        return None;
+    }
+    let blurred = gaussian_blur(z, 1.0);
+    let b = Plane { w, h, v: &blurred };
+    let gx = separable(&b, &[-1.0, 0.0, 1.0], &[1.0, 2.0, 1.0]);
+    let gy = separable(&b, &[1.0, 2.0, 1.0], &[-1.0, 0.0, 1.0]);
+    let grad = |i: usize| (gx[i] / 8.0, gy[i] / 8.0);
+    let mut inner = Vec::with_capacity((w - 2 * HALO_BORDER) * (h - 2 * HALO_BORDER));
+    for y in HALO_BORDER..h - HALO_BORDER {
+        for x in HALO_BORDER..w - HALO_BORDER {
+            let (dx, dy) = grad(y * w + x);
+            inner.push(dx.hypot(dy));
+        }
+    }
+    if inner.len() < 100 {
+        return None;
+    }
+    let mags = inner.clone();
+    let threshold = percentile(&mut inner, HALO_EDGE_PCT);
+    let iw = w - 2 * HALO_BORDER;
+    let edges: Vec<usize> = mags
+        .iter()
+        .enumerate()
+        .filter(|&(_, &m)| m >= threshold && m > 0.0)
+        .map(|(i, _)| i)
+        .collect();
+    let picks: Vec<usize> = if edges.len() > HALO_SAMPLES {
+        (0..HALO_SAMPLES)
+            .map(|k| edges[(2 * k + 1) * edges.len() / (2 * HALO_SAMPLES)])
+            .collect()
+    } else {
+        edges
+    };
+    let points = picks
+        .into_iter()
+        .map(|i| {
+            let (x, y) = (i % iw + HALO_BORDER, i / iw + HALO_BORDER);
+            let (dx, dy) = grad(y * w + x);
+            let m = mags[i];
+            (x as f32, y as f32, dx / m, dy / m)
+        })
+        .collect();
+    Some(Profiles { points })
+}
+
+fn along(p: &Plane, pt: (f32, f32, f32, f32), ds: &[f32; 5], sign: f32) -> f32 {
+    let (x, y, nx, ny) = pt;
+    ds.iter()
+        .map(|d| bilinear(p, x + sign * d * nx, y + sign * d * ny))
+        .sum::<f32>()
+        / ds.len() as f32
+}
+
+/// Halo90 of the change `dl` from the default `z` (the photo gate's
+/// `halo90`): p90 over both sides of every edge of |change near (4–8 px) −
+/// change far (16–24 px)|, only on sides flat in the default. `None` with
+/// fewer than [`HALO_MIN`] flat sides.
+fn halo90(prof: &Profiles, z: &Plane, dl: &Plane) -> Option<f32> {
+    let mut vals = Vec::with_capacity(prof.points.len() * 2);
+    for sign in [1.0, -1.0] {
+        for &pt in &prof.points {
+            let flat = (along(z, pt, &HALO_NEAR, sign) - along(z, pt, &HALO_FAR, sign)).abs()
+                < HALO_FLAT_L;
+            if flat {
+                vals.push((along(dl, pt, &HALO_NEAR, sign) - along(dl, pt, &HALO_FAR, sign)).abs());
+            }
+        }
+    }
+    (vals.len() >= HALO_MIN).then(|| percentile(&mut vals, 90.0))
+}
+
+/// CIEDE2000 (the photo gate's `de2000`).
+pub fn de2000(l1: [f32; 3], l2: [f32; 3]) -> f32 {
+    let [lum1, a1, b1] = l1;
+    let [lum2, a2, b2] = l2;
+    let c1 = a1.hypot(b1);
+    let c2 = a2.hypot(b2);
+    let cb = (c1 + c2) / 2.0;
+    let cb7 = cb.powi(7);
+    let g = 0.5 * (1.0 - (cb7 / (cb7 + 25f32.powi(7))).sqrt());
+    let a1p = (1.0 + g) * a1;
+    let a2p = (1.0 + g) * a2;
+    let c1p = a1p.hypot(b1);
+    let c2p = a2p.hypot(b2);
+    let hue = |b: f32, a: f32| b.atan2(a).to_degrees().rem_euclid(360.0);
+    let h1p = hue(b1, a1p);
+    let h2p = hue(b2, a2p);
+    let dlp = lum2 - lum1;
+    let dcp = c2p - c1p;
+    let mut dh = h2p - h1p;
+    if dh > 180.0 {
+        dh -= 360.0;
+    } else if dh < -180.0 {
+        dh += 360.0;
+    }
+    if c1p * c2p == 0.0 {
+        dh = 0.0;
+    }
+    let dhp = 2.0 * (c1p * c2p).sqrt() * (dh / 2.0).to_radians().sin();
+    let lbp = (lum1 + lum2) / 2.0;
+    let cbp = (c1p + c2p) / 2.0;
+    let hs = h1p + h2p;
+    let hbp = if c1p * c2p == 0.0 {
+        hs
+    } else if (h1p - h2p).abs() > 180.0 {
+        if hs < 360.0 {
+            (hs + 360.0) / 2.0
+        } else {
+            (hs - 360.0) / 2.0
+        }
+    } else {
+        hs / 2.0
+    };
+    let t = 1.0 - 0.17 * (hbp - 30.0).to_radians().cos()
+        + 0.24 * (2.0 * hbp).to_radians().cos()
+        + 0.32 * (3.0 * hbp + 6.0).to_radians().cos()
+        - 0.20 * (4.0 * hbp - 63.0).to_radians().cos();
+    let dth = 30.0 * (-((hbp - 275.0) / 25.0).powi(2)).exp();
+    let cbp7 = cbp.powi(7);
+    let rc = 2.0 * (cbp7 / (cbp7 + 25f32.powi(7))).sqrt();
+    let sl = 1.0 + 0.015 * (lbp - 50.0).powi(2) / (20.0 + (lbp - 50.0).powi(2)).sqrt();
+    let sc = 1.0 + 0.045 * cbp;
+    let sh = 1.0 + 0.015 * cbp * t;
+    let rt = -(2.0 * dth).to_radians().sin() * rc;
+    ((dlp / sl).powi(2) + (dcp / sc).powi(2) + (dhp / sh).powi(2) + rt * (dcp / sc) * (dhp / sh))
+        .sqrt()
+}
+
+/// The largest extra collar contrast (Lab) over the edit of any area the
+/// correction moved (the study's `free_spots`); 0 when there is none.
+fn worst_spot(w: usize, h: usize, base: &[[f32; 3]], new: &[[f32; 3]]) -> f64 {
+    let de: Vec<f32> = base
+        .par_iter()
+        .zip(new.par_iter())
+        .map(|(b, n)| de2000(*n, *b))
+        .collect();
+    let d = gaussian_blur(&Plane { w, h, v: &de }, SPOT_SIGMA);
+    let moved: Vec<bool> = d.iter().map(|&v| v >= SPOT_MOVE).collect();
+    if !moved.iter().any(|&m| m) {
+        return 0.0;
+    }
+    // 8-connected areas.
+    let mut label = vec![0u32; w * h];
+    let mut areas: Vec<(usize, usize, usize, usize, usize)> = Vec::new();
+    let mut stack = Vec::new();
+    for start in 0..w * h {
+        if !moved[start] || label[start] != 0 {
+            continue;
+        }
+        let id = areas.len() as u32 + 1;
+        let (mut x0, mut y0, mut x1, mut y1, mut n) = (w, h, 0, 0, 0usize);
+        label[start] = id;
+        stack.push(start);
+        while let Some(i) = stack.pop() {
+            let (x, y) = (i % w, i / w);
+            n += 1;
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x);
+            y1 = y1.max(y);
+            for dy in -1isize..=1 {
+                for dx in -1isize..=1 {
+                    let (nx, ny) = (x as isize + dx, y as isize + dy);
+                    if nx < 0 || ny < 0 || nx >= w as isize || ny >= h as isize {
+                        continue;
+                    }
+                    let j = ny as usize * w + nx as usize;
+                    if moved[j] && label[j] == 0 {
+                        label[j] = id;
+                        stack.push(j);
+                    }
+                }
+            }
+        }
+        areas.push((x0, y0, x1, y1, n));
+    }
+    areas
+        .par_iter()
+        .enumerate()
+        .filter(|(_, a)| a.4 >= SPOT_MIN_PX)
+        .map(|(k, &(ax0, ay0, ax1, ay1, _))| {
+            let id = k as u32 + 1;
+            let (cx0, cy0) = (ax0.saturating_sub(9), ay0.saturating_sub(9));
+            let (cx1, cy1) = ((ax1 + 10).min(w), (ay1 + 10).min(h));
+            let (cw, ch) = (cx1 - cx0, cy1 - cy0);
+            let inside: Vec<bool> = (0..cw * ch)
+                .map(|i| label[(cy0 + i / cw) * w + cx0 + i % cw] == id)
+                .collect();
+            // The collar: within 8 px (a 17 × 17 square) of the area,
+            // inside the crop (a separable dilation).
+            let mut rows = vec![false; cw * ch];
+            for y in 0..ch {
+                for x in 0..cw {
+                    rows[y * cw + x] =
+                        (x.saturating_sub(8)..(x + 9).min(cw)).any(|xx| inside[y * cw + xx]);
+                }
+            }
+            let mut sums = [[0.0f64; 3]; 4];
+            let (mut n_in, mut n_collar) = (0usize, 0usize);
+            for y in 0..ch {
+                for x in 0..cw {
+                    let i = (cy0 + y) * w + cx0 + x;
+                    let (idx, count) = if inside[y * cw + x] {
+                        (0, &mut n_in)
+                    } else if (y.saturating_sub(8)..(y + 9).min(ch)).any(|yy| rows[yy * cw + x]) {
+                        (2, &mut n_collar)
+                    } else {
+                        continue;
+                    };
+                    *count += 1;
+                    for c in 0..3 {
+                        sums[idx][c] += f64::from(new[i][c]);
+                        sums[idx + 1][c] += f64::from(base[i][c]);
+                    }
+                }
+            }
+            if n_collar == 0 {
+                return 0.0;
+            }
+            let contrast = |area: &[f64; 3], collar: &[f64; 3]| {
+                (0..3)
+                    .map(|c| (area[c] / n_in as f64 - collar[c] / n_collar as f64).powi(2))
+                    .sum::<f64>()
+                    .sqrt()
+            };
+            contrast(&sums[0], &sums[2]) - contrast(&sums[1], &sums[3])
+        })
+        .reduce(|| 0.0, f64::max)
+        .max(0.0)
+}
+
+/// The guard step of `proxy`: the largest of [`GUARD_STEPS`] whose
+/// corrected proxy keeps both guards (1 when the correction does nothing).
+pub fn guard_step(proxy: &GuardProxy) -> f32 {
+    let (w, h) = (proxy.width, proxy.height);
+    let n = w * h;
+    if n == 0 || proxy.rgb.len() != n || proxy.z.len() != n || proxy.q.len() != n {
+        return 1.0;
+    }
+    let lab: Vec<[f32; 3]> = proxy.rgb.par_iter().map(|&c| to_lab(c)).collect();
+    let z = Plane { w, h, v: &proxy.z };
+    let prof = edge_profiles(&z);
+    let change = |l: &[[f32; 3]]| -> Vec<f32> {
+        l.par_iter()
+            .zip(proxy.z.par_iter())
+            .map(|(c, z)| c[0] - z)
+            .collect()
+    };
+    let h0 = prof.as_ref().and_then(|p| {
+        let dl = change(&lab);
+        halo90(p, &z, &Plane { w, h, v: &dl })
+    });
+    for step in GUARD_STEPS {
+        if step == 0.0 {
+            return 0.0;
+        }
+        let out: Vec<[f32; 3]> = proxy
+            .rgb
+            .par_iter()
+            .zip(lab.par_iter())
+            .zip(proxy.q.par_iter())
+            .map(|((&rgb, &l), &q)| apply(rgb, l, step * q))
+            .collect();
+        if step == 1.0 && out == proxy.rgb {
+            return 1.0;
+        }
+        let out_lab: Vec<[f32; 3]> = out.par_iter().map(|&c| to_lab(c)).collect();
+        if let (Some(p), Some(h0)) = (&prof, h0) {
+            let dl = change(&out_lab);
+            if let Some(halo) = halo90(p, &z, &Plane { w, h, v: &dl })
+                && halo > h0 + BAND_GUARD
+            {
+                continue;
+            }
+        }
+        if worst_spot(w, h, &lab, &out_lab) > SPOT_GUARD {
+            continue;
+        }
+        return step;
+    }
+    0.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_kernels_match_opencv() {
+        // getGaussianKernel(13, 1.5) and (9, 1.0) as GaussianBlur's σ picks them.
+        assert_eq!(gaussian_kernel(1.5).len(), 13);
+        assert_eq!(gaussian_kernel(1.0).len(), 9);
+        let k = gaussian_kernel(1.0);
+        assert!((k.iter().sum::<f32>() - 1.0).abs() < 1e-6);
+        assert!((k[4] - 0.398_942_3 / 0.999_93).abs() < 2e-3);
+        assert_eq!(reflect101(-1, 5), 1);
+        assert_eq!(reflect101(5, 5), 3);
+        assert_eq!(reflect(-1, 5), 0);
+        assert_eq!(reflect(5, 5), 4);
+    }
+
+    #[test]
+    fn percentile_interpolates_as_numpy() {
+        let mut v = vec![4.0, 1.0, 3.0, 2.0];
+        assert!((percentile(&mut v, 90.0) - 3.7).abs() < 1e-6);
+    }
+
+    #[test]
+    fn de2000_matches_the_reference_pairs() {
+        // Sharma, Wu, Dalal (2005), pairs 1 and 17.
+        let d = de2000([50.0, 2.6772, -79.7751], [50.0, 0.0, -82.7485]);
+        assert!((d - 2.0425).abs() < 1e-3, "{d}");
+        let d = de2000([50.0, 2.5, 0.0], [73.0, 25.0, -18.0]);
+        assert!((d - 27.1492).abs() < 1e-3, "{d}");
+    }
+
+    fn proxy(w: usize, h: usize, rgb: impl Fn(usize, usize) -> [f32; 3], q: f32) -> GuardProxy {
+        let mut p = GuardProxy {
+            width: w,
+            height: h,
+            ..Default::default()
+        };
+        for y in 0..h {
+            for x in 0..w {
+                let c = rgb(x, y);
+                p.z.push(to_lab(c)[0]);
+                p.rgb.push(c);
+                p.q.push(q);
+            }
+        }
+        p
+    }
+
+    #[test]
+    fn a_smooth_correction_keeps_full_strength() {
+        // A gentle ramp darkened by 3 L*: no spot (moves < 5 dE00), no band.
+        let p = proxy(200, 160, |x, _| [0.2 + 0.003 * x as f32; 3], -3.0);
+        assert_eq!(guard_step(&p), 1.0);
+        // No correction: nothing to guard.
+        let p = proxy(200, 160, |x, _| [0.2 + 0.003 * x as f32; 3], 0.0);
+        assert_eq!(guard_step(&p), 1.0);
+    }
+
+    #[test]
+    fn a_correction_that_makes_a_spot_is_scaled_down() {
+        // A flat grey field (no edges for the band guard): the correction
+        // brightens a 20 × 20 patch of it by 20 L*, which adds about that
+        // much collar contrast; the guard takes the step that keeps it
+        // within 4 Lab (or moves it less than 5 dE00).
+        let mut p = proxy(160, 160, |_, _| [0.3; 3], 0.0);
+        for y in 70..90 {
+            for x in 70..90 {
+                p.q[y * 160 + x] = 20.0;
+            }
+        }
+        let step = guard_step(&p);
+        assert!(step < 1.0 && step > 0.0, "{step}");
+        assert!(step * 20.0 <= 4.0 + 1.0, "{step}");
+    }
+
+    #[test]
+    fn a_correction_that_draws_bands_beside_edges_is_scaled_down() {
+        // A vertical edge; the correction darkens a 6 px band right beside
+        // it on its flat bright side (an edge halo), too thin and too weak
+        // per pixel for the spot guard but plain to Halo90.
+        let w = 200;
+        let mut p = proxy(
+            w,
+            160,
+            |x, _| if x < 100 { [0.2; 3] } else { [0.7; 3] },
+            0.0,
+        );
+        for y in 0..160 {
+            for x in 103..110 {
+                p.q[y * w + x] = -4.5;
+            }
+        }
+        let step = guard_step(&p);
+        assert!(step < 1.0, "{step}");
+    }
+}

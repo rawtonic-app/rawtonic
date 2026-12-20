@@ -5198,6 +5198,13 @@ pub const LEVELS_PRECISE_PROBE: u32 = 5;
 /// and high 16 bits in red and green of a 16-bit render (shader
 /// `whites_blacks_probe_pixel`; `rawtonic_gpu::tone_proxy`).
 pub const WHITES_BLACKS_PROBE: u32 = 6;
+/// `output_space[3]` of tone version 30's guard probe
+/// (`rawtonic_gpu::tone_proxy`, engine `highlights_shadows_guard`): with
+/// `output_space[2]` 0 the edit's display colour before the correction
+/// (clipped to the sRGB cube) and the default L* / 100 as alpha; with 1 the
+/// correction before its limits, `(q + 128) / 256`, in red and the default
+/// L* at the edit's Exposure / 100 in green (shader `hlsh_v30_probe_pixel`).
+pub const HLSH_GUARD_PROBE: u32 = 7;
 
 /// The Levels pickers' probe's `output_space[3]`: as [`LEVELS_INPUT_PROBE`],
 /// Levels' input clipped to the sRGB cube, as 16-bit codes (rounded half up)
@@ -5235,12 +5242,10 @@ pub struct AllAdjustments {
     /// rendering with Whites and Blacks at 0 (`rawtonic_gpu::tone_proxy`).
     pub whites_blacks: [f32; 4],
     /// Lowered Highlights and raised Shadows of `toneVersion` 30
-    /// (`highlights_shadows`): x = 1 when y holds the photo's `raised`
-    /// ([`crate::highlights_shadows::gate`]), z the median display
-    /// luminance it came from (the photo rendered with the tone sliders at
-    /// 0, `rawtonic_gpu::tone_proxy`); w = 1 on that probe render when the
-    /// photo's render needs the median (the probe drops the layers, which
-    /// may be the only ones lowering Highlights or raising Shadows).
+    /// (`highlights_shadows`): x = 1 when y holds the photo's guard step
+    /// (`highlights_shadows_guard::guard_step`, measured by the renderer on
+    /// a proxy of the whole photo, `rawtonic_gpu::tone_proxy`); z and w
+    /// unused.
     pub highlights_shadows: [f32; 4],
     pub whites_blacks_table: crate::whites_blacks::Table,
 }
@@ -5278,9 +5283,6 @@ impl AllAdjustments {
         {
             return false;
         }
-        if g.output_space[3] == WHITES_BLACKS_PROBE && self.highlights_shadows[3] > 0.5 {
-            return true;
-        }
         let count = (self.mask_count as usize).min(MAX_MASKS);
         g.highlights < 0.0
             || g.shadows > 0.0
@@ -5289,30 +5291,45 @@ impl AllAdjustments {
                 .any(|m| m.highlights < 0.0 || m.shadows > 0.0)
     }
 
+    /// Whether this render is one of the tone proxy's probes.
+    fn is_tone_probe(&self) -> bool {
+        matches!(
+            self.global.output_space[3],
+            WHITES_BLACKS_PROBE | HLSH_GUARD_PROBE
+        )
+    }
+
+    /// Whether the renderer still has to measure tone version 29's
+    /// Whites/Blacks anchors for this render.
+    pub fn needs_whites_blacks_anchors(&self) -> bool {
+        self.whites_blacks[0] < 0.5 && !self.is_tone_probe() && self.whites_blacks_v29()
+    }
+
+    /// Whether the renderer still has to measure tone version 30's guard
+    /// step for this render.
+    pub fn needs_highlights_shadows_guard(&self) -> bool {
+        self.highlights_shadows[0] < 0.5 && !self.is_tone_probe() && self.highlights_shadows_v30()
+    }
+
     /// Whether the renderer still has to measure the photo's tone proxy
     /// ([`ToneProxyMeasures`]) for this render: tone version 29's Whites or
     /// Blacks or tone version 30's Highlights or Shadows act and their
     /// measures are not set yet.
     pub fn needs_tone_proxy(&self) -> bool {
-        self.whites_blacks[0] < 0.5
-            && self.global.output_space[3] != WHITES_BLACKS_PROBE
-            && (self.whites_blacks_v29() || self.highlights_shadows_v30())
+        self.needs_whites_blacks_anchors() || self.needs_highlights_shadows_guard()
     }
 
     /// Sets the photo's tone proxy measures: tone version 29's Whites/Blacks
-    /// tables from the anchors and tone version 30's `raised` from the base
-    /// median, where measured.
+    /// tables from the anchors and tone version 30's guard step, where
+    /// measured.
     pub fn set_tone_proxy(&mut self, measures: ToneProxyMeasures) {
-        let (h, t) = measures.anchors.unwrap_or((100.0, 0.0));
-        self.set_whites_blacks_anchors(h, t);
-        if let Some(median) = measures.base_median {
-            let median = crate::highlights_shadows::quantize_median(median);
-            self.highlights_shadows = [
-                1.0,
-                crate::highlights_shadows::gate(median as f32),
-                median as f32,
-                0.0,
-            ];
+        if let Some((h, t)) = measures.anchors {
+            self.set_whites_blacks_anchors(h, t);
+        } else if self.needs_whites_blacks_anchors() {
+            self.set_whites_blacks_anchors(100.0, 0.0);
+        }
+        if let Some(step) = measures.guard_step {
+            self.highlights_shadows = [1.0, step, 0.0, 0.0];
         }
     }
 
@@ -5344,16 +5361,15 @@ impl AllAdjustments {
     }
 }
 
-/// What the renderer measures on a downsampled copy of the whole photo
+/// What the renderer measures on downsampled copies of the whole photo
 /// (`rawtonic_gpu::tone_proxy`) for the tone sliders that adapt to it:
 /// tone version 29's Whites/Blacks anchors `(H, T)` (L*) and tone version
-/// 30's base median, the median display luminance (linear, 0…1) of the
-/// photo rendered with the tone sliders at 0. `None` where the recipe does
-/// not use them.
+/// 30's guard step (`highlights_shadows_guard::guard_step`). `None` where
+/// the recipe does not use them.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct ToneProxyMeasures {
     pub anchors: Option<(f64, f64)>,
-    pub base_median: Option<f64>,
+    pub guard_step: Option<f32>,
 }
 
 /// CPU-owned render inputs. Uniforms remain POD; the geometry allocation stays
