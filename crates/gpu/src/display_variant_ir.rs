@@ -545,8 +545,8 @@ fn with_tone_split(source: &str) -> Option<String> {
     if !(start < cut1 && cut1 < cut2 && cut2 < source.find(EFFECT_TERMS_MAIN_END)?) {
         return None;
     }
-    // With tone version 30 (`HLSH_V30`) the tone part stores step A's
-    // gain (`hlsh_split_gain`) as its tile's alpha, and the main
+    // With tone version 30 (`HLSH_V30`) the tone part stores step A's L*
+    // before Highlights (`hlsh_hl_base`) as its tile's alpha, and the main
     // pass reads the tile before the tone stage too: its colour is step B's
     // input (`hlsh_pre_tone`), its alpha the mask or default L* as before.
     let load = |n: u32| {
@@ -572,7 +572,7 @@ fn with_tone_split(source: &str) -> Option<String> {
              if (HLSH_V30) {{\n            \
              let before_tone = textureLoad(split_in1, id.xy, 0);\n            \
              hlsh_pre_tone = before_tone.rgb;\n            \
-             hlsh_split_gain = stored.a;\n            {}        }} else {{\n            {}        }}\n    }}\n",
+             hlsh_hl_base = stored.a;\n            {}        }} else {{\n            {}        }}\n    }}\n",
             alpha("before_tone"),
             alpha("stored")
         )
@@ -582,7 +582,7 @@ fn with_tone_split(source: &str) -> Option<String> {
         // `HLSH_V30` compile none of it.)
         let hlsh = if n == 2 {
             "        if (HLSH_V30) {\n            \
-             alpha = hlsh_v30_split_gain(hlsh_step_a, hlsh_before_highlights, hlsh_after_highlights, t_highlights, t_exposure, t_whites, t_blacks, is_raw, t_clarity, t_dehaze);\n        \
+             alpha = hlsh_v30_split_base(hlsh_step_a, hlsh_before_highlights, t_whites, t_blacks, is_raw, t_clarity, t_dehaze);\n        \
              }\n"
         } else {
             ""

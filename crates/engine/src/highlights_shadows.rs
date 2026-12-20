@@ -135,14 +135,23 @@ pub fn exposure_weights(ev: f32, raised: f32) -> (f32, f32, f32) {
 }
 
 /// The gain the renderer applies for the model's gain `gain` on a colour
-/// whose brightest linear channel is `peak`: a brightening gain stops where
-/// that channel reaches white, so a saturated colour keeps its hue instead
-/// of clipping one channel (darkening gains apply in full).
-pub fn headroom_gain(gain: f64, peak: f64) -> f64 {
+/// whose brightest and darkest linear channels are `peak` and `low`: on a
+/// saturated colour a brightening gain stops where the brightest channel
+/// reaches white, so it keeps its hue instead of clipping one channel (LED
+/// blue at +2 EV turned 30-50 degrees); a near-neutral colour takes the
+/// whole gain, its channels clip together (where the stop applied there,
+/// bright warm lights came out up to 1.3 L* darker than the model and
+/// gained a halo). Between, the share of the stop rises with saturation
+/// `1 − low / peak` from 0 to 0.5. Darkening gains apply in full.
+pub fn headroom_gain(gain: f64, peak: f64, low: f64) -> f64 {
     if gain <= 1.0 {
         return gain;
     }
-    gain.min(1.0 / peak.max(1e-6)).max(1.0)
+    let peak = peak.max(1e-6);
+    let t = ((1.0 - low.max(0.0) / peak) / 0.5).clamp(0.0, 1.0);
+    let sat = t * t * (3.0 - 2.0 * t);
+    let stopped = gain.min(1.0 / peak).max(1.0);
+    gain + (stopped - gain) * sat
 }
 
 /// Step A: the share `m` of Highlights' change in display L* that stays.
