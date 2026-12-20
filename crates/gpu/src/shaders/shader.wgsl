@@ -14709,9 +14709,13 @@ fn main(
             band_amount(t_structure, STRUCTURE_GAIN_RAISE, STRUCTURE_GAIN_LOWER), is_raw, exposure_gain);
     }
     // Tone version 29's default rendering starts here (`whites_blacks_default`),
-    // tone version 30's Z too.
-    if ((WHITES_BLACKS_V29 && ENABLE_TONE && (wb_whites > 0.0 || wb_blacks < 0.0)) || hlsh) {
-        wb_default_l = whites_blacks_default_lstar(locally_contrasted_rgb, t_temperature, t_tint, is_raw);
+    // tone version 30's Z too. (The outer condition holds overrides only: the
+    // variant builder does not fold `A || (HLSH_V30 && …)` with A decided at
+    // run time, which kept this call in every variant.)
+    if (WHITES_BLACKS_V29 || HLSH_V30) {
+        if ((WHITES_BLACKS_V29 && ENABLE_TONE && (wb_whites > 0.0 || wb_blacks < 0.0)) || hlsh) {
+            wb_default_l = whites_blacks_default_lstar(locally_contrasted_rgb, t_temperature, t_tint, is_raw);
+        }
     }
     if (PRESENCE_V3 && adjustments.global.clarity_version >= 5u) {
         // Lowered Clarity acts after Exposure instead (`clarity_lower_gain`).
@@ -15014,7 +15018,7 @@ fn main(
         // guard step times; the looks that read the scene colour take the
         // same (`hlsh_v30_apply`). The guard probe stores what the guards
         // read instead.
-        if (hlsh) {
+        if (HLSH_V30 && hlsh) {
             let z = hlsh_v30_z(wb_default_l);
             let u = hlsh_v30_lstar(default_tonemapped);
             let x = hlsh_v30_x(hlsh_pre_tone, is_raw);
