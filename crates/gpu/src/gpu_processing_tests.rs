@@ -16777,6 +16777,140 @@ fn whites_blacks_v29_render_cost() {
 }
 
 #[test]
+#[ignore = "requires a native GPU; manual timing of tone version 30's model H5 and its guards against version 29 (HLSH6)"]
+fn hlsh_v30_render_cost() {
+    let context = context();
+    let median_worst = |mut times: Vec<f64>| {
+        times.sort_by(f64::total_cmp);
+        (times[times.len() / 2], times[times.len() - 1])
+    };
+    // Fit (a 1920 px preview base) and a 100 % region of a 4K display:
+    // the per-frame cost, with the guard step given as the preview has it.
+    for (width, height) in [(1920u32, 1280u32), (3840, 2160)] {
+        let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
+        let colours: Vec<[f32; 3]> = (0..height)
+            .flat_map(|y| {
+                (0..width).map(move |x| {
+                    let u = x as f32 / width as f32;
+                    let v = y as f32 / height as f32;
+                    let hash = ((x.wrapping_mul(73_856_093) ^ y.wrapping_mul(19_349_663)) % 1024)
+                        as f32
+                        / 1024.0;
+                    let level = (2.0f32).powf(-9.0 + 11.0 * (0.6 * u + 0.3 * v + 0.1 * hash));
+                    [level * (0.8 + 0.4 * v), level, level * (1.2 - 0.4 * u)]
+                })
+            })
+            .collect();
+        let view = rgb_texture(&context, width, height, &colours);
+        let edit = json!({ "exposure": 1.0, "highlights": -100, "shadows": 100 });
+        let cases: [(&str, serde_json::Value, bool); 3] = [
+            ("v29", json!({ "toneVersion": 29 }), false),
+            ("v30 guard step given", json!({ "toneVersion": 30 }), true),
+            (
+                "v30 sliders at 0",
+                json!({ "toneVersion": 30, "highlights": 0, "shadows": 0 }),
+                false,
+            ),
+        ];
+        for shader in ["display", "export"] {
+            for (name, version, given) in &cases {
+                let mut recipe = edit.clone();
+                for (k, v) in version.as_object().unwrap() {
+                    recipe[k] = v.clone();
+                }
+                let mut times = Vec::new();
+                for frame in 0..25 {
+                    let mut adjustments = raw_look_adjustments(&recipe, (3, 2.0));
+                    if *given {
+                        adjustments.uniforms.set_tone_proxy(
+                            crate::image_processing::ToneProxyMeasures {
+                                anchors: None,
+                                guard_step: Some(0.7),
+                            },
+                        );
+                    }
+                    let start = std::time::Instant::now();
+                    processor
+                        .run_with_shader(
+                            &view,
+                            width,
+                            height,
+                            RenderRequest {
+                                adjustments,
+                                mask_bitmaps: &[],
+                                lut: None,
+                                roi: None,
+                            },
+                            false,
+                            RenderOutputPrecision::EightBit,
+                            if shader == "display" {
+                                ReadbackShader::Display
+                            } else {
+                                ReadbackShader::Export
+                            },
+                            None,
+                        )
+                        .unwrap();
+                    if frame >= 5 {
+                        times.push(start.elapsed().as_secs_f64() * 1000.0);
+                    }
+                }
+                let (median, worst) = median_worst(times);
+                eprintln!(
+                    "{width}x{height} {shader} {name}: median {median:.2} ms, worst {worst:.2} ms"
+                );
+            }
+        }
+    }
+    // The per-edit cost: a 24 MP photo's guard proxy is made once per photo
+    // (`ProxyImages::of`), the guard step (two probe renders and the CPU
+    // guards) once per recipe state.
+    let (width, height) = (6000u32, 4000u32);
+    let pixels: Vec<f32> = (0..width * height)
+        .flat_map(|i| {
+            let (x, y) = (i % width, i / width);
+            // Steps and a ramp, so the guards find edges to look at.
+            let step = if (x / 500 + y / 500) % 2 == 0 {
+                1.0
+            } else {
+                0.25
+            };
+            let level = step * (2.0f32).powf(-6.0 + 8.0 * (x as f32 / width as f32));
+            [level, level * 0.9, level * 1.1]
+        })
+        .collect();
+    let image =
+        DynamicImage::ImageRgb32F(image::Rgb32FImage::from_raw(width, height, pixels).unwrap());
+    let start = std::time::Instant::now();
+    let images = crate::tone_proxy::ProxyImages::of(&image, true);
+    eprintln!(
+        "24 MP proxies (once per photo): {:.1} ms",
+        start.elapsed().as_secs_f64() * 1000.0
+    );
+    let guard = images.guard.clone().unwrap();
+    let (pw, ph) = guard.dimensions();
+    let processor = GpuProcessor::new(context.clone(), pw, ph).unwrap();
+    let recipe = json!({ "toneVersion": 30, "exposure": 1.0, "highlights": -100, "shadows": 100 });
+    let mut times = Vec::new();
+    let mut step = None;
+    for frame in 0..25 {
+        let adjustments = raw_look_adjustments(&recipe, (3, 2.0));
+        let start = std::time::Instant::now();
+        let measures = processor
+            .measure_tone_proxy_on_cpu_image(&guard, &adjustments)
+            .unwrap();
+        if frame >= 5 {
+            times.push(start.elapsed().as_secs_f64() * 1000.0);
+        }
+        step = measures.guard_step;
+    }
+    let (median, worst) = median_worst(times);
+    eprintln!(
+        "guard step on the {pw}x{ph} proxy (once per edit): median {median:.2} ms, worst {worst:.2} ms, step {step:?}"
+    );
+}
+
+#[test]
 #[ignore = "requires a native GPU; Shadows of tone version 2 against version 1 on a grey ramp"]
 fn tone_version_2_reaches_further_with_strong_shadows_only() {
     let context = context();
