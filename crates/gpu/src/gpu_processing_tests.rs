@@ -16485,7 +16485,10 @@ fn hlsh_v30_render_the_engine_model() {
                     continue;
                 }
                 // A brightening gain rolls the brightest channel off.
-                let peak = o.iter().map(|&v| srgb_code_to_linear(v)).fold(0.0, f64::max);
+                let peak = o
+                    .iter()
+                    .map(|&v| srgb_code_to_linear(v))
+                    .fold(0.0, f64::max);
                 let gain = headroom_gain(gain, peak);
                 for c in 0..3 {
                     let want = linear_to_srgb_code(srgb_code_to_linear(o[c]) * gain);
