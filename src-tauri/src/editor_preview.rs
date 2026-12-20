@@ -2950,6 +2950,18 @@ pub(crate) struct ToneProxySessionCache {
     preparation_key: u64,
     proxy_image: Arc<DynamicImage>,
     entries: Vec<(u64, rawtonic_engine::image_processing::ToneProxyMeasures)>,
+    /// Base medians by `tone_proxy::median_key`, the most recent first.
+    medians: Vec<(u64, f64)>,
+}
+
+const MAX_MEDIANS: usize = 8;
+
+fn remember_median(medians: &mut Vec<(u64, f64)>, key: u64, median: Option<f64>) {
+    if let Some(median) = median {
+        medians.retain(|(k, _)| *k != key);
+        medians.insert(0, (key, median));
+        medians.truncate(MAX_MEDIANS);
+    }
 }
 
 /// Builds tone version 29's Whites/Blacks tables (and tone version 30's
@@ -2973,9 +2985,9 @@ fn ensure_preview_tone_proxy(
     if !rawtonic_gpu::tone_proxy::needs_proxy(&adjustments.uniforms) {
         return Ok(());
     }
-    let key = rawtonic_gpu::tone_proxy::proxy_key(
-        &rawtonic_gpu::tone_proxy::build_proxy_adjustments(adjustments),
-    );
+    let proxy = rawtonic_gpu::tone_proxy::build_proxy_adjustments(adjustments);
+    let key = rawtonic_gpu::tone_proxy::proxy_key(&proxy);
+    let median_key = rawtonic_gpu::tone_proxy::median_key(&proxy);
     let base_weak = Arc::downgrade(base_image);
     let existing_proxy = {
         let mut guard = develop
@@ -2992,12 +3004,20 @@ fn ensure_preview_tone_proxy(
                     return Ok(());
                 }
                 if let Some(&(_, measures)) = cache.entries.first().filter(|_| is_interactive) {
-                    // An older state's base median belongs to its Exposure:
-                    // without it `raised` follows this frame's Exposure
-                    // from the decode's key (tone version 30).
+                    // Tone version 30's base median only where it was measured
+                    // for this frame's colour before the tone stage (a drag
+                    // of Contrast, Highlights or Shadows keeps it); after
+                    // another change, such as Exposure, `raised` follows
+                    // this frame's Exposure from the decode's key until the
+                    // settled frame measures its own.
+                    let base_median = cache
+                        .medians
+                        .iter()
+                        .find(|(k, _)| *k == median_key)
+                        .map(|&(_, m)| m);
                     adjustments.uniforms.set_tone_proxy(
                         rawtonic_engine::image_processing::ToneProxyMeasures {
-                            base_median: None,
+                            base_median,
                             ..measures
                         },
                     );
@@ -3027,6 +3047,7 @@ fn ensure_preview_tone_proxy(
             if cache.preparation_key == preparation_key && cache.base.ptr_eq(&base_weak) =>
         {
             rawtonic_gpu::tone_proxy::insert_entry(&mut cache.entries, key, measures);
+            remember_median(&mut cache.medians, median_key, measures.base_median);
         }
         _ => {
             *guard = Some(ToneProxySessionCache {
@@ -3034,6 +3055,10 @@ fn ensure_preview_tone_proxy(
                 preparation_key,
                 proxy_image,
                 entries: vec![(key, measures)],
+                medians: measures
+                    .base_median
+                    .map(|m| vec![(median_key, m)])
+                    .unwrap_or_default(),
             });
         }
     }

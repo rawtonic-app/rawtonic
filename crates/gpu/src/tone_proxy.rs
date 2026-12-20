@@ -119,6 +119,23 @@ pub fn proxy_key(proxy: &PreparedAdjustments) -> u64 {
 /// anchors from red and green, the base median from blue where the probe
 /// wrote it (tone version 30; all zero otherwise, then `None` and the shader
 /// keeps its estimate from the key median).
+/// The key of the probe's base median (tone version 30): `proxy_key`
+/// without Contrast, Highlights and Shadows. The median is read from the
+/// colour entering the tone stage (shader `hlsh_pre_tone`), which those
+/// sliders do not touch, so a drag of one of them keeps it.
+pub fn median_key(proxy: &PreparedAdjustments) -> u64 {
+    let mut global = proxy.uniforms.global;
+    global.contrast = 0.0;
+    global.highlights = 0.0;
+    global.shadows = 0.0;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytemuck::bytes_of(&global).hash(&mut hasher);
+    bytemuck::bytes_of(&proxy.uniforms.highlights_shadows).hash(&mut hasher);
+    proxy.whole_blur_radius.hash(&mut hasher);
+    proxy.specialized_export.hash(&mut hasher);
+    hasher.finish()
+}
+
 pub fn measures_from_u16_rgba(pixels: &[u16]) -> Option<ToneProxyMeasures> {
     let anchors = anchors_from_u16_rgba(pixels)?;
     let mut blue: Vec<u16> = pixels.as_chunks::<4>().0.iter().map(|px| px[2]).collect();
@@ -544,6 +561,31 @@ mod tests {
         let plain_probe = build_proxy_adjustments(&plain);
         assert!(!plain_probe.uniforms.highlights_shadows_v30());
         assert_ne!(proxy_key(&probe), proxy_key(&plain_probe));
+    }
+
+    #[test]
+    fn the_median_key_ignores_the_tone_stage_and_follows_exposure() {
+        let key = |recipe: serde_json::Value| {
+            median_key(&build_proxy_adjustments(&get_all_adjustments_from_json(
+                &recipe,
+                true,
+                Some(rawtonic_engine::baseline_exposure::CAMERA_RAW_MODE),
+            )))
+        };
+        let base = key(json!({ "toneVersion": 30, "exposure": 2.0, "highlights": -30 }));
+        for same in [
+            json!({ "toneVersion": 30, "exposure": 2.0, "highlights": -100 }),
+            json!({ "toneVersion": 30, "exposure": 2.0, "highlights": -30, "shadows": 80 }),
+            json!({ "toneVersion": 30, "exposure": 2.0, "highlights": -30, "contrast": 40 }),
+        ] {
+            assert_eq!(key(same.clone()), base, "{same}");
+        }
+        for differs in [
+            json!({ "toneVersion": 30, "exposure": 1.0, "highlights": -30 }),
+            json!({ "toneVersion": 30, "exposure": 2.0, "highlights": -30, "clarity": 30 }),
+        ] {
+            assert_ne!(key(differs.clone()), base, "{differs}");
+        }
     }
 
     #[test]
