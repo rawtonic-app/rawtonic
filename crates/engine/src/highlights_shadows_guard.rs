@@ -411,17 +411,22 @@ fn worst_spot(w: usize, h: usize, base: &[[f32; 3]], new: &[[f32; 3]]) -> f64 {
         .max(0.0)
 }
 
-/// Halvings of the step interval before the guard step is interpolated.
-pub const GUARD_HALVINGS: usize = 5;
+/// Steps of the search for the margin's zero (regula falsi, Illinois
+/// variant) before the guard step is interpolated.
+pub const GUARD_SEARCH_STEPS: usize = 2;
 
 /// The guard step of `proxy` (1 when the correction does nothing or keeps
 /// both guards at full strength): where the correction, taken that many
 /// times, just keeps both guards. Each guard's excess over its limit, as a
-/// share of the limit, gives a margin (≤ 0: kept); the step interval is
-/// halved [`GUARD_HALVINGS`] times around the margin's zero and the step
-/// taken where the margin, linear between the last two steps that keep and
-/// break the guards, reaches it (if it keeps them there; else the last
-/// step that did). The study took the largest of eight fixed
+/// share of the limit, gives a margin (≤ 0: kept); from the interval
+/// between step 0 (margin −1) and 1, [`GUARD_SEARCH_STEPS`] steps of regula
+/// falsi narrow it around the margin's zero, and the step is taken where the
+/// margin, linear between the last steps that keep and break the guards,
+/// reaches it (if it keeps them there; else once more from the narrower
+/// interval, then the last step that kept them). Each
+/// estimate moves continuously with the margins, also where a step changes
+/// sides: a guard step takes five margins at most (the guard's cost per
+/// edit). The study took the largest of eight fixed
 /// steps (1, 0.85 … 0.1, 0): a small change of the photo's measures could
 /// move that a whole step, and the photo gate's series rule saw renders of
 /// one photo jump by up to 3 L* (HLSH7). The margin is continuous in the
@@ -476,24 +481,44 @@ pub fn guard_step(proxy: &GuardProxy) -> f32 {
     // At step 0 the correction is off: no spot, the edit's own bands.
     let (mut lo, mut m_lo) = (0.0f32, -1.0f64);
     let (mut hi, mut m_hi) = (1.0f32, full);
-    for _ in 0..GUARD_HALVINGS {
-        let mid = 0.5 * (lo + hi);
-        let m = margin(mid).unwrap_or(-1.0);
+    let estimate = |lo: f32, m_lo: f64, hi: f32, m_hi: f64| -> f32 {
+        lo + (hi - lo) * (-m_lo / (m_hi - m_lo)).clamp(0.0, 1.0) as f32
+    };
+    // The side the last step replaced (Illinois: an end kept twice counts
+    // half its margin, so the interval shrinks from both sides).
+    let mut last = 0i8;
+    for k in 0.. {
+        let s = estimate(lo, m_lo, hi, m_hi);
+        if s <= lo || s >= hi {
+            return lo;
+        }
+        let m = margin(s).unwrap_or(-1.0);
         if m <= 0.0 {
-            (lo, m_lo) = (mid, m);
+            // After the search an estimate that keeps the guards stands.
+            if k >= GUARD_SEARCH_STEPS {
+                return s;
+            }
+            (lo, m_lo) = (s, m);
+            if last < 0 {
+                m_hi *= 0.5;
+            }
+            last = -1;
         } else {
-            (hi, m_hi) = (mid, m);
+            // One that breaks them narrows the interval once more; where
+            // an area first counts as moved the margin jumps (its contrast
+            // starts near its move, above the limit), and there the last
+            // step that kept the guards stands.
+            if k > GUARD_SEARCH_STEPS {
+                return lo;
+            }
+            (hi, m_hi) = (s, m);
+            if last > 0 {
+                m_lo *= 0.5;
+            }
+            last = 1;
         }
     }
-    let t = (-m_lo / (m_hi - m_lo)).clamp(0.0, 1.0) as f32;
-    let step = lo + (hi - lo) * t;
-    // Where an area first counts as moved the margin jumps (its contrast
-    // starts near its move, above the limit): there the last step that
-    // kept the guards stands.
-    if step > lo && margin(step).is_some_and(|m| m > 0.0) {
-        return lo;
-    }
-    step
+    lo
 }
 
 #[cfg(test)]

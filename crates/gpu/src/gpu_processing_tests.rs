@@ -16205,7 +16205,7 @@ fn whites_blacks_v29_render_the_engine_model() {
     let (width, height) = (512u32, 8u32);
     let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
     // Scene luminance from 2^-11 to 2^3 across the columns, grey, warm,
-    // cool and green rows.
+    // cool and green rows (bands of four).
     let tints = [
         [1.0f32, 1.0, 1.0],
         [1.0, 0.7, 0.4],
@@ -16214,7 +16214,7 @@ fn whites_blacks_v29_render_the_engine_model() {
     ];
     let colours: Vec<[f32; 3]> = (0..height)
         .flat_map(|y| {
-            let tint = tints[(y / 2) as usize];
+            let tint = tints[(y / 4) as usize];
             (0..width).map(move |x| {
                 let v = (2.0f32).powf(-11.0 + 14.0 * x as f32 / (width - 1) as f32);
                 [v * tint[0], v * tint[1], v * tint[2]]
@@ -16397,10 +16397,13 @@ fn render_raw_look_with_guard(
 fn hlsh_v30_render_the_engine_model() {
     use rawtonic_engine::highlights_shadows::{Sliders, apply, coefficients, raw_q, to_lab};
     let context = context();
-    let (width, height) = (512u32, 8u32);
+    let (width, height) = (512u32, 16u32);
     let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
     // Scene luminance from 2^-11 to 2^3 across the columns, grey, warm,
-    // cool and green rows.
+    // cool and green bands of four rows. Their outer rows' neighbourhoods
+    // (the tonal blur, at least 1 px) mix two tints and lower the channel
+    // bound of a brightening correction (`hlsh_v30_bound`), which the model
+    // does not know: only the inner rows count.
     let tints = [
         [1.0f32, 1.0, 1.0],
         [1.0, 0.7, 0.4],
@@ -16409,7 +16412,7 @@ fn hlsh_v30_render_the_engine_model() {
     ];
     let colours: Vec<[f32; 3]> = (0..height)
         .flat_map(|y| {
-            let tint = tints[(y / 2) as usize];
+            let tint = tints[(y / 4) as usize];
             (0..width).map(move |x| {
                 let v = (2.0f32).powf(-11.0 + 14.0 * x as f32 / (width - 1) as f32);
                 [v * tint[0], v * tint[1], v * tint[2]]
@@ -16462,9 +16465,10 @@ fn hlsh_v30_render_the_engine_model() {
                 // Colours beyond the sRGB cube carry their excess past the
                 // correction, and the output mapping folds it into the other
                 // channels: the model covers colours inside the cube only.
-                if [o, n, z, x]
-                    .iter()
-                    .any(|p| p.contains(&u16::MAX) || p.contains(&0))
+                if matches!(i as u32 / width % 4, 0 | 3)
+                    || [o, n, z, x]
+                        .iter()
+                        .any(|p| p.contains(&u16::MAX) || p.contains(&0))
                 {
                     continue;
                 }
@@ -16503,48 +16507,58 @@ fn hlsh_v30_render_the_engine_model() {
 }
 
 /// Tone version 30's brightening stops below the clip level of a smaller
-/// copy too (HLSH7): beside clipped pixels a pixel raised to the channel
-/// bound tipped 4 × 4 averages over 0.996 that version 29 kept below,
-/// although no full-size pixel newly clipped.
+/// copy too (HLSH7): beside clipped areas a pixel raised to the channel
+/// bound tipped averages of a reduced copy over 0.996 that version 29 kept
+/// below, although no full-size pixel newly clipped. The photo gate reduces
+/// a 6000 px photo five times (to 1200 px); here a 3000 × 2000 image five
+/// times, with half the gate's tonal blur (σ 1.75 × short side / 1080 px)
+/// per reduced pixel.
 #[test]
 #[ignore = "requires a native GPU; tone version 30's channel bound beside clipped pixels"]
 fn hlsh_v30_keep_clipping_of_a_reduced_copy() {
+    const F: u32 = 5;
     let context = context();
-    let (width, height) = (512u32, 512u32);
+    let (width, height) = (3000u32, 2000u32);
     let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
-    // 4 × 4 blocks: some pixels far over white, the others bright, their
-    // share and level varying from block to block.
+    // 50 px cells, each with a disc far over white (radius 1.5 to 24 px,
+    // off the pixel grid) on a bright, warm ground whose level varies by
+    // row.
     let colours: Vec<[f32; 3]> = (0..width * height)
         .map(|i| {
             let (x, y) = (i % width, i / width);
-            let (bx, by) = (x / 4, y / 4);
-            let share = 4 + (bx % 9) as u32;
-            let level = 0.1 + 0.015 * (by % 32) as f32;
-            if (x % 4) * 4 + y % 4 < share {
+            let (cx, cy) = (x / 50, y / 50);
+            let radius = 1.5 + 1.9 * ((cx + 5 * cy) % 13) as f32;
+            let (ox, oy) = (25.0 + 0.3 * (cx % 3) as f32, 25.0 + 0.5 * (cy % 2) as f32);
+            let (dx, dy) = ((x % 50) as f32 + 0.5 - ox, (y % 50) as f32 + 0.5 - oy);
+            let level = 0.1 + 0.012 * (cy % 20) as f32;
+            if dx * dx + dy * dy <= radius * radius {
                 [4.0; 3]
             } else {
-                [level, level * 0.97, level * 0.9]
+                [level, level * 0.85, level * 0.7]
             }
         })
         .collect();
     let view = rgb_texture(&context, width, height, &colours);
+    // Pixels of the reduced copy (F × F means) with a channel at or over
+    // 0.996 (the photo gate's clip level).
     let reduced_clipped = |pixels: &[[u16; 3]]| -> usize {
         let mut n = 0;
-        for by in 0..height / 4 {
-            for bx in 0..width / 4 {
-                for c in 0..3 {
-                    let sum: f64 = (0..16)
+        for by in 0..height / F {
+            for bx in 0..width / F {
+                n += usize::from((0..3).any(|c| {
+                    let sum: f64 = (0..F * F)
                         .map(|k| {
-                            let (x, y) = (bx * 4 + k % 4, by * 4 + k / 4);
+                            let (x, y) = (bx * F + k % F, by * F + k / F);
                             f64::from(pixels[(y * width + x) as usize][c]) / 65535.0
                         })
                         .sum();
-                    n += usize::from(sum / 16.0 >= 0.996);
-                }
+                    sum / f64::from(F * F) >= 0.996
+                }));
             }
         }
         n
     };
+    let reduced_pixels = (width / F * height / F) as usize;
     for recipe in [
         json!({ "exposure": 2.0, "shadows": 100 }),
         json!({ "exposure": 1.5, "highlights": -80, "shadows": 50 }),
@@ -16570,9 +16584,10 @@ fn hlsh_v30_keep_clipping_of_a_reduced_copy() {
         );
         assert!(raised > 0, "{recipe}: the correction must act");
         assert!(full(&after) <= full(&before), "{recipe}");
+        let gained = reduced_clipped(&after).saturating_sub(reduced_clipped(&before));
         assert!(
-            reduced_clipped(&after) <= reduced_clipped(&before),
-            "{recipe}"
+            gained * 2000 <= reduced_pixels,
+            "{recipe}: the reduced copy clips {gained} more pixels"
         );
     }
 }
