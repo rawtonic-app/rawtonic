@@ -2950,18 +2950,30 @@ pub(crate) struct ToneProxySessionCache {
     preparation_key: u64,
     proxy_image: Arc<DynamicImage>,
     entries: Vec<(u64, rawtonic_engine::image_processing::ToneProxyMeasures)>,
-    /// Base medians by `tone_proxy::median_key`, the most recent first.
-    medians: Vec<(u64, f64)>,
+    /// Base medians by `tone_proxy::median_key` with the Exposure (EV) they
+    /// were measured at, the most recent first.
+    medians: Vec<(u64, f32, f64)>,
 }
 
 const MAX_MEDIANS: usize = 8;
 
-fn remember_median(medians: &mut Vec<(u64, f64)>, key: u64, median: Option<f64>) {
+fn remember_median(medians: &mut Vec<(u64, f32, f64)>, key: u64, ev: f32, median: Option<f64>) {
     if let Some(median) = median {
-        medians.retain(|(k, _)| *k != key);
-        medians.insert(0, (key, median));
+        medians.retain(|&(k, e, _)| (k, e) != (key, ev));
+        medians.insert(0, (key, ev, median));
         medians.truncate(MAX_MEDIANS);
     }
+}
+
+/// A drag frame's base median from those measured for its colour before the
+/// tone stage: the one at its Exposure, else the latest carried over to it
+/// (`tone_proxy::median_at_exposure`).
+fn drag_median(medians: &[(u64, f32, f64)], key: u64, ev: f32) -> Option<f64> {
+    medians
+        .iter()
+        .find(|&&(k, e, _)| (k, e) == (key, ev))
+        .or_else(|| medians.iter().find(|&&(k, _, _)| k == key))
+        .map(|&(_, e, m)| rawtonic_gpu::tone_proxy::median_at_exposure(m, e, ev))
 }
 
 /// Builds tone version 29's Whites/Blacks tables (and tone version 30's
@@ -2988,6 +3000,7 @@ fn ensure_preview_tone_proxy(
     let proxy = rawtonic_gpu::tone_proxy::build_proxy_adjustments(adjustments);
     let key = rawtonic_gpu::tone_proxy::proxy_key(&proxy);
     let median_key = rawtonic_gpu::tone_proxy::median_key(&proxy);
+    let ev = proxy.uniforms.global.exposure;
     let base_weak = Arc::downgrade(base_image);
     let existing_proxy = {
         let mut guard = develop
@@ -3006,15 +3019,11 @@ fn ensure_preview_tone_proxy(
                 if let Some(&(_, measures)) = cache.entries.first().filter(|_| is_interactive) {
                     // Tone version 30's base median only where it was measured
                     // for this frame's colour before the tone stage (a drag
-                    // of Contrast, Highlights or Shadows keeps it); after
-                    // another change, such as Exposure, `raised` follows
-                    // this frame's Exposure from the decode's key until the
-                    // settled frame measures its own.
-                    let base_median = cache
-                        .medians
-                        .iter()
-                        .find(|(k, _)| *k == median_key)
-                        .map(|&(_, m)| m);
+                    // of Contrast, Highlights or Shadows keeps it, one of
+                    // Exposure carries it over); after another change
+                    // `raised` follows the decode's key until the settled
+                    // frame measures its own.
+                    let base_median = drag_median(&cache.medians, median_key, ev);
                     adjustments.uniforms.set_tone_proxy(
                         rawtonic_engine::image_processing::ToneProxyMeasures {
                             base_median,
@@ -3047,7 +3056,7 @@ fn ensure_preview_tone_proxy(
             if cache.preparation_key == preparation_key && cache.base.ptr_eq(&base_weak) =>
         {
             rawtonic_gpu::tone_proxy::insert_entry(&mut cache.entries, key, measures);
-            remember_median(&mut cache.medians, median_key, measures.base_median);
+            remember_median(&mut cache.medians, median_key, ev, measures.base_median);
         }
         _ => {
             *guard = Some(ToneProxySessionCache {
@@ -3057,7 +3066,7 @@ fn ensure_preview_tone_proxy(
                 entries: vec![(key, measures)],
                 medians: measures
                     .base_median
-                    .map(|m| vec![(median_key, m)])
+                    .map(|m| vec![(median_key, ev, m)])
                     .unwrap_or_default(),
             });
         }
@@ -6222,6 +6231,29 @@ mod preview_error_tests {
         let failed = preview_render_error("out of memory".to_string());
         assert_eq!(failed.code, ErrorCode::RenderFailed);
         assert!(failed.message.starts_with(PREVIEW_RENDER_FAILED));
+    }
+}
+
+#[cfg(test)]
+mod tone_proxy_median_tests {
+    use super::{drag_median, remember_median};
+
+    #[test]
+    fn a_drag_frame_takes_the_median_of_its_exposure_or_carries_the_latest_over() {
+        let mut medians = Vec::new();
+        remember_median(&mut medians, 7, 0.0, Some(0.05));
+        remember_median(&mut medians, 7, 1.0, Some(0.11));
+        remember_median(&mut medians, 9, 2.0, Some(0.3));
+        // Measured at this Exposure.
+        assert_eq!(drag_median(&medians, 7, 0.0), Some(0.05));
+        // Another Exposure: the latest of this key, scaled by the change.
+        assert_eq!(drag_median(&medians, 7, 2.0), Some(0.22));
+        // Another colour before the tone stage: none.
+        assert_eq!(drag_median(&medians, 8, 1.0), None);
+        // A second measure at the same key and Exposure replaces the first.
+        remember_median(&mut medians, 7, 0.0, Some(0.06));
+        assert_eq!(medians.iter().filter(|m| (m.0, m.1) == (7, 0.0)).count(), 1);
+        assert_eq!(drag_median(&medians, 7, 0.0), Some(0.06));
     }
 }
 

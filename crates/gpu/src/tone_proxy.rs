@@ -115,19 +115,17 @@ pub fn proxy_key(proxy: &PreparedAdjustments) -> u64 {
     hasher.finish()
 }
 
-/// The measures of a `WHITES_BLACKS_PROBE` readback (16-bit RGBA): the
-/// anchors from red and green, the base median from blue where the probe
-/// wrote it (tone version 30; all zero otherwise, then `None` and the shader
-/// keeps its estimate from the key median).
 /// The key of the probe's base median (tone version 30): `proxy_key`
-/// without Contrast, Highlights and Shadows. The median is read from the
-/// colour entering the tone stage (shader `hlsh_pre_tone`), which those
-/// sliders do not touch, so a drag of one of them keeps it.
+/// without Contrast, Highlights, Shadows and Exposure. The median is read
+/// from the colour entering the tone stage (shader `hlsh_pre_tone`), which
+/// the first three do not touch, so a drag of one of them keeps it; a median
+/// of another Exposure is carried over with [`median_at_exposure`].
 pub fn median_key(proxy: &PreparedAdjustments) -> u64 {
     let mut global = proxy.uniforms.global;
     global.contrast = 0.0;
     global.highlights = 0.0;
     global.shadows = 0.0;
+    global.exposure = 0.0;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     bytemuck::bytes_of(&global).hash(&mut hasher);
     bytemuck::bytes_of(&proxy.uniforms.highlights_shadows).hash(&mut hasher);
@@ -136,6 +134,18 @@ pub fn median_key(proxy: &PreparedAdjustments) -> u64 {
     hasher.finish()
 }
 
+/// A base median measured at Exposure `measured_ev` carried over to `ev`
+/// (both in EV, the uniform's `exposure`): scaled by the Exposure change
+/// like the shader's estimate from the key median, so a drag frame stays in
+/// the measured luminance domain until the settled frame measures its own.
+pub fn median_at_exposure(median: f64, measured_ev: f32, ev: f32) -> f64 {
+    (median * f64::from(ev - measured_ev).exp2()).clamp(0.0, 1.0)
+}
+
+/// The measures of a `WHITES_BLACKS_PROBE` readback (16-bit RGBA): the
+/// anchors from red and green, the base median from blue where the probe
+/// wrote it (tone version 30; all zero otherwise, then `None` and the shader
+/// keeps its estimate from the key median).
 pub fn measures_from_u16_rgba(pixels: &[u16]) -> Option<ToneProxyMeasures> {
     let anchors = anchors_from_u16_rgba(pixels)?;
     let mut blue: Vec<u16> = pixels.as_chunks::<4>().0.iter().map(|px| px[2]).collect();
@@ -564,7 +574,7 @@ mod tests {
     }
 
     #[test]
-    fn the_median_key_ignores_the_tone_stage_and_follows_exposure() {
+    fn the_median_key_ignores_the_tone_stage_and_exposure() {
         let key = |recipe: serde_json::Value| {
             median_key(&build_proxy_adjustments(&get_all_adjustments_from_json(
                 &recipe,
@@ -577,15 +587,24 @@ mod tests {
             json!({ "toneVersion": 30, "exposure": 2.0, "highlights": -100 }),
             json!({ "toneVersion": 30, "exposure": 2.0, "highlights": -30, "shadows": 80 }),
             json!({ "toneVersion": 30, "exposure": 2.0, "highlights": -30, "contrast": 40 }),
+            json!({ "toneVersion": 30, "exposure": 1.0, "highlights": -30 }),
         ] {
             assert_eq!(key(same.clone()), base, "{same}");
         }
         for differs in [
-            json!({ "toneVersion": 30, "exposure": 1.0, "highlights": -30 }),
             json!({ "toneVersion": 30, "exposure": 2.0, "highlights": -30, "clarity": 30 }),
+            json!({ "toneVersion": 30, "exposure": 2.0, "highlights": -30, "temperature": 20 }),
         ] {
             assert_ne!(key(differs.clone()), base, "{differs}");
         }
+    }
+
+    #[test]
+    fn a_median_follows_the_exposure_change() {
+        assert_eq!(median_at_exposure(0.05, 0.0, 1.5), 0.05 * 1.5f64.exp2());
+        assert_eq!(median_at_exposure(0.12, 1.0, 1.0), 0.12);
+        assert_eq!(median_at_exposure(0.12, 1.0, 0.0), 0.06);
+        assert_eq!(median_at_exposure(0.5, 0.0, 2.0), 1.0);
     }
 
     #[test]
