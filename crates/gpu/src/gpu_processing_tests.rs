@@ -16502,6 +16502,81 @@ fn hlsh_v30_render_the_engine_model() {
     assert!(worst.0 <= 32.0, "{:.2} codes off: {}", worst.0, worst.1);
 }
 
+/// Tone version 30's brightening stops below the clip level of a smaller
+/// copy too (HLSH7): beside clipped pixels a pixel raised to the channel
+/// bound tipped 4 × 4 averages over 0.996 that version 29 kept below,
+/// although no full-size pixel newly clipped.
+#[test]
+#[ignore = "requires a native GPU; tone version 30's channel bound beside clipped pixels"]
+fn hlsh_v30_keep_clipping_of_a_reduced_copy() {
+    let context = context();
+    let (width, height) = (512u32, 512u32);
+    let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
+    // 4 × 4 blocks: some pixels far over white, the others bright, their
+    // share and level varying from block to block.
+    let colours: Vec<[f32; 3]> = (0..width * height)
+        .map(|i| {
+            let (x, y) = (i % width, i / width);
+            let (bx, by) = (x / 4, y / 4);
+            let share = 4 + (bx % 9) as u32;
+            let level = 0.1 + 0.015 * (by % 32) as f32;
+            if (x % 4) * 4 + y % 4 < share {
+                [4.0; 3]
+            } else {
+                [level, level * 0.97, level * 0.9]
+            }
+        })
+        .collect();
+    let view = rgb_texture(&context, width, height, &colours);
+    let reduced_clipped = |pixels: &[[u16; 3]]| -> usize {
+        let mut n = 0;
+        for by in 0..height / 4 {
+            for bx in 0..width / 4 {
+                for c in 0..3 {
+                    let sum: f64 = (0..16)
+                        .map(|k| {
+                            let (x, y) = (bx * 4 + k % 4, by * 4 + k / 4);
+                            f64::from(pixels[(y * width + x) as usize][c]) / 65535.0
+                        })
+                        .sum();
+                    n += usize::from(sum / 16.0 >= 0.996);
+                }
+            }
+        }
+        n
+    };
+    for recipe in [
+        json!({ "exposure": 2.0, "shadows": 100 }),
+        json!({ "exposure": 1.5, "highlights": -80, "shadows": 50 }),
+    ] {
+        let render = |version: u64| {
+            let mut recipe = recipe.clone();
+            recipe["toneVersion"] = json!(version);
+            render_raw_look_with_guard(&processor, &view, (width, height), &recipe, (3, 2.0), 1.0)
+        };
+        let (before, after) = (render(29), render(30));
+        let full = |p: &[[u16; 3]]| p.iter().flatten().filter(|&&c| c >= 65274).count();
+        let raised = before
+            .iter()
+            .zip(&after)
+            .filter(|(o, n)| (0..3).any(|c| u32::from(n[c]) > u32::from(o[c]) + 64))
+            .count();
+        eprintln!(
+            "{recipe}: full-size clipped channels {} -> {}, reduced {} -> {}, raised pixels {raised}",
+            full(&before),
+            full(&after),
+            reduced_clipped(&before),
+            reduced_clipped(&after)
+        );
+        assert!(raised > 0, "{recipe}: the correction must act");
+        assert!(full(&after) <= full(&before), "{recipe}");
+        assert!(
+            reduced_clipped(&after) <= reduced_clipped(&before),
+            "{recipe}"
+        );
+    }
+}
+
 #[test]
 #[ignore = "requires a native GPU; tone version 30 renders as 29 without lowered Highlights or raised Shadows"]
 fn hlsh_v30_leave_other_edits_as_version_29() {

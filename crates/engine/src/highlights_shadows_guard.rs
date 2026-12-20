@@ -4,8 +4,8 @@
 //!
 //! Both need no reference. On a proxy of the whole photo (the renderer's
 //! 1200 px rendering of the edit with the correction off, with its default
-//! L* `Z` and the correction `q` per pixel) [`guard_step`] picks the largest
-//! of [`GUARD_STEPS`] at which the correction, taken that many times,
+//! L* `Z` and the correction `q` per pixel) [`guard_step`] finds the step
+//! (0 … 1, continuous) up to which the correction, taken that many times,
 //!
 //! - **band guard:** draws no stronger bands beside edges than the edit
 //!   itself: Halo90 (the photo gate's edge band measure, p90 over both
@@ -28,15 +28,14 @@
 use crate::highlights_shadows::{apply, to_lab};
 use rayon::prelude::*;
 
-/// The steps tried, largest first; 0 leaves the edit as it is.
-pub const GUARD_STEPS: [f32; 8] = [1.0, 0.85, 0.7, 0.55, 0.4, 0.25, 0.1, 0.0];
 /// Halo90 growth (L*) the band guard allows over the edit's own.
 pub const BAND_GUARD: f32 = 0.3;
 /// Extra collar contrast (Lab) the spot guard allows over the edit's own.
 pub const SPOT_GUARD: f64 = 4.0;
 /// dE00 from the edit from which a pixel counts as moved.
 pub const SPOT_MOVE: f32 = 5.0;
-/// Smallest moved area (pixels) the spot guard judges.
+/// Moved area (pixels) from which the spot guard counts all of its extra
+/// contrast (from half of it a share, [`spot_weight`]).
 pub const SPOT_MIN_PX: usize = 80;
 /// The gate's spot smoothing σ (pixels).
 pub const SPOT_SIGMA: f32 = 1.5;
@@ -299,8 +298,18 @@ pub fn de2000(l1: [f32; 3], l2: [f32; 3]) -> f32 {
         .sqrt()
 }
 
+/// The share of a moved area's extra contrast the spot guard counts: all
+/// from [`SPOT_MIN_PX`] pixels, rising evenly from half of it (HLSH7), so
+/// an area that grows past the size by a pixel does not make the guard
+/// step jump.
+fn spot_weight(n: usize) -> f64 {
+    let half = SPOT_MIN_PX as f64 / 2.0;
+    ((n as f64 - half) / half).clamp(0.0, 1.0)
+}
+
 /// The largest extra collar contrast (Lab) over the edit of any area the
-/// correction moved (the study's `free_spots`); 0 when there is none.
+/// correction moved (the study's `free_spots`, each weighted by
+/// [`spot_weight`]); 0 when there is none.
 fn worst_spot(w: usize, h: usize, base: &[[f32; 3]], new: &[[f32; 3]]) -> f64 {
     let de: Vec<f32> = base
         .par_iter()
@@ -350,8 +359,8 @@ fn worst_spot(w: usize, h: usize, base: &[[f32; 3]], new: &[[f32; 3]]) -> f64 {
     areas
         .par_iter()
         .enumerate()
-        .filter(|(_, a)| a.4 >= SPOT_MIN_PX)
-        .map(|(k, &(ax0, ay0, ax1, ay1, _))| {
+        .filter(|(_, a)| a.4 > SPOT_MIN_PX / 2)
+        .map(|(k, &(ax0, ay0, ax1, ay1, n))| {
             let id = k as u32 + 1;
             let (cx0, cy0) = (ax0.saturating_sub(9), ay0.saturating_sub(9));
             let (cx1, cy1) = ((ax1 + 10).min(w), (ay1 + 10).min(h));
@@ -396,14 +405,27 @@ fn worst_spot(w: usize, h: usize, base: &[[f32; 3]], new: &[[f32; 3]]) -> f64 {
                     .sum::<f64>()
                     .sqrt()
             };
-            contrast(&sums[0], &sums[2]) - contrast(&sums[1], &sums[3])
+            (contrast(&sums[0], &sums[2]) - contrast(&sums[1], &sums[3])) * spot_weight(n)
         })
         .reduce(|| 0.0, f64::max)
         .max(0.0)
 }
 
-/// The guard step of `proxy`: the largest of [`GUARD_STEPS`] whose
-/// corrected proxy keeps both guards (1 when the correction does nothing).
+/// Halvings of the step interval before the guard step is interpolated.
+pub const GUARD_HALVINGS: usize = 5;
+
+/// The guard step of `proxy` (1 when the correction does nothing or keeps
+/// both guards at full strength): where the correction, taken that many
+/// times, just keeps both guards. Each guard's excess over its limit, as a
+/// share of the limit, gives a margin (≤ 0: kept); the step interval is
+/// halved [`GUARD_HALVINGS`] times around the margin's zero and the step
+/// taken where the margin, linear between the last two steps that keep and
+/// break the guards, reaches it (if it keeps them there; else the last
+/// step that did). The study took the largest of eight fixed
+/// steps (1, 0.85 … 0.1, 0): a small change of the photo's measures could
+/// move that a whole step, and the photo gate's series rule saw renders of
+/// one photo jump by up to 3 L* (HLSH7). The margin is continuous in the
+/// step and the photo, and so is this step.
 pub fn guard_step(proxy: &GuardProxy) -> f32 {
     let (w, h) = (proxy.width, proxy.height);
     let n = w * h;
@@ -423,10 +445,9 @@ pub fn guard_step(proxy: &GuardProxy) -> f32 {
         let dl = change(&lab);
         halo90(p, &z, &Plane { w, h, v: &dl })
     });
-    for step in GUARD_STEPS {
-        if step == 0.0 {
-            return 0.0;
-        }
+    // The margin of the correction taken `step` times, or `None` when it
+    // changes nothing.
+    let margin = |step: f32| -> Option<f64> {
         let out: Vec<[f32; 3]> = proxy
             .rgb
             .par_iter()
@@ -434,24 +455,45 @@ pub fn guard_step(proxy: &GuardProxy) -> f32 {
             .zip(proxy.q.par_iter())
             .map(|((&rgb, &l), &q)| apply(rgb, l, step * q))
             .collect();
-        if step == 1.0 && out == proxy.rgb {
-            return 1.0;
+        if out == proxy.rgb {
+            return None;
         }
         let out_lab: Vec<[f32; 3]> = out.par_iter().map(|&c| to_lab(c)).collect();
+        let mut m = (worst_spot(w, h, &lab, &out_lab) - SPOT_GUARD) / SPOT_GUARD;
         if let (Some(p), Some(h0)) = (&prof, h0) {
             let dl = change(&out_lab);
-            if let Some(halo) = halo90(p, &z, &Plane { w, h, v: &dl })
-                && halo > h0 + BAND_GUARD
-            {
-                continue;
+            if let Some(halo) = halo90(p, &z, &Plane { w, h, v: &dl }) {
+                m = m.max(f64::from((halo - h0 - BAND_GUARD) / BAND_GUARD));
             }
         }
-        if worst_spot(w, h, &lab, &out_lab) > SPOT_GUARD {
-            continue;
+        Some(m)
+    };
+    let full = match margin(1.0) {
+        None => return 1.0,
+        Some(m) if m <= 0.0 => return 1.0,
+        Some(m) => m,
+    };
+    // At step 0 the correction is off: no spot, the edit's own bands.
+    let (mut lo, mut m_lo) = (0.0f32, -1.0f64);
+    let (mut hi, mut m_hi) = (1.0f32, full);
+    for _ in 0..GUARD_HALVINGS {
+        let mid = 0.5 * (lo + hi);
+        let m = margin(mid).unwrap_or(-1.0);
+        if m <= 0.0 {
+            (lo, m_lo) = (mid, m);
+        } else {
+            (hi, m_hi) = (mid, m);
         }
-        return step;
     }
-    0.0
+    let t = (-m_lo / (m_hi - m_lo)).clamp(0.0, 1.0) as f32;
+    let step = lo + (hi - lo) * t;
+    // Where an area first counts as moved the margin jumps (its contrast
+    // starts near its move, above the limit): there the last step that
+    // kept the guards stands.
+    if step > lo && margin(step).is_some_and(|m| m > 0.0) {
+        return lo;
+    }
+    step
 }
 
 #[cfg(test)]
@@ -528,7 +570,45 @@ mod tests {
         }
         let step = guard_step(&p);
         assert!(step < 1.0 && step > 0.0, "{step}");
-        assert!(step * 20.0 <= 4.0 + 1.0, "{step}");
+        // The patch's move stays below a spot (5 dE00), within 1/32 step.
+        let grey = [0.3f32; 3];
+        let base = to_lab(grey);
+        let moved = |s: f32| de2000(base, to_lab(apply(grey, base, s * 20.0)));
+        assert!(moved(step) < SPOT_MOVE, "{step}");
+        assert!(moved(step + 1.0 / 32.0) >= SPOT_MOVE - 0.5, "{step}");
+    }
+
+    #[test]
+    fn the_guard_step_follows_the_correction_without_jumps() {
+        // A band beside an edge that grows with the correction: the step
+        // keeps Halo90's growth at the limit, so a slightly stronger
+        // correction gets a slightly smaller step, never a whole step less.
+        let w = 200;
+        let make = |q: f32| {
+            let mut p = proxy(
+                w,
+                160,
+                |x, _| if x < 100 { [0.2; 3] } else { [0.7; 3] },
+                0.0,
+            );
+            for y in 0..160 {
+                for x in 103..110 {
+                    p.q[y * w + x] = q;
+                }
+            }
+            p
+        };
+        let steps: Vec<f32> = [-4.0f32, -4.1, -4.2, -4.3]
+            .iter()
+            .map(|&q| guard_step(&make(q)))
+            .collect();
+        assert!(steps.iter().all(|&s| s > 0.0 && s < 1.0), "{steps:?}");
+        for pair in steps.windows(2) {
+            assert!(
+                pair[1] <= pair[0] + 1e-3 && pair[0] - pair[1] < 0.05,
+                "{steps:?}"
+            );
+        }
     }
 
     #[test]

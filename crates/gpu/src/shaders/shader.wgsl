@@ -3071,10 +3071,10 @@ fn hlsh_v30_z(default_l: vec3<f32>) -> f32 {
     return lstar_of_luma(dot(lin, HLSH_Y));
 }
 
-// X: the L* of the photo's default rendering at the edit's Exposure, from
-// `pre_tone`, the colour entering the tone stage (Exposure applied), as
-// `main` finishes it with the tone sliders at 0.
-fn hlsh_v30_x(pre_tone: vec3<f32>, is_raw: u32) -> f32 {
+// The display colour of the photo's default rendering at the edit's
+// Exposure, from `pre_tone`, the colour entering the tone stage (Exposure
+// applied), as `main` finishes it with the tone sliders at 0. Its L* is X.
+fn hlsh_v30_default_display(pre_tone: vec3<f32>, is_raw: u32) -> vec3<f32> {
     var c = apply_color_calibration(pre_tone, adjustments.global.color_calibration);
     if (adjustments.global.calibration_active.x != 0u) {
         c = apply_camera_raw_calibration(c);
@@ -3083,7 +3083,46 @@ fn hlsh_v30_x(pre_tone: vec3<f32>, is_raw: u32) -> f32 {
     if (adjustments.global.phone_defaults != 0u) {
         toned = display_whites_blacks(toned, PHONE_WHITES, PHONE_BLACKS, is_raw);
     }
-    return hlsh_v30_lstar(look_finish(toned, is_raw, 0.0, 0.0, 0.0));
+    return look_finish(toned, is_raw, 0.0, 0.0, 0.0);
+}
+
+// The colour entering the tone stage of the pixel's neighbourhood: the
+// tonal blur (the input, σ 1.75 × short side / 1080 px) with the camera
+// profile, Exposure and white balance the pixel gets.
+fn hlsh_v30_neighbourhood(blurred: vec3<f32>, t_exposure: f32, t_temperature: f32, t_tint: f32, is_raw: u32) -> vec3<f32> {
+    var c = blurred;
+    if (adjustments.global.camera_profile.w != 0u && is_raw != 0u) {
+        c = apply_camera_profile(c);
+    }
+    c = apply_linear_exposure(c, t_exposure);
+    let temperature_coupled = (adjustments.global.temperature_version & 0xffu) >= 2u;
+    let tint_travel = ((adjustments.global.temperature_version >> 8u) & 0xffu) >= 2u;
+    if (temperature_coupled || tint_travel) {
+        return apply_white_balance_v2(c, t_temperature, t_tint, temperature_coupled, tint_travel);
+    }
+    return apply_white_balance(c, t_temperature, t_tint);
+}
+
+// sRGB of the correction's channel bound 0.98 (linear).
+const HLSH_TOP: f32 = 0.991070;
+
+// The linear channel bound of a brightening correction (HLSH7) from the
+// pixel's default display colour `own` and its neighbourhood's `near` at
+// the edit's Exposure. A photo reduced to a smaller size averages each
+// pixel with its neighbours; where those are clipped, a pixel raised to the
+// bound tips the average over the clip level although no full-size pixel
+// newly clips. Taking the neighbourhood as clipped pixels (share f) and
+// pixels like this one, f = (near − own) / (1 − own) per channel, the
+// average stays at the bound if the pixel stays at (TOP − f) / (1 − f);
+// with a neighbourhood no brighter than the pixel that is the bound
+// itself. The neighbourhood scales with the photo, so the full size and
+// smaller renders agree.
+fn hlsh_v30_bound(own: vec3<f32>, near: vec3<f32>) -> vec3<f32> {
+    let v = clamp(own, vec3<f32>(0.0), vec3<f32>(1.0));
+    let m = clamp(near, vec3<f32>(0.0), vec3<f32>(1.0));
+    let f = clamp((m - v) / max(vec3<f32>(1.0) - v, vec3<f32>(1e-4)), vec3<f32>(0.0), vec3<f32>(1.0));
+    let b = clamp((vec3<f32>(HLSH_TOP) - f) / max(vec3<f32>(1.0) - f, vec3<f32>(1e-4)), vec3<f32>(0.0), vec3<f32>(HLSH_TOP));
+    return select(srgb_to_linear(b), vec3<f32>(0.98), f <= vec3<f32>(0.0));
 }
 
 // The correction (L*) before its limits (engine `coefficients` and
@@ -3154,12 +3193,16 @@ fn hlsh_v30_lin(lab: vec3<f32>) -> vec3<f32> {
 // The pixel's correction with its guard step (`main` sets it; 0
 // elsewhere), for the looks that read the scene colour too.
 var<private> hlsh_q: f32 = 0.0;
+// The pixel's linear channel bound (`hlsh_v30_bound`; `main` sets it).
+var<private> hlsh_hi: vec3<f32> = vec3<f32>(0.98);
 
 // The display colour `rgb` with its L* moved by `hlsh_q` (limited by
 // `hlsh_v30_limit`), a* and b* kept, every linear channel within
-// [min(c, 0.0004), max(c, 0.98)] of its value c: where the whole correction
-// would leave that range it is halved towards 0 ten times to the largest
-// share that stays (engine `apply`). Channels beyond the sRGB cube are
+// [min(c, 0.0004), max(c, hi)] of its value c, hi the pixel's bound
+// `hlsh_hi` (0.98, lower beside brighter neighbours: `hlsh_v30_bound`):
+// where the whole correction would leave that range it is halved towards 0
+// ten times to the largest share that stays (engine `apply`, which keeps
+// 0.98). Channels beyond the sRGB cube are
 // carried over (`carry_beyond_srgb`).
 fn hlsh_v30_apply(rgb: vec3<f32>) -> vec3<f32> {
     if (!HLSH_V30 || hlsh_q == 0.0) {
@@ -3173,7 +3216,7 @@ fn hlsh_v30_apply(rgb: vec3<f32>) -> vec3<f32> {
         return rgb;
     }
     let lo = min(lin, vec3<f32>(0.0004)) - vec3<f32>(1e-6);
-    let hi = max(lin, vec3<f32>(0.98)) + vec3<f32>(1e-6);
+    let hi = max(lin, hlsh_hi) + vec3<f32>(1e-6);
     var moved = hlsh_v30_lin(lab + vec3<f32>(q, 0.0, 0.0));
     if (any(moved < lo) || any(moved > hi)) {
         var lo_t = 0.0;
@@ -15021,14 +15064,35 @@ fn main(
         if (HLSH_V30 && hlsh) {
             let z = hlsh_v30_z(wb_default_l);
             let u = hlsh_v30_lstar(default_tonemapped);
-            let x = hlsh_v30_x(hlsh_pre_tone, is_raw);
-            let q = hlsh_v30_q(z, u, x, hlsh_v30_highlights(t_highlights), hlsh_v30_shadows(t_shadows),
-                t_exposure, 1.0 - smoothstep(0.0, 50.0, t_dehaze * 750.0));
+            let guard = select(1.0, adjustments.highlights_shadows.y, adjustments.highlights_shadows.x > 0.5);
+            // The default display of the pixel (X) and, for a brightening
+            // correction, of its neighbourhood (the bound): one loop, so
+            // the default rendering compiles once.
+            var shown = array<vec3<f32>, 2>(vec3<f32>(0.0), vec3<f32>(0.0));
+            var x = 0.0;
+            var q = 0.0;
+            for (var i = 0u; i < 2u; i = i + 1u) {
+                if (i == 1u && (hlsh_probe || q * guard <= 0.0)) {
+                    break;
+                }
+                var pre = hlsh_pre_tone;
+                if (i == 1u) {
+                    pre = hlsh_v30_neighbourhood(tonal_blurred, t_exposure, t_temperature, t_tint, is_raw);
+                }
+                shown[i] = hlsh_v30_default_display(pre, is_raw);
+                if (i == 0u) {
+                    x = hlsh_v30_lstar(shown[0]);
+                    q = hlsh_v30_q(z, u, x, hlsh_v30_highlights(t_highlights), hlsh_v30_shadows(t_shadows),
+                        t_exposure, 1.0 - smoothstep(0.0, 50.0, t_dehaze * 750.0));
+                } else {
+                    hlsh_hi = hlsh_v30_bound(shown[0], shown[1]);
+                }
+            }
             if (hlsh_probe) {
                 textureStore(output_texture, id.xy, hlsh_v30_probe_pixel(adjustments.global.output_space.z, default_tonemapped, z, x, q));
                 return;
             }
-            hlsh_q = q * select(1.0, adjustments.highlights_shadows.y, adjustments.highlights_shadows.x > 0.5);
+            hlsh_q = q * guard;
             default_tonemapped = hlsh_v30_apply(default_tonemapped);
         }
     }

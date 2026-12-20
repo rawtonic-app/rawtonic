@@ -191,6 +191,14 @@ pub fn build_guard_adjustments(
     g.show_clipping = 0;
     g.detail_scale = 0.0;
     g.has_lut = 0;
+    // Without the base curve's adaptation to the photo's measured key
+    // (0: unknown, shader `camera_raw_key_offset`): the guard judges the
+    // photo's structures, not its key. With it a key measured a little
+    // differently (a series of similar photos, the photo gate's series
+    // rule) moved the guard step by up to half the correction (HLSH7).
+    g.image_key = 0.0;
+    g.image_key_low = 0.0;
+    g.image_key_median = 0.0;
     g.output_space = [0, 0, probe_pass, HLSH_GUARD_PROBE];
     probe
 }
