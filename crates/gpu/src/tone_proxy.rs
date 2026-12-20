@@ -147,9 +147,13 @@ pub fn needs_guard(adjustments: &AllAdjustments) -> bool {
     adjustments.needs_highlights_shadows_guard()
 }
 
+/// Highlights −100 and Shadows +100 in the renderer's units (slider / 120).
+const GUARD_SLIDER_REACH: f32 = 100.0 / 120.0;
+
 /// The guard probe's adjustments (`probe_pass` 0 or 1, shader
 /// `hlsh_v30_probe_pixel`): the edit's own, Whites and Blacks and their
-/// tables included, without the layers, the pixel-scale detail steps
+/// tables included, without the layers (their lowered Highlights and raised
+/// Shadows folded into the photo's), the pixel-scale detail steps
 /// (sharpening, noise reduction, chromatic aberration, defringe, moiré,
 /// grain), the look table, the clipping view and the guard step.
 pub fn build_guard_adjustments(
@@ -162,6 +166,15 @@ pub fn build_guard_adjustments(
     probe.color_noise_measurement = None;
     probe.drag_effects = Default::default();
     let u = &mut *probe.uniforms;
+    // The proxy has no masks: a layer's lowered Highlights or raised Shadows
+    // count as if on the whole photo at the layer's full strength (the
+    // strongest layer's on top of the photo's own), so the guard judges at
+    // least the correction any part of the photo gets.
+    let layers = &u.mask_adjustments[..(u.mask_count as usize).min(u.mask_adjustments.len())];
+    let lowest = layers.iter().map(|m| m.highlights).fold(0.0f32, f32::min);
+    let highest = layers.iter().map(|m| m.shadows).fold(0.0f32, f32::max);
+    u.global.highlights = (u.global.highlights + lowest).max(-GUARD_SLIDER_REACH);
+    u.global.shadows = (u.global.shadows + highest).min(GUARD_SLIDER_REACH);
     u.mask_count = 0;
     u.highlights_shadows = [0.0; 4];
     let g = &mut u.global;
@@ -566,6 +579,26 @@ mod tests {
         assert_eq!(dims(768, 512), (768, 512));
         assert_eq!(dims(300, 200), (300, 200));
         assert_eq!(dims(1600, 1200), (768, 576));
+    }
+
+    #[test]
+    fn the_guard_probe_judges_a_layer_correction_on_the_whole_photo() {
+        let mut adjustments = get_all_adjustments_from_json(&json!({}), true, Some(2));
+        let u = &mut *adjustments.uniforms;
+        u.global.highlights = -0.2;
+        u.mask_count = 2;
+        u.mask_adjustments[0].highlights = -0.5;
+        u.mask_adjustments[0].shadows = 0.3;
+        u.mask_adjustments[1].highlights = -0.9;
+        u.mask_adjustments[1].shadows = 0.6;
+        // Beyond the counted layers: not read.
+        u.mask_adjustments[2].shadows = 0.8;
+        let probe = build_guard_adjustments(&adjustments, 0);
+        let g = &probe.uniforms.global;
+        assert_eq!(probe.uniforms.mask_count, 0);
+        assert_eq!(g.highlights, -GUARD_SLIDER_REACH);
+        assert_eq!(g.shadows, 0.6);
+        assert_eq!(g.output_space[3], HLSH_GUARD_PROBE);
     }
 
     #[test]

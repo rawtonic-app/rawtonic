@@ -16545,6 +16545,49 @@ fn hlsh_v30_leave_other_edits_as_version_29() {
     assert!(render(30) == render(29));
 }
 
+/// A layer's lowered Highlights get the guard step of the same Highlights on
+/// the whole photo (the proxy has no masks; `build_guard_adjustments`), not
+/// the untouched photo's.
+#[test]
+#[ignore = "requires a native GPU; tone version 30's guard step of a layer edit"]
+fn hlsh_v30_guard_judges_a_layer_correction() {
+    let context = context();
+    let (width, height) = (1200u32, 800u32);
+    let pixels: Vec<f32> = (0..width * height)
+        .flat_map(|i| {
+            let (x, y) = (i % width, i / width);
+            let step = if (x / 100 + y / 100) % 2 == 0 {
+                1.0
+            } else {
+                0.25
+            };
+            let level = step * (2.0f32).powf(-6.0 + 8.0 * (x as f32 / width as f32));
+            [level, level * 0.9, level * 1.1]
+        })
+        .collect();
+    let image =
+        DynamicImage::ImageRgb32F(image::Rgb32FImage::from_raw(width, height, pixels).unwrap());
+    let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
+    let step = |global: f32, layer: Option<f32>| {
+        let mut adjustments = raw_look_adjustments(
+            &json!({ "toneVersion": 30, "exposure": 2.0, "highlights": global }),
+            (3, 2.0),
+        );
+        if let Some(layer) = layer {
+            adjustments.uniforms.mask_count = 1;
+            adjustments.uniforms.mask_adjustments[0].highlights = layer / 120.0;
+        }
+        processor
+            .measure_tone_proxy_on_cpu_image(&image, &adjustments)
+            .unwrap()
+            .guard_step
+    };
+    let whole = step(-100.0, None);
+    eprintln!("guard step: whole photo {whole:?}");
+    assert!(whole.is_some_and(|s| s < 1.0), "{whole:?}");
+    assert_eq!(step(0.0, Some(-100.0)), whole);
+}
+
 /// Tone version 30's guard probe reads the edit before the correction: its
 /// first pass is version 29's render of the edit with the default L* as
 /// alpha, its second the correction the render takes; a guard step of 0

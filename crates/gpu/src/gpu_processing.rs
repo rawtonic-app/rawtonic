@@ -13343,8 +13343,13 @@ impl GpuProcessor {
             )?;
             request.adjustments.uniforms.set_tone_proxy(measures);
         }
-        let anchor_probe = request.adjustments.global.output_space[3]
-            == crate::image_processing::WHITES_BLACKS_PROBE;
+        // Tone version 29's anchor probe and tone version 30's guard probe
+        // store measures, not colours: read back as written.
+        let anchor_probe = matches!(
+            request.adjustments.global.output_space[3],
+            crate::image_processing::WHITES_BLACKS_PROBE
+                | crate::image_processing::HLSH_GUARD_PROBE
+        );
         // The flare map reads the whole photo: windows bring its samples.
         let flare_source = if whole_photo {
             Some(input_texture_view)
