@@ -2997,6 +2997,10 @@ const HLSH_INT_EP2 = array<f32, 21>(0.0, -0.232, -0.147, -0.111, -0.091, -0.08, 
 const HLSH_HL_EM2 = array<f32, 21>(0.0, -0.308, -0.27, -0.335, -0.381, -0.423, -0.453, -0.471, -0.49, -0.513, -0.544, -0.563, -0.578, -0.604, -0.638, -0.666, -0.653, -0.668, -0.588, -0.56, -0.587);
 const HLSH_INT_EM2 = array<f32, 21>(0.0, 0.24, 0.042, 0.045, 0.048, 0.045, 0.038, 0.028, 0.02, 0.015, 0.012, 0.008, 0.004, 0.002, 0.001, 0.039, 0.11, 0.14, 0.138, 0.132, 0.125);
 const HLSH_STRENGTH_DROP: f32 = 0.5;
+// A brightening gain of tone version 30 rolls the brightest channel off
+// from `HLSH_KNEE` towards `HLSH_CAP`, below white (engine `headroom_gain`).
+const HLSH_KNEE: f32 = 0.9;
+const HLSH_CAP: f32 = 0.99;
 
 fn hlsh_v30_on(is_raw: u32) -> bool {
     return HLSH_V30 && is_raw == 1u && base_look_is_camera_raw() && adjustments.global.tone_version > 29.5;
@@ -3151,10 +3155,10 @@ fn hlsh_v30_gain_ev(x: f32, t_highlights: f32, t_shadows: f32, ev: f32) -> f32 {
 var<private> hlsh_gain: f32 = 1.0;
 
 // The display colour `rgb` with its linear value multiplied by `hlsh_gain`
-// (channels beyond the sRGB cube keep their sign; the output clips). On a
-// saturated colour a brightening gain stops where the brightest channel
-// reaches white, so it keeps its hue; a near-neutral one takes it whole
-// (engine `headroom_gain`).
+// (channels beyond the sRGB cube keep their sign). A brightening gain
+// scales all channels alike and rolls the brightest one off from
+// `HLSH_KNEE` towards `HLSH_CAP` instead of clipping it, so colours keep
+// their hue and bright skies stay below white (engine `headroom_gain`).
 fn hlsh_v30_apply(rgb: vec3<f32>) -> vec3<f32> {
     if (!HLSH_V30 || hlsh_gain == 1.0) {
         return rgb;
@@ -3163,8 +3167,12 @@ fn hlsh_v30_apply(rgb: vec3<f32>) -> vec3<f32> {
     var g = hlsh_gain;
     if (g > 1.0) {
         let peak = max(max(lin.r, max(lin.g, lin.b)), 1e-6);
-        let sat = smoothstep(0.0, 0.5, 1.0 - max(min(lin.r, min(lin.g, lin.b)), 0.0) / peak);
-        g = mix(g, max(1.0, min(g, 1.0 / peak)), sat);
+        let p = peak * g;
+        if (p > HLSH_KNEE) {
+            let room = HLSH_CAP - HLSH_KNEE;
+            let rolled = HLSH_KNEE + room * (1.0 - exp(-(p - HLSH_KNEE) / room));
+            g = max(1.0, rolled / peak);
+        }
     }
     return encode_signed(lin * g);
 }

@@ -138,24 +138,32 @@ pub fn exposure_weights(ev: f32, raised: f32) -> (f32, f32, f32) {
     (1.0 - wp - wn, wp, wn)
 }
 
+/// Where a brightening gain starts to roll the brightest channel off.
+pub const HEADROOM_KNEE: f64 = 0.9;
+/// The value the rolled-off brightest channel approaches, below white.
+pub const HEADROOM_CAP: f64 = 0.99;
+
 /// The gain the renderer applies for the model's gain `gain` on a colour
-/// whose brightest and darkest linear channels are `peak` and `low`: on a
-/// saturated colour a brightening gain stops where the brightest channel
-/// reaches white, so it keeps its hue instead of clipping one channel (LED
-/// blue at +2 EV turned 30-50 degrees); a near-neutral colour takes the
-/// whole gain, its channels clip together (where the stop applied there,
-/// bright warm lights came out up to 1.3 L* darker than the model and
-/// gained a halo). Between, the share of the stop rises with saturation
-/// `1 − low / peak` from 0 to 0.5. Darkening gains apply in full.
-pub fn headroom_gain(gain: f64, peak: f64, low: f64) -> f64 {
+/// whose brightest linear channel is `peak`: a brightening gain scales all
+/// channels alike and rolls the brightest one off from [`HEADROOM_KNEE`]
+/// towards [`HEADROOM_CAP`] instead of clipping it. Clipping one channel
+/// turned saturated colours (LED blue at +2 EV by 30-50 degrees) and
+/// pushed bright skies of brightened photos to white (r2206/r2317 exph:
+/// 36-44 % of the pixels clipped where Camera Raw clips none); a hard stop
+/// at white flattened bright lights and gave them a halo. Darkening gains
+/// apply in full.
+pub fn headroom_gain(gain: f64, peak: f64) -> f64 {
     if gain <= 1.0 {
         return gain;
     }
     let peak = peak.max(1e-6);
-    let t = ((1.0 - low.max(0.0) / peak) / 0.5).clamp(0.0, 1.0);
-    let sat = t * t * (3.0 - 2.0 * t);
-    let stopped = gain.min(1.0 / peak).max(1.0);
-    gain + (stopped - gain) * sat
+    let p = peak * gain;
+    if p <= HEADROOM_KNEE {
+        return gain;
+    }
+    let room = HEADROOM_CAP - HEADROOM_KNEE;
+    let rolled = HEADROOM_KNEE + room * (1.0 - (-(p - HEADROOM_KNEE) / room).exp());
+    (rolled / peak).max(1.0)
 }
 
 /// Step A: the share `m` of Highlights' change in display L* that stays.

@@ -16484,11 +16484,9 @@ fn hlsh_v30_render_the_engine_model() {
                 } else if m < 1.0 {
                     continue;
                 }
-                // A brightening gain stops at a saturated colour's white.
-                let lin = o.map(srgb_code_to_linear);
-                let peak = lin.iter().copied().fold(0.0, f64::max);
-                let low = lin.iter().copied().fold(f64::INFINITY, f64::min);
-                let gain = headroom_gain(gain, peak, low);
+                // A brightening gain rolls the brightest channel off.
+                let peak = o.iter().map(|&v| srgb_code_to_linear(v)).fold(0.0, f64::max);
+                let gain = headroom_gain(gain, peak);
                 for c in 0..3 {
                     let want = linear_to_srgb_code(srgb_code_to_linear(o[c]) * gain);
                     let off = (f64::from(n[c]) - want).abs();
