@@ -16737,15 +16737,19 @@ fn tone_proxy_probe_variants_compiled_apart_are_the_renders_own() {
     let image =
         DynamicImage::ImageRgb32F(image::Rgb32FImage::from_raw(width, height, pixels).unwrap());
     let images = crate::tone_proxy::ProxyImages::of(&image, true);
+    let version = rawtonic_engine::image_processing::RENDER_VERSION;
     for recipe in [
-        json!({ "toneVersion": 30, "highlights": -60, "shadows": 40, "whites": 20, "blacks": -15 }),
-        json!({ "toneVersion": 30, "whites": 30, "clarity": -20 }),
-        json!({ "toneVersion": 30, "exposure": 1.0, "shadows": 50, "structure": 30 }),
+        json!({ "renderVersion": version, "toneVersion": 30, "highlights": -60, "shadows": 40, "whites": 20, "blacks": -15 }),
+        json!({ "renderVersion": version, "toneVersion": 30, "whites": 30, "clarity": -20 }),
+        json!({ "renderVersion": version, "toneVersion": 30, "exposure": 1.0, "shadows": 50, "structure": 30 }),
     ] {
         let adjustments = raw_look_adjustments(&recipe, (3, 2.0));
         let own = GpuProcessor::new(context.clone(), width, height).unwrap();
-        assert!(
-            !own.missing_probe_variants(&adjustments).is_empty(),
+        // Under a compile limit the probes' variants are folded and compile
+        // in the render (`missing_probe_variants` plans none).
+        assert_eq!(
+            own.missing_probe_variants(&adjustments).is_empty(),
+            compile_limited(),
             "{recipe}"
         );
         let measured = own
