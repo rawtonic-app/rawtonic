@@ -219,6 +219,21 @@ class Rules(Folder):
         self.clean(commits=[2])
         self.assertEqual(self.left(), {2, 5, 6})
 
+    def test_baselines_of_one_day_all_stay(self):
+        """Rebuilt on another host they share one date, whatever their real order; one blessed here has a time."""
+        for needed_here in (False, True):
+            with self.subTest(needed_here):
+                for n in range(1, 8):
+                    if not (self.root / "renders" / name(n)).exists():
+                        self.set(n)
+                    retention.write_pointer(self.root / f"baselines/{commit(n)}.json", name(n),
+                                            "2026-01-05" if n > 3 else f"2026-01-0{n}")
+                if needed_here:
+                    t = time.mktime((2026, 1, 5, 15, 0, 0, 0, 0, -1))
+                    os.utime(self.root / f"baselines/{commit(4)}.json", (t, t))
+                self.clean(commits=[4])
+                self.assertEqual(self.left(), {2, 3, 4, 5, 6, 7})
+
     def test_symlinked_parents_are_skipped(self):
         real = self.root / "elsewhere"
         for n in (1, 2):

@@ -5,7 +5,7 @@ removes the sets nobody needs any more. A set stays when
 - the current run uses it, or any running gate does (a shared lock in `locks/`, held until that process ends),
 - a baseline of this checkout points to it (val, chk, fresh, fresh-check; the series and detail suites compare
   numbers in their JSON files and read no render set),
-- it was blessed after those, or is one of the KEEP_BLESSED sets blessed last before them,
+- it was blessed on the same day as the newest of those or later, or is one of the KEEP_BLESSED sets blessed last before them,
 - it was used or written within the last KEEP_DAYS.
 Everything unclear (symlinks, other names, no about.json, locks that do not work) stays.
 """
@@ -175,12 +175,14 @@ def _protected(root, current, commits, now):
         blessed[name] = max(when, blessed.get(name, 0))
     needed = {pointers[c][0] for c in commits if c in pointers}
     newest_needed = max((blessed[n] for n in needed), default=float("inf"))
+    if needed:   # a rebuilt baseline knows only its day: the order within a day is unknown, so the whole day stays
+        newest_needed = time.mktime(time.strptime(time.strftime("%Y-%m-%d", time.localtime(newest_needed)), "%Y-%m-%d"))
     before = 0
     for name in sorted(blessed, key=blessed.get, reverse=True):
         if name in needed:
             keep[name] = "baseline of this checkout"
-        elif blessed[name] > newest_needed:
-            keep[name] = "blessed after this checkout's baseline"
+        elif blessed[name] >= newest_needed:
+            keep[name] = "blessed on the day of this checkout's baseline or later"
         elif before < KEEP_BLESSED and _real_dir(root / "renders" / name):
             keep[name] = "one of the last blessed sets before"
             before += 1
