@@ -15,7 +15,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{SyncSender, sync_channel};
-use std::sync::{LazyLock, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use rawtonic_catalog::layout::LibraryLayout;
 
@@ -36,6 +37,27 @@ pub(crate) struct TileFolders {
 /// The tiles folder of the library in `directory`.
 pub(crate) fn of_library(directory: &Path) -> PathBuf {
     directory.join(".cache").join("thumbnails")
+}
+
+/// Whether the tiles folder of the library in `directory`, or the `.cache`
+/// it is in, is something else than a folder of its own (a link leads out of
+/// the library). A missing one is made by `prepare`.
+fn leads_elsewhere(directory: &Path) -> bool {
+    [directory.join(".cache"), of_library(directory)]
+        .iter()
+        .any(|folder| match fs::symlink_metadata(folder) {
+            Ok(metadata) => !metadata.is_dir(),
+            Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+        })
+}
+
+/// The library `folder` is the tiles folder of.
+fn library_of(folder: &Path) -> Option<&Path> {
+    folder
+        .parent()
+        .filter(|cache| cache.file_name().is_some_and(|name| name == ".cache"))
+        .and_then(Path::parent)
+        .filter(|directory| LibraryLayout::at(directory).is_some())
 }
 
 /// Whether `a` and `b` are on one volume, as far as the system says.
@@ -63,8 +85,10 @@ pub(crate) fn beside_app_cache(directory: &Path, app: &Path) -> bool {
 
 impl TileFolders {
     /// The folders for a photograph of `library` (none: outside libraries),
-    /// with the app's folder `app`.
+    /// with the app's folder `app`. A library whose tiles folder is a link
+    /// is neither read nor written: its tiles stay in the app's folder.
     pub fn new(library: Option<&Path>, app: &Path) -> Self {
+        let library = library.filter(|library| !leads_elsewhere(library));
         Self::placed(library, app, |library| beside_app_cache(library, app))
     }
 
@@ -143,56 +167,99 @@ impl TileFolders {
         Ok(target)
     }
 
+    /// The library's tiles folder these folders name, if there is one.
+    pub fn of_the_library(&self) -> Option<&Path> {
+        match &self.other {
+            Some(library) if self.copies => Some(library),
+            Some(_) => Some(&self.own),
+            None => None,
+        }
+    }
+
     /// Queues the copy of the tile pair of `path_str` in `own` for the
     /// library that keeps one; `made`: just made, so it replaces a copy
-    /// already there. Never waits: a full queue leaves it to a next lookup.
+    /// already there. Never waits: a full queue, a full drive or one gone
+    /// meanwhile leaves it to a next lookup.
     pub fn keep_copy(&self, path_str: &str, small: &Path, medium: &Path, made: bool) {
-        static QUEUE: OnceLock<Option<SyncSender<Copy>>> = OnceLock::new();
-        /// Pairs whose library copy was made or seen in this run.
-        static DONE: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Default::default);
+        static COPIES: OnceLock<Copies> = OnceLock::new();
         let Some(library) = self.other.as_ref().filter(|_| self.copies) else {
             return;
         };
-        let queue = QUEUE.get_or_init(|| {
-            let (sender, receiver) = sync_channel::<Copy>(4096);
-            std::thread::Builder::new()
-                .name("tile-copies".into())
-                .spawn(move || {
-                    // Libraries that refused a tile in this run.
-                    let mut refused = HashSet::new();
-                    for copy in receiver {
-                        if refused.contains(&copy.folder) {
-                            continue;
-                        }
-                        if let Err(error) = copy.run() {
-                            log::debug!("No tile copies in {}: {error:#}", copy.folder.display());
-                            refused.insert(copy.folder);
-                        }
-                    }
-                })
-                .ok()
-                .map(|_| sender)
-        });
-        let Some(queue) = queue else { return };
-        let mut done = lock_recover(&DONE);
-        let Some(name) = small.file_name() else {
-            return;
-        };
-        let key = library.join(name);
-        if !made && done.contains(&key) {
-            return;
-        }
-        if queue
-            .try_send(Copy {
+        COPIES
+            .get_or_init(|| Copies::start(Duration::from_secs(60)))
+            .queue(Copy {
                 path: path_str.to_string(),
                 made,
                 folder: library.clone(),
                 files: [small.to_path_buf(), medium.to_path_buf()],
-            })
-            .is_ok()
-        {
-            done.insert(key);
+            });
+    }
+}
+
+/// How far the library's copy of a tile pair is, in this run.
+enum CopyState {
+    /// Waiting for the thread, or both files are in the library.
+    QueuedOrKept,
+    /// Not (wholly) there; `made`: a copy already there is an older tile.
+    Missing { made: bool },
+}
+
+type CopyStates = Arc<Mutex<HashMap<PathBuf, CopyState>>>;
+
+/// The thread that copies tiles to libraries on other volumes.
+struct Copies {
+    sender: Option<SyncSender<Copy>>,
+    states: CopyStates,
+}
+
+impl Copies {
+    /// `pause`: how long a library that refused a tile is left alone.
+    fn start(pause: Duration) -> Self {
+        let (sender, receiver) = sync_channel::<Copy>(4096);
+        let states = CopyStates::default();
+        let kept = states.clone();
+        let thread = std::thread::Builder::new()
+            .name("tile-copies".into())
+            .spawn(move || {
+                let mut refused: HashMap<PathBuf, Instant> = HashMap::new();
+                for copy in receiver {
+                    let paused = refused
+                        .get(&copy.folder)
+                        .is_some_and(|since| since.elapsed() < pause);
+                    let whole = !paused
+                        && copy.run().unwrap_or_else(|error| {
+                            log::debug!("No tile copy in {}: {error:#}", copy.folder.display());
+                            refused.insert(copy.folder.clone(), Instant::now());
+                            false
+                        });
+                    if !whole && let Some(key) = copy.key() {
+                        let missing = CopyState::Missing { made: copy.made };
+                        lock_recover(&kept).insert(key, missing);
+                    }
+                }
+            });
+        Self {
+            sender: thread.ok().map(|_| sender),
+            states,
         }
+    }
+
+    fn queue(&self, mut copy: Copy) {
+        let (Some(sender), Some(key)) = (&self.sender, copy.key()) else {
+            return;
+        };
+        let mut states = lock_recover(&self.states);
+        match states.get(&key) {
+            Some(CopyState::QueuedOrKept) if !copy.made => return,
+            Some(CopyState::Missing { made }) => copy.made |= made,
+            _ => {}
+        }
+        let made = copy.made;
+        let state = match sender.try_send(copy) {
+            Ok(()) => CopyState::QueuedOrKept,
+            Err(_) => CopyState::Missing { made },
+        };
+        states.insert(key, state);
     }
 }
 
@@ -205,25 +272,37 @@ struct Copy {
 }
 
 impl Copy {
-    fn run(&self) -> anyhow::Result<()> {
+    /// The copy's small tile names the pair.
+    fn key(&self) -> Option<PathBuf> {
+        Some(self.folder.join(self.files[0].file_name()?))
+    }
+
+    /// Copies what the library lacks; whether it has both files now.
+    fn run(&self) -> anyhow::Result<bool> {
         prepare(&self.folder)?;
         let mut copied = false;
+        let mut whole = true;
         for file in &self.files {
             let Some(name) = file.file_name() else {
-                continue;
+                return Ok(false);
             };
             let target = self.folder.join(name);
-            // A tile evicted or replaced meanwhile needs no copy.
-            if (self.made || !target.is_file()) && file.is_file() {
+            if !self.made && target.is_file() {
+                continue;
+            }
+            // A tile evicted or replaced meanwhile has nothing to copy.
+            if file.is_file() {
                 copy_tile(file, &target)?;
                 copied = true;
+            } else {
+                whole = false;
             }
         }
         // The copy of the tile before this one goes.
         if copied {
             super::thumbnails::index_tile(&self.folder, &self.path, &self.files[0])?;
         }
-        Ok(())
+        Ok(whole)
     }
 }
 
@@ -237,27 +316,26 @@ fn copy_tile(from: &Path, to: &Path) -> anyhow::Result<()> {
 
 /// Makes a library's tiles folder where it is missing, only inside a folder
 /// that is a library now: a drive disconnected or a session moved meanwhile
-/// never gets its folder made again. The app's folder is made by its owner.
+/// never gets its folder made again, and a link in its place is refused.
+/// The app's folder is made by its owner.
 fn prepare(folder: &Path) -> anyhow::Result<()> {
-    if folder.is_dir() {
+    let Some(library) = library_of(folder) else {
+        anyhow::ensure!(folder.is_dir(), "{} is not in a library", folder.display());
         return Ok(());
-    }
-    let library = folder
-        .parent()
-        .filter(|cache| cache.file_name().is_some_and(|name| name == ".cache"))
-        .and_then(Path::parent)
-        .filter(|directory| LibraryLayout::at(directory).is_some());
-    let Some(library) = library else {
-        anyhow::bail!("{} is not in a library", folder.display());
     };
     for made in [library.join(".cache"), folder.to_path_buf()] {
-        match fs::create_dir(&made) {
-            Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
-                return Err(error.into());
-            }
-            _ => {}
+        // A read-only volume may refuse before it says "exists".
+        if let Err(error) = fs::create_dir(&made)
+            && !made.is_dir()
+        {
+            return Err(error.into());
         }
     }
+    anyhow::ensure!(
+        !leads_elsewhere(library),
+        "{} is not a folder of the library",
+        folder.display()
+    );
     Ok(())
 }
 
@@ -266,6 +344,7 @@ static SERVED: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Default::defaul
 
 /// Lets the webview load the tiles in the library folder `folder` (only the
 /// files directly in it), through the asset protocol and `browser_colour`.
+/// `folder` is one `TileFolders::new` accepted: no link out of the library.
 pub(crate) fn serve_from(app: &tauri::AppHandle, folder: &Path) {
     use tauri::Manager;
     if !lock_recover(&SERVED).insert(folder.to_path_buf()) {
@@ -279,7 +358,9 @@ pub(crate) fn serve_from(app: &tauri::AppHandle, folder: &Path) {
 /// Whether `folder` was opened to the webview by `serve_from`.
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 pub(crate) fn is_served(folder: &Path) -> bool {
-    lock_recover(&SERVED).contains(folder)
+    let served = lock_recover(&SERVED).contains(folder);
+    // Not if a link took its place since.
+    served && library_of(folder).is_some_and(|library| !leads_elsewhere(library))
 }
 
 #[cfg(test)]
@@ -358,7 +439,7 @@ mod tests {
                 folder: library.clone(),
                 files,
             };
-            copy.run().unwrap();
+            assert!(copy.run().unwrap());
         };
         let (first, second) = ("a".repeat(64), "b".repeat(64));
         copy(&first, b"first");
@@ -370,6 +451,77 @@ mod tests {
         copy(&second, b"second");
         assert!(!small(&first).exists());
         assert_eq!(fs::read(small(&second)).unwrap(), b"second");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_tiles_folder_is_neither_read_nor_written() {
+        let (dir, session, app) = setup();
+        let outside = dir.path().join("Outside");
+        fs::create_dir_all(outside.join("thumbnails")).unwrap();
+        let known = TileFolders::new(Some(&session), &app);
+        let library = of_library(&session);
+        let app_only = TileFolders::new(None, &app);
+        let write = |folders: &TileFolders| {
+            folders
+                .write(|folder| Ok(fs::write(folder.join("t.jpg"), b"t")?))
+                .unwrap()
+        };
+        // The tiles folder itself is a link.
+        let _ = fs::remove_dir_all(&library);
+        std::os::unix::fs::symlink(outside.join("thumbnails"), &library).unwrap();
+        assert_eq!(TileFolders::new(Some(&session), &app), app_only);
+        // One that became a link after the lookup asked for the folders.
+        assert_eq!(write(&known), app);
+        let (small, medium) = pair(&app);
+        assert_eq!(known.adopt(&small, &medium), (small, medium));
+        // `.cache` is a link.
+        fs::remove_dir_all(session.join(".cache")).unwrap();
+        std::os::unix::fs::symlink(&outside, session.join(".cache")).unwrap();
+        assert_eq!(TileFolders::new(Some(&session), &app), app_only);
+        assert_eq!(write(&known), app);
+        assert_eq!(fs::read_dir(outside.join("thumbnails")).unwrap().count(), 0);
+    }
+
+    /// A drive that was full or read-only for a while gets the tiles it
+    /// refused at their next lookup, without a restart.
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_the_library_refused_is_made_at_a_later_lookup() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_dir, session, app) = setup();
+        let library = of_library(&session);
+        fs::create_dir_all(&library).unwrap();
+        let (small, medium) = pair(&app);
+        // An older tile under the same key.
+        fs::write(library.join("a_small.jpg"), b"older").unwrap();
+        let copies = Copies::start(Duration::ZERO);
+        let copy = |made| Copy {
+            path: session.join("Capture/A.JPG").to_string_lossy().into_owned(),
+            made,
+            folder: library.clone(),
+            files: [small.clone(), medium.clone()],
+        };
+        let key = copy(true).key().unwrap();
+        let wait = |done: &dyn Fn() -> bool| {
+            let until = Instant::now() + Duration::from_secs(10);
+            while !done() {
+                assert!(Instant::now() < until, "the copy thread did not answer");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        fs::set_permissions(&library, fs::Permissions::from_mode(0o555)).unwrap();
+        copies.queue(copy(true));
+        wait(&|| {
+            matches!(
+                lock_recover(&copies.states).get(&key),
+                Some(CopyState::Missing { made: true })
+            )
+        });
+        fs::set_permissions(&library, fs::Permissions::from_mode(0o755)).unwrap();
+        copies.queue(copy(false));
+        wait(&|| library.join("a_medium.jpg").is_file());
+        assert_eq!(fs::read(library.join("a_small.jpg")).unwrap(), b"small");
     }
 
     #[test]

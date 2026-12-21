@@ -102,9 +102,9 @@ pub(crate) fn optimized_graphs_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
 fn library_thumbnails() -> Option<OwnedDirectory> {
     let root = crate::session_bridge::active_library_directory()?;
     let directory = crate::file_management::tile_folders::of_library(&root);
-    directory
-        .is_dir()
-        .then_some(OwnedDirectory { root, directory })
+    // Not through a link (`TileFolders::new` keeps no tiles there).
+    storage_fs::owned_directory(&root, &directory).ok()?;
+    Some(OwnedDirectory { root, directory })
 }
 
 fn pinned(path: &Path) -> bool {
@@ -354,12 +354,16 @@ fn clear_owned_cache(
     if !directory.exists() {
         return Ok(());
     }
+    let tiles = storage_fs::owned_directory(&owned.root, &owned.directory)?.join("thumbnails");
     storage_fs::clear_tree(&owned.root, &directory, &|path| {
         (category == Category::Logs && path.file_name().is_some_and(|name| name == "app.log"))
             || (full_only
                 && !path
                     .file_name()
                     .is_some_and(|name| name.to_string_lossy().ends_with(".full.rtpx")))
+            // The library's tiles are cleared with the Thumbnails category.
+            || (category == Category::Session
+                && path.parent() == Some(tiles.as_path()))
             || pinned(path)
     })
 }
@@ -608,7 +612,9 @@ mod tests {
         let standard = cache.join("previews/a.rtpx");
         let full = cache.join("previews/a.full.rtpx");
         let analysis = cache.join("analysis.bin");
-        for path in [&standard, &full, &analysis] {
+        let tile = cache.join("thumbnails/a_small.jpg");
+        fs::create_dir_all(cache.join("thumbnails")).unwrap();
+        for path in [&standard, &full, &analysis, &tile] {
             fs::write(path, b"cache").unwrap();
             fs::OpenOptions::new()
                 .write(true)
@@ -641,6 +647,7 @@ mod tests {
         clear_owned_cache(&owned, Category::Session, false).unwrap();
         assert!(!standard.exists());
         assert!(!analysis.exists());
+        assert!(tile.exists(), "tiles are cleared as Thumbnails");
         for path in protected {
             assert_eq!(fs::read(root.join(path)).unwrap(), b"original data");
         }

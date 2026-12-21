@@ -191,9 +191,16 @@ fn label_in(library: Option<&LibraryLayout>, path_str: &str) -> String {
                 .ok()?
                 .id;
             let relative = Path::new(path_str).strip_prefix(library.directory()).ok()?;
-            Some(format!("library\0{id}\0{}", relative.to_string_lossy()))
+            let relative = portable(&relative.to_string_lossy(), std::path::MAIN_SEPARATOR);
+            Some(format!("library\0{id}\0{relative}"))
         })
         .unwrap_or_else(|| path_str.to_string())
+}
+
+/// `relative` as every system spells it, so a library taken from Windows to
+/// a Mac or back finds its tiles (`separator`: this system's).
+fn portable(relative: &str, separator: char) -> String {
+    relative.replace(separator, "/")
 }
 
 #[cfg(test)]
@@ -228,11 +235,11 @@ fn library_holding(source: &Path) -> Option<LibraryLayout> {
 fn folders_of(path_str: &str, app: &Path, app_handle: &AppHandle) -> TileFolders {
     let (source, _) = parse_virtual_path(path_str);
     let library = library_holding(&source);
-    let library = library.as_ref().map(LibraryLayout::directory);
-    if let Some(library) = library {
-        tile_folders::serve_from(app_handle, &tile_folders::of_library(library));
+    let folders = TileFolders::new(library.as_ref().map(LibraryLayout::directory), app);
+    if let Some(library) = folders.of_the_library() {
+        tile_folders::serve_from(app_handle, library);
     }
-    TileFolders::new(library, app)
+    folders
 }
 
 /// A photo's cache label and source time (`label_and_mtime`).
@@ -6648,6 +6655,13 @@ mod thumbnail_queue_tests {
         // Another session (another id) at the same place does not take them.
         fs::write(moved.join("session.json"), br#"{"id":"two"}"#).unwrap();
         assert_ne!(key(&moved, ""), before[0]);
+
+        // Windows spells the path in the library with its own separator.
+        assert_eq!(
+            portable("Capture\\Day 1\\A.RAF?vc=1", '\\'),
+            "Capture/Day 1/A.RAF?vc=1"
+        );
+        assert_eq!(portable("Capture/a\\b.RAF", '/'), "Capture/a\\b.RAF");
 
         // Outside a library a photograph is still named by its path.
         let loose = directory.path().join("A.RAF");
