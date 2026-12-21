@@ -25,7 +25,7 @@
 //! with NumPy's generator; this samples them evenly in scan order, and
 //! interpolates exactly where OpenCV's remap rounds to 1/32 px.
 
-use crate::highlights_shadows::{apply, to_lab};
+use crate::highlights_shadows::{Channels, apply_linear, lab_of_linear, to_lab};
 use rayon::prelude::*;
 
 /// Halo90 growth (L*) the band guard allows over the edit's own.
@@ -152,12 +152,18 @@ fn bilinear(p: &Plane, x: f32, y: f32) -> f32 {
 
 /// NumPy's default (linear) percentile of `values`.
 fn percentile(values: &mut [f32], pct: f32) -> f32 {
-    values.sort_unstable_by(f32::total_cmp);
     let rank = pct / 100.0 * (values.len() - 1) as f32;
     let lo = rank.floor() as usize;
-    let hi = (lo + 1).min(values.len() - 1);
     let t = rank - lo as f32;
-    values[lo] + (values[hi] - values[lo]) * t
+    // The values at ranks `lo` and `lo + 1` of the sorted values, without
+    // sorting them all.
+    let (_, &mut at_lo, above) = values.select_nth_unstable_by(lo, f32::total_cmp);
+    let at_hi = above
+        .iter()
+        .copied()
+        .min_by(f32::total_cmp)
+        .unwrap_or(at_lo);
+    at_lo + (at_hi - at_lo) * t
 }
 
 /// Edge points of a default L* image with their unit normals (the photo
@@ -307,16 +313,54 @@ fn spot_weight(n: usize) -> f64 {
     ((n as f64 - half) / half).clamp(0.0, 1.0)
 }
 
+/// The pixels within 8 px (a 17 × 17 square) of any set pixel of the
+/// `cw` × `ch` mask, inside it: a separable dilation as running counts.
+fn dilate8(inside: &[bool], cw: usize, ch: usize) -> Vec<bool> {
+    let mut rows = vec![false; cw * ch];
+    for y in 0..ch {
+        let line = &inside[y * cw..(y + 1) * cw];
+        let mut count = line[..8.min(cw)].iter().filter(|&&v| v).count();
+        for x in 0..cw {
+            if x + 8 < cw && line[x + 8] {
+                count += 1;
+            }
+            if x >= 9 && line[x - 9] {
+                count -= 1;
+            }
+            rows[y * cw + x] = count > 0;
+        }
+    }
+    let mut near = vec![false; cw * ch];
+    let mut counts = vec![0u32; cw];
+    for yy in 0..8.min(ch) {
+        for (c, &r) in counts.iter_mut().zip(&rows[yy * cw..(yy + 1) * cw]) {
+            *c += u32::from(r);
+        }
+    }
+    for y in 0..ch {
+        if y + 8 < ch {
+            for (c, &r) in counts.iter_mut().zip(&rows[(y + 8) * cw..(y + 9) * cw]) {
+                *c += u32::from(r);
+            }
+        }
+        if y >= 9 {
+            for (c, &r) in counts.iter_mut().zip(&rows[(y - 9) * cw..(y - 8) * cw]) {
+                *c -= u32::from(r);
+            }
+        }
+        for (n, &c) in near[y * cw..(y + 1) * cw].iter_mut().zip(&counts) {
+            *n = c > 0;
+        }
+    }
+    near
+}
+
 /// The largest extra collar contrast (Lab) over the edit of any area the
 /// correction moved (the study's `free_spots`, each weighted by
-/// [`spot_weight`]); 0 when there is none.
-fn worst_spot(w: usize, h: usize, base: &[[f32; 3]], new: &[[f32; 3]]) -> f64 {
-    let de: Vec<f32> = base
-        .par_iter()
-        .zip(new.par_iter())
-        .map(|(b, n)| de2000(*n, *b))
-        .collect();
-    let d = gaussian_blur(&Plane { w, h, v: &de }, SPOT_SIGMA);
+/// [`spot_weight`]; `de` the dE00 of `new` from `base` per pixel); 0 when
+/// there is none.
+fn worst_spot(w: usize, h: usize, base: &[[f32; 3]], new: &[[f32; 3]], de: &[f32]) -> f64 {
+    let d = gaussian_blur(&Plane { w, h, v: de }, SPOT_SIGMA);
     let moved: Vec<bool> = d.iter().map(|&v| v >= SPOT_MOVE).collect();
     if !moved.iter().any(|&m| m) {
         return 0.0;
@@ -368,15 +412,8 @@ fn worst_spot(w: usize, h: usize, base: &[[f32; 3]], new: &[[f32; 3]]) -> f64 {
             let inside: Vec<bool> = (0..cw * ch)
                 .map(|i| label[(cy0 + i / cw) * w + cx0 + i % cw] == id)
                 .collect();
-            // The collar: within 8 px (a 17 × 17 square) of the area,
-            // inside the crop (a separable dilation).
-            let mut rows = vec![false; cw * ch];
-            for y in 0..ch {
-                for x in 0..cw {
-                    rows[y * cw + x] =
-                        (x.saturating_sub(8)..(x + 9).min(cw)).any(|xx| inside[y * cw + xx]);
-                }
-            }
+            // The collar: within 8 px (a 17 × 17 square) of the area.
+            let near = dilate8(&inside, cw, ch);
             let mut sums = [[0.0f64; 3]; 4];
             let (mut n_in, mut n_collar) = (0usize, 0usize);
             for y in 0..ch {
@@ -384,7 +421,7 @@ fn worst_spot(w: usize, h: usize, base: &[[f32; 3]], new: &[[f32; 3]]) -> f64 {
                     let i = (cy0 + y) * w + cx0 + x;
                     let (idx, count) = if inside[y * cw + x] {
                         (0, &mut n_in)
-                    } else if (y.saturating_sub(8)..(y + 9).min(ch)).any(|yy| rows[yy * cw + x]) {
+                    } else if near[y * cw + x] {
                         (2, &mut n_collar)
                     } else {
                         continue;
@@ -438,6 +475,7 @@ pub fn guard_step(proxy: &GuardProxy) -> f32 {
         return 1.0;
     }
     let lab: Vec<[f32; 3]> = proxy.rgb.par_iter().map(|&c| to_lab(c)).collect();
+    let channels: Vec<Channels> = proxy.rgb.par_iter().map(|&c| Channels::of(c)).collect();
     let z = Plane { w, h, v: &proxy.z };
     let prof = edge_profiles(&z);
     let change = |l: &[[f32; 3]]| -> Vec<f32> {
@@ -453,18 +491,26 @@ pub fn guard_step(proxy: &GuardProxy) -> f32 {
     // The margin of the correction taken `step` times, or `None` when it
     // changes nothing.
     let margin = |step: f32| -> Option<f64> {
-        let out: Vec<[f32; 3]> = proxy
-            .rgb
+        // One pass per pixel: the corrected colour's Lab and its dE00 from
+        // the edit (0 where it stays).
+        let moved: Vec<([f32; 3], f32, bool)> = channels
             .par_iter()
             .zip(lab.par_iter())
             .zip(proxy.q.par_iter())
-            .map(|((&rgb, &l), &q)| apply(rgb, l, step * q))
+            .map(|((px, &l), &q)| match apply_linear(px, l, step * q) {
+                None => (l, 0.0, false),
+                Some(out) => {
+                    let o = lab_of_linear(out);
+                    (o, de2000(o, l), true)
+                }
+            })
             .collect();
-        if out == proxy.rgb {
+        if !moved.par_iter().any(|m| m.2) {
             return None;
         }
-        let out_lab: Vec<[f32; 3]> = out.par_iter().map(|&c| to_lab(c)).collect();
-        let mut m = (worst_spot(w, h, &lab, &out_lab) - SPOT_GUARD) / SPOT_GUARD;
+        let (out_lab, de): (Vec<[f32; 3]>, Vec<f32>) =
+            moved.into_par_iter().map(|(o, d, _)| (o, d)).unzip();
+        let mut m = (worst_spot(w, h, &lab, &out_lab, &de) - SPOT_GUARD) / SPOT_GUARD;
         if let (Some(p), Some(h0)) = (&prof, h0) {
             let dl = change(&out_lab);
             if let Some(halo) = halo90(p, &z, &Plane { w, h, v: &dl }) {
@@ -524,6 +570,7 @@ pub fn guard_step(proxy: &GuardProxy) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::highlights_shadows::apply;
 
     #[test]
     fn the_kernels_match_opencv() {
@@ -543,6 +590,19 @@ mod tests {
     fn percentile_interpolates_as_numpy() {
         let mut v = vec![4.0, 1.0, 3.0, 2.0];
         assert!((percentile(&mut v, 90.0) - 3.7).abs() < 1e-6);
+        // As the sorted values give it, without sorting them all.
+        let values: Vec<f32> = (0..1001u32)
+            .map(|i| ((i * 7919) % 1009) as f32 * 0.25)
+            .collect();
+        let mut sorted = values.clone();
+        sorted.sort_unstable_by(f32::total_cmp);
+        for pct in [0.0, 37.5, 90.0, 95.0, 100.0] {
+            let rank = pct / 100.0 * (sorted.len() - 1) as f32;
+            let lo = rank.floor() as usize;
+            let hi = (lo + 1).min(sorted.len() - 1);
+            let want = sorted[lo] + (sorted[hi] - sorted[lo]) * (rank - lo as f32);
+            assert_eq!(percentile(&mut values.clone(), pct), want, "{pct}");
+        }
     }
 
     #[test]
@@ -569,6 +629,29 @@ mod tests {
             }
         }
         p
+    }
+
+    #[test]
+    fn the_collar_dilation_is_the_17_px_square() {
+        let (cw, ch) = (61usize, 37usize);
+        let mut seed = 3u32;
+        for density in [0.002f32, 0.02, 0.2] {
+            let inside: Vec<bool> = (0..cw * ch)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    ((seed >> 8) as f32 / (1u32 << 24) as f32) < density
+                })
+                .collect();
+            let near = dilate8(&inside, cw, ch);
+            for y in 0..ch {
+                for x in 0..cw {
+                    let want = (y.saturating_sub(8)..(y + 9).min(ch)).any(|yy| {
+                        (x.saturating_sub(8)..(x + 9).min(cw)).any(|xx| inside[yy * cw + xx])
+                    });
+                    assert_eq!(near[y * cw + x], want, "{x} {y} {density}");
+                }
+            }
+        }
     }
 
     #[test]

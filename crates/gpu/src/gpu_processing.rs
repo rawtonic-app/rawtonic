@@ -7087,10 +7087,7 @@ fn required_blurs(adjustments: &AllAdjustments) -> [bool; 5] {
             || g.phone_defaults != 0
             || g.color_noise_reduction != 0.0
             || luma_nr
-            || (edge_v25 && g.whites < 0.0)
-            // Tone version 30's channel bound reads the neighbourhood from it
-            // (shader.wgsl `hlsh_v30_neighbourhood`).
-            || adjustments.highlights_shadows_v30(),
+            || (edge_v25 && g.whites < 0.0),
         (structure_small_blur && g.structure != 0.0)
             || g.centré != 0.0
             || g.halation_amount > 0.0

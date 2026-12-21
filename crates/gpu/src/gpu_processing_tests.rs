@@ -16400,10 +16400,8 @@ fn hlsh_v30_render_the_engine_model() {
     let (width, height) = (512u32, 16u32);
     let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
     // Scene luminance from 2^-11 to 2^3 across the columns, grey, warm,
-    // cool and green bands of four rows. Their outer rows' neighbourhoods
-    // (the tonal blur, at least 1 px) mix two tints and lower the channel
-    // bound of a brightening correction (`hlsh_v30_bound`), which the model
-    // does not know: only the inner rows count.
+    // cool and green bands of four rows; only the inner rows count, away
+    // from the blurs that mix two tints.
     let tints = [
         [1.0f32, 1.0, 1.0],
         [1.0, 0.7, 0.4],
@@ -16507,14 +16505,15 @@ fn hlsh_v30_render_the_engine_model() {
 }
 
 /// Tone version 30's brightening stops below the clip level of a smaller
-/// copy too (HLSH7): beside clipped areas a pixel raised to the channel
-/// bound tipped averages of a reduced copy over 0.996 that version 29 kept
-/// below, although no full-size pixel newly clipped. The photo gate reduces
-/// a 6000 px photo five times (to 1200 px); here a 3000 × 2000 image five
-/// times, with half the gate's tonal blur (σ 1.75 × short side / 1080 px)
-/// per reduced pixel.
+/// copy too (HLSH7, HLSH9): beside clipped areas a pixel raised to the
+/// channel bound tipped averages of a reduced copy over 0.996 that version
+/// 29 kept below, although no full-size pixel newly clipped. Near white a
+/// channel rises by at most the square of its room to white (engine
+/// `rise_room`), so a block just below the clip level stays. The photo gate
+/// reduces a 6000 px photo five times (to 1200 px); here a 3000 × 2000
+/// image five times.
 #[test]
-#[ignore = "requires a native GPU; tone version 30's channel bound beside clipped pixels"]
+#[ignore = "requires a native GPU; tone version 30's channel top beside clipped pixels"]
 fn hlsh_v30_keep_clipping_of_a_reduced_copy() {
     const F: u32 = 5;
     let context = context();
@@ -16585,8 +16584,8 @@ fn hlsh_v30_keep_clipping_of_a_reduced_copy() {
         assert!(raised > 0, "{recipe}: the correction must act");
         assert!(full(&after) <= full(&before), "{recipe}");
         // The photo gate allows 0.5 percentage points of extra clipping; a
-        // fixed bound of 0.98 tipped 0.62 % here, the neighbourhood bound
-        // with its cap (`HLSH_NEAR_GIVE` 0.15 L*) 0.46 %.
+        // fixed bound of 0.98 tipped 0.62 % here, HLSH8's neighbourhood
+        // bound with its cap of 0.15 L* 0.46 %.
         let gained = reduced_clipped(&after).saturating_sub(reduced_clipped(&before));
         assert!(
             gained * 200 <= reduced_pixels,
@@ -16938,8 +16937,7 @@ fn hlsh_v30_render_cost() {
             })
             .collect();
         let view = rgb_texture(&context, width, height, &colours);
-        // Without and with a RAW's default colour noise reduction (25): the
-        // channel bound reads the tonal blur, which that already runs.
+        // Without and with a RAW's default colour noise reduction (25).
         for (look, edit) in [
             (
                 "",

@@ -319,10 +319,9 @@ pub const SHADOWS_DEEP_TONE_VERSION: u64 = 28;
 /// `toneVersion` 29).
 pub const ADAPTIVE_WHITES_BLACKS_TONE_VERSION: u64 = 29;
 /// The tone-slider response from which the RAW look's lowered Highlights
-/// and raised Shadows get a global correction towards Camera Raw: a weaker
-/// Highlights pull where raised Exposure brightened the photo and a
-/// luminance gain by the pixel's tone before the tone stage
-/// (`highlights_shadows`; `toneVersion` 30).
+/// and raised Shadows get a global correction of the finished L* towards
+/// Camera Raw, scaled by two per-photo guards (`highlights_shadows`,
+/// `highlights_shadows_guard`; `toneVersion` 30).
 pub const HIGHLIGHTS_SHADOWS_TONE_VERSION: u64 = 30;
 
 /// `toneVersion` (`image_processing::TONE_VERSION`): 1 when missing, never

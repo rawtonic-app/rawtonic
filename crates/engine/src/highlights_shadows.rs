@@ -3,7 +3,9 @@
 //! constraints, the coarse contrast of the photos and the artefact gate's
 //! rim limits on its synthetic charts (notes:
 //! benchmark-results/hlsh6-2026-12-20/REPORT.md, `frozen_H8.json`, SHA-256
-//! `f2aab911…`; benchmark-results/hlsh5-2026-12-20).
+//! `f2aab911…`; benchmark-results/hlsh5-2026-12-20), with HLSH9's channel
+//! top near white in place of HLSH8's neighbourhood bound ([`rise_room`];
+//! notes: benchmark-results/hlsh9-2026-12-21).
 //!
 //! The tone stage's Highlights and Shadows stay as they are; a global
 //! correction `q` of the finished colour's CIELAB L* (a\* and b\* kept)
@@ -21,9 +23,12 @@
 //! `s · (1 − h)` and `h · s` (`h = −Highlights / 100`, `s = Shadows / 100`),
 //! the anchors linearly by Exposure (clamped to ±2 EV), and raised Dehaze
 //! fades the correction out. Built-in limits, by construction: chroma is
-//! kept (only L* moves), every linear sRGB channel stays within
-//! `[min(c, 0.0004), max(c, 0.98)]` of its value `c` (no new clipping), and
-//! brightening rolls off towards white ([`limit_q`], [`apply`]).
+//! kept (only L* moves; near white a brightened colour moves a little
+//! towards white), every linear sRGB channel stays within
+//! `[min(c, 0.0004), max(c, 0.98)]` of its value `c` (no new clipping),
+//! brightening raises a channel near white by at most the square of its
+//! room to white, so that smaller copies of the photo clip no more either
+//! ([`rise_room`]), and it rolls off towards white ([`limit_q`], [`apply`]).
 //!
 //! Two per-photo guards, measured once per edit on a downsampled proxy
 //! (`highlights_shadows_guard`), scale `q` down where the correction would
@@ -303,21 +308,7 @@ pub fn lin_to_srgb(x: f32) -> f32 {
 /// CIELAB (D65) of an sRGB colour clipped to the cube, as the photo gate
 /// measures it (`measure.to_lab`).
 pub fn to_lab(rgb: [f32; 3]) -> [f32; 3] {
-    let lin = rgb.map(srgb_to_lin);
-    let mut f = [0.0f32; 3];
-    for (i, row) in M_XYZ.iter().enumerate() {
-        let v = (row[0] * lin[0] + row[1] * lin[1] + row[2] * lin[2]) / WHITE[i];
-        f[i] = if v > 0.008856 {
-            v.cbrt()
-        } else {
-            7.787 * v + 16.0 / 116.0
-        };
-    }
-    [
-        116.0 * f[1] - 16.0,
-        500.0 * (f[0] - f[1]),
-        200.0 * (f[1] - f[2]),
-    ]
+    lab_of_linear(rgb.map(srgb_to_lin))
 }
 
 /// Linear sRGB (unclipped) of a CIELAB colour (D65).
@@ -344,19 +335,74 @@ pub fn lab_to_lin(lab: [f32; 3]) -> [f32; 3] {
 /// channel in its bounds.
 pub const APPLY_STEPS: usize = 10;
 
+/// How far a brightening correction may raise a channel with sRGB value
+/// `e` (0 … 1): its room to white `r = 1 − e` times `min(r, 1/2)`, so near
+/// white it may take only the square of its room (HLSH9; notes:
+/// benchmark-results/hlsh9-2026-12-21). A smaller copy of the photo (the
+/// photo gate's 1200 px, a Fit preview) averages each pixel with its
+/// neighbours. In bright areas around clipped ones (skies, lamps, snow)
+/// many such blocks of the edit's rendering sit just below the clip level
+/// with most of their pixels clipped, and raising the others by a tenth of
+/// an L* tipped them over it although no full-size pixel newly clipped
+/// (HLSH8: 3000 blocks of one photo moved from 0.995 to 0.996). With the
+/// square a block whose unclipped pixels have room `r` gains at most `r`
+/// times its own room, at every scale: near white nothing. As a function of
+/// the pixel alone, increasing in `e` where it binds, it keeps the order of
+/// neighbouring tones (draws no rims).
+pub fn rise_room(e: f32) -> f32 {
+    let r = 1.0 - e.clamp(0.0, 1.0);
+    r * r.min(0.5)
+}
+
+/// The linear upper bound of a channel with sRGB value `e` (0 … 1): its
+/// own value, or higher up to 0.98 (no new clipping) and [`rise_room`].
+pub fn channel_top(e: f32) -> f32 {
+    let e = e.clamp(0.0, 1.0);
+    srgb_to_lin(e).max(srgb_to_lin(e + rise_room(e)).min(0.98))
+}
+
 /// The sRGB colour `rgb` (0 … 1, its CIELAB `lab`) with L* moved by the
 /// correction `q` (limited by [`limit_q`]), a\* and b\* kept, every linear
 /// channel within `[min(c, 0.0004), max(c, 0.98)]` of its value `c`: where
 /// the whole correction would leave that range it is halved towards 0
-/// ([`APPLY_STEPS`] times) to the largest share that stays.
+/// ([`APPLY_STEPS`] times) to the largest share that stays. A brightened
+/// channel then stops at [`channel_top`] of its sRGB value, each channel
+/// alone (near white the colour moves a little towards white).
 pub fn apply(rgb: [f32; 3], lab: [f32; 3], q: f32) -> [f32; 3] {
+    match apply_linear(&Channels::of(rgb), lab, q) {
+        Some(out) => out.map(lin_to_srgb),
+        None => rgb,
+    }
+}
+
+/// What [`apply`] reads of a pixel besides its CIELAB: its linear channels
+/// and their tops ([`channel_top`]), which do not depend on the correction
+/// (the guard tries several shares of it on the same pixels).
+#[derive(Debug, Clone, Copy)]
+pub struct Channels {
+    lin: [f32; 3],
+    top: [f32; 3],
+}
+
+impl Channels {
+    /// The channels of the sRGB colour `rgb` (0 … 1).
+    pub fn of(rgb: [f32; 3]) -> Self {
+        Self {
+            lin: rgb.map(srgb_to_lin),
+            top: rgb.map(channel_top),
+        }
+    }
+}
+
+/// [`apply`] in linear sRGB (clipped to 0 … 1): the moved colour, or `None`
+/// where the correction leaves the pixel as it is.
+pub fn apply_linear(px: &Channels, lab: [f32; 3], q: f32) -> Option<[f32; 3]> {
     let q = limit_q(q, lab[0]);
     if q.abs() <= 1e-4 {
-        return rgb;
+        return None;
     }
-    let lin = rgb.map(srgb_to_lin);
-    let lo = lin.map(|c| c.min(0.0004) - 1e-6);
-    let hi = lin.map(|c| c.max(0.98) + 1e-6);
+    let lo = px.lin.map(|c| c.min(0.0004) - 1e-6);
+    let hi = px.lin.map(|c| c.max(0.98) + 1e-6);
     let moved = |t: f32| lab_to_lin([lab[0] + t * q, lab[1], lab[2]]);
     let inside = |n: [f32; 3]| (0..3).all(|i| n[i] >= lo[i] && n[i] <= hi[i]);
     let mut t = 1.0;
@@ -373,9 +419,35 @@ pub fn apply(rgb: [f32; 3], lab: [f32; 3], q: f32) -> [f32; 3] {
         t = lo_t;
     }
     if t <= 0.0 {
-        return rgb;
+        return None;
     }
-    moved(t).map(|c| lin_to_srgb(c.clamp(0.0, 1.0)))
+    let mut out = moved(t);
+    // A brightened channel stops at its own top (each channel alone, so the
+    // others still move and neighbouring tones keep their order).
+    if q > 0.0 {
+        for (c, top) in out.iter_mut().zip(px.top) {
+            *c = c.min(top);
+        }
+    }
+    Some(out.map(|c| c.clamp(0.0, 1.0)))
+}
+
+/// CIELAB (D65) of a linear sRGB colour (as [`to_lab`] after decoding).
+pub fn lab_of_linear(lin: [f32; 3]) -> [f32; 3] {
+    let mut f = [0.0f32; 3];
+    for (i, row) in M_XYZ.iter().enumerate() {
+        let v = (row[0] * lin[0] + row[1] * lin[1] + row[2] * lin[2]) / WHITE[i];
+        f[i] = if v > 0.008856 {
+            v.cbrt()
+        } else {
+            7.787 * v + 16.0 / 116.0
+        };
+    }
+    [
+        116.0 * f[1] - 16.0,
+        500.0 * (f[0] - f[1]),
+        200.0 * (f[1] - f[2]),
+    ]
 }
 
 #[cfg(test)]
@@ -483,5 +555,48 @@ mod tests {
         assert!(to_lab(out)[0] > to_lab(rgb)[0]);
         // Nothing to do.
         assert_eq!(apply(rgb, to_lab(rgb), 0.0), rgb);
+    }
+
+    #[test]
+    fn brightening_near_white_leaves_a_block_mean_almost_where_it_was() {
+        // Blocks of clipped and bright unclipped pixels, as a smaller copy
+        // averages them: a channel's mean rises by at most its room times
+        // the largest room of the block's pixels, so a block just below the
+        // clip level whose pixels are near white stays (HLSH9).
+        let mut seed = 7u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f32 / (1u32 << 24) as f32
+        };
+        for _ in 0..2000 {
+            let n = 1 + (next() * 25.0) as usize;
+            let (mut before, mut after, mut widest) = ([0.0f32; 3], [0.0f32; 3], [0.0f32; 3]);
+            let q = 2.0 + 18.0 * next();
+            for _ in 0..n {
+                let rgb = if next() < 0.6 {
+                    [1.0, 0.95 + 0.05 * next(), 0.9 + 0.1 * next()]
+                } else {
+                    let l = 0.7 + 0.3 * next();
+                    [l, l * (0.85 + 0.15 * next()), l * (0.7 + 0.3 * next())]
+                };
+                let out = apply(rgb, to_lab(rgb), q);
+                for c in 0..3 {
+                    before[c] += rgb[c] / n as f32;
+                    after[c] += out[c] / n as f32;
+                    widest[c] = widest[c].max(1.0 - rgb[c]);
+                }
+            }
+            for c in 0..3 {
+                let rise = after[c] - before[c];
+                assert!(
+                    rise <= (1.0 - before[c]) * widest[c].min(0.5) + 1e-4,
+                    "{before:?} {after:?}"
+                );
+            }
+        }
+        // A pixel 0.011 below white rises by at most 0.00012.
+        let rgb = [0.989, 0.989, 0.989];
+        let out = apply(rgb, to_lab(rgb), 5.0);
+        assert!(out[0] > rgb[0] && out[0] - rgb[0] <= 0.000_125, "{out:?}");
     }
 }

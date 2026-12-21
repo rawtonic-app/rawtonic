@@ -148,17 +148,12 @@ fn limit(row: &str, chart: &str, metric: &str) -> f64 {
 /// the `ARTG1-…` ids are the gate's own first findings (notes:
 /// benchmark-results/artg1-2026-11-28). Tone version 27 (SHC1, 2026-12-10)
 /// dropped 175 of raised Shadows' 682 `ARTG1-SH` cells and added none
-/// (notes: benchmark-results/shc1-2026-12-10). Tone version 30 (model H5,
-/// HLSH6, 2026-12-20) dropped 107 cells (87 HLH1 rims of grey steps and
-/// clipped highlights with Highlights −100 at +1 and +2 EV, 19 `ARTG1-SH`
-/// and one `ARTG1-WH` rim) and added 78 under `HLSH6`: rims of 1.03-2.19
-/// and Oklab outlines just above 2 at saturated LED edges (blue, red/cyan)
-/// at +2 EV with Highlights −100. There H5 brightens the LED by up to
-/// 15 L*, the channel bound (`hlsh_v30_apply`) keeps only part of it on the
-/// saturated plateau, and lets more through where the edge's falling chroma
-/// leaves room: a light band beside the darker side. Version 29 with
-/// Highlights −50 at +2 EV shows rims up to 8.6 on the same LED blue wall
-/// (notes: benchmark-results/hlsh6-2026-12-20).
+/// (notes: benchmark-results/shc1-2026-12-10). Tone version 30 (model H8
+/// with the near-white channel top, HLSH8/HLSH9, 2026-12-21) drops 116
+/// cells (97 HLH1 rims of grey steps, clipped highlights and the sign with
+/// Highlights −100 at +1 and +2 EV, 18 `ARTG1-SH`, one `ARTG1-WH`) and adds
+/// none; two HLH1 sign rims stay, smaller (notes:
+/// benchmark-results/hlsh9-2026-12-21).
 const KNOWN_FILE: &str = include_str!("../tests/data/artefact_gate_known.tsv");
 /// The same for `custom_white_balance_is_smooth_at_low_kelvin`, the chart
 /// column holding the camera model.
