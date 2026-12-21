@@ -993,7 +993,7 @@ volume; a background thread keeps a copy in the library, which is used when the 
 that refuses a copy (full drive) is left alone for a minute, then a later lookup queues the copy again. Never create a
 library's tiles folder outside a folder that is a library now (`prepare`), and never follow a link in place of `.cache`
 or `thumbnails` (`leads_elsewhere`): those tiles stay in the app's folder. Tile keys spell paths in a library with `/`
-on every system. The webview may load only files
+on every system; tiles Windows cached before that are found by their old key (`with_old_spelling`). The webview may load only files
 directly in a tiles folder a lookup opened (`serve_from`: asset protocol scope and `rawtonic-thumb`). The thumbnail limit
 applies to the app's folder and, on its own, to the open library's; Storage counts and clears both as Thumbnails
 (clearing the library's cache leaves its tiles). The

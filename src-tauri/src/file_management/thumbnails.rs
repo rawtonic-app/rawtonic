@@ -191,16 +191,59 @@ fn label_in(library: Option<&LibraryLayout>, path_str: &str) -> String {
                 .ok()?
                 .id;
             let relative = Path::new(path_str).strip_prefix(library.directory()).ok()?;
-            let relative = portable(&relative.to_string_lossy(), std::path::MAIN_SEPARATOR);
+            let relative = relative.to_string_lossy();
+            let relative = if OLD_SPELLING.get() {
+                relative.replace('/', &separator().to_string())
+            } else {
+                relative.replace(separator(), "/")
+            };
             Some(format!("library\0{id}\0{relative}"))
         })
         .unwrap_or_else(|| path_str.to_string())
 }
 
-/// `relative` as every system spells it, so a library taken from Windows to
-/// a Mac or back finds its tiles (`separator`: this system's).
-fn portable(relative: &str, separator: char) -> String {
-    relative.replace(separator, "/")
+thread_local! {
+    /// Keys name a photograph in a library with `/` on every system, so a
+    /// library taken from Windows to a Mac or back finds its tiles. Before
+    /// THUMB1 they had the system's separator: inside `with_old_spelling`
+    /// they still do.
+    static OLD_SPELLING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(not(test))]
+const fn separator() -> char {
+    std::path::MAIN_SEPARATOR
+}
+
+#[cfg(test)]
+thread_local! {
+    static SEPARATOR: std::cell::Cell<char> =
+        const { std::cell::Cell::new(std::path::MAIN_SEPARATOR) };
+}
+
+#[cfg(test)]
+fn separator() -> char {
+    SEPARATOR.get()
+}
+
+/// Runs `f` with the keys tiles had on Windows before THUMB1.
+fn with_old_spelling<R>(f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<HashMap<String, LookupFacts>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            OLD_SPELLING.set(false);
+            LOOKUP_FACTS.with(|facts| *facts.borrow_mut() = self.0.take());
+        }
+    }
+    // The labels read so far have the new spelling.
+    let _restore = Restore(LOOKUP_FACTS.with(|facts| {
+        let mut facts = facts.borrow_mut();
+        let new = facts.take();
+        *facts = new.as_ref().map(|_| HashMap::new());
+        new
+    }));
+    OLD_SPELLING.set(true);
+    f()
 }
 
 #[cfg(test)]
@@ -3618,7 +3661,7 @@ impl ThumbnailCacheEntry {
         app_handle: &AppHandle,
         settings: &AppSettings,
     ) -> Option<CachedThumbnails> {
-        if self.small.parent() == Some(directory) {
+        if self.small.parent() == Some(directory) && !OLD_SPELLING.get() {
             return self.cached();
         }
         Self::of(path_str, directory, app_handle, settings)?.cached()
@@ -3678,7 +3721,18 @@ fn in_either_folder(
         folders.keep_copy(path_str, Path::new(&found.0), Path::new(&found.1), false);
         return Some(found);
     }
-    let found = look(folders.other.as_deref()?)?;
+    if let Some(found) = folders.other.as_deref().and_then(&look) {
+        return Some(adopt_tile(path_str, folders, found));
+    }
+    // A tile made on Windows before THUMB1 keeps its name: it is shown, also
+    // while the original is offline, until an edit replaces it.
+    if separator() == '/' {
+        return None;
+    }
+    if let Some(found) = with_old_spelling(|| look(&folders.own)) {
+        return Some(found);
+    }
+    let found = with_old_spelling(|| look(folders.other.as_deref()?))?;
     Some(adopt_tile(path_str, folders, found))
 }
 
@@ -6656,12 +6710,18 @@ mod thumbnail_queue_tests {
         fs::write(moved.join("session.json"), br#"{"id":"two"}"#).unwrap();
         assert_ne!(key(&moved, ""), before[0]);
 
-        // Windows spells the path in the library with its own separator.
-        assert_eq!(
-            portable("Capture\\Day 1\\A.RAF?vc=1", '\\'),
-            "Capture/Day 1/A.RAF?vc=1"
-        );
-        assert_eq!(portable("Capture/a\\b.RAF", '/'), "Capture/a\\b.RAF");
+        // Windows spells the path in the library with its own separator:
+        // the key is the same, and that of an earlier version stays known.
+        let name = |path: &str| {
+            let library = LibraryLayout::at(&moved);
+            label_in(library.as_ref(), &format!("{}/{path}", moved.display()))
+        };
+        SEPARATOR.set('\\');
+        let windows = name("Capture\\A.RAF?vc=1");
+        let old = with_old_spelling(|| name("Capture\\A.RAF?vc=1"));
+        SEPARATOR.set('/');
+        assert_eq!(windows, name("Capture/A.RAF?vc=1"));
+        assert_eq!(old, name("Capture\\A.RAF?vc=1"));
 
         // Outside a library a photograph is still named by its path.
         let loose = directory.path().join("A.RAF");
@@ -6762,6 +6822,51 @@ mod thumbnail_queue_tests {
         assert!(find(&moved, &empty).is_some());
         assert_eq!(tiles(&moved.join(".cache/thumbnails")), 2);
         assert_eq!(tiles(&empty), 0);
+    }
+
+    /// THUMB1 review r2: a Windows tile cached before keys had `/` is found
+    /// (also for an original in the cloud) and moves to the session.
+    #[test]
+    fn a_tile_with_the_old_windows_spelling_is_still_found() {
+        let directory = tempfile::tempdir().unwrap();
+        let session = directory.path().join("Job");
+        fs::create_dir_all(session.join("Capture")).unwrap();
+        fs::write(session.join("session.json"), br#"{"id":"one"}"#).unwrap();
+        let photo = session.join("Capture/A.RAF");
+        fs::write(&photo, b"thumbnail-cache-fixture").unwrap();
+        let photo = photo.to_string_lossy().into_owned();
+        let settings = AppSettings::default();
+        let app = directory.path().join("cache/thumbnails");
+        fs::create_dir_all(&app).unwrap();
+        let folders = TileFolders::new(Some(&session), &app);
+        let find = || {
+            with_lookup_facts(|| {
+                in_either_folder(&photo, &folders, |directory| {
+                    ThumbnailInputs::read(&photo, &settings, |_, _| panic!())
+                        .cached(&photo, directory, &settings)
+                })
+            })
+        };
+        SEPARATOR.set('\\');
+        with_old_spelling(|| {
+            ThumbnailCacheEntry::lookup(&photo, &app, &settings, |_, _| panic!())
+                .unwrap()
+                .save(
+                    &photo,
+                    &DynamicImage::new_rgb8(8, 8),
+                    false,
+                    &settings,
+                    &TileFolders::new(None, &app),
+                )
+                .unwrap();
+        });
+        let first = find();
+        let second = find();
+        SEPARATOR.set('/');
+        let (small, ..) = first.expect("the old tile is found in the app's folder");
+        assert!(Path::new(&small).starts_with(session.join(".cache/thumbnails")));
+        assert_eq!(second.expect("and then in the session").0, small);
+        assert!(find().is_none(), "other systems never had that spelling");
     }
 
     #[test]

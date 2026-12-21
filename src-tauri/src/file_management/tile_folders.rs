@@ -51,13 +51,13 @@ fn leads_elsewhere(directory: &Path) -> bool {
         })
 }
 
-/// The library `folder` is the tiles folder of.
+/// Where the library with the tiles folder `folder` is, by the path alone;
+/// none for the app's folder.
 fn library_of(folder: &Path) -> Option<&Path> {
     folder
         .parent()
         .filter(|cache| cache.file_name().is_some_and(|name| name == ".cache"))
         .and_then(Path::parent)
-        .filter(|directory| LibraryLayout::at(directory).is_some())
 }
 
 /// Whether `a` and `b` are on one volume, as far as the system says.
@@ -323,6 +323,21 @@ fn prepare(folder: &Path) -> anyhow::Result<()> {
         anyhow::ensure!(folder.is_dir(), "{} is not in a library", folder.display());
         return Ok(());
     };
+    anyhow::ensure!(
+        LibraryLayout::at(library).is_some(),
+        "{} is not in a library",
+        folder.display()
+    );
+    let own = || {
+        anyhow::ensure!(
+            !leads_elsewhere(library),
+            "{} is not a folder of the library",
+            folder.display()
+        );
+        Ok(())
+    };
+    // Before anything is made: `create_dir` follows a link in `.cache`.
+    own()?;
     for made in [library.join(".cache"), folder.to_path_buf()] {
         // A read-only volume may refuse before it says "exists".
         if let Err(error) = fs::create_dir(&made)
@@ -331,12 +346,7 @@ fn prepare(folder: &Path) -> anyhow::Result<()> {
             return Err(error.into());
         }
     }
-    anyhow::ensure!(
-        !leads_elsewhere(library),
-        "{} is not a folder of the library",
-        folder.display()
-    );
-    Ok(())
+    own()
 }
 
 /// The library folders the webview may load tiles from in this run.
@@ -474,11 +484,28 @@ mod tests {
         // One that became a link after the lookup asked for the folders.
         assert_eq!(write(&known), app);
         let (small, medium) = pair(&app);
-        assert_eq!(known.adopt(&small, &medium), (small, medium));
-        // `.cache` is a link.
+        let kept = (small.clone(), medium.clone());
+        assert_eq!(known.adopt(&small, &medium), kept);
+        // `.cache` is a link: nothing is made or written behind it, also
+        // not by a copy queued before, or once the manifest is gone.
         fs::remove_dir_all(session.join(".cache")).unwrap();
         std::os::unix::fs::symlink(&outside, session.join(".cache")).unwrap();
         assert_eq!(TileFolders::new(Some(&session), &app), app_only);
+        assert_eq!(write(&known), app);
+        let queued = Copy {
+            path: session.join("Capture/A.JPG").to_string_lossy().into_owned(),
+            made: true,
+            folder: library,
+            files: [small, medium],
+        };
+        assert!(queued.run().is_err());
+        assert_eq!(fs::read_dir(outside.join("thumbnails")).unwrap().count(), 0);
+        fs::remove_dir(outside.join("thumbnails")).unwrap();
+        assert!(queued.run().is_err());
+        assert!(!outside.join("thumbnails").exists());
+        fs::create_dir(outside.join("thumbnails")).unwrap();
+        fs::remove_file(session.join("session.json")).unwrap();
+        assert!(queued.run().is_err());
         assert_eq!(write(&known), app);
         assert_eq!(fs::read_dir(outside.join("thumbnails")).unwrap().count(), 0);
     }
