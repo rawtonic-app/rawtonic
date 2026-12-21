@@ -5424,6 +5424,8 @@ pub struct GpuProcessor {
     layer_sums_off: wgpu::Buffer,
     layer_sums: Mutex<Option<LayerSumsCache>>,
     blur_cache: Mutex<BlurCache>,
+    /// `SHARED_MEMORY` when the processor was made.
+    shared_memory: u64,
     readback_pool: ReadbackPool,
     /// The multi-scale colour noise reduction's passes (None if they failed
     /// to compile: the cross-bilateral filter runs).
@@ -6339,21 +6341,55 @@ struct BlurCache {
 }
 
 /// With the luminance noise reduction's three blur levels and the detail
-/// stage, the app's largest preview (2304 x 1728, two tiles) needs 177 MB
-/// and a four-tile 2200 x 2100 frame 231 MB (192 MB before 2026-10-07).
+/// stage, a 2304 x 1728 preview (two tiles) needs 177 MB and a four-tile
+/// 2200 x 2100 frame 231 MB (192 MB before 2026-10-07). The budget of
+/// previews up to `BLUR_CACHE_LONG_EDGE`, of regions, and of every frame
+/// where the memory is not known; `blur_cache_budget` raises it.
 const BLUR_CACHE_BYTES: usize = 256 * 1024 * 1024;
 
+/// The long edge `BLUR_CACHE_BYTES` is meant for (the app's default preview)
+/// and the one the budget stops growing at (its largest preview setting).
+const BLUR_CACHE_LONG_EDGE: usize = 1920;
+const BLUR_CACHE_MAX_LONG_EDGE: usize = 3840;
+
+/// The most of the shared memory the blur cache may take: one 32nd, which
+/// leaves a machine with 8 GB at `BLUR_CACHE_BYTES` (BUG46: an 8 GB M1 runs
+/// into memory pressure).
+const BLUR_CACHE_MEMORY_SHARE: u64 = 32;
+
+/// The blur cache's budget for a whole `width` x `height` preview on a GPU
+/// that shares `shared_memory` bytes with the system (0: unknown). It grows
+/// with the preview's area: a recipe whose fields and tiles do not fit
+/// rebuilds them in every frame of a drag (BLURCACHE1: 31-38 ms instead of
+/// 17-18 ms at 2560 px on an M5 Pro).
+fn blur_cache_budget(width: u32, height: u32, shared_memory: u64) -> usize {
+    let long = (width.max(height) as usize).clamp(BLUR_CACHE_LONG_EDGE, BLUR_CACHE_MAX_LONG_EDGE);
+    let wanted = BLUR_CACHE_BYTES * long * long / (BLUR_CACHE_LONG_EDGE * BLUR_CACHE_LONG_EDGE);
+    let bound = usize::try_from(shared_memory / BLUR_CACHE_MEMORY_SHARE).unwrap_or(usize::MAX);
+    wanted.min(bound).max(BLUR_CACHE_BYTES)
+}
+
+/// The system memory the GPU works in, in bytes; 0 where it is not known or
+/// the GPU has its own (a discrete GPU, whose size wgpu does not report).
+/// Processors made afterwards bound their blur cache by it.
+static SHARED_MEMORY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn set_shared_memory(bytes: u64) {
+    SHARED_MEMORY.store(bytes, std::sync::atomic::Ordering::Release);
+}
+
 impl BlurCache {
-    /// What the tiles may take beside the fields the frame read. A field is
-    /// made once per input and read by every tile, so it takes its room in
-    /// `BLUR_CACHE_BYTES` and the tiles only get what is left: before, a level
-    /// field was memory the budget never saw, and a tile was kept beside it as
-    /// if it were not there (TEXMEM1: Structure version 4's field of the app's
-    /// largest preview reached 471 MiB, more than the whole budget, beside up
-    /// to 177 MB of tiles). A field larger than the whole budget leaves none:
-    /// it is the frame's working set, a tile can be rebuilt.
-    fn tile_budget(&self) -> usize {
-        BLUR_CACHE_BYTES.saturating_sub(self.field_bytes)
+    /// What the tiles may take of `budget` (`blur_cache_budget`) beside the
+    /// fields the frame read. A field is made once per input and read by every
+    /// tile, so it takes its room in the budget and the tiles only get what is
+    /// left: before, a level field was memory the budget never saw, and a tile
+    /// was kept beside it as if it were not there (TEXMEM1: Structure version
+    /// 4's field of a 2304 x 1728 preview reached 471 MiB, more than the whole
+    /// budget, beside up to 177 MB of tiles). A field larger than the whole
+    /// budget leaves none: it is the frame's working set, a tile can be
+    /// rebuilt.
+    fn tile_budget(&self, budget: usize) -> usize {
+        budget.saturating_sub(self.field_bytes)
     }
 }
 
@@ -10521,6 +10557,7 @@ impl GpuProcessor {
             layer_sums_off,
             layer_sums: Mutex::new(None),
             blur_cache: Mutex::new(BlurCache::default()),
+            shared_memory: SHARED_MEMORY.load(std::sync::atomic::Ordering::Acquire),
             readback_pool: ReadbackPool::default(),
             chroma_pipelines,
             tone_proxy_downsample: std::sync::OnceLock::new(),
@@ -13410,6 +13447,14 @@ impl GpuProcessor {
         } else {
             &background_blur_cache
         };
+        // Only a whole preview raises the budget: a region of a photo leaves
+        // the tiles of every place it was panned over behind, which a larger
+        // budget would only keep longer.
+        let blur_budget = if request.adjustments.photo_placement.is_none() {
+            blur_cache_budget(width, height, self.shared_memory)
+        } else {
+            BLUR_CACHE_BYTES
+        };
 
         #[cfg(test)]
         let force_full_preparation = self
@@ -14501,7 +14546,7 @@ impl GpuProcessor {
         ) <= blur_cache
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .tile_budget();
+            .tile_budget(blur_budget);
         for tile_y in start_tile_y..end_tile_y {
             for tile_x in start_tile_x..end_tile_x {
                 let x_start_unclamped = tile_x * tile_size;
@@ -14934,7 +14979,7 @@ impl GpuProcessor {
                             } else {
                                 detail_bytes
                             }
-                            <= cache.tile_budget())
+                            <= cache.tile_budget(blur_budget))
                     .then(|| self.detail_pipeline_slot(detail_slot_of(adjustments)))
                     .flatten()
                 });
@@ -14980,7 +15025,7 @@ impl GpuProcessor {
                 // The fields take their room first (`tile_budget`): a tile
                 // kept beside them was drawn from memory the budget counts
                 // (TEXMEM1).
-                let budget = cache.tile_budget();
+                let budget = cache.tile_budget(blur_budget);
                 while cache.bytes + tile.bytes > budget {
                     let Some(oldest) = cache.tiles.pop_back() else {
                         break;
