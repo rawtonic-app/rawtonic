@@ -16586,7 +16586,7 @@ fn hlsh_v30_keep_clipping_of_a_reduced_copy() {
         assert!(full(&after) <= full(&before), "{recipe}");
         // The photo gate allows 0.5 percentage points of extra clipping; a
         // fixed bound of 0.98 tipped 0.62 % here, the neighbourhood bound
-        // with its cap (`HLSH_NEAR_GIVE`) 0.26 %.
+        // with its cap (`HLSH_NEAR_GIVE` 0.15 L*) 0.46 %.
         let gained = reduced_clipped(&after).saturating_sub(reduced_clipped(&before));
         assert!(
             gained * 200 <= reduced_pixels,
@@ -16938,63 +16938,75 @@ fn hlsh_v30_render_cost() {
             })
             .collect();
         let view = rgb_texture(&context, width, height, &colours);
-        let edit = json!({ "exposure": 1.0, "highlights": -100, "shadows": 100 });
-        let cases: [(&str, serde_json::Value, bool); 3] = [
-            ("v29", json!({ "toneVersion": 29 }), false),
-            ("v30 guard step given", json!({ "toneVersion": 30 }), true),
+        // Without and with a RAW's default colour noise reduction (25): the
+        // channel bound reads the tonal blur, which that already runs.
+        for (look, edit) in [
             (
-                "v30 sliders at 0",
-                json!({ "toneVersion": 30, "highlights": 0, "shadows": 0 }),
-                false,
+                "",
+                json!({ "exposure": 1.0, "highlights": -100, "shadows": 100 }),
             ),
-        ];
-        for shader in ["display", "export"] {
-            for (name, version, given) in &cases {
-                let mut recipe = edit.clone();
-                for (k, v) in version.as_object().unwrap() {
-                    recipe[k] = v.clone();
-                }
-                let mut times = Vec::new();
-                for frame in 0..25 {
-                    let mut adjustments = raw_look_adjustments(&recipe, (3, 2.0));
-                    if *given {
-                        adjustments.uniforms.set_tone_proxy(
-                            crate::image_processing::ToneProxyMeasures {
-                                anchors: None,
-                                guard_step: Some(0.7),
-                            },
-                        );
+            (
+                ", colour NR 25",
+                json!({ "exposure": 1.0, "highlights": -100, "shadows": 100, "colorNoiseReduction": 25 }),
+            ),
+        ] {
+            let cases: [(&str, serde_json::Value, bool); 3] = [
+                ("v29", json!({ "toneVersion": 29 }), false),
+                ("v30 guard step given", json!({ "toneVersion": 30 }), true),
+                (
+                    "v30 sliders at 0",
+                    json!({ "toneVersion": 30, "highlights": 0, "shadows": 0 }),
+                    false,
+                ),
+            ];
+            for shader in ["display", "export"] {
+                for (name, version, given) in &cases {
+                    let mut recipe = edit.clone();
+                    for (k, v) in version.as_object().unwrap() {
+                        recipe[k] = v.clone();
                     }
-                    let start = std::time::Instant::now();
-                    processor
-                        .run_with_shader(
-                            &view,
-                            width,
-                            height,
-                            RenderRequest {
-                                adjustments,
-                                mask_bitmaps: &[],
-                                lut: None,
-                                roi: None,
-                            },
-                            false,
-                            RenderOutputPrecision::EightBit,
-                            if shader == "display" {
-                                ReadbackShader::Display
-                            } else {
-                                ReadbackShader::Export
-                            },
-                            None,
-                        )
-                        .unwrap();
-                    if frame >= 5 {
-                        times.push(start.elapsed().as_secs_f64() * 1000.0);
+                    let mut times = Vec::new();
+                    for frame in 0..25 {
+                        let mut adjustments = raw_look_adjustments(&recipe, (3, 2.0));
+                        if *given {
+                            adjustments.uniforms.set_tone_proxy(
+                                crate::image_processing::ToneProxyMeasures {
+                                    anchors: None,
+                                    guard_step: Some(0.7),
+                                },
+                            );
+                        }
+                        let start = std::time::Instant::now();
+                        processor
+                            .run_with_shader(
+                                &view,
+                                width,
+                                height,
+                                RenderRequest {
+                                    adjustments,
+                                    mask_bitmaps: &[],
+                                    lut: None,
+                                    roi: None,
+                                },
+                                false,
+                                RenderOutputPrecision::EightBit,
+                                if shader == "display" {
+                                    ReadbackShader::Display
+                                } else {
+                                    ReadbackShader::Export
+                                },
+                                None,
+                            )
+                            .unwrap();
+                        if frame >= 5 {
+                            times.push(start.elapsed().as_secs_f64() * 1000.0);
+                        }
                     }
+                    let (median, worst) = median_worst(times);
+                    eprintln!(
+                        "{width}x{height} {shader} {name}{look}: median {median:.2} ms, worst {worst:.2} ms"
+                    );
                 }
-                let (median, worst) = median_worst(times);
-                eprintln!(
-                    "{width}x{height} {shader} {name}: median {median:.2} ms, worst {worst:.2} ms"
-                );
             }
         }
     }

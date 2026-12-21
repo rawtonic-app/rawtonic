@@ -266,6 +266,11 @@ ARTG1-SH	highlights -100, shadows +100	LED red / cyan wall / blur 1	rim	top bar/
 ARTG1-SH	highlights -100, shadows +100	LED red / cyan wall / blur 1	rim	top bar/block 252-276 left edge	2.1300
 ARTG1-SH	highlights -100, shadows +100	LED red / cyan wall / blur 1	rim	top bar/block 252-276 right edge	2.1667
 ARTG1-SH	highlights -100, shadows +100	LED red / cyan wall / blur 1	rim	top bar/block 416-464 left edge	2.2860
+ARTG1-SH	highlights -100, shadows +100	LED red / cyan wall / blur 1	rim	top bar/block 416-464 right edge	2.1625
+ARTG1-SH	highlights -100, shadows +100	LED red / cyan wall / blur 1	rim	top bar/block 624-784 left edge	2.2104
+ARTG1-SH	highlights -100, shadows +100	LED red / cyan wall / blur 1	rim	top bar/block 624-784 right edge	2.1593
+ARTG1-SH	highlights -100, shadows +100	LED red / cyan wall / blur 1	rim	top bar/block 984-1384 left edge	2.1952
+ARTG1-SH	highlights -100, shadows +100	LED red / cyan wall / blur 1	rim	top bar/block 984-1384 right edge	2.2008
 ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	bottom background 1384-1620 left edge	3.2369
 ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	bottom background 276-416 right edge	3.1352
 ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	bottom background 464-624 left edge	3.1817
@@ -273,6 +278,7 @@ ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	bottom backgro
 ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	bottom background 784-984 left edge	3.1675
 ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	bottom background 784-984 right edge	3.0976
 ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	top background 0-100 right edge	7.6357
+ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	top background 112-252 left edge	7.2790
 ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	top background 112-252 right edge	7.6719
 ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	top background 1384-1620 left edge	7.3009
 ARTG1-SH	highlights -100, shadows +100	fringed edges / blur 1	rim	top background 276-416 left edge	7.2513
@@ -323,9 +329,6 @@ ARTG1-SH	shadows +100	LED red / cyan wall / blur 1	rim	top bar/block 252-276 lef
 ARTG1-SH	shadows +100	LED red / cyan wall / blur 1	rim	top bar/block 252-276 right edge	2.1651
 ARTG1-SH	shadows +100	LED red / cyan wall / blur 1	rim	top bar/block 416-464 left edge	2.2834
 ARTG1-SH	shadows +100	LED red / cyan wall / blur 1	rim	top bar/block 416-464 right edge	2.1625
-ARTG1-SH	shadows +100	LED red / cyan wall / blur 1	rim	top bar/block 624-784 left edge	2.2081
-ARTG1-SH	shadows +100	LED red / cyan wall / blur 1	rim	top bar/block 624-784 right edge	2.1588
-ARTG1-SH	shadows +100	LED red / cyan wall / blur 1	rim	top bar/block 984-1384 left edge	2.1948
 ARTG1-SH	shadows +100	LED red / cyan wall / blur 1	rim	top bar/block 984-1384 right edge	2.2008
 ARTG1-SH	shadows +100	clipped highlights / blur 1	rim	bottom background 1384-1620 left edge	9.5855
 ARTG1-SH	shadows +100	clipped highlights / blur 1	rim	bottom background 276-416 right edge	9.5997
@@ -340,6 +343,7 @@ ARTG1-SH	shadows +100	fringed edges / blur 1	rim	bottom background 464-624 right
 ARTG1-SH	shadows +100	fringed edges / blur 1	rim	bottom background 784-984 left edge	3.1683
 ARTG1-SH	shadows +100	fringed edges / blur 1	rim	bottom background 784-984 right edge	3.0966
 ARTG1-SH	shadows +100	fringed edges / blur 1	rim	top background 0-100 right edge	7.6390
+ARTG1-SH	shadows +100	fringed edges / blur 1	rim	top background 112-252 left edge	7.2803
 ARTG1-SH	shadows +100	fringed edges / blur 1	rim	top background 112-252 right edge	7.6722
 ARTG1-SH	shadows +100	fringed edges / blur 1	rim	top background 1384-1620 left edge	7.2998
 ARTG1-SH	shadows +100	fringed edges / blur 1	rim	top background 276-416 left edge	7.2500
@@ -378,10 +382,7 @@ ARTG1-SH	shadows +100	sign letters / blur 1	rim	bottom bar/block 252-276 left ed
 ARTG1-SH	shadows +100	sign letters / blur 1	rim	bottom bar/block 252-276 right edge	3.6568
 ARTG1-SH	shadows +100	sign letters / blur 1	rim	bottom bar/block 416-464 left edge	3.6455
 ARTG1-SH	shadows +100	sign letters / blur 1	rim	bottom bar/block 416-464 right edge	3.6235
-ARTG1-SH	shadows +100	sign letters / blur 1	rim	bottom bar/block 624-784 left edge	3.6273
 ARTG1-SH	shadows +100	sign letters / blur 1	rim	bottom bar/block 624-784 right edge	3.6361
-ARTG1-SH	shadows +100	sign letters / blur 1	rim	bottom bar/block 984-1384 left edge	3.6183
-ARTG1-SH	shadows +100	sign letters / blur 1	rim	bottom bar/block 984-1384 right edge	3.6075
 ARTG1-SH	shadows +100	sign letters / blur 1	rim	top background 0-100 right edge	4.0114
 ARTG1-SH	shadows +100	sign letters / blur 1	rim	top background 112-252 left edge	4.0266
 ARTG1-SH	shadows +100	sign letters / blur 1	rim	top background 112-252 right edge	4.0462
@@ -482,7 +483,23 @@ HLH1	exposure +2, highlights -100	narrow bright bars, ISO 6400	rim	bottom backgr
 HLH1	exposure +2, highlights -100	narrow bright bars, ISO 6400	rim	bottom background 440-680 right edge	1.2172
 HLH1	exposure +2, highlights -100	narrow bright bars, ISO 6400	rim	bottom background 760-1060 right edge	1.3651
 HLH1	exposure +2, highlights -100	narrow bright bars, ISO 6400	rim	top background 1360-1620 left edge	1.1299
+HLH1	exposure +2, highlights -100	narrow bright bars, ISO 6400	rim	top background 440-680 left edge	1.1105
 HLH1	exposure +2, highlights -100	narrow bright bars, ISO 6400	rim	top background 440-680 right edge	1.5825
+HLH1	exposure +2, highlights -100, whites -50	clipped highlights / blur 4	rim	bottom background 0-100 right edge	1.7615
+HLH1	exposure +2, highlights -100, whites -50	clipped highlights / blur 4	rim	bottom background 112-252 left edge	1.7427
+HLH1	exposure +2, highlights -100, whites -50	clipped highlights / blur 4	rim	bottom background 112-252 right edge	1.7347
+HLH1	exposure +2, highlights -100, whites -50	clipped highlights / blur 4	rim	bottom background 276-416 left edge	1.7473
+HLH1	exposure +2, highlights -100, whites -50	clipped highlights / blur 4	rim	bottom background 276-416 right edge	1.7482
+HLH1	exposure +2, highlights -100, whites -50	clipped highlights / blur 4	rim	bottom background 464-624 left edge	1.7454
+HLH1	exposure +2, highlights -100, whites -50	clipped highlights / blur 4	rim	bottom background 464-624 right edge	1.7451
+HLH1	exposure +2, highlights -100, whites -50	clipped highlights / blur 4	rim	bottom background 784-984 right edge	1.7984
+HLH1	exposure +2, highlights -100, whites -50	clipped highlights / blur 4	rim	top background 0-100 right edge	1.7791
+HLH1	exposure +2, highlights -100, whites -50	clipped highlights / blur 4	rim	top background 112-252 right edge	1.8186
+HLH1	exposure +2, highlights -100, whites -50	clipped highlights / blur 4	rim	top background 1384-1620 left edge	1.7954
+HLH1	exposure +2, highlights -100, whites -50	clipped highlights / blur 4	rim	top background 276-416 left edge	1.8252
+HLH1	exposure +2, highlights -100, whites -50	clipped highlights / blur 4	rim	top background 276-416 right edge	1.8532
+HLH1	exposure +2, highlights -100, whites -50	clipped highlights / blur 4	rim	top background 784-984 left edge	1.8154
+HLH1	exposure +2, highlights -100, whites -50	clipped highlights / blur 4	rim	top background 784-984 right edge	1.8124
 HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 1	rim	bottom bar/block 252-276 left edge	2.2739
 HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 1	rim	bottom bar/block 252-276 right edge	2.2240
 HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 1	rim	bottom bar/block 416-464 left edge	2.3616
@@ -503,9 +520,8 @@ HLH1	exposure +2, highlights -100, whites -50	narrow bright bars, ISO 6400	rim	b
 HLH1	exposure +2, highlights -100, whites -50	narrow bright bars, ISO 6400	rim	top background 1360-1620 left edge	1.1297
 HLH1	exposure +2, highlights -100, whites -50	narrow bright bars, ISO 6400	rim	top background 440-680 left edge	1.1086
 HLH1	exposure +2, highlights -100, whites -50	narrow bright bars, ISO 6400	rim	top background 440-680 right edge	1.5869
-HLH1	exposure +2, highlights -100, whites -50	sign letters / blur 1	rim	bottom bar/block 416-464 left edge	1.2802
+HLH1	exposure +2, highlights -100, whites -50	narrow bright bars, ISO 6400	rim	top background 760-1060 left edge	1.0353
 HLH1	exposure +2, highlights -100, whites -50	sign letters / blur 1	rim	bottom bar/block 416-464 right edge	1.2967
-HLH1	exposure +2, highlights -100, whites -50	sign letters / blur 1	rim	bottom bar/block 624-784 left edge	1.2775
 HLH1	exposure +2, highlights -100, whites -50	sign letters / blur 1	rim	bottom bar/block 624-784 right edge	1.3310
 HLH1	exposure +2, highlights -100, whites -50	sign letters / blur 1	rim	bottom bar/block 984-1384 right edge	1.2930
 HLW1	dehaze +100	warm light glows	glow_hue	R clipped, peak 8x clip	27.7110
@@ -627,16 +643,6 @@ VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	rim	top background
 VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	rim	top background 1384-1620 left edge	1.0593
 DHH1	clarity +50, dehaze +50	flat patches	hue	LED blue, dark	2.8035
 ARTG1-GMT	exposure -2, shadows +100	gradients	band	red-magenta-blue sweep x 1545-1608	0.5240
-HLH1	exposure +2, highlights -100	grey steps / blur 3.125	rim	bottom background 0-100 right edge	1.7814
-HLH1	exposure +2, highlights -100	grey steps / blur 3.125	rim	bottom background 112-252 left edge	1.7712
-HLH1	exposure +2, highlights -100	grey steps / blur 3.125	rim	bottom background 112-252 right edge	1.7570
-HLH1	exposure +2, highlights -100	grey steps / blur 3.125	rim	bottom background 276-416 left edge	1.7499
-HLH1	exposure +2, highlights -100	grey steps / blur 3.125	rim	bottom background 276-416 right edge	1.8079
-HLH1	exposure +2, highlights -100	grey steps / blur 3.125	rim	bottom background 464-624 left edge	1.7719
-HLH1	exposure +2, highlights -100	grey steps / blur 3.125	rim	bottom background 464-624 right edge	1.7884
-HLH1	exposure +2, highlights -100	grey steps / blur 3.125	rim	bottom background 784-984 left edge	1.7871
-HLH1	exposure +2, highlights -100	grey steps / blur 3.125	rim	bottom background 784-984 right edge	1.7587
-HLH1	exposure +2, highlights -100	grey steps / blur 3.125	rim	bottom background 1384-1620 left edge	1.7563
 HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 3.125	rim	bottom background 0-100 right edge	1.7061
 HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 3.125	rim	bottom background 112-252 left edge	1.6946
 HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 3.125	rim	bottom background 112-252 right edge	1.6787
@@ -691,6 +697,9 @@ HLH1	exposure +2, highlights -100	clipped highlights / blur 3.125	rim	bottom bac
 HLH1	exposure +2, highlights -100	clipped highlights / blur 3.125	rim	bottom background 784-984 left edge	1.2971
 HLH1	exposure +2, highlights -100	clipped highlights / blur 3.125	rim	bottom background 784-984 right edge	1.2960
 HLH1	exposure +2, highlights -100	clipped highlights / blur 3.125	rim	bottom background 1384-1620 left edge	1.3448
+HLH1	exposure +2, highlights -100, whites -50	clipped highlights / blur 3.125	rim	top background 112-252 right edge	1.6623
+HLH1	exposure +2, highlights -100, whites -50	clipped highlights / blur 3.125	rim	top background 276-416 right edge	1.6323
+HLH1	exposure +2, highlights -100, whites -50	clipped highlights / blur 3.125	rim	top background 784-984 right edge	1.6384
 # WHITES1D (toneVersion 29, per-channel Whites/Blacks of WHITES1CN3 on the look's finished colour): raised ARTG1-RAW whites +100 LED-blue rims (like for like at these edges: the Whites 0 render already has a 6.3 L* turn 38 px from the edge; version 28's Whites +100 left 1.2 of it, version 29 4.9-5.1 (the rim metric reads that turn). The model is a per-pixel monotone curve per channel without a spatial step, so it scales an existing turn and adds no edge feature; an accepted exception, G02) and added the cells below: hue and outline (2.0-2.6) of saturated LED colours at Whites +100 and LED blue, dark at Blacks -100 (2.16) (per-channel curve; Camera Raw turns saturated hues further, median 12-31 deg vs ours 4-12 deg on 7 photos), and the same LED-blue rim at Whites +50 with Blacks -50 (1.5).
 WHITES1D	whites +100	LED red / cyan wall / blur 4	outline	bottom bar/block 100-112 left edge	2.9454
 WHITES1D	whites +100	LED red / cyan wall / blur 4	outline	bottom bar/block 100-112 right edge	2.9507
@@ -744,81 +753,3 @@ WHITES1E	whites +50	raw: LED blue wall / blur 4	rim	bottom background 464-624 ri
 WHITES1E	whites +50	raw: LED blue wall / blur 4	rim	bottom background 784-984 left edge	2.3445
 WHITES1E	whites +50	raw: LED blue wall / blur 4	rim	bottom background 784-984 right edge	2.3066
 WHITES1E	whites +50	raw: LED blue wall / blur 4	rim	bottom background 1384-1620 left edge	2.3675
-HLSH6	exposure +2, highlights -100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 252-276 left edge	1.6862
-HLSH6	exposure +2, highlights -100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 252-276 right edge	1.6073
-HLSH6	exposure +2, highlights -100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 416-464 left edge	1.4088
-HLSH6	exposure +2, highlights -100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 416-464 right edge	1.3388
-HLSH6	exposure +2, highlights -100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 624-784 left edge	1.8100
-HLSH6	exposure +2, highlights -100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 624-784 right edge	1.4911
-HLSH6	exposure +2, highlights -100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 984-1384 left edge	1.5362
-HLSH6	exposure +2, highlights -100	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 984-1384 right edge	1.5051
-HLSH6	exposure +2, highlights -100	LED blue wall / blur 12	outline	top background 112-252 right edge	2.0636
-HLSH6	exposure +2, highlights -100	LED blue wall / blur 12	outline	top background 276-416 left edge	2.0363
-HLSH6	exposure +2, highlights -100	LED blue wall / blur 12	outline	top background 276-416 right edge	2.0175
-HLSH6	exposure +2, highlights -100	LED blue wall / blur 12	outline	top background 464-624 left edge	2.0252
-HLSH6	exposure +2, highlights -100	LED blue wall / blur 12	outline	top background 784-984 right edge	2.0393
-HLSH6	exposure +2, highlights -100	LED blue wall / blur 12	rim	bottom background 1384-1620 left edge	2.1037
-HLSH6	exposure +2, highlights -100	LED blue wall / blur 12	rim	bottom background 276-416 right edge	2.0278
-HLSH6	exposure +2, highlights -100	LED blue wall / blur 12	rim	bottom background 464-624 left edge	2.0142
-HLSH6	exposure +2, highlights -100	LED blue wall / blur 12	rim	bottom background 464-624 right edge	2.1848
-HLSH6	exposure +2, highlights -100	LED blue wall / blur 12	rim	bottom background 784-984 left edge	2.1036
-HLSH6	exposure +2, highlights -100	LED blue wall / blur 12	rim	bottom background 784-984 right edge	2.0278
-HLSH6	exposure +2, highlights -100	LED blue wall / blur 12	rim	bottom bar/block 252-276 left edge	1.0635
-HLSH6	exposure +2, highlights -100	LED blue wall / blur 12	rim	bottom bar/block 416-464 left edge	1.3143
-HLSH6	exposure +2, highlights -100	LED blue wall / blur 12	rim	bottom bar/block 416-464 right edge	1.3351
-HLSH6	exposure +2, highlights -100	LED blue wall / blur 12	rim	bottom bar/block 624-784 left edge	1.3029
-HLSH6	exposure +2, highlights -100	LED blue wall / blur 12	rim	bottom bar/block 624-784 right edge	1.3510
-HLSH6	exposure +2, highlights -100	LED blue wall / blur 12	rim	bottom bar/block 984-1384 left edge	1.4270
-HLSH6	exposure +2, highlights -100	LED blue wall / blur 12	rim	bottom bar/block 984-1384 right edge	1.3788
-HLSH6	exposure +2, highlights -100	LED red / cyan wall / blur 4	rim	top bar/block 252-276 left edge	1.0585
-HLSH6	exposure +2, highlights -100	LED red / cyan wall / blur 4	rim	top bar/block 252-276 right edge	1.0560
-HLSH6	exposure +2, highlights -100	LED red / cyan wall / blur 4	rim	top bar/block 416-464 left edge	1.0362
-HLSH6	exposure +2, highlights -100	LED red / cyan wall / blur 4	rim	top bar/block 416-464 right edge	1.0457
-HLSH6	exposure +2, highlights -100	LED red / cyan wall / blur 4	rim	top bar/block 624-784 left edge	1.0907
-HLSH6	exposure +2, highlights -100	LED red / cyan wall / blur 4	rim	top bar/block 624-784 right edge	1.0884
-HLSH6	exposure +2, highlights -100	LED red / cyan wall / blur 4	rim	top bar/block 984-1384 left edge	1.0912
-HLSH6	exposure +2, highlights -100	LED red / cyan wall / blur 4	rim	top bar/block 984-1384 right edge	1.0977
-HLSH6	exposure +2, highlights -100, whites -50	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 252-276 left edge	1.6862
-HLSH6	exposure +2, highlights -100, whites -50	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 252-276 right edge	1.6073
-HLSH6	exposure +2, highlights -100, whites -50	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 416-464 left edge	1.4088
-HLSH6	exposure +2, highlights -100, whites -50	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 416-464 right edge	1.3388
-HLSH6	exposure +2, highlights -100, whites -50	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 624-784 left edge	1.8099
-HLSH6	exposure +2, highlights -100, whites -50	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 624-784 right edge	1.4911
-HLSH6	exposure +2, highlights -100, whites -50	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 984-1384 left edge	1.5362
-HLSH6	exposure +2, highlights -100, whites -50	LED blue beyond sRGB, ISO 800 / blur 4	rim	top bar/block 984-1384 right edge	1.5051
-HLSH6	exposure +2, highlights -100, whites -50	LED blue wall / blur 12	outline	top background 112-252 right edge	2.1895
-HLSH6	exposure +2, highlights -100, whites -50	LED blue wall / blur 12	outline	top background 1384-1620 left edge	2.1192
-HLSH6	exposure +2, highlights -100, whites -50	LED blue wall / blur 12	outline	top background 276-416 left edge	2.1629
-HLSH6	exposure +2, highlights -100, whites -50	LED blue wall / blur 12	outline	top background 276-416 right edge	2.1443
-HLSH6	exposure +2, highlights -100, whites -50	LED blue wall / blur 12	outline	top background 464-624 left edge	2.1521
-HLSH6	exposure +2, highlights -100, whites -50	LED blue wall / blur 12	outline	top background 464-624 right edge	2.1186
-HLSH6	exposure +2, highlights -100, whites -50	LED blue wall / blur 12	outline	top background 784-984 left edge	2.0700
-HLSH6	exposure +2, highlights -100, whites -50	LED blue wall / blur 12	outline	top background 784-984 right edge	2.1657
-HLSH6	exposure +2, highlights -100, whites -50	LED blue wall / blur 12	rim	bottom background 1384-1620 left edge	1.2200
-HLSH6	exposure +2, highlights -100, whites -50	LED blue wall / blur 12	rim	bottom background 276-416 right edge	1.1925
-HLSH6	exposure +2, highlights -100, whites -50	LED blue wall / blur 12	rim	bottom background 464-624 left edge	1.1745
-HLSH6	exposure +2, highlights -100, whites -50	LED blue wall / blur 12	rim	bottom background 464-624 right edge	1.3062
-HLSH6	exposure +2, highlights -100, whites -50	LED blue wall / blur 12	rim	bottom background 784-984 left edge	1.1994
-HLSH6	exposure +2, highlights -100, whites -50	LED blue wall / blur 12	rim	bottom background 784-984 right edge	1.1437
-HLSH6	exposure +2, highlights -100, whites -50	LED blue wall / blur 12	rim	bottom bar/block 252-276 left edge	1.2200
-HLSH6	exposure +2, highlights -100, whites -50	LED blue wall / blur 12	rim	bottom bar/block 252-276 right edge	1.2923
-HLSH6	exposure +2, highlights -100, whites -50	LED blue wall / blur 12	rim	bottom bar/block 984-1384 left edge	1.0711
-HLSH6	exposure +2, highlights -100, whites -50	LED blue wall / blur 12	rim	top background 112-252 right edge	1.0342
-HLSH6	exposure +2, highlights -100, whites -50	LED blue wall / blur 12	rim	top background 1384-1620 left edge	1.0800
-HLSH6	exposure +2, highlights -100, whites -50	LED blue wall / blur 12	rim	top background 276-416 left edge	1.0519
-HLSH6	exposure +2, highlights -100, whites -50	LED blue wall / blur 12	rim	top background 276-416 right edge	1.0780
-HLSH6	exposure +2, highlights -100, whites -50	LED blue wall / blur 12	rim	top background 464-624 left edge	1.0640
-HLSH6	exposure +2, highlights -100, whites -50	LED blue wall / blur 12	rim	top background 464-624 right edge	1.0483
-HLSH6	exposure +2, highlights -100, whites -50	LED blue wall / blur 12	rim	top background 784-984 left edge	1.0739
-HLSH6	exposure +2, highlights -100, whites -50	LED blue wall / blur 12	rim	top background 784-984 right edge	1.0663
-HLSH6	exposure +2, highlights -100, whites -50	raw: LED blue wall / blur 4	rim	bottom bar/block 252-276 left edge	1.0458
-HLSH6	exposure +2, highlights -100, whites -50	raw: LED blue wall / blur 4	rim	bottom bar/block 252-276 right edge	1.1028
-HLSH6	exposure +2, highlights -100, whites -50	raw: LED blue wall / blur 4	rim	bottom bar/block 416-464 right edge	1.0438
-HLSH6	exposure +2, highlights -100, whites -50	raw: LED blue wall / blur 4	rim	top bar/block 252-276 left edge	1.6747
-HLSH6	exposure +2, highlights -100, whites -50	raw: LED blue wall / blur 4	rim	top bar/block 252-276 right edge	1.7410
-HLSH6	exposure +2, highlights -100, whites -50	raw: LED blue wall / blur 4	rim	top bar/block 416-464 left edge	1.6760
-HLSH6	exposure +2, highlights -100, whites -50	raw: LED blue wall / blur 4	rim	top bar/block 416-464 right edge	1.6354
-HLSH6	exposure +2, highlights -100, whites -50	raw: LED blue wall / blur 4	rim	top bar/block 624-784 left edge	1.6478
-HLSH6	exposure +2, highlights -100, whites -50	raw: LED blue wall / blur 4	rim	top bar/block 624-784 right edge	1.5534
-HLSH6	exposure +2, highlights -100, whites -50	raw: LED blue wall / blur 4	rim	top bar/block 984-1384 left edge	1.5740
-HLSH6	exposure +2, highlights -100, whites -50	raw: LED blue wall / blur 4	rim	top bar/block 984-1384 right edge	1.5472
