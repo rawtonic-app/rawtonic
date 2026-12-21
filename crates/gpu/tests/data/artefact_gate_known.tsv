@@ -508,9 +508,6 @@ HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 1	rim	bottom bar
 HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 1	rim	bottom bar/block 624-784 right edge	2.3589
 HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 1	rim	bottom bar/block 984-1384 left edge	2.4736
 HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 1	rim	bottom bar/block 984-1384 right edge	2.4773
-HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 4	rim	bottom background 1384-1620 left edge	1.6239
-HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 4	rim	bottom background 276-416 left edge	1.6510
-HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 4	rim	bottom background 784-984 left edge	1.6570
 HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 4	rim	bottom bar/block 416-464 left edge	2.3914
 HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 4	rim	bottom bar/block 416-464 right edge	2.2498
 HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 4	rim	bottom bar/block 624-784 left edge	2.5878
@@ -524,9 +521,7 @@ HLH1	exposure +2, highlights -100, whites -50	narrow bright bars, ISO 6400	rim	t
 HLH1	exposure +2, highlights -100, whites -50	narrow bright bars, ISO 6400	rim	top background 440-680 left edge	1.1086
 HLH1	exposure +2, highlights -100, whites -50	narrow bright bars, ISO 6400	rim	top background 440-680 right edge	1.5869
 HLH1	exposure +2, highlights -100, whites -50	narrow bright bars, ISO 6400	rim	top background 760-1060 left edge	1.0353
-HLH1	exposure +2, highlights -100, whites -50	sign letters / blur 1	rim	bottom bar/block 416-464 left edge	1.2802
 HLH1	exposure +2, highlights -100, whites -50	sign letters / blur 1	rim	bottom bar/block 416-464 right edge	1.2967
-HLH1	exposure +2, highlights -100, whites -50	sign letters / blur 1	rim	bottom bar/block 624-784 left edge	1.2775
 HLH1	exposure +2, highlights -100, whites -50	sign letters / blur 1	rim	bottom bar/block 624-784 right edge	1.3310
 HLH1	exposure +2, highlights -100, whites -50	sign letters / blur 1	rim	bottom bar/block 984-1384 right edge	1.2930
 HLW1	dehaze +100	warm light glows	glow_hue	R clipped, peak 8x clip	27.7110
@@ -648,16 +643,6 @@ VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	rim	top background
 VIB1	saturation +50, vibrance +50	raw: LED blue wall / blur 4	rim	top background 1384-1620 left edge	1.0593
 DHH1	clarity +50, dehaze +50	flat patches	hue	LED blue, dark	2.8035
 ARTG1-GMT	exposure -2, shadows +100	gradients	band	red-magenta-blue sweep x 1545-1608	0.5240
-HLH1	exposure +2, highlights -100	grey steps / blur 3.125	rim	bottom background 0-100 right edge	1.7814
-HLH1	exposure +2, highlights -100	grey steps / blur 3.125	rim	bottom background 112-252 left edge	1.7712
-HLH1	exposure +2, highlights -100	grey steps / blur 3.125	rim	bottom background 112-252 right edge	1.7570
-HLH1	exposure +2, highlights -100	grey steps / blur 3.125	rim	bottom background 276-416 left edge	1.7499
-HLH1	exposure +2, highlights -100	grey steps / blur 3.125	rim	bottom background 276-416 right edge	1.8079
-HLH1	exposure +2, highlights -100	grey steps / blur 3.125	rim	bottom background 464-624 left edge	1.7719
-HLH1	exposure +2, highlights -100	grey steps / blur 3.125	rim	bottom background 464-624 right edge	1.7884
-HLH1	exposure +2, highlights -100	grey steps / blur 3.125	rim	bottom background 784-984 left edge	1.7871
-HLH1	exposure +2, highlights -100	grey steps / blur 3.125	rim	bottom background 784-984 right edge	1.7587
-HLH1	exposure +2, highlights -100	grey steps / blur 3.125	rim	bottom background 1384-1620 left edge	1.7563
 HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 3.125	rim	bottom background 0-100 right edge	1.7061
 HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 3.125	rim	bottom background 112-252 left edge	1.6946
 HLH1	exposure +2, highlights -100, whites -50	grey steps / blur 3.125	rim	bottom background 112-252 right edge	1.6787

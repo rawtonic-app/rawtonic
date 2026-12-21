@@ -34,12 +34,6 @@ pub const BAND_GUARD: f32 = 0.3;
 pub const SPOT_GUARD: f64 = 4.0;
 /// dE00 from the edit from which a pixel counts as moved.
 pub const SPOT_MOVE: f32 = 5.0;
-/// dE00 below [`SPOT_MOVE`] from which the spot guard already counts a moved
-/// area: a share of its extra contrast that rises evenly with its largest
-/// move from none there to all at [`SPOT_MOVE`]. An area that first counts
-/// starts at none, so the margin does not jump there (HLSH8); one that moves
-/// [`SPOT_MOVE`] anywhere counts in full, as before.
-pub const SPOT_ONSET: f32 = 1.0;
 /// Moved area (pixels) from which the spot guard counts all of its extra
 /// contrast (from half of it a share, [`spot_weight`]).
 pub const SPOT_MIN_PX: usize = 80;
@@ -315,8 +309,7 @@ fn spot_weight(n: usize) -> f64 {
 
 /// The largest extra collar contrast (Lab) over the edit of any area the
 /// correction moved (the study's `free_spots`, each weighted by
-/// [`spot_weight`] and by its largest move, [`SPOT_ONSET`]); 0 when there is
-/// none.
+/// [`spot_weight`]); 0 when there is none.
 fn worst_spot(w: usize, h: usize, base: &[[f32; 3]], new: &[[f32; 3]]) -> f64 {
     let de: Vec<f32> = base
         .par_iter()
@@ -324,13 +317,13 @@ fn worst_spot(w: usize, h: usize, base: &[[f32; 3]], new: &[[f32; 3]]) -> f64 {
         .map(|(b, n)| de2000(*n, *b))
         .collect();
     let d = gaussian_blur(&Plane { w, h, v: &de }, SPOT_SIGMA);
-    let moved: Vec<bool> = d.iter().map(|&v| v >= SPOT_MOVE - SPOT_ONSET).collect();
+    let moved: Vec<bool> = d.iter().map(|&v| v >= SPOT_MOVE).collect();
     if !moved.iter().any(|&m| m) {
         return 0.0;
     }
     // 8-connected areas.
     let mut label = vec![0u32; w * h];
-    let mut areas: Vec<(usize, usize, usize, usize, usize, f32)> = Vec::new();
+    let mut areas: Vec<(usize, usize, usize, usize, usize)> = Vec::new();
     let mut stack = Vec::new();
     for start in 0..w * h {
         if !moved[start] || label[start] != 0 {
@@ -338,13 +331,11 @@ fn worst_spot(w: usize, h: usize, base: &[[f32; 3]], new: &[[f32; 3]]) -> f64 {
         }
         let id = areas.len() as u32 + 1;
         let (mut x0, mut y0, mut x1, mut y1, mut n) = (w, h, 0, 0, 0usize);
-        let mut peak = 0.0f32;
         label[start] = id;
         stack.push(start);
         while let Some(i) = stack.pop() {
             let (x, y) = (i % w, i / w);
             n += 1;
-            peak = peak.max(d[i]);
             x0 = x0.min(x);
             y0 = y0.min(y);
             x1 = x1.max(x);
@@ -363,13 +354,13 @@ fn worst_spot(w: usize, h: usize, base: &[[f32; 3]], new: &[[f32; 3]]) -> f64 {
                 }
             }
         }
-        areas.push((x0, y0, x1, y1, n, peak));
+        areas.push((x0, y0, x1, y1, n));
     }
     areas
         .par_iter()
         .enumerate()
         .filter(|(_, a)| a.4 > SPOT_MIN_PX / 2)
-        .map(|(k, &(ax0, ay0, ax1, ay1, n, peak))| {
+        .map(|(k, &(ax0, ay0, ax1, ay1, n))| {
             let id = k as u32 + 1;
             let (cx0, cy0) = (ax0.saturating_sub(9), ay0.saturating_sub(9));
             let (cx1, cy1) = ((ax1 + 10).min(w), (ay1 + 10).min(h));
@@ -414,9 +405,7 @@ fn worst_spot(w: usize, h: usize, base: &[[f32; 3]], new: &[[f32; 3]]) -> f64 {
                     .sum::<f64>()
                     .sqrt()
             };
-            (contrast(&sums[0], &sums[2]) - contrast(&sums[1], &sums[3]))
-                * spot_weight(n)
-                * f64::from(((peak - SPOT_MOVE + SPOT_ONSET) / SPOT_ONSET).clamp(0.0, 1.0))
+            (contrast(&sums[0], &sums[2]) - contrast(&sums[1], &sums[3])) * spot_weight(n)
         })
         .reduce(|| 0.0, f64::max)
         .max(0.0)
@@ -434,18 +423,14 @@ pub const GUARD_SEARCH_STEPS: usize = 2;
 /// falsi narrow it around the margin's zero, and the step is taken where the
 /// margin, linear between the last steps that keep and break the guards,
 /// reaches it (if it keeps them there; else once more from the narrower
-/// interval, and then there whatever it gives). Each estimate moves
-/// continuously with the margins, also where a step changes sides: a guard
-/// step takes five margins at most (the guard's cost per edit). The study
-/// took the largest of eight fixed steps (1, 0.85 … 0.1, 0): a small change
-/// of the photo's measures could move that a whole step, and the photo
-/// gate's series rule saw renders of one photo jump by up to 3 L* (HLSH7).
-/// Falling back to the last step that kept the guards did the same where
-/// the search ran out on a steep margin: one photo's step went 0.92 → 0.77
-/// with a 0.3 EV brighter measure (HLSH8). The margin is continuous in the
-/// step and the photo ([`SPOT_ONSET`]), and so is this step; the last
-/// estimate can break the guards by the search's remaining error (the spot
-/// guard allows 4 Lab, the photo gate's spot rule 5).
+/// interval, then the last step that kept them). Each
+/// estimate moves continuously with the margins, also where a step changes
+/// sides: a guard step takes five margins at most (the guard's cost per
+/// edit). The study took the largest of eight fixed
+/// steps (1, 0.85 … 0.1, 0): a small change of the photo's measures could
+/// move that a whole step, and the photo gate's series rule saw renders of
+/// one photo jump by up to 3 L* (HLSH7). The margin is continuous in the
+/// step and the photo, and so is this step.
 pub fn guard_step(proxy: &GuardProxy) -> f32 {
     let (w, h) = (proxy.width, proxy.height);
     let n = w * h;
@@ -519,10 +504,12 @@ pub fn guard_step(proxy: &GuardProxy) -> f32 {
             }
             last = -1;
         } else {
-            // One that breaks them narrows the interval once more, and
-            // after that the estimate from the narrower interval stands.
+            // One that breaks them narrows the interval once more; where
+            // an area first counts as moved the margin jumps (its contrast
+            // starts near its move, above the limit), and there the last
+            // step that kept the guards stands.
             if k > GUARD_SEARCH_STEPS {
-                return estimate(lo, m_lo, s, m);
+                return lo;
             }
             (hi, m_hi) = (s, m);
             if last > 0 {
