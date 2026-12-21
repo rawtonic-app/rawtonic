@@ -11864,6 +11864,42 @@ fn display_cache_bytes_counts_every_tile_with_overlap() {
     assert!(display_cache_bytes(4032, 3024, 2048, 128, 1) > BLUR_CACHE_BYTES);
 }
 
+/// BLURCACHE1: the budget follows the preview size and takes at most a 24th
+/// of the shared memory beyond 8 GB.
+#[test]
+fn blur_cache_budget_follows_the_preview_and_the_memory() {
+    const GIB: u64 = 1 << 30;
+    const MIB: usize = 1 << 20;
+    let budget = |long: u32, memory: u64| {
+        let short = long * 2 / 3;
+        let landscape = blur_cache_budget(long, short, memory);
+        assert_eq!(landscape, blur_cache_budget(short, long, memory));
+        landscape / MIB
+    };
+    // An 8 GB machine, one that reports less (reserved memory), an unknown
+    // memory and a discrete GPU (0) keep the 1920 budget at every size.
+    for memory in [0, 4 * GIB, 7 * GIB + GIB / 2, 8 * GIB] {
+        for long in [640, 1920, 2560, 3840, 12_000] {
+            assert_eq!(budget(long, memory), 256, "{long} px, {memory} bytes");
+        }
+    }
+    // Up to 1920 px nothing changes on any machine.
+    for memory in [16 * GIB, 24 * GIB, 128 * GIB] {
+        assert_eq!(budget(1920, memory), 256);
+        assert_eq!(budget(960, memory), 256);
+    }
+    // 2560 px has the room its area asks for from 16 GB on, also where an
+    // integrated GPU's reserve leaves 15 GiB; 3840 px is bounded by the
+    // memory on 16 and 24 GB and never asks for more than 1 GiB.
+    assert_eq!(budget(2560, 15 * GIB), 455);
+    assert_eq!(budget(2560, 16 * GIB), 455);
+    assert_eq!(budget(2560, 24 * GIB), 455);
+    assert_eq!(budget(3840, 16 * GIB), 597);
+    assert_eq!(budget(3840, 24 * GIB), 938);
+    assert_eq!(budget(3840, 32 * GIB), 1024);
+    assert_eq!(budget(12_000, 128 * GIB), 1024);
+}
+
 #[test]
 #[ignore = "requires a native GPU; cached detail stage against the inline one"]
 fn cached_detail_matches_inline_detail() {
@@ -36974,7 +37010,7 @@ fn texture_level_field_counts_toward_the_blur_cache_budget() {
                 "detail_scale": detail_scale,
                 "cache_bytes": cache.bytes,
                 "field_bytes": cache.field_bytes,
-                "tile_budget": cache.tile_budget(),
+                "tile_budget": cache.tile_budget(BLUR_CACHE_BYTES),
                 "tiles": cache.tiles.len(),
                 "tiles_with_detail": cache.tiles.iter().filter(|t| t.detail.is_some()).count(),
                 "texture_field": cache.texture_field.is_some(),
@@ -36986,9 +37022,9 @@ fn texture_level_field_counts_toward_the_blur_cache_budget() {
         // stays above it where one field alone is larger than all of it.
         let (fields, tiles) = (cache.field_bytes, cache.bytes);
         assert!(
-            tiles <= cache.tile_budget(),
+            tiles <= cache.tile_budget(BLUR_CACHE_BYTES),
             "{name}: {tiles} tile bytes above the {}-byte budget",
-            cache.tile_budget()
+            cache.tile_budget(BLUR_CACHE_BYTES)
         );
         assert!(
             fields + tiles <= BLUR_CACHE_BYTES || fields > BLUR_CACHE_BYTES,
@@ -37054,10 +37090,10 @@ fn texture_level_field_counts_toward_the_blur_cache_budget() {
         "the reset dropped the field the next Texture frame reads"
     );
     assert!(
-        cache.bytes > 0 && cache.bytes <= cache.tile_budget(),
+        cache.bytes > 0 && cache.bytes <= cache.tile_budget(BLUR_CACHE_BYTES),
         "the tiles keep no budget after a Texture reset ({} of {})",
         cache.bytes,
-        cache.tile_budget()
+        cache.tile_budget(BLUR_CACHE_BYTES)
     );
     drop(cache);
     // The field comes back with the frame that reads it: the same input, the

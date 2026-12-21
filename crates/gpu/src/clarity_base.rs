@@ -1252,13 +1252,13 @@ mod tests {
 
     /// The blur cache's budget counts the fields by these bytes (TEXMEM1): a
     /// level field of the app's largest preview of a 100 MP photo, made on
-    /// one-pixel blocks, is larger than the whole budget (`BLUR_CACHE_BYTES`,
+    /// one-pixel blocks, is larger than the whole default budget (`BLUR_CACHE_BYTES`,
     /// 256 MiB), which is what the field of PR #1503 was not accounted for.
     #[test]
     fn field_bytes_are_the_texture_size() {
         // The app's largest preview: 31 levels of one R32Float texel per
         // pixel at the block step 1 = 470.8 MiB, more than the blur cache's
-        // whole budget (256 MiB, `gpu_processing::BLUR_CACHE_BYTES`).
+        // whole default budget (256 MiB, `gpu_processing::BLUR_CACHE_BYTES`).
         assert_eq!(TEXTURE_LEVEL_SHAPE.levels, 31);
         let frame = field_texture_bytes((2304, 1728), 31);
         assert_eq!(frame, 493_682_688);
