@@ -2,9 +2,27 @@
 
 ## Unreleased
 
+## 0.1.0-beta.5 — 2026-12-21
+
+On a new RAW edit, lift Shadows to see into dark areas without brightening the midtones as much. Lower Highlights to bring back detail in bright areas. Raise Whites to turn pale snow or a light background white.
+
 ### Changes to existing edits
 
 Older edits keep their look: lowered Highlights and raised Shadows on RAW photos follow Camera Raw more closely, most of all after a big Exposure change, on new edits only.
+
+### Highlights
+
+- On new RAW edits, lowering Highlights and raising Shadows now look closer to Camera Raw: Shadows +100 no longer makes the midtones too bright, Highlights −100 reaches further into the midtones, and after raising Exposure on a bright photo Highlights hold back less. Highlights −100 leaves less of a milky veil, though not none. Existing edits keep their look.
+
+- Raised Whites and lowered Blacks on new RAW edits now adapt to each photo's brightest and darkest tones and act after Exposure, Highlights and Shadows, so they lift areas those sliders already brightened less. In our measurements against Camera Raw, Whites and Blacks on their own keep the midtones closer to it, and Whites +100 on dark photos goes much further towards Camera Raw's result than before, though not all the way. Existing edits keep their look.
+
+- Whites +100 turns a bright photo's near-white areas, such as a pale sky, snow or a light background, white again, as Camera Raw does, instead of leaving them light grey; at lower Whites they come closer to white than before, and a small bright subject in a dark photo, such as the moon, keeps its detail. Edits made since the previous change to Whites may look slightly brighter in their highlights.
+
+### Fixes
+
+- Develop retries a preview or saved thumbnail that unexpectedly turns black after raising Exposure.
+
+- On Macs with macOS 15 or later, the photo processing is now compiled so that invalid in-between values (such as zero divided by zero) are kept instead of being optimised away by the graphics driver. This may help against the black preview with coloured blocks reported on an M1 Mac after changing Exposure on dark photos. Photos can look very slightly different in single pixels.
 
 ## 0.1.0-beta.4 — 2026-12-17
 
