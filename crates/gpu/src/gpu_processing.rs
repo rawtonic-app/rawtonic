@@ -6352,10 +6352,12 @@ const BLUR_CACHE_BYTES: usize = 256 * 1024 * 1024;
 const BLUR_CACHE_LONG_EDGE: usize = 1920;
 const BLUR_CACHE_MAX_LONG_EDGE: usize = 3840;
 
-/// The most of the shared memory the blur cache may take: one 32nd, which
-/// leaves a machine with 8 GB at `BLUR_CACHE_BYTES` (BUG46: an 8 GB M1 runs
-/// into memory pressure).
-const BLUR_CACHE_MEMORY_SHARE: u64 = 32;
+/// A machine with 8 GB has no room to spare (BUG46: an 8 GB M1 runs into
+/// memory pressure) and keeps `BLUR_CACHE_BYTES`; of what a machine has
+/// beyond that, the blur cache may take a 24th: 597 MiB in all with 16 GB,
+/// 938 MiB with 24 GB.
+const BLUR_CACHE_NO_SPARE_MEMORY: u64 = 8 << 30;
+const BLUR_CACHE_SPARE_SHARE: u64 = 24;
 
 /// The blur cache's budget for a whole `width` x `height` preview on a GPU
 /// that shares `shared_memory` bytes with the system (0: unknown). It grows
@@ -6365,8 +6367,9 @@ const BLUR_CACHE_MEMORY_SHARE: u64 = 32;
 fn blur_cache_budget(width: u32, height: u32, shared_memory: u64) -> usize {
     let long = (width.max(height) as usize).clamp(BLUR_CACHE_LONG_EDGE, BLUR_CACHE_MAX_LONG_EDGE);
     let wanted = BLUR_CACHE_BYTES * long * long / (BLUR_CACHE_LONG_EDGE * BLUR_CACHE_LONG_EDGE);
-    let bound = usize::try_from(shared_memory / BLUR_CACHE_MEMORY_SHARE).unwrap_or(usize::MAX);
-    wanted.min(bound).max(BLUR_CACHE_BYTES)
+    let spare = shared_memory.saturating_sub(BLUR_CACHE_NO_SPARE_MEMORY) / BLUR_CACHE_SPARE_SHARE;
+    let bound = BLUR_CACHE_BYTES.saturating_add(usize::try_from(spare).unwrap_or(usize::MAX));
+    wanted.min(bound)
 }
 
 /// The system memory the GPU works in, in bytes; 0 where it is not known or

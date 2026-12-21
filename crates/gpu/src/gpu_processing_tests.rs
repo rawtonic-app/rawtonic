@@ -11864,8 +11864,8 @@ fn display_cache_bytes_counts_every_tile_with_overlap() {
     assert!(display_cache_bytes(4032, 3024, 2048, 128, 1) > BLUR_CACHE_BYTES);
 }
 
-/// BLURCACHE1: the budget follows the preview size and stays within a 32nd
-/// of the shared memory.
+/// BLURCACHE1: the budget follows the preview size and takes at most a 24th
+/// of the shared memory beyond 8 GB.
 #[test]
 fn blur_cache_budget_follows_the_preview_and_the_memory() {
     const GIB: u64 = 1 << 30;
@@ -11890,12 +11890,12 @@ fn blur_cache_budget_follows_the_preview_and_the_memory() {
     }
     // 2560 px has the room its area asks for from 16 GB on, also where an
     // integrated GPU's reserve leaves 15 GiB; 3840 px is bounded by the
-    // memory below 32 GB and never asks for more than 1 GiB.
+    // memory on 16 and 24 GB and never asks for more than 1 GiB.
     assert_eq!(budget(2560, 15 * GIB), 455);
     assert_eq!(budget(2560, 16 * GIB), 455);
     assert_eq!(budget(2560, 24 * GIB), 455);
-    assert_eq!(budget(3840, 16 * GIB), 512);
-    assert_eq!(budget(3840, 24 * GIB), 768);
+    assert_eq!(budget(3840, 16 * GIB), 597);
+    assert_eq!(budget(3840, 24 * GIB), 938);
     assert_eq!(budget(3840, 32 * GIB), 1024);
     assert_eq!(budget(12_000, 128 * GIB), 1024);
 }
