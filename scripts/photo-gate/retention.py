@@ -25,7 +25,8 @@ DAY = 86400
 # A gate version without locks may still be running while its run folder has no report; no run takes this long.
 LEGACY_RUN_DAYS = 1
 SET_NAME = re.compile(r"[0-9a-f]{16}")
-REMOVING = ".removing-"   # a set is renamed to this first, so a half-deleted one is never taken for a render set
+REMOVING = ".removing-"   # a set is renamed to this first, so a half-deleted one is never taken for a render set ...
+REMOVING_MARKER = "gate-is-removing-this"   # ... and holds this file until the end: only then may a later run finish it
 TEMP_PREFIX = ".rawtonic-tmp-"   # crates/fs/src/temp.rs
 RUN_MARKER = "sets.json"   # written into the run folder by gate versions that lock their sets
 _held = []   # lock descriptors of this process; the system releases them when it ends, however it ends
@@ -107,7 +108,7 @@ def _scan(path):
 
 
 def _pointers(root):
-    """{commit: (set name, time it was blessed or rebuilt here)}. An unreadable pointer raises: nothing is deleted."""
+    """{commit: (set name, time it was blessed)}. An unreadable pointer raises: nothing is deleted."""
     out = {}
     for p in (root / "baselines").glob("*.json"):
         if not p.name.startswith("."):
@@ -136,6 +137,33 @@ def _legacy_use(root, pointers, now):
         if m and m[1] in pointers:
             out.setdefault(pointers[m[1]][0], f"used within {KEEP_DAYS} days")
     return out
+
+
+def write_pointer(path, name, blessed=None):
+    """Point a baseline commit to its render set. The file's mtime is the time of the bless and orders the baselines:
+    a rebuild (blessed: the ISO date in the baseline) keeps the time of the pointer it replaces, else takes that date."""
+    when = None
+    if blessed:
+        when = path.stat().st_mtime if path.exists() else time.mktime(time.strptime(blessed, "%Y-%m-%d"))
+    path.parent.mkdir(exist_ok=True)
+    tmp = path.with_suffix(".part")
+    tmp.write_text(json.dumps({"renders": name}))
+    if when is not None:
+        os.utime(tmp, (when, when))
+    os.replace(tmp, path)
+
+
+def _remove(d, gone):
+    """Delete a render set (or finish deleting one, d == gone), its marker last."""
+    marker = gone / REMOVING_MARKER
+    if d != gone:
+        (d / REMOVING_MARKER).touch()
+        d.rename(gone)
+    for p in gone.iterdir():
+        if p != marker:
+            shutil.rmtree(p) if _real_dir(p) else p.unlink()
+    marker.unlink()
+    gone.rmdir()
 
 
 def _protected(root, current, commits, now):
@@ -170,7 +198,7 @@ def _clean_sets(root, label, keep, now, dry_run, log):
     for d in sorted(renders.iterdir()):
         leftover = d.name.removeprefix(REMOVING) if d.name.startswith(REMOVING) else None
         if leftover is not None:
-            if not SET_NAME.fullmatch(leftover) or not _real_dir(d):
+            if not SET_NAME.fullmatch(leftover) or not _real_dir(d) or not (d / REMOVING_MARKER).is_file():
                 continue
         elif not is_render_set(d):
             continue
@@ -195,10 +223,7 @@ def _clean_sets(root, label, keep, now, dry_run, log):
                 if dry_run:
                     log(f"cleanup: would remove {what}")
                 else:
-                    gone = renders / (REMOVING + name)
-                    if leftover is None:
-                        d.rename(gone)
-                    shutil.rmtree(gone)
+                    _remove(d, renders / (REMOVING + name))
                     log(f"cleanup: removed {what}")
                 freed += size
         except OSError as e:   # one set's trouble does not stop the others

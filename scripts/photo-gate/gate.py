@@ -977,8 +977,7 @@ def main():
         if failed or {f"{k[0]}/{k[1]}" for k in results} != set(baseline["renders"]):
             print("photo-gate: FAIL: baseline not published, renders or measurements failed:\n  " + "\n  ".join(failed[:20]))
             return logic.EXIT[logic.FAIL]
-        (refs / "baselines").mkdir(exist_ok=True)
-        (refs / "baselines" / f"{commit}.json").write_text(json.dumps({"renders": rdir.name}))
+        retention.write_pointer(refs / "baselines" / f"{commit}.json", rdir.name, baseline["date"])
         log(f"baseline {commit[:12]} rendered here; {len(mism)} of {len(results)} renders differ from the "
             "blessing host's (other GPU or driver rounding; windows compare against these renders)")
         if not a.no_prune:
@@ -1138,8 +1137,7 @@ def bless(refs, rdir, commit, cli_sha, results, path, portrait_results=None, man
     tmp = path.with_suffix(".part")
     tmp.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n")
     os.replace(tmp, path)
-    (refs / "baselines").mkdir(exist_ok=True)
-    (refs / "baselines" / f"{commit}.json").write_text(json.dumps({"renders": rdir.name}))
+    retention.write_pointer(refs / "baselines" / f"{commit}.json", rdir.name)
     log(f"blessed {commit[:12]}: commit scripts/photo-gate/{path.name}")
 
 

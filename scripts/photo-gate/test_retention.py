@@ -145,6 +145,7 @@ class Rules(Folder):
             self.clean()
         self.assertTrue((self.root / "renders" / f".removing-{name(1)}").exists())
         self.assertIn("could not remove", "\n".join(self.lines))
+        self.assertFalse((self.root / "renders" / name(1)).exists())
         self.assertTrue(self.clean())   # the next cleanup finishes it
         self.assertEqual(list((self.root / "renders").iterdir()), [])
 
@@ -195,6 +196,28 @@ class Rules(Folder):
         self.assertTrue((target / "c000/def.png").exists())
         for d in (renders / name(1), no_about, linked_about, *others):
             self.assertTrue(d.exists(), d)
+
+    def test_a_folder_someone_moved_aside_is_left_alone(self):
+        d = self.set(1)
+        d.rename(d.with_name(f".removing-{name(1)}"))
+        self.clean()
+        self.assertTrue((self.root / "renders" / f".removing-{name(1)}/c000/def.png").exists())
+
+    def test_a_rebuild_keeps_the_blessing_order(self):
+        for n in range(1, 7):
+            self.set(n)
+            self.bless(n, 30 - n)
+        pointers = self.root / "baselines"
+        retention.write_pointer(pointers / f"{commit(1)}.json", name(1), "2026-01-01")
+        self.clean(commits=[1])   # everything else was blessed later
+        self.assertEqual(self.left(), {1, 2, 3, 4, 5, 6})
+        (pointers / f"{commit(1)}.json").unlink()   # never rendered here: the baseline's own date counts
+        retention.write_pointer(pointers / f"{commit(1)}.json", name(1), "2026-01-01")
+        self.assertEqual(time.strftime("%Y-%m-%d", time.localtime((pointers / f"{commit(1)}.json").stat().st_mtime)),
+                         "2026-01-01")
+        retention.write_pointer(pointers / f"{commit(2)}.json", name(2))   # a bless is new
+        self.clean(commits=[2])
+        self.assertEqual(self.left(), {2, 5, 6})
 
     def test_symlinked_parents_are_skipped(self):
         real = self.root / "elsewhere"
@@ -289,6 +312,7 @@ class Running(Folder):
             seen.append(select.select([waiting.stdout], [], [], 0.5)[0])
             rmtree(path)
             seen.append(waiting)
+        # c000 is deleted with rmtree, between the rename and the end
         with patch.object(retention.shutil, "rmtree", slow):
             self.clean()
         self.assertEqual(seen[0], [])   # nothing said yet: it waits
@@ -389,6 +413,20 @@ class GateRun(Folder):
         self.assertIn(f"would remove renders/{name(1)}", out)
         self.assertTrue(self.old.exists())
         self.assertFalse((self.root / "locks").exists())
+
+
+class Shell(Folder):
+    def test_a_dry_run_sets_up_nothing(self):
+        (self.root / "refs").mkdir()
+        self.set(1)
+        before = sorted(self.root.rglob("*"))
+        env = {k: v for k, v in os.environ.items() if not k.startswith("RAWTONIC_")}
+        script = Path(__file__).resolve().parent.parent / "photo-gate.sh"
+        r = subprocess.run([str(script), "--prune-dry-run"], env=env | {"RAWTONIC_PHOTO_GATE_REFS": str(self.root)},
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"would remove renders/{name(1)}", r.stdout)
+        self.assertEqual(sorted(self.root.rglob("*")), before)
 
 
 class Checkout(unittest.TestCase):
