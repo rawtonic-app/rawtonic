@@ -4,6 +4,7 @@ use super::enqueue_metadata;
 use super::is_cloud_placeholder;
 use super::parse_virtual_path;
 use super::read_file_mapped;
+use super::tile_folders::{self, TileFolders};
 use crate::AppSettings;
 use crate::formats::is_raw_file;
 use crate::gpu_processing;
@@ -28,6 +29,7 @@ use anyhow::Result;
 use image::DynamicImage;
 use image::GenericImageView;
 use image::codecs::jpeg::JpegEncoder;
+use rawtonic_catalog::layout::LibraryLayout;
 use rawtonic_recipe::effects;
 use rawtonic_recipe::geometry;
 use rawtonic_recipe::lens;
@@ -173,13 +175,17 @@ fn uses_tone_sliders(adjustments: &serde_json::Value) -> bool {
 /// Two copies of one session folder share an id: their photographs at one
 /// path are the same file then, and a changed one has another time stamp.
 fn cache_label(path_str: &str, source: &Path) -> String {
+    label_in(library_holding(source).as_ref(), path_str)
+}
+
+fn label_in(library: Option<&LibraryLayout>, path_str: &str) -> String {
     #[cfg(test)]
     LABEL_READS.with(|reads| reads.set(reads.get() + 1));
     #[derive(serde::Deserialize)]
     struct Id {
         id: String,
     }
-    rawtonic_catalog::layout::LibraryLayout::holding(source)
+    library
         .and_then(|library| {
             let id = serde_json::from_slice::<Id>(&fs::read(library.manifest()).ok()?)
                 .ok()?
@@ -197,6 +203,38 @@ thread_local! {
     static LABEL_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// The library folder holding `source`, asked once per `with_lookup_facts`
+/// scope (its manifests are looked for in every folder above the photo).
+fn library_holding(source: &Path) -> Option<LibraryLayout> {
+    let known = LOOKUP_LIBRARIES.with(|kept| {
+        kept.borrow()
+            .as_ref()
+            .and_then(|kept| kept.get(source).cloned())
+    });
+    if let Some(known) = known {
+        return known;
+    }
+    let library = LibraryLayout::holding(source);
+    LOOKUP_LIBRARIES.with(|kept| {
+        if let Some(kept) = kept.borrow_mut().as_mut() {
+            kept.insert(source.to_path_buf(), library.clone());
+        }
+    });
+    library
+}
+
+/// Where the tiles of `path_str` are kept (`tile_folders`), with the app's
+/// folder `app`; the webview may load them from there.
+fn folders_of(path_str: &str, app: &Path, app_handle: &AppHandle) -> TileFolders {
+    let (source, _) = parse_virtual_path(path_str);
+    let library = library_holding(&source);
+    let library = library.as_ref().map(LibraryLayout::directory);
+    if let Some(library) = library {
+        tile_folders::serve_from(app_handle, &tile_folders::of_library(library));
+    }
+    TileFolders::new(library, app)
+}
+
 /// A photo's cache label and source time (`label_and_mtime`).
 type LookupFacts = (String, Option<u64>);
 
@@ -204,6 +242,9 @@ thread_local! {
     /// Inside `with_lookup_facts`: each photo's cache label and source
     /// time, asked once for all the keys of one lookup.
     static LOOKUP_FACTS: std::cell::RefCell<Option<HashMap<String, LookupFacts>>> =
+        const { std::cell::RefCell::new(None) };
+    /// Inside `with_lookup_facts`: the library holding each photo.
+    static LOOKUP_LIBRARIES: std::cell::RefCell<Option<HashMap<PathBuf, Option<LibraryLayout>>>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -219,6 +260,7 @@ fn with_lookup_facts<R>(f: impl FnOnce() -> R) -> R {
         fn drop(&mut self) {
             if self.0 {
                 LOOKUP_FACTS.with(|facts| facts.borrow_mut().take());
+                LOOKUP_LIBRARIES.with(|kept| kept.borrow_mut().take());
             }
         }
     }
@@ -228,6 +270,7 @@ fn with_lookup_facts<R>(f: impl FnOnce() -> R) -> R {
         let outermost = facts.is_none();
         if outermost {
             *facts = Some(HashMap::new());
+            LOOKUP_LIBRARIES.with(|kept| *kept.borrow_mut() = Some(HashMap::new()));
         }
         outermost
     }));
@@ -3297,6 +3340,7 @@ fn lut_missing_hash(developed: &str) -> String {
 /// A photo's cached thumbnails: small path, medium path, rating, edited.
 pub(crate) type CachedThumbnails = (String, String, Option<u8>, Option<bool>);
 
+#[derive(Clone)]
 struct ThumbnailInputs {
     source_path: PathBuf,
     rating: Option<u8>,
@@ -3503,18 +3547,15 @@ impl ThumbnailCacheEntry {
         })
     }
 
+    /// Caches `image` as the tile, in the folder `folders` gives.
     fn save(
         &mut self,
         path_str: &str,
         image: &DynamicImage,
         embedded: bool,
         settings: &AppSettings,
+        folders: &TileFolders,
     ) -> Result<()> {
-        let directory = self
-            .small
-            .parent()
-            .ok_or_else(|| anyhow::anyhow!("No cache directory"))?
-            .to_path_buf();
         let lut_missing =
             (!embedded && self.lut_missing).then(|| lut_missing_hash(&self.developed_hash));
         let hash = if embedded {
@@ -3522,37 +3563,58 @@ impl ThumbnailCacheEntry {
         } else {
             lut_missing.as_ref().unwrap_or(&self.developed_hash)
         };
-        self.small = directory.join(format!("{hash}_small.jpg"));
-        self.medium = directory.join(format!("{hash}_medium.jpg"));
-        let _small_use = crate::storage_fs::pin_file(&self.small);
-        let _medium_use = crate::storage_fs::pin_file(&self.medium);
         let (small, medium) = encode_tiles(image, settings)?;
-        cache_thumbnail(&self.small, &small)?;
-        cache_thumbnail(&self.medium, &medium)?;
         // If a current-looking proxy could not actually be used (no GPU or
         // damaged payload), lookup may request the developed key. Backfill it
         // from the actual fallback pixels, so subsequent requests still hit.
         let backfill = embedded && !embedded_thumbnail_allowed(path_str, b"null", settings);
-        if backfill {
-            for (size, bytes) in [("small", &small), ("medium", &medium)] {
-                cache_thumbnail(
-                    &directory.join(format!("{}_{size}.jpg", self.developed_hash)),
-                    bytes,
-                )?;
+        let directory = folders.write(|directory| {
+            let write = |hash: &str| -> Result<()> {
+                for (size, bytes) in [("small", &small), ("medium", &medium)] {
+                    let file = directory.join(format!("{hash}_{size}.jpg"));
+                    let _use = crate::storage_fs::pin_file(&file);
+                    cache_thumbnail(&file, bytes)?;
+                }
+                Ok(())
+            };
+            write(hash)?;
+            if backfill {
+                write(&self.developed_hash)?;
             }
-        }
+            Ok(())
+        })?;
         if (!embedded || backfill)
             && lut_missing.is_none()
             && let Err(error) = supersede_thumbnail(&directory, path_str, &self.developed_hash)
         {
             log::warn!("Superseded thumbnail of {path_str} not removed: {error:#}");
         }
+        let small = directory.join(format!("{hash}_small.jpg"));
+        let medium = directory.join(format!("{hash}_medium.jpg"));
+        folders.keep_copy(path_str, &small, &medium, true);
+        self.small = small;
+        self.medium = medium;
         Ok(())
     }
 
     /// Both files, marked used, if the cache has them.
     fn cached(&self) -> Option<CachedThumbnails> {
         cached_pair(&self.small, &self.medium, self.rating, self.is_edited)
+    }
+
+    /// `cached` for `directory`: this entry's own folder, or the other one
+    /// (which may hold the photo under another key, `lookup_keys`).
+    fn cached_in(
+        &self,
+        path_str: &str,
+        directory: &Path,
+        app_handle: &AppHandle,
+        settings: &AppSettings,
+    ) -> Option<CachedThumbnails> {
+        if self.small.parent() == Some(directory) {
+            return self.cached();
+        }
+        Self::of(path_str, directory, app_handle, settings)?.cached()
     }
 
     fn paths(&self) -> CachedThumbnails {
@@ -3565,8 +3627,56 @@ impl ThumbnailCacheEntry {
     }
 }
 
+/// A tile found in `folders.other` (`found`) brought to `folders.own`: tiles
+/// cached before libraries kept their own, or one that came with a library
+/// from another computer. Nothing is developed again.
+fn adopt_tile(path_str: &str, folders: &TileFolders, found: CachedThumbnails) -> CachedThumbnails {
+    let (small, medium) = folders.adopt(Path::new(&found.0), Path::new(&found.1));
+    if small.parent() == Some(folders.own.as_path())
+        && let Err(error) = index_tile(&folders.own, path_str, &small)
+    {
+        log::debug!("Adopted thumbnail of {path_str} not indexed: {error:#}");
+    }
+    (
+        small.to_string_lossy().into_owned(),
+        medium.to_string_lossy().into_owned(),
+        found.2,
+        found.3,
+    )
+}
+
+/// Notes the developed tile `small` brought into `directory` as `path_str`'s
+/// current one there, as `save` does: it replaces the one before it, and the
+/// next edit's tile replaces it. A camera preview is never replaced.
+pub(super) fn index_tile(directory: &Path, path_str: &str, small: &Path) -> Result<()> {
+    let hash = small
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_suffix("_small.jpg"));
+    match hash {
+        Some(hash) if embedded_thumbnail_hash(path_str).as_deref() != Some(hash) => {
+            supersede_thumbnail(directory, path_str, hash)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The tile `look` finds in the photo's own folder, else in the other one.
+fn in_either_folder(
+    path_str: &str,
+    folders: &TileFolders,
+    look: impl Fn(&Path) -> Option<CachedThumbnails>,
+) -> Option<CachedThumbnails> {
+    if let Some(found) = look(&folders.own) {
+        folders.keep_copy(path_str, Path::new(&found.0), Path::new(&found.1), false);
+        return Some(found);
+    }
+    let found = look(folders.other.as_deref()?)?;
+    Some(adopt_tile(path_str, folders, found))
+}
+
 /// `path_str`'s cached thumbnails for its file and recipe as they are now,
-/// if both exist; nothing is made.
+/// if both exist; nothing is made. `thumb_cache_dir` is the app's folder.
 pub(crate) fn cached_thumbnails(
     path_str: &str,
     thumb_cache_dir: &Path,
@@ -3577,12 +3687,54 @@ pub(crate) fn cached_thumbnails(
     with_tile_job(|| {
         with_lookup_facts(|| {
             crate::preview_proxy::with_availability_kept(|| {
-                ThumbnailInputs::read(path_str, settings, |source, sidecar| {
+                let folders = folders_of(path_str, thumb_cache_dir, app_handle);
+                let inputs = ThumbnailInputs::read(path_str, settings, |source, sidecar| {
                     enqueue_metadata(app_handle, path_str.to_string(), source, sidecar);
-                })
-                .cached(path_str, thumb_cache_dir, settings)
+                });
+                #[cfg(feature = "performance-profiling")]
+                let parts = lookup_parts(path_str, &folders.own, &inputs, settings);
+                let found = in_either_folder(path_str, &folders, |directory| {
+                    inputs.clone().cached(path_str, directory, settings)
+                });
+                #[cfg(feature = "performance-profiling")]
+                log::info!(
+                    "[PERF] {}",
+                    serde_json::json!({"stage": "thumbnail_lookup", "path": path_str,
+                        "epoch_ms": crate::performance::epoch_ms(),
+                        "hit": found.as_ref().map(|f| f.0.as_str()), "parts": parts})
+                );
+                found
             })
         })
+    })
+}
+
+/// What the key of a photo's tile is made of, for the log: comparing a
+/// miss's parts with the last hit's names its cause.
+#[cfg(feature = "performance-profiling")]
+fn lookup_parts(
+    path_str: &str,
+    directory: &Path,
+    inputs: &ThumbnailInputs,
+    settings: &AppSettings,
+) -> serde_json::Value {
+    let (source, _) = parse_virtual_path(path_str);
+    let short = |bytes: &[u8]| blake3::hash(bytes).to_hex()[..12].to_string();
+    let (label, mtime) = label_and_mtime(path_str, &source);
+    let developed = compute_thumbnail_cache_hash(path_str, &inputs.adjustments_bytes);
+    let embedded = embedded_thumbnail_hash(path_str);
+    let there = |hash: &Option<String>| {
+        hash.as_ref()
+            .is_some_and(|hash| thumbnail_files_exist(directory, hash))
+    };
+    serde_json::json!({
+        "label": short(label.as_bytes()), "mtime": mtime,
+        "recipe": short(&inputs.adjustments_bytes), "recipe_bytes": inputs.adjustments_bytes.len(),
+        "engine": crate::preview_proxy::ENGINE_VERSION,
+        "proxy": crate::preview_proxy::proxy_path(&source).is_some_and(|p| p.is_file()),
+        "embedded_allowed": embedded_thumbnail_allowed(path_str, &inputs.adjustments_bytes, settings),
+        "developed": developed, "developed_there": there(&developed),
+        "embedded": embedded, "embedded_there": there(&embedded),
     })
 }
 
@@ -3654,9 +3806,14 @@ fn cache_or_make_thumbnail(
     if force_regenerate && is_cloud_placeholder(&parse_virtual_path(path_str).0) {
         return None;
     }
-    let mut entry = ThumbnailCacheEntry::of(path_str, thumb_cache_dir, app_handle, settings)?;
+    let folders = folders_of(path_str, thumb_cache_dir, app_handle);
+    let mut entry = ThumbnailCacheEntry::of(path_str, &folders.own, app_handle, settings)?;
 
-    if !force_regenerate && let Some(cached) = entry.cached() {
+    if !force_regenerate
+        && let Some(cached) = in_either_folder(path_str, &folders, |directory| {
+            entry.cached_in(path_str, directory, app_handle, settings)
+        })
+    {
         return Some(cached);
     }
 
@@ -3685,7 +3842,14 @@ fn cache_or_make_thumbnail(
         let made = made
             .take()
             .expect("thumbnail publish callback invoked once")
-            .and_then(|image| entry.save(path_str, &image, embedded, settings));
+            .and_then(|image| entry.save(path_str, &image, embedded, settings, &folders));
+        #[cfg(feature = "performance-profiling")]
+        log::info!(
+            "[PERF] {}",
+            serde_json::json!({"stage": "thumbnail_made", "path": path_str,
+                "epoch_ms": crate::performance::epoch_ms(), "forced": force_regenerate,
+                "embedded": embedded, "ok": made.is_ok(), "file": entry.small})
+        );
         if let Err(error) = made {
             emit_thumbnail_cache_setup_error(app_handle, path_str, &format!("{error:#}"));
             log::warn!("Thumbnail of {path_str} not made: {error:#}");
@@ -4148,17 +4312,12 @@ pub fn get_thumb_cache_dir(app_handle: &AppHandle) -> Result<PathBuf, String> {
 /// and file), if there is one; nothing is generated.
 pub(crate) fn cached_medium_thumbnail(app_handle: &AppHandle, path_str: &str) -> Option<PathBuf> {
     let settings = crate::state::settings::current(app_handle);
-    let directory = get_thumb_cache_dir(app_handle).ok()?;
-    let path = ThumbnailCacheEntry::of(path_str, &directory, app_handle, &settings)?.medium;
-    if path.is_file() {
-        // The pin protects the timestamp update from eviction; the returned
-        // path is subsequently protected by its recent-use lease.
-        let _file_use = crate::storage_fs::pin_file(&path);
-        crate::storage_fs::mark_used(&path);
-        Some(path)
-    } else {
-        None
-    }
+    let app = get_thumb_cache_dir(app_handle).ok()?;
+    let folders = folders_of(path_str, &app, app_handle);
+    let (_, medium, _, _) = in_either_folder(path_str, &folders, |directory| {
+        ThumbnailCacheEntry::of(path_str, directory, app_handle, &settings)?.cached()
+    })?;
+    Some(medium.into())
 }
 
 pub fn get_cached_or_generate_thumbnail_image(
@@ -4168,20 +4327,23 @@ pub fn get_cached_or_generate_thumbnail_image(
 ) -> Result<DynamicImage> {
     let thumb_cache_dir = get_thumb_cache_dir(app_handle).map_err(|e| anyhow::anyhow!(e))?;
     let settings = crate::state::settings::current(app_handle);
-    let Some(mut entry) =
-        ThumbnailCacheEntry::of(path_str, &thumb_cache_dir, app_handle, &settings)
+    let folders = folders_of(path_str, &thumb_cache_dir, app_handle);
+    let Some(mut entry) = ThumbnailCacheEntry::of(path_str, &folders.own, app_handle, &settings)
     else {
         return generate_thumbnail_data(path_str, gpu_context, None, app_handle);
     };
-    let _medium_use = crate::storage_fs::pin_file(&entry.medium);
-    if let Ok(image) = image::open(&entry.medium) {
-        crate::storage_fs::mark_used(&entry.medium);
-        return Ok(image);
+    if let Some((_, medium, _, _)) = in_either_folder(path_str, &folders, |directory| {
+        entry.cached_in(path_str, directory, app_handle, &settings)
+    }) {
+        let _medium_use = crate::storage_fs::pin_file(Path::new(&medium));
+        if let Ok(image) = image::open(&medium) {
+            return Ok(image);
+        }
     }
     let mut embedded = false;
     let image =
         generate_thumbnail_with_source(path_str, gpu_context, None, app_handle, &mut embedded)?;
-    if let Err(error) = entry.save(path_str, &image, embedded, &settings) {
+    if let Err(error) = entry.save(path_str, &image, embedded, &settings, &folders) {
         log::warn!("Thumbnail of {path_str} not cached: {error:#}");
     }
     let medium = settings.medium_thumbnail_resolution.unwrap_or(1280);
@@ -4953,6 +5115,7 @@ mod share_lookup_tests {
 
 #[cfg(test)]
 mod source_preview_tests {
+    use super::TileFolders;
     #[test]
     fn a_thumbnail_just_made_is_read_as_its_cached_file() {
         let temp = tempfile::tempdir().unwrap();
@@ -5052,7 +5215,15 @@ mod source_preview_tests {
         };
         let image = image::DynamicImage::new_rgb8(8, 8);
         let settings = crate::AppSettings::default();
-        entry.save(path, &image, false, &settings).unwrap();
+        entry
+            .save(
+                path,
+                &image,
+                false,
+                &settings,
+                &TileFolders::new(None, &cache),
+            )
+            .unwrap();
         // Shown now, but not found by the next lookup, which develops again.
         assert!(entry.small.is_file());
         assert!(super::thumbnail_files_exist(
@@ -5061,7 +5232,15 @@ mod source_preview_tests {
         ));
         assert!(!super::thumbnail_files_exist(&cache, &key()));
         entry.lut_missing = false;
-        entry.save(path, &image, false, &settings).unwrap();
+        entry
+            .save(
+                path,
+                &image,
+                false,
+                &settings,
+                &TileFolders::new(None, &cache),
+            )
+            .unwrap();
         assert!(super::thumbnail_files_exist(&cache, &key()));
     }
 
@@ -5091,7 +5270,15 @@ mod source_preview_tests {
         };
         let image = image::DynamicImage::new_rgb8(8, 8);
         let settings = crate::AppSettings::default();
-        entry.save(path, &image, true, &settings).unwrap();
+        entry
+            .save(
+                path,
+                &image,
+                true,
+                &settings,
+                &TileFolders::new(None, &cache),
+            )
+            .unwrap();
         let before = std::fs::read(&entry.medium).unwrap();
         assert_eq!(
             super::preferred_thumbnail_hash(&cache, &new, Some(&camera), true),
@@ -5109,7 +5296,15 @@ mod source_preview_tests {
             before
         );
         // A decode fallback is saved under the new engine key, never camera's.
-        entry.save(path, &image, false, &settings).unwrap();
+        entry
+            .save(
+                path,
+                &image,
+                false,
+                &settings,
+                &TileFolders::new(None, &cache),
+            )
+            .unwrap();
         assert_ne!(entry.medium, cache.join(format!("{camera}_medium.jpg")));
         assert_eq!(
             std::fs::read(cache.join(format!("{camera}_medium.jpg"))).unwrap(),
@@ -5152,7 +5347,13 @@ mod source_preview_tests {
             lut_missing: false,
         };
         entry
-            .save(path, &image::DynamicImage::new_rgb8(8, 8), true, &settings)
+            .save(
+                path,
+                &image::DynamicImage::new_rgb8(8, 8),
+                true,
+                &settings,
+                &TileFolders::new(None, &cache),
+            )
             .unwrap();
         assert_eq!(
             super::preferred_thumbnail_hash(
@@ -5181,7 +5382,15 @@ mod source_preview_tests {
         assert!(crate::preview_proxy::read(&source, &settings).is_none());
         // The generator falls back to camera pixels for this damaged payload.
         // Its normal-key backfill ensures the next lookup can hit as well.
-        entry.save(path, &image, true, &settings).unwrap();
+        entry
+            .save(
+                path,
+                &image,
+                true,
+                &settings,
+                &TileFolders::new(None, &cache),
+            )
+            .unwrap();
         let selected = super::preferred_thumbnail_hash(
             &cache,
             &entry.developed_hash,
@@ -6446,6 +6655,99 @@ mod thumbnail_queue_tests {
             cache_label(&loose.to_string_lossy(), &loose),
             loose.to_string_lossy()
         );
+    }
+
+    /// THUMB1: tiles are kept in the session, those an earlier version kept
+    /// in the app's folder are taken over once, and a session moved to a
+    /// computer with an empty cache still has them; nothing is made again.
+    #[test]
+    fn a_session_keeps_its_own_tiles_and_takes_them_to_another_computer() {
+        let directory = tempfile::tempdir().unwrap();
+        let session = directory.path().join("Job");
+        fs::create_dir_all(session.join("Capture")).unwrap();
+        fs::write(session.join("session.json"), br#"{"id":"one"}"#).unwrap();
+        let photo = session.join("Capture/A.RAF");
+        fs::write(&photo, b"thumbnail-cache-fixture").unwrap();
+        fs::write(
+            session.join("Capture/A.RAF.rrdata"),
+            br#"{"version":1,"rating":0,"adjustments":{"exposure":1.0}}"#,
+        )
+        .unwrap();
+        let settings = AppSettings::default();
+        let app = directory.path().join("cache/thumbnails");
+        fs::create_dir_all(&app).unwrap();
+        let folders = |session: &Path, app: &Path| TileFolders::new(Some(session), app);
+        let find = |session: &Path, app: &Path| {
+            let photo = session.join("Capture/A.RAF").to_string_lossy().into_owned();
+            in_either_folder(&photo, &folders(session, app), |directory| {
+                ThumbnailInputs::read(&photo, &settings, |_, _| panic!())
+                    .cached(&photo, directory, &settings)
+            })
+        };
+        let entry = |session: &Path, app: &Path| {
+            let photo = session.join("Capture/A.RAF").to_string_lossy().into_owned();
+            ThumbnailCacheEntry::lookup(
+                &photo,
+                &folders(session, app).own,
+                &settings,
+                |_, _| panic!(),
+            )
+            .unwrap()
+        };
+        assert!(find(&session, &app).is_none());
+
+        // As an earlier version left it: the tile in the app's folder.
+        let image = DynamicImage::new_rgb8(8, 8);
+        let path = photo.to_string_lossy().into_owned();
+        entry(&session, &app)
+            .save(
+                &path,
+                &image,
+                false,
+                &settings,
+                &TileFolders::new(None, &app),
+            )
+            .unwrap();
+        let (small, ..) = find(&session, &app).expect("the app's tile is taken over");
+        let own = session.join(".cache/thumbnails");
+        assert_eq!(Path::new(&small).parent(), Some(own.as_path()));
+        let tiles = |folder: &Path| {
+            fs::read_dir(folder)
+                .unwrap()
+                .filter(|e| {
+                    e.as_ref()
+                        .unwrap()
+                        .path()
+                        .extension()
+                        .is_some_and(|e| e == "jpg")
+                })
+                .count()
+        };
+        assert_eq!((tiles(&own), tiles(&app)), (2, 0));
+
+        // Another computer: another place and an empty app cache.
+        let moved = directory.path().join("Elsewhere/Job");
+        fs::create_dir_all(moved.parent().unwrap()).unwrap();
+        fs::rename(&session, &moved).unwrap();
+        let empty = directory.path().join("other-cache/thumbnails");
+        fs::create_dir_all(&empty).unwrap();
+        let (small, ..) = find(&moved, &empty).expect("the tile came with the session");
+        assert!(Path::new(&small).starts_with(moved.join(".cache/thumbnails")));
+
+        // An edit makes a new tile, which replaces the one taken over.
+        fs::write(
+            moved.join("Capture/A.RAF.rrdata"),
+            br#"{"version":1,"rating":0,"adjustments":{"exposure":2.0}}"#,
+        )
+        .unwrap();
+        assert!(find(&moved, &empty).is_none());
+        let path = moved.join("Capture/A.RAF").to_string_lossy().into_owned();
+        entry(&moved, &empty)
+            .save(&path, &image, false, &settings, &folders(&moved, &empty))
+            .unwrap();
+        assert!(find(&moved, &empty).is_some());
+        assert_eq!(tiles(&moved.join(".cache/thumbnails")), 2);
+        assert_eq!(tiles(&empty), 0);
     }
 
     #[test]

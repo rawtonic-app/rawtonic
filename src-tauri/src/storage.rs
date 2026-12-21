@@ -97,6 +97,16 @@ pub(crate) fn optimized_graphs_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
     Some(owned.directory.join(OPTIMIZED_GRAPHS))
 }
 
+/// The open library's tiles (`file_management::tile_folders`): part of the
+/// Thumbnails category wherever the library is.
+fn library_thumbnails() -> Option<OwnedDirectory> {
+    let root = crate::session_bridge::active_library_directory()?;
+    let directory = crate::file_management::tile_folders::of_library(&root);
+    directory
+        .is_dir()
+        .then_some(OwnedDirectory { root, directory })
+}
+
 fn pinned(path: &Path) -> bool {
     // Atomic writers' staging names and entries just handed to the webview or
     // read by a worker remain protected. A later maintenance pass retries.
@@ -145,6 +155,17 @@ pub async fn storage_touch_thumbnails(
         .app_cache_dir()
         .map_err(|error| error.to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
+        // A library on the app's volume shows its own tiles; one elsewhere
+        // is shown from the app's folder.
+        if let Some(library) = library_thumbnails()
+            && crate::file_management::tile_folders::beside_app_cache(
+                &library.root,
+                &root.join("thumbnails"),
+            )
+            && let Err(error) = touch_thumbnails_at(&library.root.join(".cache"), &keys)
+        {
+            log::debug!("Library thumbnails not marked used: {error}");
+        }
         touch_thumbnails_at(&root, &keys).map_err(|error| error.to_string())
     })
     .await
@@ -218,7 +239,7 @@ pub async fn storage_usage(
                 .get(&owned.directory)
                 .filter(|(when, _)| when.elapsed() < Duration::from_secs(5))
                 .cloned();
-            let measured = if let Some((_, usage)) = cached {
+            let mut measured = if let Some((_, usage)) = cached {
                 Ok(usage)
             } else {
                 let result = if owned.directory.exists() {
@@ -236,6 +257,23 @@ pub async fn storage_usage(
                 }
                 result
             };
+            // The open library's tiles count as thumbnails, not a second
+            // time as its cache.
+            if let Ok(usage) = &mut measured
+                && matches!(category, Category::Thumbnails | Category::Session)
+                && let Some(library) = library_thumbnails()
+                && let Ok(tiles) = storage_fs::owned_directory(&library.root, &library.directory)
+                    .and_then(|dir| storage_fs::usage(&dir, &cancel, Duration::from_secs(2)))
+            {
+                if category == Category::Thumbnails {
+                    usage.bytes = usage.bytes.saturating_add(tiles.bytes);
+                    usage.files = usage.files.saturating_add(tiles.files);
+                    usage.incomplete |= tiles.incomplete;
+                } else {
+                    usage.bytes = usage.bytes.saturating_sub(tiles.bytes);
+                    usage.files = usage.files.saturating_sub(tiles.files);
+                }
+            }
             let error = measured.is_err();
             let usage = measured.unwrap_or_default();
             entries.push(Entry {
@@ -367,6 +405,11 @@ pub async fn storage_clear(
             }
         }
         clear_owned_cache(&owned, category, full_only).map_err(|error| error.to_string())?;
+        if category == Category::Thumbnails
+            && let Some(library) = library_thumbnails()
+        {
+            clear_owned_cache(&library, category, false).map_err(|error| error.to_string())?;
+        }
         SIZES.lock().unwrap_or_else(|e| e.into_inner()).clear();
         if !full_only && matches!(category, Category::Previews | Category::Session) {
             *app.state::<AppState>()
@@ -420,6 +463,7 @@ pub(crate) fn apply_limits(app: &tauri::AppHandle) -> Result<(), String> {
         )
         .map_err(|e| e.to_string())?;
     }
+    limit_library_thumbnails(settings.thumbnail_cache_limit_gb.unwrap_or(2));
     // The optimized graphs (about 1 GB for the Subject model) are rebuilt
     // on the next use: kept within the AI cache limit as an allowance of
     // their own (Storage says so), least recently used first. Not one
@@ -444,6 +488,37 @@ pub(crate) fn apply_limits(app: &tauri::AppHandle) -> Result<(), String> {
     }
     SIZES.lock().unwrap_or_else(|e| e.into_inner()).clear();
     Ok(())
+}
+
+/// Keeps the open library's tiles within the thumbnail limit too, as an
+/// allowance of its own (previews have theirs per library as well). Its
+/// folder may be on a slow drive, so it is listed when the library opened
+/// and every ten minutes, not every minute.
+fn limit_library_thumbnails(gb: u32) {
+    static LAST: Mutex<Option<(PathBuf, u32, Instant)>> = Mutex::new(None);
+    let Some(library) = library_thumbnails().filter(|_| gb > 0) else {
+        return;
+    };
+    {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if last.as_ref().is_some_and(|(directory, limit, at)| {
+            *directory == library.directory
+                && *limit == gb
+                && at.elapsed() < Duration::from_secs(600)
+        }) {
+            return;
+        }
+        *last = Some((library.directory.clone(), gb, Instant::now()));
+    }
+    if let Err(error) = storage_fs::evict(
+        &library.root,
+        &library.directory,
+        u64::from(gb) * 1_000_000_000,
+        |p| eligible_for_limit(p, Category::Thumbnails, "jpg"),
+        pinned,
+    ) {
+        log::debug!("Library thumbnails limit: {error}");
+    }
 }
 
 fn optimized_graph_file(path: &Path) -> bool {

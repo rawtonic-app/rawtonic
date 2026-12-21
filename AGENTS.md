@@ -108,7 +108,7 @@ Two halves, mid-migration (ADR 0001). **Before changing a crate, read its part o
 
 Session root browsing and its folder count share `session_root_exclusion` in `src-tauri/src/file_management/folders.rs`. Resolve the configured and former Output paths once per scan with `Library::output_exclusion`, which shares its matching rule with `Library::in_output_folder`. If the library cannot open, browsing still works and uses the default Output exclusion.
 
-**Session layout on disk:** `session.json`, `session.sqlite` (WAL), `Capture/`, `Selects/`, `Output/`, `Trash/`, `masks/`, `.cache/`. Asset paths are relative so closed sessions can be moved. Catalog SQLite connections are never shared across threads; catalog work runs in blocking workers for IPC.
+**Session layout on disk:** `session.json`, `session.sqlite` (WAL), `Capture/`, `Selects/`, `Output/`, `Trash/`, `masks/`, `.cache/` (rebuildable: `previews/`, grid tiles in `thumbnails/`). Asset paths are relative so closed sessions can be moved. Catalog SQLite connections are never shared across threads; catalog work runs in blocking workers for IPC.
 
 EXIF display values come from `kamadak-exif` as English text; translate only known values in the UI and preserve unknown values. EXIF labels cover named kamadak-exif tags and the additional keys from the RAW metadata fallback. Keep this coverage in every locale when the decoder adds names. Camera compatibility notes live in `tetherCameras.json` and need matching UI translations.
 

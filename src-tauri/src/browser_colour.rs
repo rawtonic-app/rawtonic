@@ -433,7 +433,13 @@ pub fn serve(
         let root = crate::file_management::resolve_thumbnail_cache_dir(&app).ok();
         let body = root
             .zip(requested_path(request.uri()))
-            .and_then(|(root, path)| thumbnail(&root, &path, thumbnails()));
+            .and_then(|(root, path)| {
+                // A library's own tiles, once a lookup opened its folder.
+                let library = path
+                    .parent()
+                    .filter(|folder| crate::file_management::tile_folders::is_served(folder));
+                thumbnail(library.unwrap_or(&root), &path, thumbnails())
+            });
         let origin = app_origin(&request);
         let response = match body {
             Some(body) => {
