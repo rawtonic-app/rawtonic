@@ -3204,7 +3204,7 @@ var<private> hlsh_hi: vec3<f32> = vec3<f32>(0.98);
 // limit (1 L*), so the bound draws no dark rim beside bright areas, while
 // near white, where one L* spans few codes, it still keeps a pixel clear
 // of the clip level.
-const HLSH_NEAR_GIVE: f32 = 100.0;
+const HLSH_NEAR_GIVE: f32 = 0.25;
 
 // The largest share (1, or halved towards 0 ten times) of the move by `q`
 // that keeps every linear channel of `lab` within [lo, hi].

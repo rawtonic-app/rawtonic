@@ -420,15 +420,15 @@ mod tests {
 
     #[test]
     fn a_table_is_taken_at_its_strength() {
-        // Highlights −100 at −2 EV: strength 0.65.
+        // Highlights −100 at −2 EV: the H table at its strength.
         let b = coefficients(&sliders(-100.0, 0.0, -2.0)).unwrap();
         for j in 0..8 {
-            assert!((b[j] - 0.65 * TABLES[0][0][j]).abs() < 1e-5);
+            assert!((b[j] - STRENGTH[0][0] * TABLES[0][0][j]).abs() < 1e-5);
         }
-        // Both at 0 EV: strength 0.65 of the B table only.
+        // Both at 0 EV: the B table only, at its strength.
         let b = coefficients(&sliders(-100.0, 100.0, 0.0)).unwrap();
         for j in 0..8 {
-            assert!((b[j] - 0.65 * TABLES[2][2][j]).abs() < 1e-5);
+            assert!((b[j] - STRENGTH[2][2] * TABLES[2][2][j]).abs() < 1e-5);
         }
     }
 

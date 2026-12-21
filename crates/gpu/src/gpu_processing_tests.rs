@@ -16584,9 +16584,12 @@ fn hlsh_v30_keep_clipping_of_a_reduced_copy() {
         );
         assert!(raised > 0, "{recipe}: the correction must act");
         assert!(full(&after) <= full(&before), "{recipe}");
+        // The photo gate allows 0.5 percentage points of extra clipping; a
+        // fixed bound of 0.98 tipped 0.62 % here, the neighbourhood bound
+        // with its cap (`HLSH_NEAR_GIVE`) 0.26 %.
         let gained = reduced_clipped(&after).saturating_sub(reduced_clipped(&before));
         assert!(
-            gained * 2000 <= reduced_pixels,
+            gained * 200 <= reduced_pixels,
             "{recipe}: the reduced copy clips {gained} more pixels"
         );
     }

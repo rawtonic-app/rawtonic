@@ -2356,6 +2356,73 @@ fn write_new(path: &std::path::Path, bytes: &[u8]) {
         .unwrap_or_else(|e| panic!("{}: {e} (the gate never replaces a file)", path.display()));
 }
 
+/// Whether tone version 30's Highlights/Shadows correction acts on a row
+/// (lowered Highlights or raised Shadows, no mask layer).
+fn hlsh_row(changes: &Value) -> bool {
+    let at = |k: &str| changes.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+    changes.get("masks").is_none() && (at("highlights") < 0.0 || at("shadows") > 0.0)
+}
+
+/// For fitting tone version 30's correction against the rim limits
+/// (`ARTEFACT_GATE_HLSH`, HLSH8): on a step chart, what the correction
+/// reads, rendered by tone version 29 — per read band every fourth row's
+/// pixels as (L*, a*, b*) of the edit, L* of the defaults (Z) and L* of the
+/// defaults at the row's Exposure (X), f32 little-endian (rows, W, 5) — and
+/// one JSON line per band in `index.jsonl` with the reference's L* profile,
+/// the edit's profile noise and the segments.
+#[allow(clippy::too_many_arguments)]
+fn dump_hlsh(
+    dir: &str,
+    context: &GpuContext,
+    slot: &GpuProcessorSlot,
+    chart: &GateChart,
+    base: &Value,
+    row: &str,
+    changes: &Value,
+    defaults: &LabImage,
+) {
+    let v29 = |recipe: Value| with_changes(&recipe, &json!({ "toneVersion": 29 }));
+    let edit = render_lab(context, slot, chart, &v29(with_changes(base, changes)));
+    let ev = changes.get("exposure").cloned().unwrap_or(json!(0.0));
+    let exposed = render_lab(
+        context,
+        slot,
+        chart,
+        &v29(with_changes(base, &json!({ "exposure": ev }))),
+    );
+    let mut index = String::new();
+    for band in &STEP_BANDS {
+        let rows: Vec<u32> = band.rows.clone().step_by(4).collect();
+        let mut bytes = Vec::with_capacity(rows.len() * W as usize * 5 * 4);
+        for &y in &rows {
+            for x in 0..W {
+                let (u, z, x_) = (edit.at(x, y), defaults.at(x, y), exposed.at(x, y));
+                for v in [u[0], u[1], u[2], z[0], x_[0]] {
+                    bytes.extend_from_slice(&(v as f32).to_le_bytes());
+                }
+            }
+        }
+        let file = format!("{row} {} {}.f32", chart.name, band.name).replace(['/', ' ', ','], "_");
+        write_new(&std::path::Path::new(dir).join(&file), &bytes);
+        let reference: Vec<f64> = defaults.profile(&band.rows).iter().map(|p| p[0]).collect();
+        index += &serde_json::to_string(&json!({
+            "row": row, "chart": chart.name, "band": band.name, "file": file,
+            "rows": rows.len(), "width": W, "changes": changes,
+            "segments": chart.segments, "reference_l": reference,
+            "noise": edit.profile_noise(&band.rows),
+        }))
+        .unwrap();
+        index.push('\n');
+    }
+    use std::io::Write as _;
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(std::path::Path::new(dir).join("index.jsonl"))
+        .and_then(|mut f| f.write_all(index.as_bytes()))
+        .unwrap();
+}
+
 /// Whether a row's tool reached what the gate measures it on: each
 /// Defringe slider must take at least 30 % of the chroma off its own
 /// fringe, the linear mask's feather must cross the gradients' read rows.
@@ -2776,6 +2843,8 @@ fn artefact_gate() {
     let filter = std::env::var("ARTEFACT_GATE_ROWS").ok();
     // A folder for the step charts' profiles (CSV), for looking at a cell.
     let dump_dir = std::env::var("ARTEFACT_GATE_DUMP").ok();
+    // A folder for what tone version 30's correction reads (`dump_hlsh`).
+    let hlsh_dump = std::env::var("ARTEFACT_GATE_HLSH").ok();
 
     if let Some(f) = &filter {
         assert!(
@@ -2885,6 +2954,12 @@ fn artefact_gate() {
             // The tools the grid claims to cover must reach their target.
             if let Some(problem) = reach_problem(name, chart, op, reference) {
                 failures.push(problem);
+            }
+            if let Some(dir) = hlsh_dump.as_deref()
+                && chart.kind == Kind::Steps
+                && hlsh_row(changes)
+            {
+                dump_hlsh(dir, &context, &slot, chart, &base, name, changes, &defaults);
             }
             // A mask layer changes the photo locally by design: only its
             // gradient's smoothness is an artefact.
