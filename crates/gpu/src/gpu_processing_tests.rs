@@ -16958,13 +16958,16 @@ fn hlsh_v30_render_cost() {
                 ),
             ];
             for shader in ["display", "export"] {
-                for (name, version, given) in &cases {
-                    let mut recipe = edit.clone();
-                    for (k, v) in version.as_object().unwrap() {
-                        recipe[k] = v.clone();
-                    }
-                    let mut times = Vec::new();
-                    for frame in 0..25 {
+                // The cases take turns frame by frame, so a load spike of
+                // another process falls on all of them alike; the extra cost
+                // is the median of the per-frame ratios to v29.
+                let mut times = vec![Vec::new(); cases.len()];
+                for frame in 0..45 {
+                    for (i, (_, version, given)) in cases.iter().enumerate() {
+                        let mut recipe = edit.clone();
+                        for (k, v) in version.as_object().unwrap() {
+                            recipe[k] = v.clone();
+                        }
                         let mut adjustments = raw_look_adjustments(&recipe, (3, 2.0));
                         if *given {
                             adjustments.uniforms.set_tone_proxy(
@@ -16997,12 +17000,16 @@ fn hlsh_v30_render_cost() {
                             )
                             .unwrap();
                         if frame >= 5 {
-                            times.push(start.elapsed().as_secs_f64() * 1000.0);
+                            times[i].push(start.elapsed().as_secs_f64() * 1000.0);
                         }
                     }
-                    let (median, worst) = median_worst(times);
+                }
+                for (i, (name, _, _)) in cases.iter().enumerate() {
+                    let ratios = times[i].iter().zip(&times[0]).map(|(t, b)| t / b).collect();
+                    let (ratio, _) = median_worst(ratios);
+                    let (median, worst) = median_worst(times[i].clone());
                     eprintln!(
-                        "{width}x{height} {shader} {name}{look}: median {median:.2} ms, worst {worst:.2} ms"
+                        "{width}x{height} {shader} {name}{look}: median {median:.2} ms, worst {worst:.2} ms, per frame {ratio:.3} × v29"
                     );
                 }
             }
