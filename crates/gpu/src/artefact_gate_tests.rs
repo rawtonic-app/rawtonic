@@ -2363,8 +2363,8 @@ fn hlsh_row(changes: &Value) -> bool {
 /// reads, rendered by tone version 29 — per read band every fourth row's
 /// pixels as (L*, a*, b*) of the edit, L* of the defaults (Z) and L* of the
 /// defaults at the row's Exposure (X), f32 little-endian (rows, W, 5) — and
-/// one JSON line per band in `index.jsonl` with the reference's L* profile,
-/// the edit's profile noise and the segments.
+/// one JSON line per band in `<row>_<chart>.index.jsonl` with the
+/// reference's L* profile, the edit's profile noise and the segments.
 #[allow(clippy::too_many_arguments)]
 fn dump_hlsh(
     dir: &str,
@@ -2409,13 +2409,10 @@ fn dump_hlsh(
         .unwrap();
         index.push('\n');
     }
-    use std::io::Write as _;
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(std::path::Path::new(dir).join("index.jsonl"))
-        .and_then(|mut f| f.write_all(index.as_bytes()))
-        .unwrap();
+    // One index per row and chart, written as the band files are (never
+    // appended to or replacing a file).
+    let file = format!("{row} {}.index.jsonl", chart.name).replace(['/', ' ', ','], "_");
+    write_new(&std::path::Path::new(dir).join(file), index.as_bytes());
 }
 
 /// Whether a row's tool reached what the gate measures it on: each

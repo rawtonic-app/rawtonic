@@ -3014,6 +3014,20 @@ fn ensure_preview_tone_proxy(
             _ => None,
         }
     };
+    // A drag frame with no guard step measured yet (the first drag on the
+    // photo) takes the whole correction for now and leaves the guard search
+    // (a larger proxy, two probe renders and the CPU guards) to the settled
+    // frame, so the drag starts at once.
+    let defer_guard = is_interactive && wants_guard;
+    let (key, wants_guard) = if defer_guard {
+        adjustments.uniforms.highlights_shadows = [1.0, 1.0, 0.0, 0.0];
+        (rawtonic_gpu::tone_proxy::measures_key(adjustments), false)
+    } else {
+        (key, wants_guard)
+    };
+    if !rawtonic_gpu::tone_proxy::needs_proxy(&adjustments.uniforms) {
+        return Ok(());
+    }
     let mut images = existing_images
         .unwrap_or_else(|| rawtonic_gpu::tone_proxy::ProxyImages::of(base_image, wants_guard));
     if wants_guard && images.guard.is_none() {

@@ -460,14 +460,18 @@ pub const GUARD_SEARCH_STEPS: usize = 2;
 /// falsi narrow it around the margin's zero, and the step is taken where the
 /// margin, linear between the last steps that keep and break the guards,
 /// reaches it (if it keeps them there; else once more from the narrower
-/// interval, then the last step that kept them). Each
-/// estimate moves continuously with the margins, also where a step changes
-/// sides: a guard step takes five margins at most (the guard's cost per
-/// edit). The study took the largest of eight fixed
-/// steps (1, 0.85 … 0.1, 0): a small change of the photo's measures could
-/// move that a whole step, and the photo gate's series rule saw renders of
-/// one photo jump by up to 3 L* (HLSH7). The margin is continuous in the
-/// step and the photo, and so is this step.
+/// interval, then the last step that kept them): a guard step takes five
+/// margins at most (the guard's cost per edit). The study took the largest
+/// of eight fixed steps (1, 0.85 … 0.1, 0): a small change of the photo's
+/// measures could move that a whole step, and the photo gate's series rule
+/// saw renders of one photo jump by up to 3 L* (HLSH7). This search follows
+/// the margins more closely, but the step is not continuous: an area counts
+/// as a spot only from a move of 5 dE00, so the margin jumps where one first
+/// counts, and there the search can fall back to an earlier step. Nearby
+/// Exposure values can then get steps apart (study emulation of the series
+/// rule, 82 photos: 12 jumps over 0.10 L*, the largest 1.95 → 3.24 L*; the
+/// photo gate's series column passes; notes:
+/// benchmark-results/hlsh9-2026-12-21).
 pub fn guard_step(proxy: &GuardProxy) -> f32 {
     let (w, h) = (proxy.width, proxy.height);
     let n = w * h;

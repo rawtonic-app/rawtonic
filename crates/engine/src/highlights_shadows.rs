@@ -27,8 +27,11 @@
 //! towards white), every linear sRGB channel stays within
 //! `[min(c, 0.0004), max(c, 0.98)]` of its value `c` (no new clipping),
 //! brightening raises a channel near white by at most the square of its
-//! room to white, so that smaller copies of the photo clip no more either
-//! ([`rise_room`]), and it rolls off towards white ([`limit_q`], [`apply`]).
+//! room to white, so that smaller copies of the photo clip little more
+//! (blocks that average clipped pixels with ones raised to that top can
+//! still tip over: +0.04 % of a 5× reduced test chart, at most 0.04
+//! percentage points on the study photos at 1200 px; [`rise_room`]), and it
+//! rolls off towards white ([`limit_q`], [`apply`]).
 //!
 //! Two per-photo guards, measured once per edit on a downsampled proxy
 //! (`highlights_shadows_guard`), scale `q` down where the correction would
@@ -346,7 +349,9 @@ pub const APPLY_STEPS: usize = 10;
 /// an L* tipped them over it although no full-size pixel newly clipped
 /// (HLSH8: 3000 blocks of one photo moved from 0.995 to 0.996). With the
 /// square a block whose unclipped pixels have room `r` gains at most `r`
-/// times its own room, at every scale: near white nothing. As a function of
+/// times its own room, at every scale: near white little, though a block
+/// right below the clip level can still tip over (+0.04 % of a 5× reduced
+/// test chart, `hlsh_v30_keep_clipping_of_a_reduced_copy`). As a function of
 /// the pixel alone, increasing in `e` where it binds, it keeps the order of
 /// neighbouring tones (draws no rims).
 pub fn rise_room(e: f32) -> f32 {

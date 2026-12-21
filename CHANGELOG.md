@@ -4,7 +4,7 @@
 
 ### Changes to existing edits
 
-Older edits may look slightly different: lowered Highlights and raised Shadows on RAW photos now follow Camera Raw more closely, most of all after a big Exposure change.
+Older edits keep their look: lowered Highlights and raised Shadows on RAW photos follow Camera Raw more closely, most of all after a big Exposure change, on new edits only.
 
 ## 0.1.0-beta.4 — 2026-12-17
 

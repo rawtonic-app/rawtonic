@@ -5423,6 +5423,12 @@ pub struct PreparedAdjustments {
     /// What a drag's display frame may approximate (G76/GRN3); never set
     /// for an export or a settled frame.
     pub drag_effects: DragEffects,
+    /// Each layer's opacity (0 … 1, by `uniforms.mask_adjustments` index):
+    /// the most of its sliders any pixel gets. Tone version 30's guard probe,
+    /// which has no masks, takes a layer's lowered Highlights and raised
+    /// Shadows times it (gpu `tone_proxy::build_guard_adjustments`). `None`:
+    /// not known, every layer at full strength.
+    pub layer_opacity: Option<std::sync::Arc<[f32; MAX_MASKS]>>,
 }
 
 /// A render source's place in the photograph it is a region of
@@ -5502,6 +5508,7 @@ impl From<AllAdjustments> for PreparedAdjustments {
             photo_placement: None,
             flare_samples: None,
             drag_effects: DragEffects::default(),
+            layer_opacity: None,
         }
     }
 }
@@ -7504,7 +7511,7 @@ pub fn get_all_adjustments_from_json(
             .iter()
             .filter(|mask| mask.produces_bitmap())
             .take(MAX_MASKS)
-            .map(|mask| mask.adjustments()),
+            .map(|mask| (mask.adjustments(), mask.opacity)),
     )
 }
 
@@ -7574,7 +7581,12 @@ pub fn get_all_adjustments_with_masks(
             .iter()
             .filter(|mask| mask.produces_bitmap())
             .take(MAX_MASKS)
-            .map(|mask| rawtonic_recipe::masks::resolve_local(StoredRef::new(&mask.adjustments))),
+            .map(|mask| {
+                (
+                    rawtonic_recipe::masks::resolve_local(StoredRef::new(&mask.adjustments)),
+                    mask.opacity,
+                )
+            }),
     )
 }
 
@@ -7582,7 +7594,8 @@ fn get_all_adjustments_with_locals<'a>(
     js_adjustments: &Value,
     mut global: GlobalAdjustments,
     versions: &RecipeVersions,
-    local_adjustments: impl Iterator<Item = rawtonic_recipe::masks::LocalAdjustments<'a>>,
+    // Each layer's local adjustments and its opacity (0 … 100).
+    local_adjustments: impl Iterator<Item = (rawtonic_recipe::masks::LocalAdjustments<'a>, f32)>,
 ) -> PreparedAdjustments {
     let (depth_key, relight_surface) = crate::relight::prepare_depth(js_adjustments);
     let ([pattern_low, pattern_high], relight_patterns) =
@@ -7605,8 +7618,14 @@ fn get_all_adjustments_with_locals<'a>(
     }
     let mut mask_adjustments = [MaskAdjustments::default(); MAX_MASKS];
     let mut mask_count = 0;
+    let mut layer_opacity = [1.0f32; MAX_MASKS];
 
-    for (i, local) in local_adjustments.enumerate() {
+    for (i, (local, opacity)) in local_adjustments.enumerate() {
+        layer_opacity[i] = if opacity.is_finite() {
+            (opacity / 100.0).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
         mask_adjustments[i] = get_mask_adjustments(
             &local,
             global.tonemapper_mode,
@@ -7642,6 +7661,7 @@ fn get_all_adjustments_with_locals<'a>(
         photo_placement: None,
         flare_samples: None,
         drag_effects: DragEffects::default(),
+        layer_opacity: Some(std::sync::Arc::new(layer_opacity)),
         uniforms: Box::new(AllAdjustments {
             global,
             mask_adjustments,

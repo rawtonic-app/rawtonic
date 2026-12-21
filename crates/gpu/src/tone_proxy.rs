@@ -167,12 +167,22 @@ pub fn build_guard_adjustments(
     probe.drag_effects = Default::default();
     let u = &mut *probe.uniforms;
     // The proxy has no masks: a layer's lowered Highlights or raised Shadows
-    // count as if on the whole photo at the layer's full strength (the
-    // strongest layer's on top of the photo's own), so the guard judges at
-    // least the correction any part of the photo gets.
+    // count as if on the whole photo at the layer's opacity, the most any
+    // pixel gets of it (the strongest layer's on top of the photo's own), so
+    // the guard judges at least the correction any part of the photo gets
+    // and a layer at 0 % changes nothing.
     let layers = &u.mask_adjustments[..(u.mask_count as usize).min(u.mask_adjustments.len())];
-    let lowest = layers.iter().map(|m| m.highlights).fold(0.0f32, f32::min);
-    let highest = layers.iter().map(|m| m.shadows).fold(0.0f32, f32::max);
+    let opacity = |i: usize| adjustments.layer_opacity.as_ref().map_or(1.0, |o| o[i]);
+    let lowest = layers
+        .iter()
+        .enumerate()
+        .map(|(i, m)| m.highlights * opacity(i))
+        .fold(0.0f32, f32::min);
+    let highest = layers
+        .iter()
+        .enumerate()
+        .map(|(i, m)| m.shadows * opacity(i))
+        .fold(0.0f32, f32::max);
     u.global.highlights = (u.global.highlights + lowest).max(-GUARD_SLIDER_REACH);
     u.global.shadows = (u.global.shadows + highest).min(GUARD_SLIDER_REACH);
     u.mask_count = 0;
@@ -599,6 +609,28 @@ mod tests {
         assert_eq!(g.highlights, -GUARD_SLIDER_REACH);
         assert_eq!(g.shadows, 0.6);
         assert_eq!(g.output_space[3], HLSH_GUARD_PROBE);
+    }
+
+    #[test]
+    fn the_guard_probe_takes_a_layer_by_its_opacity() {
+        let layer = |opacity: f64| {
+            json!({"masks": [{"id": "a", "name": "A", "visible": true, "invert": false,
+                "opacity": opacity, "adjustments": {"highlights": -100, "shadows": 100},
+                "subMasks": [{"id": "s", "type": "all", "mode": "additive", "visible": true,
+                    "invert": false, "opacity": 100, "parameters": {}}]}]})
+        };
+        let probe = |recipe: serde_json::Value| {
+            let adjustments = get_all_adjustments_from_json(&recipe, true, Some(2));
+            assert_eq!(adjustments.uniforms.mask_count, 1);
+            let g = build_guard_adjustments(&adjustments, 0).uniforms.global;
+            (g.highlights, g.shadows)
+        };
+        // A layer at 0 % renders nothing, so the guard sees the photo alone.
+        assert_eq!(probe(layer(0.0)), (0.0, 0.0));
+        let (full_h, full_s) = probe(layer(100.0));
+        assert!(full_h < 0.0 && full_s > 0.0, "{full_h} {full_s}");
+        let (half_h, half_s) = probe(layer(50.0));
+        assert!((half_h - full_h / 2.0).abs() < 1e-6 && (half_s - full_s / 2.0).abs() < 1e-6);
     }
 
     #[test]

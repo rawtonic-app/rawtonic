@@ -3090,9 +3090,9 @@ fn hlsh_v30_default_display(pre_tone: vec3<f32>, is_raw: u32) -> vec3<f32> {
 // own value, or higher up to 0.98 (no new clipping) and e + r min(r, 1/2)
 // with r = 1 − e, near white the square of its room to white (engine
 // `rise_room`, `channel_top`, HLSH9): blocks of a smaller copy that sit
-// just below the clip level beside clipped pixels stay below it, at every
-// scale, and as a function of the pixel alone it keeps the order of
-// neighbouring tones (no rims).
+// just below the clip level beside clipped pixels mostly stay below it, at
+// every scale (a few right at it can tip over), and as a function of the
+// pixel alone it keeps the order of neighbouring tones (no rims).
 fn hlsh_v30_top(e: vec3<f32>, lin: vec3<f32>) -> vec3<f32> {
     let r = vec3<f32>(1.0) - e;
     return max(lin, min(srgb_to_linear(e + r * min(r, vec3<f32>(0.5))), vec3<f32>(0.98)));
