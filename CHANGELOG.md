@@ -2,9 +2,45 @@
 
 ## Unreleased
 
+## 0.1.0-beta.5 — 2026-12-21
+
+On a new RAW edit, lift Shadows to see into dark areas without brightening the midtones as much. Lower Highlights to bring back detail in bright areas. Raise Whites to turn pale snow or a light background white.
+
 ### Changes to existing edits
 
-Older edits keep their look: lowered Highlights and raised Shadows on RAW photos follow Camera Raw more closely, most of all after a big Exposure change, on new edits only.
+The new slider behaviour applies to new RAW edits. Edits saved in beta.4 keep their look, though individual pixels may differ slightly on Macs running macOS 15 or later.
+
+### Highlights
+
+- On new RAW edits, lowering Highlights and raising Shadows now look closer to Camera Raw: Shadows +100 no longer makes the midtones too bright, Highlights −100 reaches further into the midtones, and after raising Exposure on a bright photo Highlights hold back less. Highlights −100 leaves less of a milky veil, though not none. Existing edits keep their look.
+
+- Raised Whites and lowered Blacks on new RAW edits now adapt to each photo's brightest and darkest tones and act after Exposure, Highlights and Shadows, so they lift areas those sliders already brightened less. In our measurements against Camera Raw, Whites and Blacks on their own keep the midtones closer to it, and Whites +100 on dark photos goes much further towards Camera Raw's result than before, though not all the way. Existing edits keep their look.
+
+- Whites +100 turns a bright photo's near-white areas, such as a pale sky, snow or a light background, white again, as Camera Raw does, instead of leaving them light grey; at lower Whites they come closer to white than before, and a small bright subject in a dark photo, such as the moon, keeps its detail. Edits made since the previous change to Whites may look slightly brighter in their highlights.
+
+### Fixes
+
+- Develop retries a preview or saved thumbnail that unexpectedly turns black after raising Exposure.
+
+- On Macs with macOS 15 or later, the photo processing is now compiled so that invalid in-between values (such as zero divided by zero) are kept instead of being optimised away by the graphics driver. This may help against the black preview with coloured blocks reported on an M1 Mac after changing Exposure on dark photos. Photos can look very slightly different in single pixels.
+
+### Known gaps
+
+- On an M1 Mac, changing Exposure on dark photos could turn the preview into black blocks. We have yet to confirm the fix on an M1.
+- After raising Exposure by two stops, lowering Highlights may still leave bright areas too light. Check for small shifts in brightness across a series.
+- Check bright edges and small spots where masks overlap. With strong Highlights and Shadows adjustments, the preview can be slower when the whole photo fits on screen.
+- Highlights at −100 can leave a milky veil. Ease the slider back if you see it.
+- Deep blue stage lights can look greenish. Strong adjustments can leave blue fringes around lights.
+- Raising Shadows all the way can leave a halo around bright lights.
+- Relight can leave a grey patch on a cheek. Turn Original light all the way up.
+- On one Windows laptop at 200% scaling, the second window could stay black. Compare photos in the main window.
+- On slower Windows laptops, selecting a subject can take time. Select objects before starting an export.
+- Batch edits from alpha.12 or earlier can keep older noise settings in deep blues. Reset noise reduction to update them.
+- Convert HE and HE\*, X3F, GPR, pixel-shift ARQ, some lossy DNGs and some action camera RAWs first.
+- Imported HDR settings are kept. You see and export photos in standard dynamic range.
+- For prints that need a printer or paper profile, export to your print software.
+- Some PCs with Intel graphics have trouble starting on Windows or Linux. Editing on older Intel graphics on Linux has had limited testing.
+- The Intel Mac version is experimental. It has only been tested under Rosetta.
 
 ## 0.1.0-beta.4 — 2026-12-17
 
