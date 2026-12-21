@@ -1430,7 +1430,10 @@ pub(crate) mod tests {
             "one pass {}, main {}, terms {}, finish {}",
             sizes[0], sizes[1], sizes[2], sizes[3]
         );
-        assert!(sizes[1] * 3 < sizes[0] * 2 && sizes[2] < sizes[1] / 2 && sizes[3] < sizes[1]);
+        // The main pass leaves out at least 30 % of the one pass (about a
+        // third: code both passes share, such as tone version 30's, moves the
+        // ratio without changing what the split saves).
+        assert!(sizes[1] * 10 < sizes[0] * 7 && sizes[2] < sizes[1] / 2 && sizes[3] < sizes[1]);
         // The finish pass reads the stored colour, the views and what grain
         // and the output's end need (gpu_processing `effect_passes`).
         assert_eq!(bindings(&finish), [0, 1, 2, 16, 25, 27, 28, 33]);
