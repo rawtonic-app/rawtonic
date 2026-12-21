@@ -1,6 +1,6 @@
 //! The two per-photo guards of tone version 30's Highlights/Shadows
-//! correction (`highlights_shadows`, model H5 of study HLSH5; notes:
-//! benchmark-results/hlsh5-2026-12-20, `py/evalm.py` `combined_guard`).
+//! correction (`highlights_shadows`, model H7; the guards of study HLSH5,
+//! notes: benchmark-results/hlsh5-2026-12-20, `py/evalm.py` `combined_guard`).
 //!
 //! Both need no reference. On a proxy of the whole photo (the renderer's
 //! 1200 px rendering of the edit with the correction off, with its default

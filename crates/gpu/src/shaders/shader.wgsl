@@ -2979,8 +2979,8 @@ fn whites_blacks_v29(rgb: vec3<f32>, change: vec3<f32>, sliders: vec2<f32>) -> v
 }
 
 // Tone version 30: lowered Highlights and raised Shadows on the RAW look,
-// model H5 (engine highlights_shadows.rs; notes:
-// benchmark-results/hlsh5-2026-12-20). A correction q of the finished
+// model H7 (engine highlights_shadows.rs; notes:
+// benchmark-results/hlsh7-2026-12-21). A correction q of the finished
 // colour's L* (a*, b* kept) from Z (the photo's default L* at Exposure 0,
 // `hlsh_v30_z`), X (its default L* at the edit's Exposure, `hlsh_v30_x`)
 // and U (the edit's L* as tone version 29 finishes it): per component
@@ -2989,21 +2989,21 @@ fn whites_blacks_v29(rgb: vec3<f32>, change: vec3<f32>, sliders: vec2<f32>) -> v
 // …, 100. `HLSH_TABLES` holds the eight coefficients per component and
 // anchor, their strengths folded in (engine `TABLES` × `STRENGTH`).
 const HLSH_TABLES = array<f32, 120>(
-    -0.855742, -0.2898842, -0.24805287, -1.716031, -4.7329497, -7.5085506, 0.14999714, -0.09878393,
-    -0.50613755, -1.7419918, -2.9778066, -4.8983216, -6.413311, -6.4127417, -2.3978097, 0.19656427,
-    -0.2748006, -1.1150595, -1.962673, -1.7615542, -0.234565, 0.092781655, -0.32644004, 0.32644004,
-    1.3051327, 0.53871864, 2.2261684, 3.2764642, 1.9849982, 2.1251583, -3.3478632, 4.189705,
-    5.1601114, 7.055971, 9.294736, 5.558, 4.297135, 1.9364179, -4.7154956, 7.9310513,
-    0.815331, 1.334303, -0.1289436, -1.123233, -2.2248235, -0.4283785, -0.7863996, 1.7590753,
-    3.4228818, -0.31554195, -3.234756, -2.5783637, 0.67297953, 0.16580264, 0.080875754, -6.6680326,
-    1.742565, -3.0360258, -1.1959339, 1.0026054, 1.3563395, 0.622843, -0.89354235, 0.89354235,
-    -6.12, 1.85, 5.45, 4.42, 2.37, 0.07, -3.02, -8.16,
-    9.329275, 8.72086, 5.2690578, 2.6606917, 1.1968262, 0.55123675, -1.1494313, 2.6459887,
-    -0.633906, -0.6627289, -1.6478169, -2.970369, -4.0550103, -4.971195, -1.1881258, 0.105745345,
-    1.9786651, 0.6031088, -2.336887, -4.293994, -4.061126, -1.1232398, 1.2358391, -0.8245152,
-    1.2038747, -1.0502214, -0.7472046, -0.23421815, 0.0627648, 0.28399232, -1.9080578, 1.9080578,
-    5.810817, 3.997926, 4.880914, 3.7100897, 1.7219449, 4.5578494, -0.055440407, 5.9659915,
-    19.173653, 16.243847, 12.961568, 8.356052, 5.7007666, 2.7051282, -4.318607, 5.192678
+    -0.4420401, -1.2534142, -2.0937207, -2.4361062, -3.8035278, -2.924134, -0.6110513, 1.118611,
+    -0.16528322, -2.4312236, -3.566553, -4.7138476, -4.765879, -2.5223894, -2.8890448, -2.4320238,
+    -0.2828442, -0.54817224, -1.2458444, -0.85827893, -0.34989858, 0.45491913, -0.19878238, 0.19878238,
+    0.8152989, 0.45019305, 2.0111494, 3.0741522, 1.3680768, 3.5466497, -2.7984626, 4.524199,
+    1.4006264, 3.9167666, 4.8800955, 2.7098536, 2.5970843, 6.8365927, -2.5888352, 5.1721416,
+    0.7032024, 0.005112854, -0.93634105, -1.6040742, -2.2684822, 0.39575028, -0.64314467, -0.8115038,
+    1.4437587, -0.82278603, -1.1639116, -0.82360065, 1.0387088, 0.10760316, 0.3302007, -3.2905765,
+    -2.1285732, -3.4558072, -2.4937522, 0.45629674, 1.0851167, 0.56193566, -0.12678103, 0.12678103,
+    -3.6599557, -0.64113516, 0.43584612, 1.4129245, 0.71368843, 0.08764494, -0.09571634, -2.6421967,
+    2.3241596, 3.9938478, 3.715666, 2.898149, 2.0158355, 0.85956985, -1.3856877, -0.8343967,
+    -2.695735, -0.7904587, -1.3026092, -1.7146527, -1.5334927, -2.2287683, -0.24631211, 0.19838059,
+    -0.80757177, -1.6733649, -2.6683104, -2.5788062, -2.2928843, -1.8228004, -0.82123065, -1.232709,
+    -1.4332733, 0.45410022, -0.37064534, 0.029691942, 0.6436117, 1.6529452, -1.2678795, 1.2678795,
+    3.3396761, 1.2334806, -1.101937, -0.18935676, 0.8116175, 5.479782, 2.2751262, 7.22061,
+    9.125531, 7.6336823, 5.7040825, 5.1298847, 6.3929267, 5.869222, -2.6187434, 3.496627
 );
 // CIE Y of linear sRGB (the photo gate's L*, engine `to_lab`).
 const HLSH_Y = vec3<f32>(0.2126729, 0.7151522, 0.0721750);
@@ -3105,6 +3105,9 @@ fn hlsh_v30_neighbourhood(blurred: vec3<f32>, t_exposure: f32, t_temperature: f3
 
 // sRGB of the correction's channel bound 0.98 (linear).
 const HLSH_TOP: f32 = 0.991070;
+// The level a reduced copy's channel must stay below: just under the photo
+// gate's clip level 0.996 (sRGB).
+const HLSH_CLIP: f32 = 0.995;
 
 // The linear channel bound of a brightening correction (HLSH7) from the
 // pixel's default display colour `own` and its neighbourhood's `near` at
@@ -3113,16 +3116,16 @@ const HLSH_TOP: f32 = 0.991070;
 // bound tips the average over the clip level although no full-size pixel
 // newly clips. Taking the neighbourhood as clipped pixels (share f) and
 // pixels like this one, f = (near − own) / (1 − own) per channel, the
-// average stays at the bound if the pixel stays at (TOP − f) / (1 − f);
-// with a neighbourhood no brighter than the pixel that is the bound
-// itself. The neighbourhood scales with the photo, so the full size and
-// smaller renders agree.
+// average stays below `HLSH_CLIP` if the pixel stays below
+// (HLSH_CLIP − f) / (1 − f); with a neighbourhood no brighter than the pixel
+// the bound is 0.98. The neighbourhood scales with the photo, so the full
+// size and smaller renders agree.
 fn hlsh_v30_bound(own: vec3<f32>, near: vec3<f32>) -> vec3<f32> {
     let v = clamp(own, vec3<f32>(0.0), vec3<f32>(1.0));
     let m = clamp(near, vec3<f32>(0.0), vec3<f32>(1.0));
     let f = clamp((m - v) / max(vec3<f32>(1.0) - v, vec3<f32>(1e-4)), vec3<f32>(0.0), vec3<f32>(1.0));
-    let b = clamp((vec3<f32>(HLSH_TOP) - f) / max(vec3<f32>(1.0) - f, vec3<f32>(1e-4)), vec3<f32>(0.0), vec3<f32>(HLSH_TOP));
-    return select(srgb_to_linear(b), vec3<f32>(0.98), f <= vec3<f32>(0.0));
+    let b = clamp((vec3<f32>(HLSH_CLIP) - f) / max(vec3<f32>(1.0) - f, vec3<f32>(1e-4)), vec3<f32>(0.0), vec3<f32>(HLSH_TOP));
+    return select(srgb_to_linear(b), vec3<f32>(0.98), b >= vec3<f32>(HLSH_TOP));
 }
 
 // The correction (L*) before its limits (engine `coefficients` and
@@ -3196,14 +3199,42 @@ var<private> hlsh_q: f32 = 0.0;
 // The pixel's linear channel bound (`hlsh_v30_bound`; `main` sets it).
 var<private> hlsh_hi: vec3<f32> = vec3<f32>(0.98);
 
+// How much of a brightening correction (L*) the neighbourhood's channel
+// bound may take away (`hlsh_v30_apply`): half the artefact gate's rim
+// limit (1 L*), so the bound draws no dark rim beside bright areas, while
+// near white, where one L* spans few codes, it still keeps a pixel clear
+// of the clip level.
+const HLSH_NEAR_GIVE: f32 = 100.0;
+
+// The largest share (1, or halved towards 0 ten times) of the move by `q`
+// that keeps every linear channel of `lab` within [lo, hi].
+fn hlsh_v30_share(lab: vec3<f32>, q: f32, lo: vec3<f32>, hi: vec3<f32>) -> f32 {
+    let moved = hlsh_v30_lin(lab + vec3<f32>(q, 0.0, 0.0));
+    if (all(moved >= lo) && all(moved <= hi)) {
+        return 1.0;
+    }
+    var lo_t = 0.0;
+    var hi_t = 1.0;
+    for (var i = 0u; i < 10u; i = i + 1u) {
+        let mid = (lo_t + hi_t) * 0.5;
+        let n = hlsh_v30_lin(lab + vec3<f32>(mid * q, 0.0, 0.0));
+        if (any(n < lo) || any(n > hi)) {
+            hi_t = mid;
+        } else {
+            lo_t = mid;
+        }
+    }
+    return lo_t;
+}
+
 // The display colour `rgb` with its L* moved by `hlsh_q` (limited by
 // `hlsh_v30_limit`), a* and b* kept, every linear channel within
-// [min(c, 0.0004), max(c, hi)] of its value c, hi the pixel's bound
-// `hlsh_hi` (0.98, lower beside brighter neighbours: `hlsh_v30_bound`):
-// where the whole correction would leave that range it is halved towards 0
-// ten times to the largest share that stays (engine `apply`, which keeps
-// 0.98). Channels beyond the sRGB cube are
-// carried over (`carry_beyond_srgb`).
+// [min(c, 0.0004), max(c, 0.98)] of its value c: where the whole
+// correction would leave that range it is halved towards 0 ten times to the
+// largest share that stays (engine `apply`). Beside brighter neighbours a
+// brightening correction keeps its channels below the lower bound `hlsh_hi`
+// (`hlsh_v30_bound`) as far as that takes away at most `HLSH_NEAR_GIVE`
+// L*. Channels beyond the sRGB cube are carried over (`carry_beyond_srgb`).
 fn hlsh_v30_apply(rgb: vec3<f32>) -> vec3<f32> {
     if (!HLSH_V30 || hlsh_q == 0.0) {
         return rgb;
@@ -3216,25 +3247,15 @@ fn hlsh_v30_apply(rgb: vec3<f32>) -> vec3<f32> {
         return rgb;
     }
     let lo = min(lin, vec3<f32>(0.0004)) - vec3<f32>(1e-6);
-    let hi = max(lin, hlsh_hi) + vec3<f32>(1e-6);
-    var moved = hlsh_v30_lin(lab + vec3<f32>(q, 0.0, 0.0));
-    if (any(moved < lo) || any(moved > hi)) {
-        var lo_t = 0.0;
-        var hi_t = 1.0;
-        for (var i = 0u; i < 10u; i = i + 1u) {
-            let mid = (lo_t + hi_t) * 0.5;
-            let n = hlsh_v30_lin(lab + vec3<f32>(mid * q, 0.0, 0.0));
-            if (any(n < lo) || any(n > hi)) {
-                hi_t = mid;
-            } else {
-                lo_t = mid;
-            }
-        }
-        if (lo_t <= 0.0) {
-            return rgb;
-        }
-        moved = hlsh_v30_lin(lab + vec3<f32>(lo_t * q, 0.0, 0.0));
+    var t = hlsh_v30_share(lab, q, lo, max(lin, vec3<f32>(0.98)) + vec3<f32>(1e-6));
+    if (q > 0.0 && any(hlsh_hi < vec3<f32>(0.98))) {
+        let near = hlsh_v30_share(lab, q, lo, max(lin, hlsh_hi) + vec3<f32>(1e-6));
+        t = max(near, t - HLSH_NEAR_GIVE / q);
     }
+    if (t <= 0.0) {
+        return rgb;
+    }
+    let moved = hlsh_v30_lin(lab + vec3<f32>(t * q, 0.0, 0.0));
     return carry_beyond_srgb(rgb, clipped, linear_to_srgb(clamp(moved, vec3<f32>(0.0), vec3<f32>(1.0))));
 }
 
