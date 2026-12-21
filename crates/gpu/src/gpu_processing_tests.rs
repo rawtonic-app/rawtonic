@@ -16716,6 +16716,52 @@ fn hlsh_v30_guard_judges_a_layer_correction() {
     assert_eq!(step(0.0, Some(-100.0)), whole);
 }
 
+/// The tone proxy probes' variants compiled without the processor
+/// (`missing_probe_variants`, SLOW1) are the ones their renders take: a
+/// processor that measured with its own compiles lacks none of them
+/// afterwards, and the measures through the variants compiled apart equal
+/// its own.
+#[test]
+#[ignore = "requires a native GPU; tone proxy probe variants compiled without the processor"]
+fn tone_proxy_probe_variants_compiled_apart_are_the_renders_own() {
+    let context = context();
+    let (width, height) = (1200u32, 800u32);
+    let pixels: Vec<f32> = (0..width * height)
+        .flat_map(|i| {
+            let (x, y) = (i % width, i / width);
+            let level = (2.0f32).powf(-7.0 + 9.0 * (x as f32 / width as f32))
+                * if (y / 80) % 2 == 0 { 1.0 } else { 0.5 };
+            [level, level * 0.9, level * 1.1]
+        })
+        .collect();
+    let image =
+        DynamicImage::ImageRgb32F(image::Rgb32FImage::from_raw(width, height, pixels).unwrap());
+    let images = crate::tone_proxy::ProxyImages::of(&image, true);
+    for recipe in [
+        json!({ "toneVersion": 30, "highlights": -60, "shadows": 40, "whites": 20, "blacks": -15 }),
+        json!({ "toneVersion": 30, "whites": 30, "clarity": -20 }),
+        json!({ "toneVersion": 30, "exposure": 1.0, "shadows": 50, "structure": 30 }),
+    ] {
+        let adjustments = raw_look_adjustments(&recipe, (3, 2.0));
+        let own = GpuProcessor::new(context.clone(), width, height).unwrap();
+        assert!(
+            !own.missing_probe_variants(&adjustments).is_empty(),
+            "{recipe}"
+        );
+        let measured = own
+            .measure_tone_proxy_on_cpu_image(&image, &adjustments)
+            .unwrap();
+        assert!(
+            own.missing_probe_variants(&adjustments).is_empty(),
+            "{recipe}"
+        );
+        let slot = GpuProcessorSlot::new(None);
+        let apart =
+            measure_tone_proxy_for_image(&context, &slot, &images, &adjustments, "test").unwrap();
+        assert_eq!(apart, measured, "{recipe}");
+    }
+}
+
 /// Tone version 30's guard probe reads the edit before the correction: its
 /// first pass is version 29's render of the edit with the default L* as
 /// alpha, its second the correction the render takes; a guard step of 0
