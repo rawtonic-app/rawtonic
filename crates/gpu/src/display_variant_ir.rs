@@ -593,7 +593,19 @@ fn with_tone_split(source: &str) -> Option<String> {
         EFFECT_TERMS_MAIN_END,
         &format!("    }}\n    }}\n{EFFECT_TERMS_MAIN_END}"),
     );
+    // SLIDEFAST2 ceiling probe (scratch): `SF2_CACHED_X` reads tone version
+    // 30's X from a texture instead of computing it (the cost of a cached X).
+    const SF2_X: &str =
+        "            let x = hlsh_v30_lstar(hlsh_v30_default_display(hlsh_pre_tone, is_raw));\n";
+    if source.matches(SF2_X).count() == 1 {
+        source = source.replacen(
+            SF2_X,
+            "            var x = 0.0;\n            if (SF2_CACHED_X) {\n                x = mix(u, textureLoad(split_in1, id.xy, 0).a, 0.001);\n            } else {\n                x = hlsh_v30_lstar(hlsh_v30_default_display(hlsh_pre_tone, is_raw));\n            }\n",
+            1,
+        );
+    }
     source.push_str(TONE_SPLIT_DECLARATIONS);
+    source.push_str("override SF2_CACHED_X: bool = false;\n");
     Some(source)
 }
 

@@ -34,6 +34,10 @@ mod compile_probe;
 #[path = "gpu_processing_tests.rs"]
 mod preview_tests;
 
+#[cfg(test)]
+#[path = "slidefast2_probe.rs"]
+mod slidefast2_probe;
+
 #[path = "frame_completion.rs"]
 mod frame_completion;
 pub use frame_completion::FrameCompletions;
@@ -62,6 +66,25 @@ mod fit_lanczos;
 #[path = "tone_split.rs"]
 mod tone_split;
 pub(crate) use tone_split::ToneSplitParts;
+
+/// SLIDEFAST2 ceiling probe (scratch instrumentation, tests only): how many
+/// of a split main pass's parts a frame skips (0, 1 or 2).
+#[cfg(test)]
+pub(crate) static SF2_SKIP_SPLIT: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+/// SLIDEFAST2: the display variant every frame renders with (`usize::MAX`:
+/// the normal choice).
+#[cfg(test)]
+pub(crate) static SF2_FORCE_FEATURES: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(usize::MAX);
+/// SLIDEFAST2: main passes compiled while set read tone version 30's X from
+/// a texture instead of computing it (a cached X's cost).
+#[cfg(test)]
+pub(crate) static SF2_PARTS_RUN: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+#[cfg(test)]
+pub(crate) static SF2_CACHED_X: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 #[path = "frame_supersession.rs"]
 mod frame_supersession;
 pub use frame_supersession::{
@@ -11744,6 +11767,29 @@ impl GpuProcessor {
         adjustments: &AllAdjustments,
         on_screen: bool,
     ) -> Result<(&wgpu::ComputePipeline, bool), String> {
+        // SLIDEFAST2 ceiling probe: the variant a frame renders with, forced
+        // (compiled here on first use; no idle compiles planned).
+        #[cfg(test)]
+        {
+            let forced = SF2_FORCE_FEATURES.load(std::sync::atomic::Ordering::Relaxed);
+            if forced != usize::MAX {
+                let pipeline = self.preview_pipelines[forced].get_or_init(|| {
+                    create_preview_pipeline(
+                        &self.context.device,
+                        &self.preview_shader,
+                        Some(&self.display_shader),
+                        &self.preview_layout,
+                        forced,
+                        true,
+                        true,
+                        false,
+                        false,
+                    )
+                    .unwrap()
+                });
+                return Ok((pipeline, true));
+            }
+        }
         let features = preview_features(adjustments);
         let idle = self.idle_compiles.as_ref().map(|owner| &owner.0);
         if on_screen && let Some(idle) = idle {
@@ -15526,7 +15572,15 @@ impl GpuProcessor {
                         1,
                     );
                 }
-                for (pipeline, bind_group) in split.iter().flatten() {
+                for (_part, (pipeline, bind_group)) in split.iter().flatten().enumerate() {
+                    // SLIDEFAST2 ceiling probe: a cached part is not dispatched
+                    // (its tile keeps the last frame's values).
+                    #[cfg(test)]
+                    if _part < SF2_SKIP_SPLIT.load(std::sync::atomic::Ordering::Relaxed) {
+                        continue;
+                    }
+                    #[cfg(test)]
+                    SF2_PARTS_RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let mut pass = main_encoder.begin_compute_pass(&Default::default());
                     pass.set_pipeline(pipeline);
                     pass.set_bind_group(0, bind_group, &[]);

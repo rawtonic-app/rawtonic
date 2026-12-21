@@ -135,7 +135,12 @@ impl ToneSplitParts {
         constants: &[(&str, f64)],
         compile_main: impl FnOnce(&[(&str, f64)]) -> Result<wgpu::ComputePipeline, String>,
     ) -> Result<wgpu::ComputePipeline, String> {
-        let main_constants = [constants, &[MAIN_CONSTANT][..]].concat();
+        #[allow(unused_mut)]
+        let mut main_constants = [constants, &[MAIN_CONSTANT][..]].concat();
+        #[cfg(test)]
+        if super::SF2_CACHED_X.load(std::sync::atomic::Ordering::Relaxed) {
+            main_constants.push(("SF2_CACHED_X", 1.0));
+        }
         let (main, parts) = std::thread::scope(|scope| {
             // Each part on a thread of its own: in a helper process (no
             // compile slot) all three compile at once; elsewhere the small
