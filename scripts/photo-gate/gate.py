@@ -21,6 +21,7 @@ import detail
 import logic
 import portrait
 import reference_sources
+import retention
 import series
 
 REPO = logic.HERE.parent.parent
@@ -754,7 +755,14 @@ def main():
     ap.add_argument("--split", default="val", choices=(*logic.GATED_SPLITS, *logic.FRESH_SPLITS),
                     help="val (default) or fresh for development, chk or fresh-check only for a final "
                          "candidate (logged)")
+    ap.add_argument("--no-prune", action="store_true", help="keep every old render set after this run")
+    ap.add_argument("--prune-dry-run", action="store_true",
+                    help="only list the render sets a passed run would remove or keep now; renders and deletes nothing")
     a = ap.parse_args()
+    if a.prune_dry_run:
+        if not a.refs:
+            ap.error("--prune-dry-run needs --refs")
+        return int(not clean_up(Path(a.refs).resolve(), dry_run=True))
     fresh = a.split in logic.FRESH_SPLITS
     manifest = logic.HERE
     if fresh:
@@ -891,6 +899,7 @@ def main():
     cli = snapshot_cli(Path(a.cli), refs) if a.cli else build_cli(src, refs)
     cli_sha = sha256_file(cli)
     rdir = render_set(refs, cli_sha, src, manifest)
+    hold(rdir)
     rdir.mkdir(parents=True, exist_ok=True)
     (rdir / "about.json").write_text(json.dumps({"commit": commit, "dirty": dirty, "cli_sha256": cli_sha}))
     base_dir = None
@@ -898,6 +907,7 @@ def main():
         ptr = refs / "baselines" / f"{baseline['commit']}.json"
         if ptr.exists():
             base_dir = refs / "renders" / json.loads(ptr.read_text())["renders"]
+            hold(base_dir)
         if base_dir is None or not base_dir.is_dir():
             print(f"photo-gate: FAIL: no renders of baseline {baseline['commit'][:12]} on this host; "
                   "run scripts/photo-gate.sh --rebuild-baseline once")
@@ -907,6 +917,7 @@ def main():
         acli = snapshot_cli(Path(a.against_cli), refs) if a.against_cli else build_cli(asrc, refs)
         acommit = git("rev-parse", "HEAD", cwd=asrc)
         base_dir = render_set(refs, sha256_file(acli), asrc, manifest)
+        hold(base_dir)
         base_dir.mkdir(parents=True, exist_ok=True)
         (base_dir / "about.json").write_text(json.dumps({"commit": acommit, "cli_sha256": sha256_file(acli)}))
         log(f"rendering the comparison checkout {asrc} ({acommit[:10]})")
@@ -919,6 +930,7 @@ def main():
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     run = refs / "runs" / f"{stamp}-{split}-{commit[:10]}{'-dirty' if dirty else ''}"
     (run / "crops").mkdir(parents=True)
+    (run / retention.RUN_MARKER).write_text(json.dumps({"renders": rdir.name, "baseline": base_dir and base_dir.name}))
     log(f"{split}: {len(ids)} photos, {len(run_edits)} photo x edits; CLI {cli_sha[:12]} ({commit[:10]}"
         f"{', uncommitted changes' if dirty else ''}); baseline {baseline['commit'][:10] if baseline else 'none'}")
     t0 = time.time()
@@ -969,6 +981,8 @@ def main():
         (refs / "baselines" / f"{commit}.json").write_text(json.dumps({"renders": rdir.name}))
         log(f"baseline {commit[:12]} rendered here; {len(mism)} of {len(results)} renders differ from the "
             "blessing host's (other GPU or driver rounding; windows compare against these renders)")
+        if not a.no_prune:
+            clean_up(source_root, rdir)
         return 0
     suite_failures, suite_notes = [], []
     if with_portrait:
@@ -1037,7 +1051,8 @@ def main():
         check_log(commit, baseline, shown or verdict, failures, results, path)   # BLESSED only once the baseline is written
         log(f"{split} run logged in scripts/photo-gate/{path.name}: commit it with the branch")
     log(f"{shown or verdict}: {len(failures)} failures, {len(warnings)} warnings; report {run / 'report.md'}")
-    prune(refs, rdir, base_dir)
+    if verdict == logic.PASS and not a.no_prune:
+        clean_up(source_root, rdir, base_dir)
     return logic.EXIT[verdict]
 
 
@@ -1144,22 +1159,23 @@ def remove_worktree(path):
         print(f"photo-gate: kept the rebuild worktree {path} (it has changes; remove it with git worktree remove)")
 
 
-def prune(refs, *current):
-    """Keep the renders of every blessed baseline, of this run and the four newest other builds (about 2 GB
-    each; comparisons between recent commits reuse them); drop older sets."""
-    keep = {d.name for d in current if d}
-    for p in (refs / "baselines").glob("*.json") if (refs / "baselines").exists() else []:
-        keep.add(json.loads(p.read_text())["renders"])
-    def is_render_set(d):   # only folders the gate made (about.json with the CLI hash), never anything else
-        try:
-            return "cli_sha256" in json.loads((d / "about.json").read_text())
-        except (OSError, ValueError):
-            return False
-    sets = sorted((d for d in (refs / "renders").iterdir()
-                   if d.is_dir() and d.name not in keep and is_render_set(d)),
-                  key=lambda d: d.stat().st_mtime, reverse=True)
-    for d in sets[4:]:
-        shutil.rmtree(d)
+def hold(rdir):
+    """Protect a render set of this run from the cleanup of other runs; trouble with the lock never stops a run."""
+    try:
+        retention.hold(rdir)
+    except OSError as e:
+        log(f"warn: {rdir.name} is not locked against another run's cleanup: {e}")
+
+
+def clean_up(refs, *current, dry_run=False):
+    """Remove old render sets (retention.py). The run's verdict stands whatever happens here; returns success."""
+    try:
+        commits = {json.loads(p.read_text())["commit"]
+                   for p in map(logic.baseline_path, (*logic.GATED_SPLITS, *logic.FRESH_SPLITS)) if p.exists()}
+        return retention.clean(refs, [d for d in current if d], commits, log, dry_run)
+    except Exception as e:
+        log(f"cleanup stopped, the run's result stands: {type(e).__name__}: {e}")
+        return False
 
 
 if __name__ == "__main__":
