@@ -559,8 +559,12 @@ impl EffectPasses {
             Some(tiles) if pass == Some(index) => &tiles[index].view,
             _ => &self.no_split_outputs[index].view,
         };
+        // The main pass reads the tile before the tone stage too (tone
+        // version 30's `hlsh_pre_tone`).
         let input = |index: usize| match tiles {
-            Some(tiles) if pass == Some(index + 1) => &tiles[index].view,
+            Some(tiles) if pass == Some(index + 1) || (index == 0 && pass == Some(2)) => {
+                &tiles[index].view
+            }
             _ => &self.no_split_input.view,
         };
         let entry = |binding, view| wgpu::BindGroupEntry {

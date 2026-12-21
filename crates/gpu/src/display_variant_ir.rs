@@ -501,7 +501,7 @@ const SPLIT_PART1_EDITS: [(&str, &str); 3] = [
     ),
 ];
 /// The first cut: right before the tone stage.
-const SPLIT_CUT1: &str = "    composite_rgb_linear = apply_centre_tonal_and_color(composite_rgb_linear, adjustments.global.centre, absolute_coord_i);\n    if (ENABLE_TONE) {\n";
+const SPLIT_CUT1: &str = "    composite_rgb_linear = apply_centre_tonal_and_color(composite_rgb_linear, adjustments.global.centre, absolute_coord_i);\n    hlsh_pre_tone = composite_rgb_linear;\n    if (ENABLE_TONE) {\n";
 /// The second cut: right after Highlights.
 const SPLIT_CUT2: &str = "    composite_rgb_linear = apply_color_calibration(composite_rgb_linear, adjustments.global.color_calibration);\n";
 
@@ -545,11 +545,23 @@ fn with_tone_split(source: &str) -> Option<String> {
     if !(start < cut1 && cut1 < cut2 && cut2 < source.find(EFFECT_TERMS_MAIN_END)?) {
         return None;
     }
+    // With tone version 30 (`HLSH_V30`) the main pass reads the tile
+    // before the tone stage too: its colour is the correction's X input
+    // (`hlsh_pre_tone`). (An `if` on the override, so variants without it
+    // compile none of it.)
     let load = |n: u32| {
+        let pre_tone = if n == 1 {
+            "hlsh_pre_tone = stored.rgb;\n        "
+        } else {
+            "if (HLSH_V30) {\n            \
+             hlsh_pre_tone = textureLoad(split_in1, id.xy, 0).rgb;\n        \
+             }\n        "
+        };
         format!(
             "    if (SPLIT_LOAD{n}) {{\n        \
              let stored = textureLoad(split_in{n}, id.xy, 0);\n        \
              composite_rgb_linear = stored.rgb;\n        \
+             {pre_tone}\
              sharpen_view_mask = split_mask(stored.a);\n        \
              wb_default_l = split_default_l(stored.a);\n    }}\n"
         )
@@ -1418,7 +1430,10 @@ pub(crate) mod tests {
             "one pass {}, main {}, terms {}, finish {}",
             sizes[0], sizes[1], sizes[2], sizes[3]
         );
-        assert!(sizes[1] * 3 < sizes[0] * 2 && sizes[2] < sizes[1] / 2 && sizes[3] < sizes[1]);
+        // The main pass leaves out at least 30 % of the one pass (about a
+        // third: code both passes share, such as tone version 30's, moves the
+        // ratio without changing what the split saves).
+        assert!(sizes[1] * 10 < sizes[0] * 7 && sizes[2] < sizes[1] / 2 && sizes[3] < sizes[1]);
         // The finish pass reads the stored colour, the views and what grain
         // and the output's end need (gpu_processing `effect_passes`).
         assert_eq!(bindings(&finish), [0, 1, 2, 16, 25, 27, 28, 33]);
@@ -1497,7 +1512,9 @@ pub(crate) mod tests {
         assert_eq!(split_bindings(&one), Vec::<u32>::new());
         assert_eq!(split_bindings(&before), [36]);
         assert_eq!(split_bindings(&tone), [37, 38]);
-        assert_eq!(split_bindings(&main), [39]);
+        // The main pass reads the tile before the tone stage too (tone
+        // version 30's X input, `hlsh_pre_tone`).
+        assert_eq!(split_bindings(&main), [37, 39]);
         // The scene shoulder and the post-look shoulder need the same
         // slider strength on opposite sides of the second split.
         for pass in [

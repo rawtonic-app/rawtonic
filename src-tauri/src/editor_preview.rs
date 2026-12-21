@@ -2941,23 +2941,37 @@ fn preview_tone_proxy_source(
     (Arc::clone(final_preview_base), base_preparation_key)
 }
 
-/// The open photograph's tone version 29 anchor source, downsampled
-/// (`rawtonic_gpu::tone_proxy`), and the anchors of its recent recipe
-/// states before Whites and Blacks.
+/// The open photograph's tone proxy source, downsampled
+/// (`rawtonic_gpu::tone_proxy::ProxyImages`), and the measures (tone
+/// version 29's anchors, tone version 30's guard step) of its recent recipe
+/// states.
 pub(crate) struct ToneProxySessionCache {
     base: std::sync::Weak<DynamicImage>,
     preparation_key: u64,
-    proxy_image: Arc<DynamicImage>,
-    entries: Vec<(u64, (f64, f64))>,
+    proxy_images: rawtonic_gpu::tone_proxy::ProxyImages,
+    entries: Vec<(u64, rawtonic_engine::image_processing::ToneProxyMeasures)>,
 }
 
-/// Builds tone version 29's Whites/Blacks tables of `adjustments` from the
-/// anchors of `base_image` (the whole photograph), measured once per
-/// recipe state before Whites and Blacks: dragging Whites, Blacks or a
-/// later control, panning or zooming to 100 % reuses them. A drag frame
-/// (`is_interactive`) of another state takes the latest anchors instead of
-/// a proxy render (about 15 ms on an M4 Pro, +54 % of a Fit frame); the
-/// settled frame measures its own.
+/// A drag frame's measures from those of earlier recipe states: the latest
+/// anchors and the latest guard step (any state's), so a drag never
+/// measures and the correction keeps its strength until the settled frame
+/// measures its own.
+fn drag_measures(
+    entries: &[(u64, rawtonic_engine::image_processing::ToneProxyMeasures)],
+) -> Option<rawtonic_engine::image_processing::ToneProxyMeasures> {
+    let &(_, latest) = entries.first()?;
+    Some(rawtonic_engine::image_processing::ToneProxyMeasures {
+        guard_step: entries.iter().find_map(|(_, m)| m.guard_step),
+        ..latest
+    })
+}
+
+/// Builds tone version 29's Whites/Blacks tables (and tone version 30's
+/// guard step) of `adjustments` from the tone proxy measures of
+/// `base_image` (the whole photograph), measured once per recipe state they
+/// depend on: dragging a later control, panning or zooming to 100 % reuses
+/// them. A drag frame (`is_interactive`) of another state takes the latest
+/// ones instead of measuring ([`drag_measures`]); the settled frame measures.
 #[allow(clippy::too_many_arguments)]
 fn ensure_preview_tone_proxy(
     context: &gpu_processing::GpuContext,
@@ -2971,11 +2985,10 @@ fn ensure_preview_tone_proxy(
     if !rawtonic_gpu::tone_proxy::needs_proxy(&adjustments.uniforms) {
         return Ok(());
     }
-    let key = rawtonic_gpu::tone_proxy::proxy_key(
-        &rawtonic_gpu::tone_proxy::build_proxy_adjustments(adjustments),
-    );
+    let key = rawtonic_gpu::tone_proxy::measures_key(adjustments);
+    let wants_guard = rawtonic_gpu::tone_proxy::needs_guard(&adjustments.uniforms);
     let base_weak = Arc::downgrade(base_image);
-    let existing_proxy = {
+    let existing_images = {
         let mut guard = develop
             .tone_proxy_cache
             .lock()
@@ -2984,25 +2997,55 @@ fn ensure_preview_tone_proxy(
             Some(cache)
                 if cache.preparation_key == preparation_key && cache.base.ptr_eq(&base_weak) =>
             {
-                if let Some((h, t)) = rawtonic_gpu::tone_proxy::get_entry(&mut cache.entries, key) {
-                    adjustments.uniforms.set_whites_blacks_anchors(h, t);
+                if let Some(measures) = rawtonic_gpu::tone_proxy::get_entry(&mut cache.entries, key)
+                {
+                    adjustments.uniforms.set_tone_proxy(measures);
                     return Ok(());
                 }
-                if let Some(&(_, (h, t))) = cache.entries.first().filter(|_| is_interactive) {
-                    adjustments.uniforms.set_whites_blacks_anchors(h, t);
+                if is_interactive && let Some(measures) = drag_measures(&cache.entries) {
+                    adjustments.uniforms.set_tone_proxy(measures);
+                    // No guard step measured yet (only Whites/Blacks
+                    // anchors): the drag takes the whole correction, as
+                    // below, rather than the renderer measuring it now.
+                    if wants_guard && measures.guard_step.is_none() {
+                        adjustments.uniforms.highlights_shadows = [1.0, 1.0, 0.0, 0.0];
+                    }
                     return Ok(());
                 }
-                Some(Arc::clone(&cache.proxy_image))
+                Some(rawtonic_gpu::tone_proxy::ProxyImages {
+                    tone: Arc::clone(&cache.proxy_images.tone),
+                    guard: cache.proxy_images.guard.clone(),
+                })
             }
             _ => None,
         }
     };
-    let proxy_image = existing_proxy
-        .unwrap_or_else(|| Arc::new(rawtonic_gpu::tone_proxy::area_downsample_cpu(base_image)));
-    let anchors = gpu_processing::measure_tone_proxy_for_image(
+    // A drag frame with no guard step measured yet (the first drag on the
+    // photo) takes the whole correction for now and leaves the guard search
+    // (a larger proxy, two probe renders and the CPU guards) to the settled
+    // frame, so the drag starts at once.
+    let defer_guard = is_interactive && wants_guard;
+    let (key, wants_guard) = if defer_guard {
+        adjustments.uniforms.highlights_shadows = [1.0, 1.0, 0.0, 0.0];
+        (rawtonic_gpu::tone_proxy::measures_key(adjustments), false)
+    } else {
+        (key, wants_guard)
+    };
+    if !rawtonic_gpu::tone_proxy::needs_proxy(&adjustments.uniforms) {
+        return Ok(());
+    }
+    let mut images = existing_images
+        .unwrap_or_else(|| rawtonic_gpu::tone_proxy::ProxyImages::of(base_image, wants_guard));
+    if wants_guard && images.guard.is_none() {
+        images.guard = Some(Arc::new(rawtonic_gpu::tone_proxy::area_downsample_cpu_to(
+            base_image,
+            rawtonic_gpu::tone_proxy::GUARD_LONG_EDGE,
+        )));
+    }
+    let measures = gpu_processing::measure_tone_proxy_for_image(
         context,
         &gpu.processor,
-        &proxy_image,
+        &images,
         adjustments,
         "apply_adjustments",
     )
@@ -3015,20 +3058,19 @@ fn ensure_preview_tone_proxy(
         Some(cache)
             if cache.preparation_key == preparation_key && cache.base.ptr_eq(&base_weak) =>
         {
-            rawtonic_gpu::tone_proxy::insert_entry(&mut cache.entries, key, anchors);
+            rawtonic_gpu::tone_proxy::insert_entry(&mut cache.entries, key, measures);
+            cache.proxy_images = images;
         }
         _ => {
             *guard = Some(ToneProxySessionCache {
                 base: base_weak,
                 preparation_key,
-                proxy_image,
-                entries: vec![(key, anchors)],
+                proxy_images: images,
+                entries: vec![(key, measures)],
             });
         }
     }
-    adjustments
-        .uniforms
-        .set_whites_blacks_anchors(anchors.0, anchors.1);
+    adjustments.uniforms.set_tone_proxy(measures);
     Ok(())
 }
 
@@ -6188,6 +6230,40 @@ mod preview_error_tests {
         let failed = preview_render_error("out of memory".to_string());
         assert_eq!(failed.code, ErrorCode::RenderFailed);
         assert!(failed.message.starts_with(PREVIEW_RENDER_FAILED));
+    }
+}
+
+#[cfg(test)]
+mod tone_proxy_drag_tests {
+    use super::drag_measures;
+    use rawtonic_engine::image_processing::ToneProxyMeasures;
+
+    #[test]
+    fn a_drag_frame_takes_the_latest_anchors_and_guard_step() {
+        assert_eq!(drag_measures(&[]), None);
+        let entries = [
+            (
+                1,
+                ToneProxyMeasures {
+                    anchors: Some((90.0, 1.0)),
+                    guard_step: None,
+                },
+            ),
+            (
+                2,
+                ToneProxyMeasures {
+                    anchors: Some((80.0, 2.0)),
+                    guard_step: Some(0.55),
+                },
+            ),
+        ];
+        assert_eq!(
+            drag_measures(&entries),
+            Some(ToneProxyMeasures {
+                anchors: Some((90.0, 1.0)),
+                guard_step: Some(0.55),
+            })
+        );
     }
 }
 

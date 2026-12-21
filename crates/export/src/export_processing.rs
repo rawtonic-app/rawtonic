@@ -3178,6 +3178,11 @@ pub fn build_single_mask_adjustments(
         photo_placement: all.photo_placement,
         flare_samples: all.flare_samples.clone(),
         drag_effects: all.drag_effects,
+        layer_opacity: all.layer_opacity.as_ref().map(|opacity| {
+            let mut single = [1.0; crate::image_processing::MAX_MASKS];
+            single[0] = opacity[mask_index];
+            std::sync::Arc::new(single)
+        }),
     }
 }
 

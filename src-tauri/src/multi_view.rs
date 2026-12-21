@@ -1955,10 +1955,11 @@ struct DevelopInput<'a> {
     /// For a region: Light flare's samples of the whole photograph
     /// (`PreparedAdjustments::flare_samples`).
     flare_samples: Option<Arc<image_processing::FlareSamples>>,
-    /// For a region with tone version 29's raised Whites or lowered Blacks:
-    /// the whole photograph downsampled (`rawtonic_gpu::tone_proxy`), the
-    /// source of its Whites/Blacks anchors.
-    tone_proxy: Option<Arc<DynamicImage>>,
+    /// For a region with tone version 29's raised Whites or lowered Blacks
+    /// or tone version 30's lowered Highlights or raised Shadows: the whole
+    /// photograph downsampled (`rawtonic_gpu::tone_proxy::ProxyImages`), the
+    /// source of its Whites/Blacks anchors and guard step.
+    tone_proxy: Option<Arc<rawtonic_gpu::tone_proxy::ProxyImages>>,
     /// What of `image` is developed (all of it when `None`).
     roi: Option<gpu_processing::Roi>,
     /// What identifies `image`'s pixels in the image cache (its
@@ -2160,18 +2161,19 @@ fn develop_rgba(
     if let Some(probe) = input.probe {
         adjustments.global.output_space[3] = probe;
     }
-    // A region's Whites/Blacks anchors are the whole photograph's.
+    // A region's Whites/Blacks anchors and guard step are the whole
+    // photograph's.
     if let Some(proxy) = &input.tone_proxy
         && rawtonic_gpu::tone_proxy::needs_proxy(&adjustments.uniforms)
     {
-        let (h, t) = gpu_processing::measure_tone_proxy_for_image(
+        let measures = gpu_processing::measure_tone_proxy_for_image(
             context,
             &gpu.processor,
             proxy,
             &adjustments,
             input.caller,
         )?;
-        adjustments.uniforms.set_whites_blacks_anchors(h, t);
+        adjustments.uniforms.set_tone_proxy(measures);
     }
     let lut = recipe[effects::LUT_PATH.into_name()]
         .as_str()
@@ -3666,14 +3668,17 @@ fn kept_whole_flare(path: &str, recipe: &serde_json::Value, base: &RegionBase) -
 struct WholeMeasures {
     noise: Option<rawtonic_engine::color_noise::NoiseMeasurement>,
     flare: Option<Arc<image_processing::FlareSamples>>,
-    tone: Option<Arc<DynamicImage>>,
+    tone: Option<Arc<rawtonic_gpu::tone_proxy::ProxyImages>>,
 }
 
-/// Tone version 29's Whites/Blacks anchor source of the whole photographs
-/// whose regions were developed with raised Whites or lowered Blacks
-/// lately: the whole base downsampled (`rawtonic_gpu::tone_proxy`), by
-/// [`whole_base_key`] (`None`: could not be made).
-static TONE_PROXIES: Mutex<Vec<(u64, Option<Arc<DynamicImage>>)>> = Mutex::new(Vec::new());
+/// The tone proxy source (tone version 29's Whites/Blacks anchors, tone
+/// version 30's guard step) of the whole photographs whose regions were
+/// developed with them lately: the whole base downsampled
+/// (`rawtonic_gpu::tone_proxy::ProxyImages`), by [`whole_base_key`]
+/// (`None`: could not be made).
+#[allow(clippy::type_complexity)]
+static TONE_PROXIES: Mutex<Vec<(u64, Option<Arc<rawtonic_gpu::tone_proxy::ProxyImages>>)>> =
+    Mutex::new(Vec::new());
 
 /// Anchor sources kept: one per Compare cell (`MAX_CELLS` in
 /// src/utils/multiView.ts), so no photo on screen loses its own and has its
@@ -3686,27 +3691,42 @@ enum WholeTone {
     /// `recipe` neither raises Whites nor lowers Blacks with tone version 29.
     NotWanted,
     /// Made before (`None`: could not be made).
-    Kept(Option<Arc<DynamicImage>>),
+    Kept(Option<Arc<rawtonic_gpu::tone_proxy::ProxyImages>>),
     /// Not made yet.
     Missing,
 }
 
-/// Whether a render of `recipe` may need tone version 29's anchors of the
-/// whole photograph: the base look is applied later (`apply_base_look`), so
-/// any look counts.
-fn wants_tone_proxy(recipe: &serde_json::Value, is_raw: bool) -> bool {
+/// Whether a render of `recipe` may need tone version 29's anchors or tone
+/// version 30's guard step of the whole photograph (`None` neither,
+/// `Some(true)` the guard too): the base look is applied later
+/// (`apply_base_look`), so any look counts.
+fn wants_tone_proxy(recipe: &serde_json::Value, is_raw: bool) -> Option<bool> {
     let mut adjustments = get_all_adjustments_from_json(recipe, is_raw, None);
     adjustments.global.tonemapper_mode = rawtonic_engine::baseline_exposure::CAMERA_RAW_MODE;
-    adjustments.uniforms.whites_blacks_v29()
+    let guard = adjustments.uniforms.highlights_shadows_v30();
+    (adjustments.uniforms.whites_blacks_v29() || guard).then_some(guard)
+}
+
+/// The whole photograph `image` downsampled for a render of `recipe`
+/// ([`wants_tone_proxy`]).
+fn tone_proxy_images(
+    image: &DynamicImage,
+    recipe: &serde_json::Value,
+    is_raw: bool,
+) -> Option<Arc<rawtonic_gpu::tone_proxy::ProxyImages>> {
+    wants_tone_proxy(recipe, is_raw)
+        .map(|guard| Arc::new(rawtonic_gpu::tone_proxy::ProxyImages::of(image, guard)))
 }
 
 fn kept_whole_tone(path: &str, recipe: &serde_json::Value, base: &RegionBase) -> WholeTone {
-    if !wants_tone_proxy(recipe, base.facts.is_raw) {
+    let Some(guard) = wants_tone_proxy(recipe, base.facts.is_raw) else {
         return WholeTone::NotWanted;
-    }
+    };
     let key = whole_base_key(path, base);
     let kept = TONE_PROXIES.lock().unwrap_or_else(|e| e.into_inner());
     match kept.iter().find(|(k, _)| *k == key) {
+        // Made without the guard's proxy, which `recipe` now needs.
+        Some((_, Some(images))) if guard && images.guard.is_none() => WholeTone::Missing,
         Some((_, proxy)) => WholeTone::Kept(proxy.clone()),
         None => WholeTone::Missing,
     }
@@ -3877,9 +3897,9 @@ fn whole_photo_measures(
                     whole.whole_size,
                 ))
             });
-            let proxy = downsample.then(|| {
-                Arc::new(rawtonic_gpu::tone_proxy::area_downsample_cpu(&whole.image))
-            });
+            let proxy = downsample
+                .then(|| tone_proxy_images(&whole.image, recipe, base.facts.is_raw))
+                .flatten();
             let (w, h) = whole.image.dimensions();
             // A save while the whole base was read: not this region's file.
             if file_stamp(path) != base.file_stamp {
@@ -3915,11 +3935,13 @@ fn whole_photo_measures(
         kept.push((whole_base_key(path, base), samples));
     }
     if downsample {
+        let key = whole_base_key(path, base);
         let mut kept = TONE_PROXIES.lock().unwrap_or_else(|e| e.into_inner());
+        kept.retain(|(k, _)| *k != key);
         if kept.len() >= TONE_PROXIES_KEPT {
             kept.remove(0);
         }
-        kept.push((whole_base_key(path, base), proxy));
+        kept.push((key, proxy));
     }
     made(kept())
 }
@@ -4241,10 +4263,9 @@ fn develop_region_in(
     // Without the whole photograph's (a provisional live region until the
     // region worker made it, or none could be made), the anchors come from
     // the region's own base.
-    let tone_proxy = measures.tone.or_else(|| {
-        wants_tone_proxy(&recipe, base.facts.is_raw)
-            .then(|| Arc::new(rawtonic_gpu::tone_proxy::area_downsample_cpu(&base.image)))
-    });
+    let tone_proxy = measures
+        .tone
+        .or_else(|| tone_proxy_images(&base.image, &recipe, base.facts.is_raw));
     // Where it lies in the whole base (as `origin`), whose size is the
     // shown photograph's at this scale.
     let (shown_w, shown_h) = shown_size(&recipe, base.facts);
@@ -4620,9 +4641,9 @@ fn develop_interim_region(
                 (base_w, base_h),
             ))
         });
-    // So do tone version 29's Whites/Blacks anchors.
-    let tone_proxy = wants_tone_proxy(recipe, facts.is_raw)
-        .then(|| Arc::new(rawtonic_gpu::tone_proxy::area_downsample_cpu(&base.image)));
+    // So do tone version 29's Whites/Blacks anchors and tone version 30's
+    // guard step.
+    let tone_proxy = tone_proxy_images(&base.image, recipe, facts.is_raw);
     let key = interim_key(key);
     let rgba = develop_rgba(
         app_handle,

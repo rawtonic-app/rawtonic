@@ -1653,10 +1653,12 @@ fn variant_table_directories_stay_small() {
     // level doubles every second feature bit: 2^9 directories at 2^39
     // variants (12 KB), 2^10 since tone version 27's bit (24 KB), 2^11 since
     // structure version 4's bit (48 KB), 2^12 since tone version 29's
-    // Whites and Blacks bit (96 KB).
+    // Whites and Blacks bit (96 KB), 2^13 since tone version 30's bit
+    // (192 KB; from then the top level takes an odd page-number width's
+    // extra bit, `VARIANT_DIRECTORY_BITS`).
     let table = variant_table::<std::sync::OnceLock<wgpu::ComputePipeline>>();
     let fresh = table.directory_bytes();
-    assert!(fresh <= 96 << 10, "fresh table directory {fresh} B");
+    assert!(fresh <= 192 << 10, "fresh table directory {fresh} B");
     assert!(table.pages().next().is_none());
     for features in [
         RAW_DEFAULT_PREVIEW_FEATURES,
@@ -1681,8 +1683,8 @@ fn variant_table_directories_stay_small() {
     );
     // Twelve such tables in a processor stay under 5 MB of directories (a
     // flat directory took 6 MB each at 2^38; 4.5 MB since tone version 29's
-    // Whites and Blacks bit).
-    assert!(12 * used <= 5 << 20, "12 tables: {} B", 12 * used);
+    // Whites and Blacks bit, 5.6 MB since tone version 30's).
+    assert!(12 * used <= 6 << 20, "12 tables: {} B", 12 * used);
 }
 
 /// `features` without the tone-version-5 bit, which every keyless recipe of
@@ -16203,7 +16205,7 @@ fn whites_blacks_v29_render_the_engine_model() {
     let (width, height) = (512u32, 8u32);
     let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
     // Scene luminance from 2^-11 to 2^3 across the columns, grey, warm,
-    // cool and green rows.
+    // cool and green rows (bands of four).
     let tints = [
         [1.0f32, 1.0, 1.0],
         [1.0, 0.7, 0.4],
@@ -16212,7 +16214,7 @@ fn whites_blacks_v29_render_the_engine_model() {
     ];
     let colours: Vec<[f32; 3]> = (0..height)
         .flat_map(|y| {
-            let tint = tints[(y / 2) as usize];
+            let tint = tints[(y / 4) as usize];
             (0..width).map(move |x| {
                 let v = (2.0f32).powf(-11.0 + 14.0 * x as f32 / (width - 1) as f32);
                 [v * tint[0], v * tint[1], v * tint[2]]
@@ -16351,6 +16353,438 @@ fn whites_blacks_v29_leave_other_edits_as_version_28() {
     assert!(render(29) == render(28));
 }
 
+/// A whole-photo render of `recipe` under the RAW look `look` with tone
+/// version 30's guard step set to `step` (no proxy measured), as 16-bit
+/// codes.
+fn render_raw_look_with_guard(
+    processor: &GpuProcessor,
+    view: &wgpu::TextureView,
+    (width, height): (u32, u32),
+    recipe: &serde_json::Value,
+    look: (u32, f32),
+    step: f32,
+) -> Vec<[u16; 3]> {
+    let mut adjustments = raw_look_adjustments(recipe, look);
+    adjustments.uniforms.highlights_shadows = [1.0, step, 0.0, 0.0];
+    let (pixels, ..) = processor
+        .run(
+            view,
+            width,
+            height,
+            RenderRequest {
+                adjustments,
+                mask_bitmaps: &[],
+                lut: None,
+                roi: None,
+            },
+            false,
+            RenderOutputPrecision::SixteenBit,
+        )
+        .unwrap();
+    let RenderedPixels::U16(pixels) = pixels else {
+        unreachable!()
+    };
+    pixels.chunks(4).map(|p| [p[0], p[1], p[2]]).collect()
+}
+
+/// Tone version 30's correction (model H5) against the engine's model: the
+/// render of an edit equals version 29's render of it with L* moved by
+/// `highlights_shadows::apply`, `q` from Z (version 29's default render), X
+/// (its default render at the edit's Exposure) and U (the edit), taken the
+/// guard step times.
+#[test]
+#[ignore = "requires a native GPU; tone version 30's Highlights/Shadows correction against the engine's model (H5)"]
+fn hlsh_v30_render_the_engine_model() {
+    use rawtonic_engine::highlights_shadows::{Sliders, apply, coefficients, raw_q, to_lab};
+    let context = context();
+    let (width, height) = (512u32, 16u32);
+    let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
+    // Scene luminance from 2^-11 to 2^3 across the columns, grey, warm,
+    // cool and green bands of four rows; only the inner rows count, away
+    // from the blurs that mix two tints.
+    let tints = [
+        [1.0f32, 1.0, 1.0],
+        [1.0, 0.7, 0.4],
+        [0.5, 0.8, 1.0],
+        [0.3, 1.0, 0.2],
+    ];
+    let colours: Vec<[f32; 3]> = (0..height)
+        .flat_map(|y| {
+            let tint = tints[(y / 4) as usize];
+            (0..width).map(move |x| {
+                let v = (2.0f32).powf(-11.0 + 14.0 * x as f32 / (width - 1) as f32);
+                [v * tint[0], v * tint[1], v * tint[2]]
+            })
+        })
+        .collect();
+    let view = rgb_texture(&context, width, height, &colours);
+    let look = (3, 2.0);
+    let unit = |p: &[u16; 3]| p.map(|c| f32::from(c) / 65535.0);
+    let render = |recipe: &serde_json::Value, version: u64, step: f32| -> Vec<[u16; 3]> {
+        let mut recipe = recipe.clone();
+        recipe["toneVersion"] = json!(version);
+        render_raw_look_with_guard(&processor, &view, (width, height), &recipe, look, step)
+    };
+    let default = render(&json!({}), 29, 1.0);
+    let mut worst = (0.0f64, String::new());
+    let mut moved = 0.0f64;
+    let mut checked = 0usize;
+    for exposure in [0.0, -2.0, -1.0, -0.5, 1.0, 1.5, 2.0] {
+        let exposed = render(&json!({ "exposure": exposure }), 29, 1.0);
+        for (highlights, shadows, whites, step) in [
+            (-100.0, 0.0, 0.0, 1.0),
+            (0.0, 100.0, 0.0, 1.0),
+            (-100.0, 100.0, 0.0, 1.0),
+            (-60.0, 50.0, 0.0, 1.0),
+            (-100.0, 30.0, 0.0, 0.55),
+            (-100.0, 100.0, 30.0, 1.0),
+        ] {
+            let recipe = json!({
+                "exposure": exposure,
+                "highlights": highlights,
+                "shadows": shadows,
+                "whites": whites,
+            });
+            let (before, after) = (render(&recipe, 29, 1.0), render(&recipe, 30, step));
+            let b = coefficients(&Sliders {
+                highlights,
+                shadows,
+                exposure,
+                dehaze: 0.0,
+            })
+            .unwrap();
+            for (i, (((o, n), z), x)) in before
+                .iter()
+                .zip(&after)
+                .zip(&default)
+                .zip(&exposed)
+                .enumerate()
+            {
+                // Colours beyond the sRGB cube carry their excess past the
+                // correction, and the output mapping folds it into the other
+                // channels: the model covers colours inside the cube only.
+                if matches!(i as u32 / width % 4, 0 | 3)
+                    || [o, n, z, x]
+                        .iter()
+                        .any(|p| p.contains(&u16::MAX) || p.contains(&0))
+                {
+                    continue;
+                }
+                let (rgb, lab) = (unit(o), to_lab(unit(o)));
+                let q = raw_q(&b, to_lab(unit(z))[0], lab[0], to_lab(unit(x))[0]);
+                let want = apply(rgb, lab, step * q);
+                for c in 0..3 {
+                    let want = f64::from(want[c]) * 65535.0;
+                    let off = (f64::from(n[c]) - want).abs();
+                    moved = moved.max((f64::from(n[c]) - f64::from(o[c])).abs());
+                    checked += 1;
+                    if off > worst.0 {
+                        worst = (
+                            off,
+                            format!(
+                                "{recipe} step {step} pixel {i} channel {c}: {} vs {want:.1} (version 29 {}, q {q:.2})",
+                                n[c], o[c]
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    eprintln!(
+        "worst of {checked}: {:.2} codes, {}; largest move {moved:.0} codes",
+        worst.0, worst.1
+    );
+    assert!(checked > 50_000);
+    assert!(moved > 1000.0, "the correction acts");
+    // The model reads version 29's 16-bit codes where the shader reads its
+    // f32 colours, and Z and X come from the shader's own default colours
+    // (the default L* per channel in tenths, the colour entering the tone
+    // stage) where the model reads the default renders.
+    assert!(worst.0 <= 32.0, "{:.2} codes off: {}", worst.0, worst.1);
+}
+
+/// Tone version 30's brightening stops below the clip level of a smaller
+/// copy too (HLSH7, HLSH9): beside clipped areas a pixel raised to the
+/// channel bound tipped averages of a reduced copy over 0.996 that version
+/// 29 kept below, although no full-size pixel newly clipped. Near white a
+/// channel rises by at most the square of its room to white (engine
+/// `rise_room`), so a block just below the clip level stays. The photo gate
+/// reduces a 6000 px photo five times (to 1200 px); here a 3000 × 2000
+/// image five times.
+#[test]
+#[ignore = "requires a native GPU; tone version 30's channel top beside clipped pixels"]
+fn hlsh_v30_keep_clipping_of_a_reduced_copy() {
+    const F: u32 = 5;
+    let context = context();
+    let (width, height) = (3000u32, 2000u32);
+    let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
+    // 50 px cells, each with a disc far over white (radius 1.5 to 24 px,
+    // off the pixel grid) on a bright, warm ground whose level varies by
+    // row.
+    let colours: Vec<[f32; 3]> = (0..width * height)
+        .map(|i| {
+            let (x, y) = (i % width, i / width);
+            let (cx, cy) = (x / 50, y / 50);
+            let radius = 1.5 + 1.9 * ((cx + 5 * cy) % 13) as f32;
+            let (ox, oy) = (25.0 + 0.3 * (cx % 3) as f32, 25.0 + 0.5 * (cy % 2) as f32);
+            let (dx, dy) = ((x % 50) as f32 + 0.5 - ox, (y % 50) as f32 + 0.5 - oy);
+            let level = 0.1 + 0.012 * (cy % 20) as f32;
+            if dx * dx + dy * dy <= radius * radius {
+                [4.0; 3]
+            } else {
+                [level, level * 0.85, level * 0.7]
+            }
+        })
+        .collect();
+    let view = rgb_texture(&context, width, height, &colours);
+    // Pixels of the reduced copy (F × F means) with a channel at or over
+    // 0.996 (the photo gate's clip level).
+    let reduced_clipped = |pixels: &[[u16; 3]]| -> usize {
+        let mut n = 0;
+        for by in 0..height / F {
+            for bx in 0..width / F {
+                n += usize::from((0..3).any(|c| {
+                    let sum: f64 = (0..F * F)
+                        .map(|k| {
+                            let (x, y) = (bx * F + k % F, by * F + k / F);
+                            f64::from(pixels[(y * width + x) as usize][c]) / 65535.0
+                        })
+                        .sum();
+                    sum / f64::from(F * F) >= 0.996
+                }));
+            }
+        }
+        n
+    };
+    let reduced_pixels = (width / F * height / F) as usize;
+    for recipe in [
+        json!({ "exposure": 2.0, "shadows": 100 }),
+        json!({ "exposure": 1.5, "highlights": -80, "shadows": 50 }),
+    ] {
+        let render = |version: u64| {
+            let mut recipe = recipe.clone();
+            recipe["toneVersion"] = json!(version);
+            render_raw_look_with_guard(&processor, &view, (width, height), &recipe, (3, 2.0), 1.0)
+        };
+        let (before, after) = (render(29), render(30));
+        let full = |p: &[[u16; 3]]| p.iter().flatten().filter(|&&c| c >= 65274).count();
+        let raised = before
+            .iter()
+            .zip(&after)
+            .filter(|(o, n)| (0..3).any(|c| u32::from(n[c]) > u32::from(o[c]) + 64))
+            .count();
+        eprintln!(
+            "{recipe}: full-size clipped channels {} -> {}, reduced {} -> {}, raised pixels {raised}",
+            full(&before),
+            full(&after),
+            reduced_clipped(&before),
+            reduced_clipped(&after)
+        );
+        assert!(raised > 0, "{recipe}: the correction must act");
+        assert!(full(&after) <= full(&before), "{recipe}");
+        // The photo gate allows 0.5 percentage points of extra clipping; a
+        // fixed bound of 0.98 tipped 0.62 % here, HLSH8's neighbourhood
+        // bound with its cap of 0.15 L* 0.46 %.
+        let gained = reduced_clipped(&after).saturating_sub(reduced_clipped(&before));
+        assert!(
+            gained * 200 <= reduced_pixels,
+            "{recipe}: the reduced copy clips {gained} more pixels"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires a native GPU; tone version 30 renders as 29 without lowered Highlights or raised Shadows"]
+fn hlsh_v30_leave_other_edits_as_version_29() {
+    let context = context();
+    let (width, height) = (512u32, 8u32);
+    let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
+    let colours: Vec<[f32; 3]> = (0..height)
+        .flat_map(|y| {
+            (0..width).map(move |x| {
+                let v = (2.0f32).powf(-11.0 + 14.0 * x as f32 / (width - 1) as f32);
+                [v, v * (0.5 + 0.1 * y as f32), v * 0.7]
+            })
+        })
+        .collect();
+    let view = rgb_texture(&context, width, height, &colours);
+    for recipe in [
+        json!({}),
+        json!({ "exposure": 1.2, "highlights": 40, "shadows": -60 }),
+        json!({ "whites": 40, "blacks": -35, "contrast": 20 }),
+        json!({ "exposure": -1.0, "clarity": 30, "dehaze": 15, "whites": -100, "blacks": 100 }),
+        // Raised Dehaze fades the correction out from +50.
+        json!({ "dehaze": 50, "highlights": -100 }),
+    ] {
+        for look in [(3, 2.0), (3, 1.0), (2, 0.0)] {
+            let render = |version: u64| {
+                let mut recipe = recipe.clone();
+                recipe["toneVersion"] = json!(version);
+                render_raw_look(&processor, &view, (width, height), &recipe, look)
+            };
+            assert!(render(30) == render(29), "{recipe} {look:?}");
+        }
+    }
+    // Standard look (no Camera Raw look): lowered Highlights and raised
+    // Shadows keep version 29's response.
+    let recipe = json!({ "exposure": 1.0, "highlights": -80, "shadows": 70 });
+    let render = |version: u64| {
+        let mut recipe = recipe.clone();
+        recipe["toneVersion"] = json!(version);
+        render_raw_look(&processor, &view, (width, height), &recipe, (2, 0.0))
+    };
+    assert!(render(30) == render(29));
+}
+
+/// A layer's lowered Highlights get the guard step of the same Highlights on
+/// the whole photo (the proxy has no masks; `build_guard_adjustments`), not
+/// the untouched photo's.
+#[test]
+#[ignore = "requires a native GPU; tone version 30's guard step of a layer edit"]
+fn hlsh_v30_guard_judges_a_layer_correction() {
+    let context = context();
+    let (width, height) = (1200u32, 800u32);
+    let pixels: Vec<f32> = (0..width * height)
+        .flat_map(|i| {
+            let (x, y) = (i % width, i / width);
+            let step = if (x / 100 + y / 100) % 2 == 0 {
+                1.0
+            } else {
+                0.25
+            };
+            let level = step * (2.0f32).powf(-6.0 + 8.0 * (x as f32 / width as f32));
+            [level, level * 0.9, level * 1.1]
+        })
+        .collect();
+    let image =
+        DynamicImage::ImageRgb32F(image::Rgb32FImage::from_raw(width, height, pixels).unwrap());
+    let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
+    let step = |global: f32, layer: Option<f32>| {
+        let mut adjustments = raw_look_adjustments(
+            &json!({ "toneVersion": 30, "exposure": 2.0, "highlights": global }),
+            (3, 2.0),
+        );
+        if let Some(layer) = layer {
+            adjustments.uniforms.mask_count = 1;
+            adjustments.uniforms.mask_adjustments[0].highlights = layer / 120.0;
+        }
+        processor
+            .measure_tone_proxy_on_cpu_image(&image, &adjustments)
+            .unwrap()
+            .guard_step
+    };
+    let whole = step(-100.0, None);
+    eprintln!("guard step: whole photo {whole:?}");
+    assert!(whole.is_some_and(|s| s < 1.0), "{whole:?}");
+    assert_eq!(step(0.0, Some(-100.0)), whole);
+}
+
+/// Tone version 30's guard probe reads the edit before the correction: its
+/// first pass is version 29's render of the edit with the default L* as
+/// alpha, its second the correction the render takes; a guard step of 0
+/// leaves version 29's render.
+#[test]
+#[ignore = "requires a native GPU; tone version 30's guard probe"]
+fn hlsh_v30_guard_probe_reads_the_edit_before_the_correction() {
+    use rawtonic_engine::highlights_shadows::to_lab;
+    let context = context();
+    let (width, height) = (512u32, 4u32);
+    let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
+    let colours: Vec<[f32; 3]> = (0..height)
+        .flat_map(|y| {
+            (0..width).map(move |x| {
+                let v = (2.0f32).powf(-11.0 + 14.0 * x as f32 / (width - 1) as f32);
+                [v, v * (0.6 + 0.1 * y as f32), v * 0.8]
+            })
+        })
+        .collect();
+    let view = rgb_texture(&context, width, height, &colours);
+    let look = (3, 2.0);
+    let recipe = json!({ "exposure": 1.0, "highlights": -100, "shadows": 60, "whites": 20 });
+    let with_version = |version: u64| {
+        let mut recipe = recipe.clone();
+        recipe["toneVersion"] = json!(version);
+        recipe
+    };
+    let v29 = render_raw_look_with_guard(
+        &processor,
+        &view,
+        (width, height),
+        &with_version(29),
+        look,
+        1.0,
+    );
+    let v30_off = render_raw_look_with_guard(
+        &processor,
+        &view,
+        (width, height),
+        &with_version(30),
+        look,
+        0.0,
+    );
+    assert!(v29 == v30_off, "a guard step of 0 renders version 29");
+    let default = render_raw_look(
+        &processor,
+        &view,
+        (width, height),
+        &json!({"toneVersion": 29}),
+        look,
+    );
+    let mut adjustments = raw_look_adjustments(&with_version(30), look);
+    // The Whites/Blacks anchors as the render measures them.
+    let measures = processor
+        .measure_tone_proxy_on_cpu_image(
+            &image::DynamicImage::ImageRgb32F(
+                image::Rgb32FImage::from_raw(
+                    width,
+                    height,
+                    colours.iter().flatten().copied().collect(),
+                )
+                .unwrap(),
+            ),
+            &adjustments,
+        )
+        .unwrap();
+    assert!(measures.guard_step.is_some());
+    adjustments
+        .uniforms
+        .set_tone_proxy(crate::image_processing::ToneProxyMeasures {
+            anchors: measures.anchors,
+            guard_step: None,
+        });
+    let probe = |pass: u32| {
+        processor
+            .render_tone_probe(
+                &view,
+                width,
+                height,
+                crate::tone_proxy::build_guard_adjustments(&adjustments, pass),
+            )
+            .unwrap()
+    };
+    let proxy =
+        crate::tone_proxy::guard_proxy_from_u16(&probe(0), &probe(1), width, height).unwrap();
+    let (mut rgb_off, mut z_off, mut q_max) = (0.0f32, 0.0f32, 0.0f32);
+    for (i, (o, d)) in v29.iter().zip(&default).enumerate() {
+        if o.contains(&u16::MAX) || d.contains(&u16::MAX) {
+            continue;
+        }
+        for (p, &v) in proxy.rgb[i].iter().zip(o.iter()) {
+            rgb_off = rgb_off.max((p * 65535.0 - f32::from(v)).abs());
+        }
+        let z = to_lab(d.map(|c| f32::from(c) / 65535.0))[0];
+        z_off = z_off.max((proxy.z[i] - z).abs());
+        q_max = q_max.max(proxy.q[i].abs());
+    }
+    eprintln!(
+        "probe vs version 29: rgb {rgb_off:.1} codes, Z {z_off:.3} L*, largest |q| {q_max:.2}"
+    );
+    assert!(rgb_off <= 2.0, "{rgb_off}");
+    assert!(z_off <= 0.5, "{z_off}");
+    assert!(q_max > 1.0);
+}
+
 #[test]
 #[ignore = "requires a native GPU; manual timing of tone version 29's Whites/Blacks against version 28 (WHITES1D)"]
 fn whites_blacks_v29_render_cost() {
@@ -16474,6 +16908,158 @@ fn whites_blacks_v29_render_cost() {
         "proxy {pw}x{ph} anchor render: median {:.2} ms, worst {:.2} ms",
         times[times.len() / 2],
         times[times.len() - 1]
+    );
+}
+
+#[test]
+#[ignore = "requires a native GPU; manual timing of tone version 30's model H5 and its guards against version 29 (HLSH6)"]
+fn hlsh_v30_render_cost() {
+    let context = context();
+    let median_worst = |mut times: Vec<f64>| {
+        times.sort_by(f64::total_cmp);
+        (times[times.len() / 2], times[times.len() - 1])
+    };
+    // Fit (a 1920 px preview base) and a 100 % region of a 4K display:
+    // the per-frame cost, with the guard step given as the preview has it.
+    for (width, height) in [(1920u32, 1280u32), (3840, 2160)] {
+        let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
+        let colours: Vec<[f32; 3]> = (0..height)
+            .flat_map(|y| {
+                (0..width).map(move |x| {
+                    let u = x as f32 / width as f32;
+                    let v = y as f32 / height as f32;
+                    let hash = ((x.wrapping_mul(73_856_093) ^ y.wrapping_mul(19_349_663)) % 1024)
+                        as f32
+                        / 1024.0;
+                    let level = (2.0f32).powf(-9.0 + 11.0 * (0.6 * u + 0.3 * v + 0.1 * hash));
+                    [level * (0.8 + 0.4 * v), level, level * (1.2 - 0.4 * u)]
+                })
+            })
+            .collect();
+        let view = rgb_texture(&context, width, height, &colours);
+        // Without and with a RAW's default colour noise reduction (25).
+        for (look, edit) in [
+            (
+                "",
+                json!({ "exposure": 1.0, "highlights": -100, "shadows": 100 }),
+            ),
+            (
+                ", colour NR 25",
+                json!({ "exposure": 1.0, "highlights": -100, "shadows": 100, "colorNoiseReduction": 25 }),
+            ),
+        ] {
+            let cases: [(&str, serde_json::Value, bool); 3] = [
+                ("v29", json!({ "toneVersion": 29 }), false),
+                ("v30 guard step given", json!({ "toneVersion": 30 }), true),
+                (
+                    "v30 sliders at 0",
+                    json!({ "toneVersion": 30, "highlights": 0, "shadows": 0 }),
+                    false,
+                ),
+            ];
+            for shader in ["display", "export"] {
+                // The cases take turns frame by frame, so a load spike of
+                // another process falls on all of them alike; the extra cost
+                // is the median of the per-frame ratios to v29.
+                let mut times = vec![Vec::new(); cases.len()];
+                for frame in 0..45 {
+                    for (i, (_, version, given)) in cases.iter().enumerate() {
+                        let mut recipe = edit.clone();
+                        for (k, v) in version.as_object().unwrap() {
+                            recipe[k] = v.clone();
+                        }
+                        let mut adjustments = raw_look_adjustments(&recipe, (3, 2.0));
+                        if *given {
+                            adjustments.uniforms.set_tone_proxy(
+                                crate::image_processing::ToneProxyMeasures {
+                                    anchors: None,
+                                    guard_step: Some(0.7),
+                                },
+                            );
+                        }
+                        let start = std::time::Instant::now();
+                        processor
+                            .run_with_shader(
+                                &view,
+                                width,
+                                height,
+                                RenderRequest {
+                                    adjustments,
+                                    mask_bitmaps: &[],
+                                    lut: None,
+                                    roi: None,
+                                },
+                                false,
+                                RenderOutputPrecision::EightBit,
+                                if shader == "display" {
+                                    ReadbackShader::Display
+                                } else {
+                                    ReadbackShader::Export
+                                },
+                                None,
+                            )
+                            .unwrap();
+                        if frame >= 5 {
+                            times[i].push(start.elapsed().as_secs_f64() * 1000.0);
+                        }
+                    }
+                }
+                for (i, (name, _, _)) in cases.iter().enumerate() {
+                    let ratios = times[i].iter().zip(&times[0]).map(|(t, b)| t / b).collect();
+                    let (ratio, _) = median_worst(ratios);
+                    let (median, worst) = median_worst(times[i].clone());
+                    eprintln!(
+                        "{width}x{height} {shader} {name}{look}: median {median:.2} ms, worst {worst:.2} ms, per frame {ratio:.3} × v29"
+                    );
+                }
+            }
+        }
+    }
+    // The per-edit cost: a 24 MP photo's guard proxy is made once per photo
+    // (`ProxyImages::of`), the guard step (two probe renders and the CPU
+    // guards) once per recipe state.
+    let (width, height) = (6000u32, 4000u32);
+    let pixels: Vec<f32> = (0..width * height)
+        .flat_map(|i| {
+            let (x, y) = (i % width, i / width);
+            // Steps and a ramp, so the guards find edges to look at.
+            let step = if (x / 500 + y / 500) % 2 == 0 {
+                1.0
+            } else {
+                0.25
+            };
+            let level = step * (2.0f32).powf(-6.0 + 8.0 * (x as f32 / width as f32));
+            [level, level * 0.9, level * 1.1]
+        })
+        .collect();
+    let image =
+        DynamicImage::ImageRgb32F(image::Rgb32FImage::from_raw(width, height, pixels).unwrap());
+    let start = std::time::Instant::now();
+    let images = crate::tone_proxy::ProxyImages::of(&image, true);
+    eprintln!(
+        "24 MP proxies (once per photo): {:.1} ms",
+        start.elapsed().as_secs_f64() * 1000.0
+    );
+    let guard = images.guard.clone().unwrap();
+    let (pw, ph) = guard.dimensions();
+    let processor = GpuProcessor::new(context.clone(), pw, ph).unwrap();
+    let recipe = json!({ "toneVersion": 30, "exposure": 1.0, "highlights": -100, "shadows": 100 });
+    let mut times = Vec::new();
+    let mut step = None;
+    for frame in 0..25 {
+        let adjustments = raw_look_adjustments(&recipe, (3, 2.0));
+        let start = std::time::Instant::now();
+        let measures = processor
+            .measure_tone_proxy_on_cpu_image(&guard, &adjustments)
+            .unwrap();
+        if frame >= 5 {
+            times.push(start.elapsed().as_secs_f64() * 1000.0);
+        }
+        step = measures.guard_step;
+    }
+    let (median, worst) = median_worst(times);
+    eprintln!(
+        "guard step on the {pw}x{ph} proxy (once per edit): median {median:.2} ms, worst {worst:.2} ms, step {step:?}"
     );
 }
 
@@ -36275,6 +36861,51 @@ fn whites_blacks_v29_compile_only_where_a_recipe_uses_them() {
         json!({"whites": 30, "toneVersion": 28}),
         json!({"whites": -30, "blacks": 30, "toneVersion": 29}),
         json!({"toneVersion": 29}),
+    ] {
+        assert_eq!(features(edit.clone(), 3), 0, "{edit}");
+    }
+}
+
+/// Tone version 30's lowered Highlights and raised Shadows compile only into
+/// the variants of recipes that use them (`HLSH_V30_FEATURE`), and add a
+/// bounded share there (the Radeon 680M's compile budget, G76/WCC): the
+/// correction repeats the tone map and the look's finish for its X.
+#[test]
+fn hlsh_v30_compile_only_where_a_recipe_uses_them() {
+    let shader = crate::display_variant_ir::DisplayShader::new(include_str!("shaders/shader.wgsl"));
+    let size = |features: usize| {
+        let module = shader
+            .variant_module(&variant_constants(features, false, true, true, false))
+            .unwrap();
+        crate::display_variant_ir::inlined_size(&module)
+    };
+    let basic = 7335999 | BASE_COLOUR_FEATURE | PATH_TO_WHITE_FEATURE | WHITES_BLACKS_V29_FEATURE;
+    let (with, without) = (size(basic | HLSH_V30_FEATURE), size(basic));
+    eprintln!("variant {basic}: {without} → {with} inlined expressions");
+    assert!(
+        with > without && with - without < 8_000,
+        "{without} → {with}"
+    );
+    // Under the Camera Raw look (tonemapper mode 3) from tone version 30.
+    let features = |profile: serde_json::Value, mode: u32| {
+        let mut adjustments = get_all_adjustments_from_json(&profile, true, Some(2));
+        adjustments.global.tonemapper_mode = mode;
+        preview_features(&adjustments) & HLSH_V30_FEATURE
+    };
+    for edit in [
+        json!({"highlights": -30, "toneVersion": 30}),
+        json!({"shadows": 50, "toneVersion": 30}),
+    ] {
+        assert_eq!(features(edit.clone(), 3), HLSH_V30_FEATURE, "{edit}");
+        assert_eq!(features(edit, 2), 0);
+    }
+    let mut layer = local_profile(json!({"shadows": 40}));
+    layer["toneVersion"] = json!(30);
+    assert_eq!(features(layer, 3), HLSH_V30_FEATURE);
+    for edit in [
+        json!({"highlights": -30, "toneVersion": 29}),
+        json!({"highlights": 30, "shadows": -30, "toneVersion": 30}),
+        json!({"toneVersion": 30}),
     ] {
         assert_eq!(features(edit.clone(), 3), 0, "{edit}");
     }

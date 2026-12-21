@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changes to existing edits
+
+Older edits keep their look: lowered Highlights and raised Shadows on RAW photos follow Camera Raw more closely, most of all after a big Exposure change, on new edits only.
+
 ## 0.1.0-beta.4 — 2026-12-17
 
 When you brighten a dark RAW photo, you can now turn down Highlights to bring out detail in bright lights while keeping faces brighter. Zooming keeps the point you chose in place. At 100% you can check fine detail on high-resolution screens. Older edits may look slightly different, especially if you adjusted Exposure along with Highlights, Contrast, Shadows or Blacks.

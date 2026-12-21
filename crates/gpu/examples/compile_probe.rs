@@ -296,6 +296,7 @@ fn constants(spec: &Spec) -> naga::back::PipelineConstants {
         ("STRUCTURE_V4", ((f >> 41) & 1) as f64),
         ("CLARITY_LOWER", ((f >> 42) & 1) as f64),
         ("WHITES_BLACKS_V29", ((f >> 43) & 1) as f64),
+        ("HLSH_V30", ((f >> 44) & 1) as f64),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_string(), v))
