@@ -168,9 +168,10 @@ pub fn build_guard_adjustments(
     let u = &mut *probe.uniforms;
     // The proxy has no masks: a layer's lowered Highlights or raised Shadows
     // count as if on the whole photo at the layer's opacity, the most any
-    // pixel gets of it (the strongest layer's on top of the photo's own), so
-    // the guard judges at least the correction any part of the photo gets
-    // and a layer at 0 % changes nothing.
+    // pixel gets of it (the strongest layer's on top of the photo's own),
+    // and a layer at 0 % changes nothing. An approximation: where layers
+    // overlap, the renderer adds their sliders, so there a pixel can get
+    // more than the guard judged and the guard's limits may not hold.
     let layers = &u.mask_adjustments[..(u.mask_count as usize).min(u.mask_adjustments.len())];
     let opacity = |i: usize| adjustments.layer_opacity.as_ref().map_or(1.0, |o| o[i]);
     let lowest = layers

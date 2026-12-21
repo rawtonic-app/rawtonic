@@ -3004,6 +3004,12 @@ fn ensure_preview_tone_proxy(
                 }
                 if is_interactive && let Some(measures) = drag_measures(&cache.entries) {
                     adjustments.uniforms.set_tone_proxy(measures);
+                    // No guard step measured yet (only Whites/Blacks
+                    // anchors): the drag takes the whole correction, as
+                    // below, rather than the renderer measuring it now.
+                    if wants_guard && measures.guard_step.is_none() {
+                        adjustments.uniforms.highlights_shadows = [1.0, 1.0, 0.0, 0.0];
+                    }
                     return Ok(());
                 }
                 Some(rawtonic_gpu::tone_proxy::ProxyImages {
