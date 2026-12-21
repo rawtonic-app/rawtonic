@@ -559,6 +559,52 @@ fn slidefast2_ceiling() {
             }
         }
 
+        // ---- The served superset against each edit's exact variant ---------
+        if wants("tax2") {
+            for (edit, recipe) in &edits[1..] {
+                let rig = Rig::new(&context);
+                let probe = adjustments(&photo, recipe, base_scale, true);
+                let variants = [
+                    ("exact", preview_features(&probe)),
+                    ("serving", serving(&probe)),
+                    ("exact_aa", preview_features(&probe)),
+                ];
+                for (_, f) in &variants {
+                    SF2_FORCE_FEATURES.store(*f, Ordering::Relaxed);
+                    for step in 0..3 {
+                        let r = dragged(edit, recipe, "highlights", step);
+                        rig.frame(&full_image, full_hash, adjustments(&photo, &r, base_scale, true));
+                    }
+                }
+                settle_compiles();
+                let mut times: Vec<Vec<f64>> = vec![Vec::new(); variants.len()];
+                let load_before = loadavg();
+                for frame in 0..(rounds * 6 + 2) {
+                    for (m, (_, f)) in variants.iter().enumerate() {
+                        SF2_FORCE_FEATURES.store(*f, Ordering::Relaxed);
+                        let r = dragged(edit, recipe, "highlights", frame);
+                        let t = rig.frame(&full_image, full_hash, adjustments(&photo, &r, base_scale, true));
+                        if frame >= 2 {
+                            times[m].push(t);
+                        }
+                    }
+                }
+                SF2_FORCE_FEATURES.store(usize::MAX, Ordering::Relaxed);
+                for (m, (name, f)) in variants.iter().enumerate() {
+                    let ratio = quantile(
+                        times[m].iter().zip(&times[0]).map(|(t, e)| t / e).collect(),
+                        0.5,
+                    );
+                    emit(
+                        &out,
+                        json!({"probe":"tax2","photo":photo.name,"edit":edit,"variant":name,"features":format!("{:#x}", f),
+                            "n":times[m].len(),"p50":quantile(times[m].clone(),0.5),"p95":quantile(times[m].clone(),0.95),
+                            "ratio_to_exact_p50":ratio,"load_before":load_before,"load_after":loadavg()}),
+                    );
+                }
+            }
+        }
+
         // ---- Crops: 0.7x and 0.5x drag frames upscaled as the display does --
         if wants("crops")
             && let Some(dir) = &out
