@@ -19,6 +19,10 @@ if [[ -z "$refs" || ( ! -d "$refs/refs" && ! -d "$refs/fresh/refs" && " $* " != 
   echo "photo-gate: SKIP: no references (set RAWTONIC_PHOTO_GATE_REFS to the reference folder, docs/DEVELOPMENT.md \"Photo gate\"). This is not a pass."
   exit 2
 fi
+export RAWTONIC_PHOTO_GATE_REFS="$refs"
+if [[ " $* " == *" --prune-dry-run "* ]]; then   # standard library only: lists, sets up nothing
+  exec python3 -B "$here/photo-gate/gate.py" "$@"
+fi
 venv="${RAWTONIC_PHOTO_GATE_VENV:-$refs/.venv}"
 if [[ ! -x "$venv/bin/python" ]]; then
   py=""
@@ -40,5 +44,4 @@ if ! cmp -s "$here/photo-gate/requirements.txt" "$venv/.requirements.txt"; then
     echo "photo-gate: warning: pip could not install requirements.txt (no network?); without FLIP its column stays empty"
   fi
 fi
-export RAWTONIC_PHOTO_GATE_REFS="$refs"
 exec "$venv/bin/python" "$here/photo-gate/gate.py" "$@"
