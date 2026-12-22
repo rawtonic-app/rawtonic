@@ -3374,7 +3374,8 @@ fn settled_stand_in(
 /// processor. Its thread stores the measures and shows the settled frames
 /// waiting for them again (`ToneProxySessionCache::pending`). It ends early
 /// once none does: a drag began, a later settled state took its place or
-/// another photo loads.
+/// another photo loads. The photo left has it finished later
+/// (`tone_measures::finish_later`).
 pub(crate) struct SettledMeasure(Option<SettledMeasureJob>);
 
 struct SettledMeasureJob {
@@ -3516,7 +3517,8 @@ impl SettledMeasureJob {
                     cache.waits_for(&token)
                 }) == Some(true)
         };
-        if !wanted() {
+        let left = || loads.load(Ordering::SeqCst) != load;
+        if !wanted() && !left() {
             return;
         }
         let wants_guard = rawtonic_gpu::tone_proxy::needs_guard(&adjustments.uniforms);
@@ -3539,8 +3541,13 @@ impl SettledMeasureJob {
         let measures = match measured {
             Ok(measures) => Some(measures),
             // Nobody waits for it: the later state's own measurement shows
-            // its frames, a photo opened again starts a new one.
-            Err(e) if gpu_processing::is_superseded(&e) => return,
+            // its frames, the photo left is measured once the app is quiet.
+            Err(e) if gpu_processing::is_superseded(&e) => {
+                if let Some(left) = left_measure(left(), remember, key, images, adjustments) {
+                    crate::tone_measures::finish_later(&app, left);
+                }
+                return;
+            }
             Err(e) => {
                 log::warn!("Tone proxy measures of a settled frame failed: {e}");
                 None
@@ -3557,6 +3564,28 @@ impl SettledMeasureJob {
             resubmit();
         }
     }
+}
+
+/// What is left to do of a settled frame's measurement that ended early:
+/// nothing for a photo still open, or one whose measures cannot be kept.
+fn left_measure(
+    left: bool,
+    remember: Option<(
+        crate::tone_measures::MeasuredImage,
+        crate::tone_measures::PhotoIdentity,
+    )>,
+    state: u64,
+    images: rawtonic_gpu::tone_proxy::ProxyImages,
+    adjustments: rawtonic_engine::image_processing::PreparedAdjustments,
+) -> Option<crate::tone_measures::LeftMeasure> {
+    let (image, photo) = remember.filter(|_| left)?;
+    Some(crate::tone_measures::LeftMeasure {
+        photo,
+        image,
+        state,
+        images,
+        adjustments,
+    })
 }
 
 /// The downsampled copies of `base` a measurement reads: `images` as far as
@@ -7322,6 +7351,57 @@ mod tone_proxy_drag_tests {
             assert!(stood_in < 10);
         }
         assert_eq!(stood_in, super::MAX_SHOWN_AGAIN);
+    }
+
+    /// SWITCH2: the measurement a step away ends is finished from its small
+    /// copies; one a newer frame of the same photo ended is not.
+    #[test]
+    fn only_the_photo_left_has_its_measurement_finished() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("a.nef");
+        std::fs::write(&file, b"raw").unwrap();
+        let develop = crate::state::develop::DevelopSession::default();
+        let decode = Arc::new(image::DynamicImage::new_rgb32f(4800, 3200));
+        let loaded = crate::state::source::LoadedImage {
+            path: file.to_string_lossy().into_owned(),
+            image: Arc::clone(&decode),
+            is_raw: true,
+            decode: Some(Default::default()),
+            preview_decode: None,
+            ai_denoise: None,
+            decoder: None,
+            measures: None,
+        };
+        let photo = crate::tone_measures::identity(&develop, &Default::default(), &loaded, &|| {
+            Some("build gpu".into())
+        })
+        .unwrap();
+        let image = crate::tone_measures::MeasuredImage {
+            preparation_key: 5,
+            pixels: crate::tone_measures::pixel_sample(&decode),
+            of_decode: true,
+            base_dim: Some(0),
+        };
+        let images = rawtonic_gpu::tone_proxy::ProxyImages::of(&decode, true);
+        let adjustments = rawtonic_engine::image_processing::get_all_adjustments_from_json(
+            &serde_json::json!({ "highlights": -40 }),
+            true,
+            None,
+        );
+        let ended = |left, remember| {
+            super::left_measure(left, remember, 7, images.clone(), adjustments.clone())
+        };
+        let left = ended(true, Some((image, photo.clone()))).unwrap();
+        assert_eq!((left.image, left.state), (image, 7));
+        assert!(left.photo == photo);
+        // Its decode's memory is free: only the copies are held.
+        drop(loaded);
+        assert_eq!(Arc::strong_count(&decode), 1);
+        let held = |image: &image::DynamicImage| image.as_bytes().len();
+        let bytes = held(&left.images.tone) + held(left.images.guard.as_ref().unwrap());
+        assert!(bytes < 25_000_000, "{bytes}");
+        assert!(ended(false, Some((image, photo))).is_none());
+        assert!(ended(true, None).is_none());
     }
 
     /// SWITCH1: the first frames of a photo opened again.
