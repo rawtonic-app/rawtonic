@@ -159,9 +159,11 @@ jobs:
       - run: npm run build
       - name: Run workspace tests
         env:
-          # One software-GPU shader compile at a time, and no compiles ahead of
-          # use. Without this a new processor compiles the start pipelines in
-          # parallel, which used all of the runner's 16 GB and swap (CIMEM1).
+          # At most one heavy software-GPU shader compile at a time (small ones
+          # may run beside it), and after a new processor's first display
+          # variant the other start pipelines wait until first use. Without a
+          # limit they compile in parallel, which used all of the runner's
+          # 16 GB and swap (CIMEM1).
           RAWTONIC_GPU_COMPILE_CONCURRENCY: "1"
           LP_NUM_THREADS: "4"
         run: |
