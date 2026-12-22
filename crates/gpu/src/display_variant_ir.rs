@@ -33,6 +33,9 @@ pub(crate) struct DisplayShader {
     /// Whether its main passes run after the parts of `main` before and in
     /// the tone stage (`with_tone_split`), and those parts' pipelines.
     tone_split: Option<crate::gpu_processing::ToneSplitParts>,
+    /// Whether its main passes store the tone proxy's probes in the float
+    /// colour tile (`with_probe_output`).
+    probe_output: bool,
 }
 
 /// The tone gains display variants compile instead of shader.wgsl's
@@ -597,6 +600,33 @@ fn with_tone_split(source: &str) -> Option<String> {
     Some(source)
 }
 
+/// shader.wgsl's stores of the tone proxy's probes (`WHITES_BLACKS_PROBE`,
+/// `HLSH_GUARD_PROBE`), up to the value stored.
+const PROBE_STORES: [&str; 2] = [
+    "textureStore(output_texture, id.xy, whites_blacks_probe_pixel(",
+    "textureStore(output_texture, id.xy, hlsh_v30_probe_pixel(",
+];
+
+/// The tone proxy's probes stored in the Rgba32Float tile a main pass has
+/// for the finish pass (`finish_colour_out`) instead of its 8-bit output,
+/// so that under a compile limit a probe renders with the display variant
+/// its picture needs anyway (`GpuProcessor::probe_variant`). The tone
+/// split's parts end before these stores and stay as they are. After
+/// `with_effect_terms`. `None` when the source has another shape.
+fn with_probe_output(source: &str) -> Option<String> {
+    PROBE_STORES
+        .iter()
+        .try_fold(source.to_string(), |source, store| {
+            (source.matches(store).count() == 1).then(|| {
+                source.replacen(
+                    store,
+                    &store.replacen("output_texture", "finish_colour_out", 1),
+                    1,
+                )
+            })
+        })
+}
+
 fn with_display_tone_gains(source: &str) -> String {
     replace_functions(source, &REPLACED_TONE_GAINS, DISPLAY_TONE_GAINS)
         .unwrap_or_else(|| source.into())
@@ -724,6 +754,13 @@ impl DisplayShader {
     /// (`split`; a source whose shape does not allow the split keeps one
     /// main pass) or not.
     pub(crate) fn with_passes(source: &str, split: bool) -> Arc<Self> {
+        Self::with_passes_and_probes(source, split, false)
+    }
+
+    /// `with_passes`, with `probes` also the tone proxy's probes stored as
+    /// floats (`with_probe_output`): only for a processor made under a
+    /// compile limit; elsewhere the source stays as it was.
+    pub(crate) fn with_passes_and_probes(source: &str, split: bool, probes: bool) -> Arc<Self> {
         let Some(terms) = display_source_with_effect_terms(source) else {
             log::warn!("Display variants: no effect passes (shader shape)");
             return Self::new(source);
@@ -735,12 +772,24 @@ impl DisplayShader {
         let tone_split = split_source
             .is_some()
             .then(crate::gpu_processing::ToneSplitParts::default);
+        let source = split_source.unwrap_or(terms);
+        let probe_source = probes.then(|| with_probe_output(&source)).flatten();
+        if probes && probe_source.is_none() {
+            log::warn!("Display variants: no tone proxy probes (shader shape)");
+        }
         Arc::new(Self {
-            source: split_source.unwrap_or(terms).into(),
+            probe_output: probe_source.is_some(),
+            source: probe_source.unwrap_or(source).into(),
             parsed: OnceLock::new(),
             effect_passes: true,
             tone_split,
         })
+    }
+
+    /// Whether its main passes store the tone proxy's probes in the float
+    /// colour tile (`with_probe_output`).
+    pub(crate) fn probe_output(&self) -> bool {
+        self.probe_output
     }
 
     /// The parts of `main` this shader's main passes run after
@@ -763,6 +812,7 @@ impl DisplayShader {
             parsed: OnceLock::new(),
             effect_passes: false,
             tone_split: None,
+            probe_output: false,
         })
     }
 
