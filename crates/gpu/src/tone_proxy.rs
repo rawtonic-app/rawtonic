@@ -757,8 +757,7 @@ mod tests {
             }
             adjustments
         };
-        // Nothing to measure: the whole correction, also where a drag brings
-        // the guard step of a state before.
+        // Nothing to measure: the whole correction.
         for (recipe, layers) in [
             (json!({"highlights": -100}), &[][..]),
             (json!({"highlights": -100, "shadows": 100}), &[]),
@@ -769,14 +768,9 @@ mod tests {
             (json!({"exposure": -1.0, "highlights": -100}), &[(0.5, 0.0)]),
             (json!({"exposure": 1.0, "highlights": 50}), &[(0.0, -30.0)]),
         ] {
-            let mut adjustments = edit(recipe.clone(), layers);
-            assert!(!needs_proxy(&adjustments.uniforms), "{recipe} {layers:?}");
-            adjustments.uniforms.set_tone_proxy(ToneProxyMeasures {
-                anchors: None,
-                guard_step: Some(0.4),
-            });
-            assert_eq!(
-                adjustments.uniforms.highlights_shadows, [0.0; 4],
+            let u = edit(recipe.clone(), layers).uniforms;
+            assert!(
+                !needs_proxy(&u) && u.skips_highlights_shadows_guard(),
                 "{recipe} {layers:?}"
             );
         }
@@ -799,7 +793,11 @@ mod tests {
             (json!({"exposure": -0.5, "highlights": -20}), &[(1.0, 0.0)]),
         ] {
             let adjustments = edit(recipe.clone(), layers);
-            assert!(needs_guard(&adjustments.uniforms), "{recipe} {layers:?}");
+            let u = &adjustments.uniforms;
+            assert!(
+                needs_guard(u) && !u.skips_highlights_shadows_guard(),
+                "{recipe} {layers:?}"
+            );
         }
     }
 

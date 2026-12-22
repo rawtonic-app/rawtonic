@@ -5308,19 +5308,29 @@ impl AllAdjustments {
     /// Whether the renderer still has to measure tone version 30's guard
     /// step for this render.
     pub fn needs_highlights_shadows_guard(&self) -> bool {
-        self.highlights_shadows[0] < 0.5
-            && !self.is_tone_probe()
-            && self.highlights_shadows_v30()
-            && self.highlights_shadows_guard_can_act()
+        self.lacks_highlights_shadows_step() && self.highlights_shadows_guard_can_act()
+    }
+
+    /// Whether tone version 30's correction acts on this render without a
+    /// guard step and without a need to measure one
+    /// ([`Self::needs_highlights_shadows_guard`]): it renders at its full
+    /// strength.
+    pub fn skips_highlights_shadows_guard(&self) -> bool {
+        self.lacks_highlights_shadows_step() && !self.highlights_shadows_guard_can_act()
+    }
+
+    fn lacks_highlights_shadows_step(&self) -> bool {
+        self.highlights_shadows[0] < 0.5 && !self.is_tone_probe() && self.highlights_shadows_v30()
     }
 
     /// Whether the guard can hold the correction back: some pixel gets
     /// lowered Highlights together with a raised Exposure or another white
     /// balance than the photo's own, from the photo's sliders and its
-    /// layers' together. Only such edits ever got a guard step below 1;
-    /// every other one renders the whole correction without a measurement
-    /// (notes: benchmark-results/toneroot1-2026-12-22). The layers count in
-    /// full, whatever their opacity and mask.
+    /// layers' together. An empirical rule, not a proof: of the edits
+    /// searched, only such ones got a guard step below 1 (notes:
+    /// benchmark-results/toneroot1-2026-12-22). Every other edit renders the
+    /// whole correction without a measurement. The layers count in full,
+    /// whatever their opacity and mask.
     fn highlights_shadows_guard_can_act(&self) -> bool {
         let g = &self.global;
         let layers = &self.mask_adjustments[..(self.mask_count as usize).min(MAX_MASKS)];
@@ -5345,17 +5355,14 @@ impl AllAdjustments {
 
     /// Sets the photo's tone proxy measures: tone version 29's Whites/Blacks
     /// tables from the anchors and tone version 30's guard step, where
-    /// measured. A drag may bring another recipe state's guard step: an edit
-    /// that needs none ignores it.
+    /// measured.
     pub fn set_tone_proxy(&mut self, measures: ToneProxyMeasures) {
         if let Some((h, t)) = measures.anchors {
             self.set_whites_blacks_anchors(h, t);
         } else if self.needs_whites_blacks_anchors() {
             self.set_whites_blacks_anchors(100.0, 0.0);
         }
-        if let Some(step) = measures.guard_step
-            && self.needs_highlights_shadows_guard()
-        {
+        if let Some(step) = measures.guard_step {
             self.highlights_shadows = [1.0, step, 0.0, 0.0];
         }
     }

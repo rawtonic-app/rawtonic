@@ -3587,19 +3587,61 @@ fn proxy_images(
 /// A drag frame's measures from those of earlier recipe states, then those
 /// `carried` over from the photo's base before: the latest anchors and the
 /// latest guard step (any state's), so a drag never measures and the
-/// correction keeps its strength until the settled frame measures its own.
+/// correction keeps its strength until the settled frame has its own.
 fn drag_measures(
     entries: &[(u64, rawtonic_engine::image_processing::ToneProxyMeasures)],
     carried: Option<rawtonic_engine::image_processing::ToneProxyMeasures>,
 ) -> Option<rawtonic_engine::image_processing::ToneProxyMeasures> {
-    let latest = entries.first().map(|&(_, m)| m).or(carried)?;
+    if entries.is_empty() {
+        return carried;
+    }
     Some(rawtonic_engine::image_processing::ToneProxyMeasures {
+        anchors: entries
+            .iter()
+            .find_map(|(_, m)| m.anchors)
+            .or(carried.and_then(|m| m.anchors)),
         guard_step: entries
             .iter()
             .find_map(|(_, m)| m.guard_step)
             .or(carried.and_then(|m| m.guard_step)),
-        ..latest
     })
+}
+
+/// The entry of a settled frame that needs no guard measurement: the whole
+/// correction, on any base. Never a state's own key.
+const FULL_STEP_KEY: u64 = u64::MAX;
+
+/// The guard step of a frame that needs no measurement of it
+/// (`AllAdjustments::skips_highlights_shadows_guard`). A settled frame takes
+/// the whole correction, and the next drag starts from it. A drag frame
+/// keeps the latest step until its release, as every other one does: a
+/// slider dragged past the point where the guard can act changes nothing at
+/// once.
+fn step_without_guard(
+    cache: Option<&mut ToneProxySessionCache>,
+    photo: &ToneProxyPhoto,
+    is_interactive: bool,
+    uniforms: &mut rawtonic_engine::image_processing::AllAdjustments,
+) {
+    if !uniforms.skips_highlights_shadows_guard() {
+        return;
+    }
+    // No measures of this photo yet: no step a drag could go on from.
+    let Some(cache) = cache.filter(|cache| cache.photo.is(photo)) else {
+        return;
+    };
+    if !is_interactive {
+        rawtonic_gpu::tone_proxy::insert_entry(
+            &mut cache.entries,
+            FULL_STEP_KEY,
+            rawtonic_engine::image_processing::ToneProxyMeasures {
+                anchors: None,
+                guard_step: Some(1.0),
+            },
+        );
+    } else if let Some(step) = cache.latest().and_then(|m| m.guard_step) {
+        uniforms.highlights_shadows = [1.0, step, 0.0, 0.0];
+    }
 }
 
 /// What the measures kept of several photographs give a frame
@@ -3701,6 +3743,16 @@ fn ensure_preview_tone_proxy(
     {
         cache.show(key, is_interactive, || refresh().is_some());
     }
+    step_without_guard(
+        develop
+            .tone_proxy_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut(),
+        &photo,
+        is_interactive,
+        &mut adjustments.uniforms,
+    );
     let Some(key) = key else {
         return Ok(None);
     };
@@ -7057,7 +7109,7 @@ mod preview_error_tests {
 mod tone_proxy_drag_tests {
     use super::{
         CachedToneProxy, ToneProxyPhoto, ToneProxySessionCache, ToneProxyState, WaitingFrame,
-        cached_tone_proxy, drag_measures, settled_stand_in,
+        cached_tone_proxy, drag_measures, settled_stand_in, step_without_guard,
     };
     use rawtonic_engine::image_processing::ToneProxyMeasures;
     use std::sync::{Arc, Mutex};
@@ -7196,6 +7248,44 @@ mod tone_proxy_drag_tests {
             wants_guard: true,
             wants_anchors: true,
         }
+    }
+
+    /// GUARDSKIP1: Exposure dragged from +2 past 0 with lowered Highlights
+    /// keeps the step it began with; released there, the correction is whole
+    /// and the next drag starts from that.
+    #[test]
+    fn a_drag_past_the_guards_reach_keeps_its_step_until_the_release() {
+        let source = new_base();
+        let (photo, base) = (photo(&source), new_base());
+        let mut cache = measured(&photo, &base);
+        let uniforms = |exposure: f32| {
+            rawtonic_engine::image_processing::get_all_adjustments_from_json(
+                &serde_json::json!({"toneVersion": 30, "exposure": exposure, "highlights": -100}),
+                true,
+                Some(rawtonic_engine::baseline_exposure::CAMERA_RAW_MODE),
+            )
+            .uniforms
+        };
+        let mut step = |cache: &mut ToneProxySessionCache, exposure, is_interactive| {
+            let mut uniforms = uniforms(exposure);
+            step_without_guard(Some(cache), &photo, is_interactive, &mut uniforms);
+            uniforms.highlights_shadows
+        };
+        let kept = [1.0, MEASURED.guard_step.unwrap(), 0.0, 0.0];
+        assert_eq!(step(&mut cache, 0.0, true), kept);
+        assert_eq!(step(&mut cache, -1.0, true), kept);
+        // Where the guard can act, the drag takes the latest step as before.
+        assert_eq!(step(&mut cache, 0.5, true), [0.0; 4]);
+        assert_eq!(cache.latest(), Some(MEASURED));
+        assert_eq!(step(&mut cache, 0.0, false), [0.0; 4]);
+        assert_eq!(
+            cache.latest(),
+            Some(ToneProxyMeasures {
+                guard_step: Some(1.0),
+                ..MEASURED
+            })
+        );
+        assert_eq!(step(&mut cache, 0.0, true), [1.0, 1.0, 0.0, 0.0]);
     }
 
     /// GEOM1: a geometry or lens control makes a new base on every frame.
