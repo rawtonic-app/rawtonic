@@ -34478,8 +34478,9 @@ fn tpx5_color_noise_cost() {
 fn version_13_exports_take_the_detail_pass_where_every_pixel_reads_it() {
     let detail = |recipe: serde_json::Value| {
         let adjustments = get_all_adjustments_from_json(&recipe, true, Some(3));
-        // Under a compile limit (another test's) no export takes it.
-        export_detail_pass(&adjustments) || compile_limited()
+        // The recipe's side only: under a compile limit (CI sets one,
+        // other tests too) no export takes the pass.
+        recipe_takes_detail_pass(&adjustments)
     };
     let with = |mut recipe: serde_json::Value, version: u64| {
         recipe["renderVersion"] = json!(version);
