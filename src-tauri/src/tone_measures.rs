@@ -442,6 +442,16 @@ fn run(app: &tauri::AppHandle) {
     }
 }
 
+/// Whether the recipe of a photograph nobody opened may be read: only a
+/// RAW's (nothing else is decoded ahead), and never when that would download
+/// the RAW or its sidecar from the cloud.
+fn may_read_ahead(source: &Path, sidecar: &Path) -> bool {
+    use crate::file_management::is_cloud_placeholder;
+    crate::formats::is_raw_file(source)
+        && !is_cloud_placeholder(source)
+        && !is_cloud_placeholder(sidecar)
+}
+
 /// Measures the first frame of `path` ahead, with its stored recipe, while
 /// `wanted`.
 fn measure_ahead(app: &tauri::AppHandle, path: &str, wanted: &dyn Fn() -> bool) -> Ahead {
@@ -456,7 +466,10 @@ fn measure_ahead(app: &tauri::AppHandle, path: &str, wanted: &dyn Fn() -> bool) 
     };
     let develop = app.state::<DevelopSession>();
     let settings = crate::state::settings::current(app);
-    let (source_path, _) = parse_virtual_path(path);
+    let (source_path, sidecar_path) = parse_virtual_path(path);
+    if !may_read_ahead(&source_path, &sidecar_path) {
+        return Ahead::Done;
+    }
     let source = source_path.to_string_lossy();
     let recipe = crate::editor_preview::stored_activation_recipe(path);
     // The decodes in memory were made without AI Denoise.
@@ -631,6 +644,19 @@ mod tests {
         assert_eq!(kept.of_decode(&here, 3, 1), None);
         assert_eq!(kept.exact(&here, &IMAGE, 1), None);
         assert_eq!(kept.exact(&here, &preview, 1), Some(MEASURED));
+    }
+
+    #[test]
+    fn a_neighbour_in_the_cloud_is_not_read_ahead() {
+        use crate::file_management::simulate_cloud_placeholder;
+        let folder = tempfile::tempdir().unwrap();
+        let file = |name: &str| folder.path().join(name);
+        assert!(may_read_ahead(&file("a.nef"), &file("a.nef.rrdata")));
+        assert!(!may_read_ahead(&file("a.jpg"), &file("a.jpg.rrdata")));
+        simulate_cloud_placeholder(&file("b.nef.rrdata"));
+        assert!(!may_read_ahead(&file("b.nef"), &file("b.nef.rrdata")));
+        simulate_cloud_placeholder(&file("c.nef"));
+        assert!(!may_read_ahead(&file("c.nef"), &file("c.nef.rrdata")));
     }
 
     /// A jump to a photograph edited in an earlier session.
