@@ -5329,7 +5329,12 @@ impl AllAdjustments {
             self.set_whites_blacks_anchors(100.0, 0.0);
         }
         if let Some(step) = measures.guard_step {
-            self.highlights_shadows = [1.0, step, 0.0, 0.0];
+            // TONEROOT1 study: the local cap instead of the guard step.
+            let cap = std::env::var("TONEROOT_CAP")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0.0);
+            self.highlights_shadows = [1.0, step, cap, 0.0];
         }
     }
 

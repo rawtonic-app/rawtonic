@@ -13320,6 +13320,7 @@ impl GpuProcessor {
                     guard_step: None,
                 });
             still_wanted(wanted)?;
+            let gpu_start = std::time::Instant::now();
             let pass0 = match self.render_tone_probe(
                 view,
                 width,
@@ -13352,6 +13353,8 @@ impl GpuProcessor {
                 crate::tone_proxy::build_guard_adjustments(&with_anchors, 1),
                 variant,
             )?;
+            crate::toneroot::note_gpu(gpu_start.elapsed());
+            crate::toneroot::dump(&pass0, &pass1, width, height);
             let proxy = crate::tone_proxy::guard_proxy_from_u16(&pass0, &pass1, width, height)
                 .ok_or_else(|| {
                     "The Highlights/Shadows guard render has the wrong size.".to_string()
@@ -13540,6 +13543,20 @@ impl GpuProcessor {
         } else {
             None
         };
+        if u.needs_highlights_shadows_guard() {
+            for (edge, repeat) in crate::toneroot::edges() {
+                let mut slot = None;
+                let start = std::time::Instant::now();
+                let view = self.tone_proxy_view(&mut slot, input_view, width, height, edge)?;
+                crate::toneroot::note_input(edge, start.elapsed());
+                for _ in 0..repeat {
+                    let start = std::time::Instant::now();
+                    self.measure_tone_proxy_on_views(adjustments, tone, Some(view), for_export)?;
+                    crate::toneroot::note_total(start.elapsed());
+                }
+            }
+            crate::toneroot::done();
+        }
         self.measure_tone_proxy_on_views(adjustments, tone, guard, for_export)
     }
 
@@ -17442,8 +17459,7 @@ impl ToneProxyProbes {
     fn measures(self) -> crate::image_processing::ToneProxyMeasures {
         let mut measures = self.measures;
         if let Some(proxy) = &self.guard {
-            measures.guard_step =
-                Some(rawtonic_engine::highlights_shadows_guard::guard_step(proxy));
+            measures.guard_step = Some(crate::toneroot::guard_step(proxy));
         }
         measures
     }

@@ -173,19 +173,20 @@ struct Profiles {
     points: Vec<(f32, f32, f32, f32)>,
 }
 
-fn edge_profiles(z: &Plane) -> Option<Profiles> {
+fn edge_profiles(z: &Plane, k: f32) -> Option<Profiles> {
     let (w, h) = (z.w, z.h);
-    if w <= 2 * HALO_BORDER || h <= 2 * HALO_BORDER {
+    let border = (HALO_BORDER as f32 * k).round() as usize;
+    if w <= 2 * border || h <= 2 * border {
         return None;
     }
-    let blurred = gaussian_blur(z, 1.0);
+    let blurred = gaussian_blur(z, k.max(0.5));
     let b = Plane { w, h, v: &blurred };
     let gx = separable(&b, &[-1.0, 0.0, 1.0], &[1.0, 2.0, 1.0]);
     let gy = separable(&b, &[1.0, 2.0, 1.0], &[-1.0, 0.0, 1.0]);
     let grad = |i: usize| (gx[i] / 8.0, gy[i] / 8.0);
-    let mut inner = Vec::with_capacity((w - 2 * HALO_BORDER) * (h - 2 * HALO_BORDER));
-    for y in HALO_BORDER..h - HALO_BORDER {
-        for x in HALO_BORDER..w - HALO_BORDER {
+    let mut inner = Vec::with_capacity((w - 2 * border) * (h - 2 * border));
+    for y in border..h - border {
+        for x in border..w - border {
             let (dx, dy) = grad(y * w + x);
             inner.push(dx.hypot(dy));
         }
@@ -195,7 +196,7 @@ fn edge_profiles(z: &Plane) -> Option<Profiles> {
     }
     let mags = inner.clone();
     let threshold = percentile(&mut inner, HALO_EDGE_PCT);
-    let iw = w - 2 * HALO_BORDER;
+    let iw = w - 2 * border;
     let edges: Vec<usize> = mags
         .iter()
         .enumerate()
@@ -212,7 +213,7 @@ fn edge_profiles(z: &Plane) -> Option<Profiles> {
     let points = picks
         .into_iter()
         .map(|i| {
-            let (x, y) = (i % iw + HALO_BORDER, i / iw + HALO_BORDER);
+            let (x, y) = (i % iw + border, i / iw + border);
             let (dx, dy) = grad(y * w + x);
             let m = mags[i];
             (x as f32, y as f32, dx / m, dy / m)
@@ -233,14 +234,16 @@ fn along(p: &Plane, pt: (f32, f32, f32, f32), ds: &[f32; 5], sign: f32) -> f32 {
 /// `halo90`): p90 over both sides of every edge of |change near (4–8 px) −
 /// change far (16–24 px)|, only on sides flat in the default. `None` with
 /// fewer than [`HALO_MIN`] flat sides.
-fn halo90(prof: &Profiles, z: &Plane, dl: &Plane) -> Option<f32> {
+fn halo90(prof: &Profiles, z: &Plane, dl: &Plane, k: f32) -> Option<f32> {
+    let near = HALO_NEAR.map(|d| d * k);
+    let far = HALO_FAR.map(|d| d * k);
     let mut vals = Vec::with_capacity(prof.points.len() * 2);
     for sign in [1.0, -1.0] {
         for &pt in &prof.points {
-            let flat = (along(z, pt, &HALO_NEAR, sign) - along(z, pt, &HALO_FAR, sign)).abs()
+            let flat = (along(z, pt, &near, sign) - along(z, pt, &far, sign)).abs()
                 < HALO_FLAT_L;
             if flat {
-                vals.push((along(dl, pt, &HALO_NEAR, sign) - along(dl, pt, &HALO_FAR, sign)).abs());
+                vals.push((along(dl, pt, &near, sign) - along(dl, pt, &far, sign)).abs());
             }
         }
     }
@@ -308,23 +311,27 @@ pub fn de2000(l1: [f32; 3], l2: [f32; 3]) -> f32 {
 /// from [`SPOT_MIN_PX`] pixels, rising evenly from half of it (HLSH7), so
 /// an area that grows past the size by a pixel does not make the guard
 /// step jump.
-fn spot_weight(n: usize) -> f64 {
-    let half = SPOT_MIN_PX as f64 / 2.0;
+fn spot_weight(n: usize, k: f32) -> f64 {
+    let half = SPOT_MIN_PX as f64 / 2.0 * f64::from(k * k);
     ((n as f64 - half) / half).clamp(0.0, 1.0)
 }
 
 /// The pixels within 8 px (a 17 × 17 square) of any set pixel of the
 /// `cw` × `ch` mask, inside it: a separable dilation as running counts.
 fn dilate8(inside: &[bool], cw: usize, ch: usize) -> Vec<bool> {
+    dilate(inside, cw, ch, 8)
+}
+
+fn dilate(inside: &[bool], cw: usize, ch: usize, r: usize) -> Vec<bool> {
     let mut rows = vec![false; cw * ch];
     for y in 0..ch {
         let line = &inside[y * cw..(y + 1) * cw];
-        let mut count = line[..8.min(cw)].iter().filter(|&&v| v).count();
+        let mut count = line[..r.min(cw)].iter().filter(|&&v| v).count();
         for x in 0..cw {
-            if x + 8 < cw && line[x + 8] {
+            if x + r < cw && line[x + r] {
                 count += 1;
             }
-            if x >= 9 && line[x - 9] {
+            if x > r && line[x - r - 1] {
                 count -= 1;
             }
             rows[y * cw + x] = count > 0;
@@ -332,19 +339,19 @@ fn dilate8(inside: &[bool], cw: usize, ch: usize) -> Vec<bool> {
     }
     let mut near = vec![false; cw * ch];
     let mut counts = vec![0u32; cw];
-    for yy in 0..8.min(ch) {
+    for yy in 0..r.min(ch) {
         for (c, &r) in counts.iter_mut().zip(&rows[yy * cw..(yy + 1) * cw]) {
             *c += u32::from(r);
         }
     }
     for y in 0..ch {
-        if y + 8 < ch {
-            for (c, &r) in counts.iter_mut().zip(&rows[(y + 8) * cw..(y + 9) * cw]) {
+        if y + r < ch {
+            for (c, &r) in counts.iter_mut().zip(&rows[(y + r) * cw..(y + r + 1) * cw]) {
                 *c += u32::from(r);
             }
         }
-        if y >= 9 {
-            for (c, &r) in counts.iter_mut().zip(&rows[(y - 9) * cw..(y - 8) * cw]) {
+        if y > r {
+            for (c, &r) in counts.iter_mut().zip(&rows[(y - r - 1) * cw..(y - r) * cw]) {
                 *c -= u32::from(r);
             }
         }
@@ -359,8 +366,16 @@ fn dilate8(inside: &[bool], cw: usize, ch: usize) -> Vec<bool> {
 /// correction moved (the study's `free_spots`, each weighted by
 /// [`spot_weight`]; `de` the dE00 of `new` from `base` per pixel); 0 when
 /// there is none.
-fn worst_spot(w: usize, h: usize, base: &[[f32; 3]], new: &[[f32; 3]], de: &[f32]) -> f64 {
-    let d = gaussian_blur(&Plane { w, h, v: de }, SPOT_SIGMA);
+fn worst_spot(
+    w: usize,
+    h: usize,
+    base: &[[f32; 3]],
+    new: &[[f32; 3]],
+    de: &[f32],
+    k: f32,
+) -> f64 {
+    let r = ((8.0 * k).round() as usize).max(1);
+    let d = gaussian_blur(&Plane { w, h, v: de }, SPOT_SIGMA * k);
     let moved: Vec<bool> = d.iter().map(|&v| v >= SPOT_MOVE).collect();
     if !moved.iter().any(|&m| m) {
         return 0.0;
@@ -403,17 +418,17 @@ fn worst_spot(w: usize, h: usize, base: &[[f32; 3]], new: &[[f32; 3]], de: &[f32
     areas
         .par_iter()
         .enumerate()
-        .filter(|(_, a)| a.4 > SPOT_MIN_PX / 2)
-        .map(|(k, &(ax0, ay0, ax1, ay1, n))| {
-            let id = k as u32 + 1;
-            let (cx0, cy0) = (ax0.saturating_sub(9), ay0.saturating_sub(9));
-            let (cx1, cy1) = ((ax1 + 10).min(w), (ay1 + 10).min(h));
+        .filter(|(_, a)| a.4 as f32 > SPOT_MIN_PX as f32 * k * k / 2.0)
+        .map(|(idx, &(ax0, ay0, ax1, ay1, n))| {
+            let id = idx as u32 + 1;
+            let (cx0, cy0) = (ax0.saturating_sub(r + 1), ay0.saturating_sub(r + 1));
+            let (cx1, cy1) = ((ax1 + r + 2).min(w), (ay1 + r + 2).min(h));
             let (cw, ch) = (cx1 - cx0, cy1 - cy0);
             let inside: Vec<bool> = (0..cw * ch)
                 .map(|i| label[(cy0 + i / cw) * w + cx0 + i % cw] == id)
                 .collect();
             // The collar: within 8 px (a 17 × 17 square) of the area.
-            let near = dilate8(&inside, cw, ch);
+            let near = dilate(&inside, cw, ch, r);
             let mut sums = [[0.0f64; 3]; 4];
             let (mut n_in, mut n_collar) = (0usize, 0usize);
             for y in 0..ch {
@@ -442,7 +457,7 @@ fn worst_spot(w: usize, h: usize, base: &[[f32; 3]], new: &[[f32; 3]], de: &[f32
                     .sum::<f64>()
                     .sqrt()
             };
-            (contrast(&sums[0], &sums[2]) - contrast(&sums[1], &sums[3])) * spot_weight(n)
+            (contrast(&sums[0], &sums[2]) - contrast(&sums[1], &sums[3])) * spot_weight(n, k)
         })
         .reduce(|| 0.0, f64::max)
         .max(0.0)
@@ -473,6 +488,27 @@ pub const GUARD_SEARCH_STEPS: usize = 2;
 /// photo gate's series column passes; notes:
 /// benchmark-results/hlsh9-2026-12-21).
 pub fn guard_step(proxy: &GuardProxy) -> f32 {
+    guard_search(proxy, 1.0).step
+}
+
+/// TONEROOT1 study: the search with every pixel measure times `k` and
+/// what it saw.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct GuardSearch {
+    pub step: f32,
+    /// Spot contrast (Lab) and Halo90 growth (L*) at full strength.
+    pub full_spot: f64,
+    pub full_halo: f64,
+    pub margins: usize,
+}
+
+pub fn guard_search(proxy: &GuardProxy, k: f32) -> GuardSearch {
+    let seen = std::cell::Cell::new(GuardSearch::default());
+    let step = guard_step_seen(proxy, k, &seen);
+    GuardSearch { step, ..seen.get() }
+}
+
+fn guard_step_seen(proxy: &GuardProxy, k: f32, seen: &std::cell::Cell<GuardSearch>) -> f32 {
     let (w, h) = (proxy.width, proxy.height);
     let n = w * h;
     if n == 0 || proxy.rgb.len() != n || proxy.z.len() != n || proxy.q.len() != n {
@@ -481,7 +517,7 @@ pub fn guard_step(proxy: &GuardProxy) -> f32 {
     let lab: Vec<[f32; 3]> = proxy.rgb.par_iter().map(|&c| to_lab(c)).collect();
     let channels: Vec<Channels> = proxy.rgb.par_iter().map(|&c| Channels::of(c)).collect();
     let z = Plane { w, h, v: &proxy.z };
-    let prof = edge_profiles(&z);
+    let prof = edge_profiles(&z, k);
     let change = |l: &[[f32; 3]]| -> Vec<f32> {
         l.par_iter()
             .zip(proxy.z.par_iter())
@@ -490,7 +526,7 @@ pub fn guard_step(proxy: &GuardProxy) -> f32 {
     };
     let h0 = prof.as_ref().and_then(|p| {
         let dl = change(&lab);
-        halo90(p, &z, &Plane { w, h, v: &dl })
+        halo90(p, &z, &Plane { w, h, v: &dl }, k)
     });
     // The margin of the correction taken `step` times, or `None` when it
     // changes nothing.
@@ -514,13 +550,22 @@ pub fn guard_step(proxy: &GuardProxy) -> f32 {
         }
         let (out_lab, de): (Vec<[f32; 3]>, Vec<f32>) =
             moved.into_par_iter().map(|(o, d, _)| (o, d)).unzip();
-        let mut m = (worst_spot(w, h, &lab, &out_lab, &de) - SPOT_GUARD) / SPOT_GUARD;
+        let spot = worst_spot(w, h, &lab, &out_lab, &de, k);
+        let mut growth = 0.0;
+        let mut m = (spot - SPOT_GUARD) / SPOT_GUARD;
         if let (Some(p), Some(h0)) = (&prof, h0) {
             let dl = change(&out_lab);
-            if let Some(halo) = halo90(p, &z, &Plane { w, h, v: &dl }) {
+            if let Some(halo) = halo90(p, &z, &Plane { w, h, v: &dl }, k) {
+                growth = f64::from(halo - h0);
                 m = m.max(f64::from((halo - h0 - BAND_GUARD) / BAND_GUARD));
             }
         }
+        let mut now = seen.get();
+        if now.margins == 0 {
+            (now.full_spot, now.full_halo) = (spot, growth);
+        }
+        now.margins += 1;
+        seen.set(now);
         Some(m)
     };
     let full = match margin(1.0) {
@@ -537,7 +582,7 @@ pub fn guard_step(proxy: &GuardProxy) -> f32 {
     // The side the last step replaced (Illinois: an end kept twice counts
     // half its margin, so the interval shrinks from both sides).
     let mut last = 0i8;
-    for k in 0.. {
+    for round in 0.. {
         let s = estimate(lo, m_lo, hi, m_hi);
         if s <= lo || s >= hi {
             return lo;
@@ -545,7 +590,7 @@ pub fn guard_step(proxy: &GuardProxy) -> f32 {
         let m = margin(s).unwrap_or(-1.0);
         if m <= 0.0 {
             // After the search an estimate that keeps the guards stands.
-            if k >= GUARD_SEARCH_STEPS {
+            if round >= GUARD_SEARCH_STEPS {
                 return s;
             }
             (lo, m_lo) = (s, m);
@@ -558,7 +603,7 @@ pub fn guard_step(proxy: &GuardProxy) -> f32 {
             // an area first counts as moved the margin jumps (its contrast
             // starts near its move, above the limit), and there the last
             // step that kept the guards stands.
-            if k > GUARD_SEARCH_STEPS {
+            if round > GUARD_SEARCH_STEPS {
                 return lo;
             }
             (hi, m_hi) = (s, m);

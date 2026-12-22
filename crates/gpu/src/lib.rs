@@ -10,6 +10,7 @@ pub mod gpu_processing;
 pub mod memory_turns;
 pub mod pipeline_cache;
 pub mod tone_proxy;
+pub mod toneroot;
 mod zoom_motion;
 
 use rawtonic_engine::{

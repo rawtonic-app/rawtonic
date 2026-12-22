@@ -15092,6 +15092,12 @@ fn main(
                 return;
             }
             hlsh_q = q * guard;
+            // TONEROOT1 study: a soft cap (L*) of the correction per pixel.
+            let cap = adjustments.highlights_shadows.z;
+            if (cap > 0.0) {
+                let r = hlsh_q / cap;
+                hlsh_q = hlsh_q / sqrt(sqrt(1.0 + r * r * r * r));
+            }
             default_tonemapped = hlsh_v30_apply_at(default_tonemapped, toned_clipped, toned_lin);
         }
     }
