@@ -352,8 +352,9 @@ fn tone_sliders_render_under_a_compile_limit() {
 }
 
 /// Where the picture's display variant failed to compile and the guard
-/// probe's export variant is refused, preview and export both measure the
-/// guard's full strength instead of failing.
+/// probe's export variant is refused, the correction acts at its full
+/// strength instead of failing the render. (A preview takes the same way
+/// once its frame has the general pipeline, which compiles for minutes.)
 #[test]
 #[ignore = "GPU; sets the process-wide compile limit, so it runs in a process of its own (`alone`)"]
 fn a_refused_guard_probe_leaves_the_full_correction() {
@@ -367,15 +368,10 @@ fn a_refused_guard_probe_leaves_the_full_correction() {
     let adjustments = adjustments_of(&json!({"shadows": 30}));
     let features = export_display_features(&adjustments);
     processor.preview_failed[features].store(true, std::sync::atomic::Ordering::Release);
-    for for_export in [true, false] {
-        // The frame's own variant failed too.
-        processor.preview_failed[preview_features(&adjustments)]
-            .store(true, std::sync::atomic::Ordering::Release);
-        let measures = processor
-            .measure_tone_proxy_on_cpu_image(&image, &adjustments, for_export)
-            .unwrap();
-        assert_eq!(measures.guard_step, Some(1.0), "for_export {for_export}");
-    }
+    let measures = processor
+        .measure_tone_proxy_on_cpu_image(&image, &adjustments, true)
+        .unwrap();
+    assert_eq!(measures.guard_step, Some(1.0));
     drop(processor);
     super::super::wait_for_device_threads();
     set_compile_limit(None);
@@ -485,93 +481,4 @@ fn limited_probes_measure_as_elsewhere() {
     assert!(worst_h <= 0.05 && worst_t <= 0.05, "{worst_h} {worst_t}");
     assert!(worst_step <= 0.02, "{worst_step}");
     assert!(worst <= 257, "{worst} of 65535");
-}
-
-// TEMPORARY (GUARDCAP1 report): each probe's old folded 16-bit export variant.
-#[test]
-#[ignore = "temporary"]
-fn guardcap1_old_sizes() {
-    let source = include_str!("shaders/shader.wgsl");
-    let shaders = crate::display_variant_ir::ExportShaders::new(
-        source,
-        &high_precision_shader_source(source),
-    );
-    let mut sizes = std::collections::HashMap::new();
-    let mut size = |probe: &crate::image_processing::PreparedAdjustments| {
-        let Some(features) = export_variant(probe, true, false) else {
-            return "general shader".to_string();
-        };
-        sizes
-            .entry(features)
-            .or_insert_with(|| {
-                inlined_size(
-                    &shaders
-                        .get(
-                            true,
-                            features & SHADOWS_V13_FEATURE != 0,
-                            features & WHITES_V12_FEATURE != 0,
-                        )
-                        .variant_module(&variant_constants(features, true, false, false, false))
-                        .unwrap(),
-                )
-                .to_string()
-            })
-            .clone()
-    };
-    for (name, edit) in probed_edits() {
-        let adjustments = adjustments_of(&edit);
-        let u = &adjustments.uniforms;
-        let anchors = u
-            .needs_whites_blacks_anchors()
-            .then(|| size(&crate::tone_proxy::build_proxy_adjustments(&adjustments)));
-        let guard = u.needs_highlights_shadows_guard().then(|| {
-            [0, 1].map(|p| size(&crate::tone_proxy::build_guard_adjustments(&adjustments, p)))
-        });
-        println!("OLD | {name} | {anchors:?} | {guard:?}");
-    }
-}
-
-// TEMPORARY (GUARDCAP1 report): measures and exports without a compile limit,
-// to compare with main's.
-#[test]
-#[ignore = "temporary"]
-fn guardcap1_unlimited_hashes() {
-    use std::hash::{Hash, Hasher};
-    let context = context();
-    let (width, height) = SIZE;
-    let slot = GpuProcessorSlot::new(None);
-    let part: usize = std::env::var("PART").unwrap().parse().unwrap();
-    for (scene, colour) in [scenes()[1], scenes()[3]] {
-        let image = scene_image(colour);
-        let images = crate::tone_proxy::ProxyImages::of(&image, true);
-        for (index, (name, edit)) in probed_edits().iter().enumerate() {
-            if index % 3 != part {
-                continue;
-            }
-            let adjustments = adjustments_of(edit);
-            let measures =
-                measure_tone_proxy_for_image(&context, &slot, &images, &adjustments, "t").unwrap();
-            let hashes = [
-                (RenderOutputPrecision::EightBit, ReadbackShader::Preview),
-                (RenderOutputPrecision::EightBit, ReadbackShader::Export),
-                (RenderOutputPrecision::SixteenBit, ReadbackShader::Export),
-            ]
-            .map(|(precision, shader)| {
-                let picture = render(
-                    &context,
-                    &slot,
-                    &image,
-                    edit,
-                    adjustments.clone(),
-                    precision,
-                    shader,
-                )
-                .unwrap();
-                let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                picture.as_bytes().hash(&mut hasher);
-                hasher.finish()
-            });
-            println!("HASH {scene} {width}x{height} | {name} | {measures:?} | {hashes:x?}");
-        }
-    }
 }
