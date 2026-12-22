@@ -126,6 +126,13 @@ pub struct WgpuTransformPayload {
     /// The display moves the photograph there itself (`zoom_motion`); None:
     /// it is there at once.
     #[serde(default)]
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(
+            dead_code,
+            reason = "only the macOS display moves the photograph itself; Editor.tsx sends it there alone"
+        )
+    )]
     pub zoom: Option<ZoomPayload>,
 }
 
