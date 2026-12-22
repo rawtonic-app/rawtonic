@@ -4,7 +4,7 @@
 
 ## 0.1.0-beta.6 — 2026-12-23
 
-Raising Shadows works again on Windows PCs with AMD graphics. In beta.5 it could stop the preview and every export with a "too complex" message. Sliders, letting go of a slider, starting the next one and switching photos are also quicker than in beta.5 in most of the cases we measured on a Mac.
+Raising Shadows works again on Windows PCs with AMD graphics that use Vulkan. In beta.5 it could stop the preview and every export with a "too complex" message. Sliders, letting go of a slider, starting the next one and switching photos are also quicker than in beta.5 in most of the cases we measured on a Mac.
 
 ### Highlights
 
@@ -16,12 +16,12 @@ Raising Shadows works again on Windows PCs with AMD graphics. In beta.5 it could
 
 - On RAW edits with lowered Highlights or raised Shadows, or with Whites or Blacks changed, dragging a geometry or lens slider no longer measures the photo's tones again for every frame once they have been measured. With Direct WGPU Render on (macOS and Windows), letting go in the fitted view no longer waits for that measurement either, once the photo's tone measurements for these sliders are in place: the final fine-tuning of the tones follows a moment later, as with the tone sliders. On Linux, with that option off, and zoomed in between the fitted view and 100 %, letting go still waits for it.
 
-- On Windows computers with AMD graphics, measuring a photo for Shadows, Highlights, Whites and Blacks now reuses the shader its preview already has. Before, raising Shadows on a new raw edit asked for a shader over the app's size limit for these drivers and stopped the preview and every export with "This photo's edits are too complex for this graphics chip's driver".
+- On Windows computers with AMD graphics that use Vulkan, measuring a photo for Shadows, Highlights, Whites and Blacks now reuses the shader its preview already has. Before, raising Shadows on a new raw edit asked for a shader over the app's size limit for these drivers and stopped the preview and every export with "This photo's edits are too complex for this graphics chip's driver".
 
-- Dragging a slider on a RAW photo in a large window redraws the picture faster. On a Mac mini M4 Pro each picture takes about a fifth less time for Exposure, Highlights, Shadows and Clarity, and about a tenth less for noise reduction and sharpening, which had become slower since beta.4. The photos look the same. On NVIDIA graphics cards this can change an export by a rounding step far too small to see; on the Mac exports stay identical.
+- Dragging a slider on a RAW photo in a large window redraws the picture faster. In scripted drags on one 24-megapixel RAW on a Mac mini M4 Pro, the graphics chip needed about a fifth less time per picture for Exposure, Highlights, Shadows and Clarity, and about a tenth less for noise reduction and sharpening, which had become slower since beta.4. The photos look the same. On NVIDIA graphics cards the numbers in an export can differ slightly, too little to see (on one RTX 3080 by at most 12 of 65,535 steps in a 16-bit TIFF); on the Mac exports stay identical.
 
 - On new RAW edits with lowered Highlights or raised Shadows, letting go of a tone slider in the fitted view again shows the photo about as quickly as in beta.4 once the photo's tone measurements are in place (measured on a Mac mini); beta.5 waited about a tenth of a second each time. The final fine-tuning of Highlights and Shadows follows a moment later. The first time you lower Highlights or raise Shadows on a photo, or first move Whites or Blacks after that, letting go still waits for the measurement: about a tenth of a second, longer in the first sessions after an update.
-- In the first sessions after installing beta.5, the photo could freeze for up to five seconds after letting go of a tone slider while the app prepared its tone measurement. That preparation no longer holds up the photo while you keep editing.
+- On a Mac, in the first sessions after installing beta.5, the photo could freeze for up to five seconds after letting go of a tone slider while the app prepared its tone measurement. That preparation no longer holds up the photo while you keep editing (measured on a Mac mini M4 Pro). On Linux with an NVIDIA card it still can, see Known gaps.
 
 - The photo waits less for tone measurements that a newer edit has overtaken: they now stop early. With Highlights changed in 30 small steps per second on a RAW edit with lowered Highlights and raised Shadows, the longest wait between two frames fell from 125 to 52 milliseconds (measured on one MacBook Pro).
 
@@ -33,7 +33,7 @@ Raising Shadows works again on Windows PCs with AMD graphics. In beta.5 it could
 
 ### Changes to existing edits
 
-Sony RAW files in the M and S sizes can look slightly different, because a colour cast is gone (seen on the α9 III, α7CR and FX2). If you corrected that cast by hand, check the white balance. Other edits keep their look. On NVIDIA graphics cards single values in an export can differ by a rounding step too small to see.
+Sony RAW files in the M and S sizes can look slightly different, because a colour cast is gone (seen on the α9 III, α7CR and FX2). If you corrected that cast by hand, check the white balance. Other edits keep their look. On NVIDIA graphics cards the numbers in an export can differ slightly, too little to see: on one RTX 3080 by at most 12 of 65,535 steps in a 16-bit TIFF.
 
 ### Known gaps
 
