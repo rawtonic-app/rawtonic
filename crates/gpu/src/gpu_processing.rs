@@ -17292,8 +17292,9 @@ fn compile_probe_variants_apart(
 
 /// Under a compile limit: waits until the slot's processor has the display
 /// variant the probes of `adjustments` render with (`probe_variant`), while
-/// `wanted`, without holding the processor: another photo's frames render
-/// meanwhile, however long the compile takes.
+/// `wanted` and, inside `supersedable`, until a newer frame is asked for;
+/// without holding the processor: another photo's frames render meanwhile,
+/// however long the compile takes.
 fn wait_for_probe_variant(
     context: &GpuContext,
     processor_slot: &GpuProcessorSlot,
@@ -17328,6 +17329,11 @@ fn wait_for_probe_variant(
         }
         pending.get_or_insert_with(PendingCompile::new);
         still_wanted(wanted)?;
+        // A frame that measures itself gives way to a newer request as it
+        // does while it waits for its own variant (`preview_pipeline`).
+        if frame_supersession::superseded() {
+            return Err(FRAME_SUPERSEDED.to_string());
+        }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }

@@ -417,6 +417,9 @@ fn a_background_measurement_leaves_the_processor_free() {
         waits.get() < 4
     });
     assert!(superseded.is_err_and(|error| is_superseded(&error)));
+    // A frame that measures itself (always wanted) gives way to a newer one.
+    let frame = supersedable(|| true, || measure(&shadows, &|| true));
+    assert!(frame.is_err_and(|error| is_superseded(&error)));
     assert!(!ahead(&shadows), "compiled before it was asked for");
     let measures = measure(&shadows, &|| true).unwrap();
     assert!(measures.guard_step.is_some());
