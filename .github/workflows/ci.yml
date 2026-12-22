@@ -98,6 +98,12 @@ jobs:
       - run: cargo clippy -p rawtonic-tether --all-targets --locked --features gphoto2 -- -D warnings
       - run: scripts/check_layering.sh
       - name: Run workspace tests
+        env:
+          # One software-GPU shader compile at a time, and no compiles ahead of
+          # use. Without this a new processor compiles the start pipelines in
+          # parallel, which used all of the runner's 16 GB and swap (CIMEM1).
+          RAWTONIC_GPU_COMPILE_CONCURRENCY: "1"
+          LP_NUM_THREADS: "4"
         run: |
           # Record resource pressure while the tests run in case the runner stops
           # before the final diagnostic step.
@@ -115,7 +121,8 @@ jobs:
           trap 'kill -- -"$sampler" 2>/dev/null || true; wait "$sampler" 2>/dev/null || true' EXIT
           # Serialize heavy software-GPU tests. A flag keeps the limit out of
           # child test processes, where it can change the libtest output format.
-          cargo test --workspace --locked -- --test-threads 1
+          # --no-fail-fast: one run names every failing test binary.
+          cargo test --workspace --locked --no-fail-fast -- --test-threads 1
       - name: Render artefact charts (software Vulkan)
         env:
           WGPU_BACKEND: vulkan
