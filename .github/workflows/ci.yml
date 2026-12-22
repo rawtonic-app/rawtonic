@@ -187,8 +187,10 @@ jobs:
         name: Final disk usage
         run: df -h /
 
-  # The artefact gate takes about 1.5 h on software Vulkan; each job measures a
-  # share of its charts (scripts/artefact_gate.sh I/N, N = the matrix's size).
+  # Unsharded, the artefact gate's three tests ran for 93 min on this runner
+  # image's software Vulkan with the test binaries already built (run
+  # 50391099774, 2026-12-18); each job measures a share of the grid's charts
+  # (scripts/artefact_gate.sh I/N, N = the matrix's size).
   artefacts:
     if: ${{ github.event_name != 'pull_request' && !inputs.windows_only && !inputs.windows_app_only }}
     runs-on: ubuntu-24.04

@@ -7,6 +7,11 @@
 set -eu
 cd "$(dirname "$0")/.."
 part=${1:-}
+# Only the plain form: "01/6" would be shard 1 to the grid but not below.
+case "$part" in
+  '' | [1-9]*/[1-9]*) ;;
+  *) echo "usage: scripts/artefact_gate.sh [I/N]" >&2; exit 2 ;;
+esac
 # Exercise the library without cfg(test) texture usages before the pixel grid.
 case "$part" in
   '' | 1/*) WGPU_VALIDATION=1 cargo test --workspace --locked --test fit_readback -- --ignored ;;
