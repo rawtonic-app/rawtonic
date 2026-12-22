@@ -7266,7 +7266,7 @@ mod tone_proxy_drag_tests {
             )
             .uniforms
         };
-        let mut step = |cache: &mut ToneProxySessionCache, exposure, is_interactive| {
+        let step = |cache: &mut ToneProxySessionCache, exposure, is_interactive| {
             let mut uniforms = uniforms(exposure);
             step_without_guard(Some(cache), &photo, is_interactive, &mut uniforms);
             uniforms.highlights_shadows
