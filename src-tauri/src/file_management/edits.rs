@@ -6483,6 +6483,8 @@ mod tests {
     #[test]
     fn running_stale_open_photo_thumbnail_cannot_overwrite_newer_cache_or_event() {
         let _serial = crate::state::lock::lock_recover(&OPEN_PHOTO_THUMBNAIL_TEST_LOCK);
+        // Its jobs are admitted by free memory, as below (CIMEM1).
+        let _memory = crate::memory_pressure::AmpleMemory::assume();
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("scan.dng").to_string_lossy().into_owned();
         let cache_dir = dir.path().join("thumbnails");
