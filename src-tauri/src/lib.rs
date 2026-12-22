@@ -136,6 +136,7 @@ mod storage_fs;
 mod super_resolution;
 mod tagging;
 mod tagging_utils;
+mod tone_measures;
 mod update_check;
 mod upright;
 mod webview_args;
