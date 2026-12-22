@@ -2962,13 +2962,17 @@ fn whites_blacks_lstar(display: vec3<f32>) -> vec3<f32> {
 // `sliders` the raised Whites' and lowered Blacks' slider magnitudes
 // (`whites_slider_v29`, `blacks_slider_v29`, taken once per pixel).
 fn whites_blacks_v29(rgb: vec3<f32>, change: vec3<f32>, sliders: vec2<f32>) -> vec3<f32> {
+    return whites_blacks_v29_at(rgb, whites_blacks_lstar(rgb), change, sliders);
+}
+
+// `whites_blacks_v29` with the channels' L* `l` of `rgb` already known.
+fn whites_blacks_v29_at(rgb: vec3<f32>, l: vec3<f32>, change: vec3<f32>, sliders: vec2<f32>) -> vec3<f32> {
     if (adjustments.whites_blacks.x < 0.5) {
         return rgb;
     }
     let whites = sliders.x;
     let blacks = sliders.y;
     let clipped = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
-    let l = whites_blacks_lstar(clipped);
     let out_l = vec3<f32>(
         whites_blacks_channel(l.r, change.r, whites, blacks),
         whites_blacks_channel(l.g, change.g, whites, blacks),
@@ -3102,11 +3106,16 @@ fn hlsh_v30_top(e: vec3<f32>, lin: vec3<f32>) -> vec3<f32> {
 // `raw_q`): h and s the lowered Highlights' and raised Shadows' shares,
 // `ev` the Exposure, `fade` raised Dehaze's fade.
 fn hlsh_v30_q(z: f32, u: f32, x: f32, h: f32, s: f32, ev: f32, fade: f32) -> f32 {
-    let p = clamp(z, 0.0, 100.0) * 0.05;
-    var f = array<f32, 8>(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, (u - z) * 0.05, (x - u) * 0.05);
-    for (var j = 0u; j < 6u; j = j + 1u) {
-        f[j] = clamp(1.0 - abs(p - f32(j)), 0.0, 1.0);
-    }
+    // F's hat functions at L* 0, 20, …, 100: only the two around Z are not 0.
+    // `fma` as the compiler fused the loop over all six (same bits on Metal);
+    // a local array indexed in the loop cost about 2 ms of a 27 ms frame
+    // on an M4 Pro (SLIDECOST1).
+    let zc = clamp(z, 0.0, 100.0);
+    let j0 = min(u32(zc * 0.05), 4u);
+    let f0 = clamp(1.0 - abs(fma(zc, 0.05, -f32(j0))), 0.0, 1.0);
+    let f1 = clamp(1.0 - abs(fma(zc, 0.05, -f32(j0 + 1u))), 0.0, 1.0);
+    let f6 = (u - z) * 0.05;
+    let f7 = (x - u) * 0.05;
     let weights = vec3<f32>(h * (1.0 - s), s * (1.0 - h), h * s) * fade;
     let e = clamp(ev, -2.0, 2.0) + 2.0;
     let a0 = min(u32(floor(e)), 3u);
@@ -3119,10 +3128,10 @@ fn hlsh_v30_q(z: f32, u: f32, x: f32, h: f32, s: f32, ev: f32, fade: f32) -> f32
                 continue;
             }
             let base = (k * 5u + a0 + a) * 8u;
-            var dot8 = 0.0;
-            for (var j = 0u; j < 8u; j = j + 1u) {
-                dot8 += HLSH_TABLES[base + j] * f[j];
-            }
+            var dot8 = HLSH_TABLES[base + j0] * f0;
+            dot8 += HLSH_TABLES[base + j0 + 1u] * f1;
+            dot8 += HLSH_TABLES[base + 6u] * f6;
+            dot8 += HLSH_TABLES[base + 7u] * f7;
             q += w * dot8;
         }
     }
@@ -3199,7 +3208,14 @@ fn hlsh_v30_apply(rgb: vec3<f32>) -> vec3<f32> {
         return rgb;
     }
     let clipped = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
-    let lin = srgb_to_linear(clipped);
+    return hlsh_v30_apply_at(rgb, clipped, srgb_to_linear(clipped));
+}
+
+// `hlsh_v30_apply` with `rgb` clipped to the sRGB cube and that in linear light.
+fn hlsh_v30_apply_at(rgb: vec3<f32>, clipped: vec3<f32>, lin: vec3<f32>) -> vec3<f32> {
+    if (!HLSH_V30 || hlsh_q == 0.0) {
+        return rgb;
+    }
     let lab = hlsh_v30_lab(lin);
     let q = hlsh_v30_limit(hlsh_q, lab.x);
     if (abs(q) <= 1e-4) {
@@ -6353,14 +6369,21 @@ fn apply_vibrance_v3(color: vec3<f32>, vib: f32) -> vec3<f32> {
         return safe;
     }
     let hue = (degrees(atan2(lab.z, lab.y)) + 360.0) % 360.0;
+    // `vibrance2_at` of the tables, read in place (a table passed by value is
+    // copied for every pixel).
+    let x = hue / 45.0;
+    let i0 = u32(floor(x)) % 8u;
+    let i1 = (i0 + 1u) % 8u;
+    let f = x - floor(x);
+    let t = f * f * (3.0 - 2.0 * f);
     var scale: f32;
     if (vib > 0.0) {
-        let reach = vibrance2_at(VIBRANCE2_CHROMA_REACH, hue);
+        let reach = mix(VIBRANCE2_CHROMA_REACH[i0], VIBRANCE2_CHROMA_REACH[i1], t);
         let spare = exp(-(chroma / reach) * (chroma / reach));
-        let weight = mix(vibrance2_at(VIBRANCE2_RAISE_50, hue), vibrance2_at(VIBRANCE2_RAISE_100, hue), clamp(2.0 * vib - 1.0, 0.0, 1.0));
+        let weight = mix(mix(VIBRANCE2_RAISE_50[i0], VIBRANCE2_RAISE_50[i1], t), mix(VIBRANCE2_RAISE_100[i0], VIBRANCE2_RAISE_100[i1], t), clamp(2.0 * vib - 1.0, 0.0, 1.0));
         scale = vibrance2_gamut_scale(lab, 1.0 + vib * (1.0 + 2.6000 * vib) * weight * spare, safe);
     } else {
-        let weight = mix(0.9300, 0.4700, smoothstep(0.0300, 0.1200, chroma)) * vibrance2_at(VIBRANCE2_LOWER, hue);
+        let weight = mix(0.9300, 0.4700, smoothstep(0.0300, 0.1200, chroma)) * mix(VIBRANCE2_LOWER[i0], VIBRANCE2_LOWER[i1], t);
         scale = max(1.0 + vib * weight, 0.0);
     }
     var out = max(oklab_to_linear_srgb(vec3<f32>(lab.x, lab.yz * scale)), vec3<f32>(-1.0));
@@ -12359,27 +12382,30 @@ const OWN_LOOK_CHROMA_BY_LIGHTNESS: f32 = 0.0449;
 const OWN_LOOK_HIGHLIGHT_START: f32 = 0.8971;
 const OWN_LOOK_HIGHLIGHT_LOSS: f32 = 0.3966;
 
-fn own_look_series(c: ptr<function, array<f32, 7>>, h: f32, harmonics: u32) -> f32 {
-    var v = (*c)[0];
-    for (var k = 1u; k <= harmonics; k = k + 1u) {
-        let a = f32(k) * h;
-        v += (*c)[2u * k - 1u] * cos(a) + (*c)[2u * k] * sin(a);
-    }
-    return v;
-}
-
 fn own_colour_look(lab: vec3<f32>, chroma: f32) -> vec3<f32> {
     let h = atan2(lab.z, lab.y);
-    var chroma_terms = OWN_LOOK_CHROMA;
-    var turn_terms = OWN_LOOK_TURN;
-    var light_terms = array<f32, 7>(OWN_LOOK_LIGHT[0], OWN_LOOK_LIGHT[1], OWN_LOOK_LIGHT[2], OWN_LOOK_LIGHT[3], OWN_LOOK_LIGHT[4], 0.0, 0.0);
+    // The series' angles once: this runs up to four times per pixel.
+    let a = vec3<f32>(1.0, 2.0, 3.0) * h;
+    let c = cos(a);
+    let s = sin(a);
     let amount = smoothstep(0.0, 0.04, chroma);
-    let log_scale = own_look_series(&chroma_terms, h, 3u) + OWN_LOOK_CHROMA_BY_LIGHTNESS * (lab.x - 0.6);
+    var chroma_sum = OWN_LOOK_CHROMA[0];
+    chroma_sum += OWN_LOOK_CHROMA[1] * c.x + OWN_LOOK_CHROMA[2] * s.x;
+    chroma_sum += OWN_LOOK_CHROMA[3] * c.y + OWN_LOOK_CHROMA[4] * s.y;
+    chroma_sum += OWN_LOOK_CHROMA[5] * c.z + OWN_LOOK_CHROMA[6] * s.z;
+    var turn_sum = OWN_LOOK_TURN[0];
+    turn_sum += OWN_LOOK_TURN[1] * c.x + OWN_LOOK_TURN[2] * s.x;
+    turn_sum += OWN_LOOK_TURN[3] * c.y + OWN_LOOK_TURN[4] * s.y;
+    turn_sum += OWN_LOOK_TURN[5] * c.z + OWN_LOOK_TURN[6] * s.z;
+    var light_sum = OWN_LOOK_LIGHT[0];
+    light_sum += OWN_LOOK_LIGHT[1] * c.x + OWN_LOOK_LIGHT[2] * s.x;
+    light_sum += OWN_LOOK_LIGHT[3] * c.y + OWN_LOOK_LIGHT[4] * s.y;
+    let log_scale = chroma_sum + OWN_LOOK_CHROMA_BY_LIGHTNESS * (lab.x - 0.6);
     let scale = exp(amount * log_scale) * (1.0 - OWN_LOOK_HIGHLIGHT_LOSS * smoothstep(OWN_LOOK_HIGHLIGHT_START, 1.0, lab.x));
-    let angle = h + radians(amount * own_look_series(&turn_terms, h, 3u));
-    let light = amount * own_look_series(&light_terms, h, 2u) * 0.01;
-    let c = chroma * scale;
-    return vec3<f32>(lab.x + light, c * cos(angle), c * sin(angle));
+    let angle = h + radians(amount * turn_sum);
+    let light = amount * light_sum * 0.01;
+    let chroma_out = chroma * scale;
+    return vec3<f32>(lab.x + light, chroma_out * cos(angle), chroma_out * sin(angle));
 }
 
 // Camera profiles (camera_profile.rs): HSV of linear ProPhoto and the
@@ -12817,14 +12843,21 @@ fn apply_base_colour(display: vec3<f32>) -> vec3<f32> {
     let j = u32(v);
     let k = u32(w);
     let f = vec3<f32>(u - f32(i), v - f32(j), w - f32(k));
-    var d = vec2<f32>(0.0);
-    for (var n = 0u; n < 8u; n++) {
-        let di = n >> 2u;
-        let dj = (n >> 1u) & 1u;
-        let dk = n & 1u;
-        let weight = select(1.0 - f.x, f.x, di == 1u) * select(1.0 - f.y, f.y, dj == 1u) * select(1.0 - f.z, f.z, dk == 1u);
-        d += curve_luts[BASE_COLOUR_TABLE_BASE + ((i + di) * 25u + j + dj) * 25u + k + dk].xy * weight;
-    }
+    let g = vec3<f32>(1.0) - f;
+    let at = BASE_COLOUR_TABLE_BASE + (i * 25u + j) * 25u + k;
+    // The cell's eight corners. Their weights are (x · z) · y; the `min`s are
+    // never reached, they keep the compiler from regrouping the products.
+    let xz = min(vec4<f32>(g.x * g.z, g.x * f.z, f.x * g.z, f.x * f.z), vec4<f32>(4.0));
+    let near = min(xz * g.y, vec4<f32>(4.0));
+    let far = min(xz * f.y, vec4<f32>(4.0));
+    var d = curve_luts[at].xy * near.x;
+    d = fma(curve_luts[at + 1u].xy, vec2<f32>(near.y), d);
+    d = fma(curve_luts[at + 25u].xy, vec2<f32>(far.x), d);
+    d = fma(curve_luts[at + 26u].xy, vec2<f32>(far.y), d);
+    d = fma(curve_luts[at + 625u].xy, vec2<f32>(near.z), d);
+    d = fma(curve_luts[at + 626u].xy, vec2<f32>(near.w), d);
+    d = fma(curve_luts[at + 650u].xy, vec2<f32>(far.z), d);
+    d = fma(curve_luts[at + 651u].xy, vec2<f32>(far.w), d);
     let t = clamp(length(lab.yz) / 2.0, 0.0, 1.0);
     let ab = lab.yz + d * (t * t * (3.0 - 2.0 * t));
     let gy = fy;
@@ -15028,15 +15061,18 @@ fn main(
         }
         if (WHITES_BLACKS_V29 && ENABLE_TONE && (wb_whites > 0.0 || wb_blacks < 0.0)) {
             // The colour before the colour controls where they changed it,
-            // so only the tone controls count as change.
-            var before_colour = whites_blacks_lstar(default_tonemapped);
-            if (any(wb_pre_colour != composite_rgb_linear)) {
-                before_colour = whites_blacks_lstar(look_finish(display_whites_blacks(
-                    camera_raw_tonemap(wb_pre_colour * exp2(adjustments.global.baseline_exposure)),
-                    t_whites, t_blacks, is_raw), is_raw, shoulder_amount, t_clarity, t_dehaze));
+            // so only the tone controls count as change (only Whites reads it).
+            let toned_l = whites_blacks_lstar(default_tonemapped);
+            if (wb_whites > 0.0) {
+                var before_colour = toned_l;
+                if (any(wb_pre_colour != composite_rgb_linear)) {
+                    before_colour = whites_blacks_lstar(look_finish(display_whites_blacks(
+                        camera_raw_tonemap(wb_pre_colour * exp2(adjustments.global.baseline_exposure)),
+                        t_whites, t_blacks, is_raw), is_raw, shoulder_amount, t_clarity, t_dehaze));
+                }
+                wb_change = before_colour - wb_default_l;
             }
-            wb_change = before_colour - wb_default_l;
-            default_tonemapped = whites_blacks_v29(default_tonemapped, wb_change, wb_sliders);
+            default_tonemapped = whites_blacks_v29_at(default_tonemapped, toned_l, wb_change, wb_sliders);
         }
         // Tone version 30's correction, after Whites and Blacks, taken its
         // guard step times; the looks that read the scene colour take the
@@ -15044,7 +15080,9 @@ fn main(
         // read instead.
         if (HLSH_V30 && hlsh) {
             let z = hlsh_v30_z(wb_default_l);
-            let u = hlsh_v30_lstar(default_tonemapped);
+            let toned_clipped = clamp(default_tonemapped, vec3<f32>(0.0), vec3<f32>(1.0));
+            let toned_lin = srgb_to_linear(toned_clipped);
+            let u = lstar_of_luma(dot(toned_lin, HLSH_Y));
             let guard = select(1.0, adjustments.highlights_shadows.y, adjustments.highlights_shadows.x > 0.5);
             let x = hlsh_v30_lstar(hlsh_v30_default_display(hlsh_pre_tone, is_raw));
             let q = hlsh_v30_q(z, u, x, hlsh_v30_highlights(t_highlights), hlsh_v30_shadows(t_shadows),
@@ -15054,7 +15092,7 @@ fn main(
                 return;
             }
             hlsh_q = q * guard;
-            default_tonemapped = hlsh_v30_apply(default_tonemapped);
+            default_tonemapped = hlsh_v30_apply_at(default_tonemapped, toned_clipped, toned_lin);
         }
     }
     var range_view = -1.0;
