@@ -143,6 +143,10 @@ pub struct DevelopSession {
     /// (`editor_preview::ensure_preview_tone_proxy`), shared by the fit
     /// view, drags and 100 % regions.
     pub(crate) tone_proxy_cache: Mutex<Option<crate::editor_preview::ToneProxySessionCache>>,
+    /// The tone proxy measures of recently shown photographs, a few numbers
+    /// each. No scope drops them: their key holds the file, the decoder
+    /// settings, the preparation and the recipe state they were measured on.
+    pub(crate) tone_measures: Mutex<crate::tone_measures::ToneMeasures>,
     /// The preview base's GPU upload.
     pub gpu_image_cache: Mutex<Option<GpuImageCache>>,
     /// Mask bitmaps for the preview.
@@ -199,6 +203,7 @@ impl Default for DevelopSession {
             reusable_previews: Mutex::new(Default::default()),
             region_noise: Mutex::new(None),
             tone_proxy_cache: Mutex::new(None),
+            tone_measures: Mutex::default(),
             gpu_image_cache: Mutex::new(None),
             mask_cache: Mutex::new(Default::default()),
             mask_thumbnail_cache: Mutex::new(Default::default()),

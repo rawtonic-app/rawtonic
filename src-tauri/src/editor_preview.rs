@@ -2949,6 +2949,82 @@ fn recipe_has_no_base_image_transform(adjustments: &serde_json::Value, is_raw: b
     !has_crop && !has_rotation && !has_reorient
 }
 
+/// The shader adjustments of a frame of `loaded_image` with `recipe` and its
+/// layers `masks`, its file's base look included. `base_measures`: the
+/// preview base's own (`PreviewBase::measures`).
+fn frame_adjustments(
+    settings: &crate::app_settings::AppSettings,
+    loaded_image: &LoadedImage,
+    recipe: &serde_json::Value,
+    masks: &[MaskDefinition],
+    base_measures: Option<&crate::image_loader::DecodeMeasures>,
+) -> rawtonic_engine::image_processing::PreparedAdjustments {
+    let is_raw = loaded_image.is_raw;
+    let mut adjustments = get_all_adjustments_with_masks(
+        recipe,
+        is_raw,
+        resolve_tonemapper_override(settings, is_raw),
+        masks,
+        &rawtonic_engine::recipe_versions::RecipeVersions::of(recipe, is_raw),
+    );
+    crate::baseline_exposure::apply_base_look(
+        &mut adjustments.global,
+        &loaded_image.path,
+        base_measures.or(loaded_image.measures.as_ref()),
+        crate::photo_library::library_of_str(&loaded_image.path).as_deref(),
+    );
+    adjustments
+}
+
+/// The recipe the first frame of `path` is rendered with when it is stepped
+/// onto (`activation_recipe`), as stored now.
+pub(crate) fn stored_activation_recipe(path: &str) -> serde_json::Value {
+    let (source_path, sidecar_path) = parse_virtual_path(path);
+    activation_recipe(None, &source_path, &sidecar_path)
+}
+
+/// What the first settled frame of `loaded` (a full decode) with `recipe`
+/// measures its tone proxy on: the image, its preparation key
+/// (`preview_tone_proxy_source`) and the frame's adjustments. The preview
+/// base is the reusable one, built here where it is missing. None when the
+/// frame needs no measures or its base is not built ahead
+/// (`prepare_base_ahead`).
+pub(crate) fn first_frame_tone_source(
+    state: &AppState,
+    develop: &DevelopSession,
+    settings: &crate::app_settings::AppSettings,
+    loaded: &LoadedImage,
+    recipe: &serde_json::Value,
+) -> Option<(
+    Arc<DynamicImage>,
+    u64,
+    rawtonic_engine::image_processing::PreparedAdjustments,
+)> {
+    let masks = mask_definitions_from_json(recipe);
+    let adjustments = |measures| frame_adjustments(settings, loaded, recipe, &masks, measures);
+    if !rawtonic_gpu::tone_proxy::needs_proxy(&adjustments(None).uniforms) {
+        return None;
+    }
+    if recipe_has_no_base_image_transform(recipe, loaded.is_raw) {
+        return Some((Arc::clone(&loaded.image), 0, adjustments(None)));
+    }
+    let preview_dim = state.preview.last_preview_dim.load(Ordering::Relaxed);
+    let preparation_key = preview_cache::preparation_key(recipe);
+    let kept = || {
+        develop
+            .reusable_previews
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&loaded.image, preparation_key, preview_dim)
+    };
+    let base = kept().or_else(|| {
+        prepare_base_ahead(state, develop, &loaded.path, &loaded.image);
+        kept()
+    })?;
+    let adjustments = adjustments(base.measures.as_ref());
+    Some((base.image, preparation_key, adjustments))
+}
+
 /// The image whose downsampled copy gives tone version 29's Whites/Blacks
 /// anchors in the preview, closest to the export's source first: the
 /// full-resolution transformed source when built for this preparation,
@@ -3047,6 +3123,43 @@ struct PendingMeasure {
 }
 
 impl ToneProxySessionCache {
+    fn of(
+        photo: ToneProxyPhoto,
+        base: std::sync::Weak<DynamicImage>,
+        preparation_key: u64,
+    ) -> Self {
+        Self {
+            photo,
+            base,
+            preparation_key,
+            proxy_images: None,
+            entries: Vec::new(),
+            carried: None,
+            shown_again: (0, 0),
+            pending: None,
+        }
+    }
+
+    /// Stores the measures of `key` on `base` in `cache`, that of another
+    /// photo replaced.
+    fn store(
+        cache: &mut Option<Self>,
+        photo: ToneProxyPhoto,
+        base: std::sync::Weak<DynamicImage>,
+        preparation_key: u64,
+        (key, measures): (u64, rawtonic_engine::image_processing::ToneProxyMeasures),
+    ) -> &mut Self {
+        if cache.as_ref().is_some_and(|cache| !cache.photo.is(&photo)) {
+            *cache = None;
+        }
+        let cache = cache.get_or_insert_with(|| Self::of(photo, base.clone(), preparation_key));
+        if !cache.is_of_base(&base, preparation_key) {
+            cache.rebase(base, preparation_key);
+        }
+        rawtonic_gpu::tone_proxy::insert_entry(&mut cache.entries, key, measures);
+        cache
+    }
+
     fn is_of_base(&self, base: &std::sync::Weak<DynamicImage>, preparation_key: u64) -> bool {
         self.preparation_key == preparation_key && self.base.ptr_eq(base)
     }
@@ -3274,6 +3387,54 @@ struct SettledMeasureJob {
     /// The base downsampled, None for a new base: its thread does it.
     images: Option<rawtonic_gpu::tone_proxy::ProxyImages>,
     adjustments: rawtonic_engine::image_processing::PreparedAdjustments,
+    /// Whose measures they are for the photo opened again later.
+    remember: Option<RememberedPhoto>,
+}
+
+/// Whose measures a settled frame may take from those kept of several
+/// photographs (`tone_measures`), and leaves there.
+#[derive(Clone)]
+struct RememberedPhoto {
+    photo: crate::tone_measures::PhotoIdentity,
+    /// Its source is the full decode.
+    of_decode: bool,
+    /// Its source is shown only until the decode is in (`interim_source`).
+    interim: bool,
+}
+
+impl RememberedPhoto {
+    fn image(
+        &self,
+        base: &DynamicImage,
+        preparation_key: u64,
+    ) -> crate::tone_measures::MeasuredImage {
+        crate::tone_measures::MeasuredImage {
+            preparation_key,
+            pixels: crate::tone_measures::pixel_sample(base),
+            of_decode: self.of_decode,
+        }
+    }
+
+    /// The measures of recipe state `key` on `base`. `decode_key`: the
+    /// preparation key the decode's frame would measure with.
+    fn find(
+        &self,
+        develop: &DevelopSession,
+        base: &DynamicImage,
+        preparation_key: u64,
+        decode_key: u64,
+        key: u64,
+    ) -> Option<rawtonic_engine::image_processing::ToneProxyMeasures> {
+        let image = self.image(base, preparation_key);
+        let mut kept = develop
+            .tone_measures
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        self.interim
+            .then(|| kept.of_decode(&self.photo, decode_key, key))
+            .flatten()
+            .or_else(|| kept.exact(&self.photo, &image, key))
+    }
 }
 
 impl Drop for SettledMeasure {
@@ -3336,6 +3497,7 @@ impl SettledMeasureJob {
             token,
             images,
             adjustments,
+            remember,
         } = self;
         #[cfg(feature = "performance-profiling")]
         let _stage = crate::performance::PerformanceStage::new("tone_proxy_settled_measure");
@@ -3355,6 +3517,7 @@ impl SettledMeasureJob {
         }
         let wants_guard = rawtonic_gpu::tone_proxy::needs_guard(&adjustments.uniforms);
         let images = proxy_images(images, &source, wants_guard);
+        let remember = remember.map(|by| (by.image(&source, preparation_key), by.photo));
         // The measurement needs only its small copies: a photo opened
         // meanwhile gets the base's memory.
         drop(source);
@@ -3379,6 +3542,13 @@ impl SettledMeasureJob {
                 None
             }
         };
+        if let (Some((image, photo)), Some(measures)) = (remember, measures) {
+            develop
+                .tone_measures
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remember(&photo, image, key, measures);
+        }
         // Another photo or preparation: nothing to store or show again.
         let waiting = Self::with_cache(&develop, &base, preparation_key, |cache| {
             cache.finish(key, &token, measures)
@@ -3425,6 +3595,65 @@ fn drag_measures(
     })
 }
 
+/// What the measures kept of several photographs give a frame
+/// ([`take_remembered`]).
+enum Remembered {
+    /// Its own measures, now the open photo's too.
+    Take(rawtonic_engine::image_processing::ToneProxyMeasures),
+    /// Whose they are once a settled frame measured them (None: a drag
+    /// frame's, those of a state the open photo holds already, or a source
+    /// they cannot be kept for).
+    Measure(Option<RememberedPhoto>),
+}
+
+/// The measures kept of several photographs (`tone_measures`) for a settled
+/// frame of recipe state `key` on `base`, unless the open photo's own cache
+/// holds them. `remembered`: whose they are and the preparation key of the
+/// decode's frame.
+fn take_remembered(
+    develop: &DevelopSession,
+    photo: &ToneProxyPhoto,
+    base: &Arc<DynamicImage>,
+    preparation_key: u64,
+    key: u64,
+    is_interactive: bool,
+    remembered: &dyn Fn() -> Option<(RememberedPhoto, u64)>,
+) -> Remembered {
+    let weak = Arc::downgrade(base);
+    let measured_here = || {
+        develop
+            .tone_proxy_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|cache| {
+                cache.photo.is(photo)
+                    && cache.is_of_base(&weak, preparation_key)
+                    && cache.entries.iter().any(|(k, _)| *k == key)
+            })
+    };
+    if is_interactive || measured_here() {
+        return Remembered::Measure(None);
+    }
+    let Some((by, decode_key)) = remembered() else {
+        return Remembered::Measure(None);
+    };
+    let Some(measures) = by.find(develop, base, preparation_key, decode_key, key) else {
+        return Remembered::Measure(Some(by));
+    };
+    ToneProxySessionCache::store(
+        &mut develop
+            .tone_proxy_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()),
+        photo.clone(),
+        weak,
+        preparation_key,
+        (key, measures),
+    );
+    Remembered::Take(measures)
+}
+
 /// Builds tone version 29's Whites/Blacks tables (and tone version 30's
 /// guard step) of `adjustments` from the tone proxy measures of
 /// `base_image` (the whole photograph), measured once per recipe state they
@@ -3438,7 +3667,10 @@ fn drag_measures(
 /// with them. Without a refresh (or a stand-in) the settled frame measures.
 /// A geometry or lens control makes a new base on every frame: the measures
 /// of the base before stand in the same way, as long as it is the same
-/// `photo` ([`ToneProxyPhoto`]), never another's.
+/// `photo` ([`ToneProxyPhoto`]), never another's. A photo opened again, and
+/// one measured ahead, takes its own exact measures from those kept of
+/// several photographs (`remembered`, with the preparation key of the
+/// decode's frame; `tone_measures`).
 #[allow(clippy::too_many_arguments)]
 fn ensure_preview_tone_proxy(
     context: &gpu_processing::GpuContext,
@@ -3450,6 +3682,7 @@ fn ensure_preview_tone_proxy(
     is_interactive: bool,
     adjustments: &mut rawtonic_engine::image_processing::PreparedAdjustments,
     refresh: &dyn Fn() -> Option<SettledRefresh>,
+    remembered: &dyn Fn() -> Option<(RememberedPhoto, u64)>,
 ) -> Result<Option<SettledMeasure>, CommandError> {
     let key = rawtonic_gpu::tone_proxy::needs_proxy(&adjustments.uniforms)
         .then(|| rawtonic_gpu::tone_proxy::measures_key(adjustments));
@@ -3466,6 +3699,21 @@ fn ensure_preview_tone_proxy(
     };
     let wants_guard = rawtonic_gpu::tone_proxy::needs_guard(&adjustments.uniforms);
     let base_weak = Arc::downgrade(base_image);
+    let remember = match take_remembered(
+        develop,
+        &photo,
+        base_image,
+        preparation_key,
+        key,
+        is_interactive,
+        remembered,
+    ) {
+        Remembered::Take(measures) => {
+            adjustments.uniforms.set_tone_proxy(measures);
+            return Ok(None);
+        }
+        Remembered::Measure(by) => by,
+    };
     let mut refresh_app = None;
     let cached = cached_tone_proxy(
         develop
@@ -3512,6 +3760,7 @@ fn ensure_preview_tone_proxy(
                     token,
                     images,
                     adjustments: adjustments.clone(),
+                    remember,
                 }))
             });
             adjustments.uniforms.set_tone_proxy(measures);
@@ -3546,26 +3795,26 @@ fn ensure_preview_tone_proxy(
         .tone_proxy_cache
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    match guard.as_mut().filter(|cache| cache.photo.is(&photo)) {
-        Some(cache) => {
-            if !cache.is_of_base(&base_weak, preparation_key) {
-                cache.rebase(base_weak, preparation_key);
-            }
-            rawtonic_gpu::tone_proxy::insert_entry(&mut cache.entries, key, measures);
-            cache.proxy_images = Some(images);
-        }
-        None => {
-            *guard = Some(ToneProxySessionCache {
-                photo,
-                base: base_weak,
-                preparation_key,
-                proxy_images: Some(images),
-                entries: vec![(key, measures)],
-                carried: None,
-                shown_again: (0, 0),
-                pending: None,
-            });
-        }
+    ToneProxySessionCache::store(
+        &mut guard,
+        photo,
+        base_weak,
+        preparation_key,
+        (key, measures),
+    )
+    .proxy_images = Some(images);
+    drop(guard);
+    if let Some(by) = remember {
+        develop
+            .tone_measures
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remember(
+                &by.photo,
+                by.image(base_image, preparation_key),
+                key,
+                measures,
+            );
     }
     adjustments.uniforms.set_tone_proxy(measures);
     Ok(None)
@@ -4003,20 +4252,12 @@ fn process_preview_job(
     #[cfg(feature = "performance-profiling")]
     let adjustments_stage = crate::performance::PerformanceStage::new("preview_adjustments");
 
-    let is_raw = loaded_image.is_raw;
-    let tm_override = resolve_tonemapper_override(settings, is_raw);
-    let mut final_adjustments = get_all_adjustments_with_masks(
+    let mut final_adjustments = frame_adjustments(
+        settings,
+        &loaded_image,
         &adjustments_clone,
-        is_raw,
-        tm_override,
         &mask_definitions,
-        &rawtonic_engine::recipe_versions::RecipeVersions::of(&adjustments_clone, is_raw),
-    );
-    crate::baseline_exposure::apply_base_look(
-        &mut final_adjustments.global,
-        &loaded_image.path,
-        base_measures.as_ref().or(loaded_image.measures.as_ref()),
-        crate::photo_library::library_of_str(&loaded_image.path).as_deref(),
+        base_measures.as_ref(),
     );
     final_adjustments.global.detail_scale = effective_scale;
     // Tone version 29's Whites/Blacks anchors come from the whole photo, as
@@ -4095,6 +4336,23 @@ fn process_preview_job(
         is_interactive,
         &mut final_adjustments,
         &settled_refresh,
+        &|| {
+            let photo = crate::tone_measures::identity(develop, settings, &loaded_image)?;
+            let decode_key =
+                if recipe_has_no_base_image_transform(&adjustments_clone, loaded_image.is_raw) {
+                    0
+                } else {
+                    base_preparation_key
+                };
+            Some((
+                RememberedPhoto {
+                    photo,
+                    of_decode: source_scale >= 1.0,
+                    interim,
+                },
+                decode_key,
+            ))
+        },
     )?;
     // A final fit frame of the full decode shows the export's render input
     // reduced (warp, edge-fringe pass and colour noise reduction at full
@@ -7065,6 +7323,81 @@ mod tone_proxy_drag_tests {
             assert!(stood_in < 10);
         }
         assert_eq!(stood_in, super::MAX_SHOWN_AGAIN);
+    }
+
+    /// SWITCH1: the first frames of a photo opened again.
+    #[test]
+    fn a_photo_opened_again_takes_its_own_measures_and_no_other() {
+        use super::{Remembered, RememberedPhoto, take_remembered};
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("a.nef");
+        std::fs::write(&file, b"raw").unwrap();
+        let develop = crate::state::develop::DevelopSession::default();
+        let settings = crate::app_settings::AppSettings::default();
+        let by = |source: &Arc<image::DynamicImage>, interim: bool| {
+            let loaded = crate::state::source::LoadedImage {
+                path: file.to_string_lossy().into_owned(),
+                image: Arc::clone(source),
+                is_raw: true,
+                decode: (!interim).then(Default::default),
+                preview_decode: interim.then(Default::default),
+                ai_denoise: None,
+                decoder: None,
+                measures: None,
+            };
+            RememberedPhoto {
+                photo: crate::tone_measures::identity(&develop, &settings, &loaded).unwrap(),
+                of_decode: !interim,
+                interim,
+            }
+        };
+        let decode = new_base();
+        let first = photo(&decode);
+        let take = |photo: &ToneProxyPhoto,
+                    base: &Arc<image::DynamicImage>,
+                    preparation,
+                    key,
+                    by: RememberedPhoto| {
+            take_remembered(&develop, photo, base, preparation, key, false, &|| {
+                Some((by.clone(), 5))
+            })
+        };
+        let base = new_base();
+        // First visit: it measures, and leaves its measures.
+        let Remembered::Measure(Some(whose)) = take(&first, &base, 5, 1, by(&decode, false)) else {
+            panic!("nothing is kept yet");
+        };
+        develop.tone_measures.lock().unwrap().remember(
+            &whose.photo,
+            whose.image(&base, 5),
+            1,
+            MEASURED,
+        );
+        // Opened again: decoded anew, another load, its base built anew.
+        let decoded_again = new_base();
+        let again = ToneProxyPhoto {
+            load: 9,
+            ..photo(&decoded_again)
+        };
+        let found = take(&again, &new_base(), 5, 1, by(&decoded_again, false));
+        assert!(matches!(found, Remembered::Take(m) if m == MEASURED));
+        // The stored preview shown before the decode is in: the decode's.
+        let preview = Arc::new(image::DynamicImage::new_rgb32f(2, 2));
+        let found = take(&photo(&preview), &preview, 5, 1, by(&preview, true));
+        assert!(matches!(found, Remembered::Take(m) if m == MEASURED));
+        // Not for another recipe state, preparation or other pixels.
+        let other_pixels = Arc::new(image::DynamicImage::new_rgb32f(4, 5));
+        for (base, preparation, key) in
+            [(new_base(), 5, 2), (new_base(), 6, 1), (other_pixels, 5, 1)]
+        {
+            let found = take(&again, &base, preparation, key, by(&decoded_again, false));
+            assert!(matches!(found, Remembered::Measure(Some(_))));
+        }
+        // Nor once the file is another one.
+        std::fs::write(&file, b"another raw").unwrap();
+        let replaced = new_base();
+        let found = take(&photo(&replaced), &new_base(), 5, 1, by(&replaced, false));
+        assert!(matches!(found, Remembered::Measure(Some(_))));
     }
 
     #[test]
