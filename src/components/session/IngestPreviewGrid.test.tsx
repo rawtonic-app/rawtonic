@@ -415,15 +415,18 @@ describe('ordering helpers', () => {
       />
     );
     await waitFor(() => expect(tileNames()).toEqual(['DSC00003', 'DSC00001', 'DSC00002', 'DSC00000', 'DSC00004']));
-    const shown = order.mock.calls.at(-1)![0] as string[];
-    expect(shown.map((path) => path.replace(/.*\/|\.ARW$/g, ''))).toEqual([
-      'DSC00003',
-      'DSC00001',
-      'DSC00002',
-      'DSC00000',
-      'DSC00004',
-      'DSC00005'
-    ]);
+    // The parent hears of it in an effect after the tiles are drawn.
+    await waitFor(() => {
+      const shown = order.mock.calls.at(-1)![0] as string[];
+      expect(shown.map((path) => path.replace(/.*\/|\.ARW$/g, ''))).toEqual([
+        'DSC00003',
+        'DSC00001',
+        'DSC00002',
+        'DSC00000',
+        'DSC00004',
+        'DSC00005'
+      ]);
+    });
   });
 
   it('toggles a day: all of it on, unless it is all on already', () => {
