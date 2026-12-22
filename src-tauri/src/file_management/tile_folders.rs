@@ -12,6 +12,7 @@
 //! in the background, and is taken from there when the app's folder does
 //! not have the tile (another computer, an emptied cache).
 use std::collections::{HashMap, HashSet};
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{SyncSender, sync_channel};
@@ -222,7 +223,16 @@ impl Copies {
             .name("tile-copies".into())
             .spawn(move || {
                 let mut refused: HashMap<PathBuf, Instant> = HashMap::new();
+                // The tiles each library has, listed once: asking for every
+                // tile would hold up the lookups on a slow share.
+                let mut listed: HashMap<PathBuf, HashSet<OsString>> = HashMap::new();
                 for copy in receiver {
+                    let there = listed
+                        .entry(copy.folder.clone())
+                        .or_insert_with(|| tiles_in(&copy.folder));
+                    if !copy.made && copy.names().all(|name| there.contains(name)) {
+                        continue;
+                    }
                     let paused = refused
                         .get(&copy.folder)
                         .is_some_and(|since| since.elapsed() < pause);
@@ -277,6 +287,10 @@ impl Copy {
         Some(self.folder.join(self.files[0].file_name()?))
     }
 
+    fn names(&self) -> impl Iterator<Item = &OsStr> {
+        self.files.iter().filter_map(|file| file.file_name())
+    }
+
     /// Copies what the library lacks; whether it has both files now.
     fn run(&self) -> anyhow::Result<bool> {
         prepare(&self.folder)?;
@@ -304,6 +318,16 @@ impl Copy {
         }
         Ok(whole)
     }
+}
+
+/// The names in the tiles folder `folder`; none if it is not one.
+fn tiles_in(folder: &Path) -> HashSet<OsString> {
+    if library_of(folder).is_none_or(leads_elsewhere) {
+        return HashSet::new();
+    }
+    fs::read_dir(folder)
+        .map(|entries| entries.flatten().map(|entry| entry.file_name()).collect())
+        .unwrap_or_default()
 }
 
 fn copy_tile(from: &Path, to: &Path) -> anyhow::Result<()> {
