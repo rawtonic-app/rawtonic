@@ -1045,6 +1045,7 @@ fn decode(
                 .map(|(image, _, measures)| (Arc::clone(image), *measures)),
         );
         ended.notify_all();
+        crate::tone_measures::decode_ready();
     }
     if let Err(error) = &decoded
         && !cancelled.is_some_and(|cancelled| cancelled())
@@ -1154,6 +1155,7 @@ pub fn prepare_preview_proxies(paths: Vec<String>, app_handle: tauri::AppHandle)
             .unwrap_or_else(|e| e.into_inner())
             .retain(|kept| paths.iter().any(|p| source_of(p) == kept.source));
     }
+    crate::tone_measures::ask(&app_handle, paths.clone());
     let mut queue = worker.queue.lock().unwrap_or_else(|e| e.into_inner());
     queue.set_prefetch(paths);
     worker.wake.notify_one();

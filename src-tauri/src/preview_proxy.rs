@@ -392,6 +392,13 @@ pub fn proxy_path_of(source: &Path, kind: ProxyKind) -> Option<PathBuf> {
     }))
 }
 
+/// Where the tone measures of `source` are kept (`tone_measures`): beside
+/// its previews, cleared with them.
+pub(crate) fn tone_measures_path(source: &Path) -> Option<PathBuf> {
+    let (dir, name) = location(source)?;
+    Some(dir.join(format!("{name}.tone.json")))
+}
+
 /// The name part of the previews kept for `variant` beside the photograph's
 /// own (`kept_path_of`): a hash of the variant's part of the key.
 fn variant_tag(variant: DecodeVariant) -> String {
