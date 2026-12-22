@@ -58,7 +58,7 @@ import { onSharpenViewReady, type SharpenView } from '../utils/sharpenView';
 import type { ClippingView } from '../utils/clippingView';
 import { onGpuRecovered } from '../utils/gpuRecovery';
 import { onMonitorColourChanged } from '../utils/thumbnailUrl';
-import { onColorNoiseViewReady } from '../utils/colorNoiseView';
+import { onSettledFrameReady } from '../utils/settledFrameReady';
 import { acknowledgeParameters, forgetParameterReferences, withParameterReferences } from '../utils/maskParameterRefs';
 import { useOsPlatform } from './useOsPlatform';
 import { viewerShown } from '../utils/viewerMode';
@@ -702,13 +702,14 @@ export function useImageProcessing(
       stopColour();
     };
   }, [previewQueue, currentResRef]);
-  // The export's colour noise reduction for the fit view is in: a webview
-  // preview asks for its frame again (utils/colorNoiseView; the native
-  // display shows it without a request). Not during a drag: its release
-  // renders the final frame anyway.
+  // The settled frame on screen can be rendered better now (the export's
+  // colour noise reduction for the fit view, or the measures its tone
+  // controls need, are in): a webview preview asks for its frame again
+  // (utils/settledFrameReady; the native display shows it without a
+  // request). Not during a drag: its release renders the final frame anyway.
   useEffect(
     () =>
-      onColorNoiseViewReady((path) => {
+      onSettledFrameReady((path) => {
         const state = useEditorStore.getState();
         const image = state.selectedImage;
         const targetRes = currentResRef.current;

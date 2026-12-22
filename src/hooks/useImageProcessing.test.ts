@@ -2,6 +2,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { nextAnalyticsTime, useImageProcessing, withViewStates } from './useImageProcessing';
 import browserFullZoomArgs from '../contracts/browserFullZoom.json';
 import sharpenViewPayloads from '../../crates/engine/tests/fixtures/sharpen-view-payloads.json';
@@ -125,6 +126,33 @@ it('rerenders browser previews when clipping and soft proof change without savin
   expect(calls()[5][1]).toMatchObject({ jsAdjustments: { showClipping: 0, colorRangeShow: 'red' } });
   expect(useEditorStore.getState().adjustments).toBe(recipe);
   expect(debouncedSave).not.toHaveBeenCalled();
+});
+
+it('asks for a released frame again, in its latest state, once its tone measures are in', async () => {
+  let ready = (_path: string) => {};
+  vi.mocked(listen).mockImplementation(async (event, handler) => {
+    if (event === 'settled-frame-measures-ready')
+      ready = (path) => handler({ event, id: 0, payload: { path } } as never);
+    return () => {};
+  });
+  mount();
+  await finish(); // Browser response, not WGPU_RENDER.
+  const released = { ...structuredClone(INITIAL_ADJUSTMENTS), exposure: 1 };
+  act(() => useEditorStore.setState({ adjustments: released }));
+  await finish();
+  expect(calls()).toHaveLength(2);
+  act(() => ready('/first.dng'));
+  expect(calls()).toHaveLength(3);
+  expect(calls()[2][1]).toMatchObject({ jsAdjustments: { exposure: 1 }, isInteractive: false });
+  expect(args(2).sequence).toBeGreaterThan(args(1).sequence);
+  await finish();
+  // Another photo's: nothing. A drag began: its release renders anyway.
+  act(() => ready('/other.dng'));
+  act(() => useEditorStore.setState({ isSliderDragging: true }));
+  const before = calls().length;
+  act(() => ready('/first.dng'));
+  expect(calls()).toHaveLength(before);
+  vi.mocked(listen).mockImplementation(() => Promise.resolve(() => {}));
 });
 
 it('renders a layer solo without changing or saving the recipe', async () => {
