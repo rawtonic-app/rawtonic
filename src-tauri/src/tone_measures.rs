@@ -471,8 +471,8 @@ fn measure_ahead(app: &tauri::AppHandle, path: &str, wanted: &dyn Fn() -> bool) 
     let cached = lock_recover(&develop.decoded_image_cache)
         .get_measured(&key)
         .map(|(image, _, measures)| (image, measures));
-    let made = Some(made);
-    let Some((image, measures)) = cached.or_else(|| crate::proxy_worker::kept_decode(&key, &made))
+    let Some((image, measures)) =
+        cached.or_else(|| crate::proxy_worker::kept_decode(&key, &Some(made.clone())))
     else {
         return Ahead::NotDecoded;
     };
@@ -481,7 +481,7 @@ fn measure_ahead(app: &tauri::AppHandle, path: &str, wanted: &dyn Fn() -> bool) 
     };
     let photo = PhotoIdentity {
         source: source.to_string(),
-        made: made.expect("just made"),
+        made,
         ai_denoise: None,
         maker,
     };
