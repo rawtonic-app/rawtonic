@@ -13157,17 +13157,19 @@ impl GpuProcessor {
         guard: Option<(&wgpu::TextureView, u32, u32)>,
     ) -> Result<crate::image_processing::ToneProxyMeasures, String> {
         Ok(self
-            .probe_tone_proxy_on_views(adjustments, tone, guard)?
+            .probe_tone_proxy_on_views(adjustments, tone, guard, &|| true)?
             .measures())
     }
 
     /// The GPU part of [`Self::measure_tone_proxy_on_views`]: the anchors
-    /// and the guard probe's renders, without the CPU guard search.
+    /// and the guard probe's renders, without the CPU guard search. Ends
+    /// with [`FRAME_SUPERSEDED`] between two of them once `wanted` is false.
     fn probe_tone_proxy_on_views(
         &self,
         adjustments: &crate::image_processing::PreparedAdjustments,
         tone: Option<(&wgpu::TextureView, u32, u32)>,
         guard: Option<(&wgpu::TextureView, u32, u32)>,
+        wanted: &dyn Fn() -> bool,
     ) -> Result<ToneProxyProbes, String> {
         let u = &adjustments.uniforms;
         let mut measures = crate::image_processing::ToneProxyMeasures::default();
@@ -13192,12 +13194,14 @@ impl GpuProcessor {
                     anchors: measures.anchors,
                     guard_step: None,
                 });
+            still_wanted(wanted)?;
             let pass0 = self.render_tone_probe(
                 view,
                 width,
                 height,
                 crate::tone_proxy::build_guard_adjustments(&with_anchors, 0),
             )?;
+            still_wanted(wanted)?;
             let pass1 = self.render_tone_probe(
                 view,
                 width,
@@ -13229,45 +13233,26 @@ impl GpuProcessor {
         let u = &adjustments.uniforms;
         let tone = u
             .needs_whites_blacks_anchors()
-            .then(|| self.upload_tone_proxy(&crate::tone_proxy::area_downsample_cpu(image)))
+            .then(|| {
+                upload_tone_proxy(
+                    &self.context,
+                    &crate::tone_proxy::area_downsample_cpu(image),
+                )
+            })
             .transpose()?;
         let guard = u
             .needs_highlights_shadows_guard()
             .then(|| {
-                self.upload_tone_proxy(&crate::tone_proxy::area_downsample_cpu_to(
-                    image,
-                    crate::tone_proxy::GUARD_LONG_EDGE,
-                ))
+                upload_tone_proxy(
+                    &self.context,
+                    &crate::tone_proxy::area_downsample_cpu_to(
+                        image,
+                        crate::tone_proxy::GUARD_LONG_EDGE,
+                    ),
+                )
             })
             .transpose()?;
         self.measure_tone_proxy_on_views(
-            adjustments,
-            tone.as_ref().map(|i| (&i.view, i.width, i.height)),
-            guard.as_ref().map(|i| (&i.view, i.width, i.height)),
-        )
-    }
-
-    /// The GPU part of the tone proxy measures on the whole photo already
-    /// downsampled (`tone_proxy::ProxyImages`); on this already locked
-    /// processor ([`ToneProxyProbes::measures`] finishes them).
-    fn probe_tone_proxy_on_images(
-        &self,
-        images: &crate::tone_proxy::ProxyImages,
-        adjustments: &crate::image_processing::PreparedAdjustments,
-    ) -> Result<ToneProxyProbes, String> {
-        let u = &adjustments.uniforms;
-        let tone = u
-            .needs_whites_blacks_anchors()
-            .then(|| self.upload_tone_proxy(&images.tone))
-            .transpose()?;
-        let guard = match (u.needs_highlights_shadows_guard(), &images.guard) {
-            (true, Some(image)) => Some(self.upload_tone_proxy(image)?),
-            (true, None) => {
-                return Err("The Highlights/Shadows guard needs its proxy.".to_string());
-            }
-            (false, _) => None,
-        };
-        self.probe_tone_proxy_on_views(
             adjustments,
             tone.as_ref().map(|i| (&i.view, i.width, i.height)),
             guard.as_ref().map(|i| (&i.view, i.width, i.height)),
@@ -13340,29 +13325,6 @@ impl GpuProcessor {
         }
     }
 
-    /// A downsampled proxy uploaded as every render input is (f16, rounded
-    /// to nearest on the CPU), so the CPU and GPU downsamples reach the
-    /// proxy render with the same values.
-    fn upload_tone_proxy(
-        &self,
-        proxy_image: &DynamicImage,
-    ) -> Result<crate::tone_proxy::ToneProxyInput, String> {
-        let (width, height) = proxy_image.dimensions();
-        let texture = create_input_texture(
-            &self.context.device,
-            &self.context.queue,
-            proxy_image,
-            INPUT_UPLOAD_BAND_ROWS,
-        )?;
-        let view = texture.create_view(&Default::default());
-        Ok(crate::tone_proxy::ToneProxyInput {
-            _texture: texture,
-            view,
-            width,
-            height,
-        })
-    }
-
     /// The whole photo `input_view` (`width` × `height`) downsampled on the
     /// GPU to `long_edge` (kept in `slot`), or the photo itself where it is
     /// no larger.
@@ -13382,13 +13344,10 @@ impl GpuProcessor {
             let downsample = self
                 .tone_proxy_downsample
                 .get_or_init(|| crate::tone_proxy::DownsamplePipeline::new(&self.context.device));
-            *slot = Some(self.upload_tone_proxy(&downsample.run(
+            *slot = Some(upload_tone_proxy(
                 &self.context,
-                input_view,
-                width,
-                height,
-                long_edge,
-            )?)?);
+                &downsample.run(&self.context, input_view, width, height, long_edge)?,
+            )?);
         }
         let input = slot.as_ref().expect("proxy input just set");
         Ok((&input.view, input.width, input.height))
@@ -16988,13 +16947,85 @@ pub fn measure_tone_proxy_for_image(
     adjustments: &crate::image_processing::PreparedAdjustments,
     caller_id: &str,
 ) -> Result<crate::image_processing::ToneProxyMeasures, String> {
+    measure_tone_proxy_while(
+        context,
+        processor_slot,
+        images,
+        adjustments,
+        caller_id,
+        &|| true,
+    )
+}
+
+/// A downsampled proxy uploaded as every render input is (f16, rounded
+/// to nearest on the CPU), so the CPU and GPU downsamples reach the
+/// proxy render with the same values.
+fn upload_tone_proxy(
+    context: &GpuContext,
+    proxy_image: &DynamicImage,
+) -> Result<crate::tone_proxy::ToneProxyInput, String> {
+    let (width, height) = proxy_image.dimensions();
+    let texture = create_input_texture(
+        &context.device,
+        &context.queue,
+        proxy_image,
+        INPUT_UPLOAD_BAND_ROWS,
+    )?;
+    let view = texture.create_view(&Default::default());
+    Ok(crate::tone_proxy::ToneProxyInput {
+        _texture: texture,
+        view,
+        width,
+        height,
+    })
+}
+
+/// [`FRAME_SUPERSEDED`] once a measurement's `wanted` is false.
+fn still_wanted(wanted: &dyn Fn() -> bool) -> Result<(), String> {
+    if wanted() {
+        Ok(())
+    } else {
+        Err(FRAME_SUPERSEDED.to_string())
+    }
+}
+
+/// [`measure_tone_proxy_for_image`] in the background: ends with
+/// [`FRAME_SUPERSEDED`] once `wanted` is false, asked before it compiles or
+/// takes the processor, once it holds it, between its probe renders and
+/// before the guard search.
+pub fn measure_tone_proxy_while(
+    context: &GpuContext,
+    processor_slot: &GpuProcessorSlot,
+    images: &crate::tone_proxy::ProxyImages,
+    adjustments: &crate::image_processing::PreparedAdjustments,
+    caller_id: &str,
+    wanted: &dyn Fn() -> bool,
+) -> Result<crate::image_processing::ToneProxyMeasures, String> {
+    still_wanted(wanted)?;
     let (pw, ph) = images.guard.as_ref().unwrap_or(&images.tone).dimensions();
     let (tw, th) = images.tone.dimensions();
     if crate::tone_proxy::dims(tw, th) != (tw, th) {
         return Err("The Whites/Blacks anchors need a downsampled proxy.".to_string());
     }
     let compiled = compile_probe_variants_apart(context, processor_slot, adjustments, caller_id)?;
+    // Not with compiled variants in hand: the processor keeps them first.
+    if compiled.is_empty() {
+        still_wanted(wanted)?;
+    }
     let measure = || {
+        // Before the processor is taken: frames need not wait for uploads.
+        let u = &adjustments.uniforms;
+        let tone = u
+            .needs_whites_blacks_anchors()
+            .then(|| upload_tone_proxy(context, &images.tone))
+            .transpose()?;
+        let guard = match (u.needs_highlights_shadows_guard(), &images.guard) {
+            (true, Some(image)) => Some(upload_tone_proxy(context, image)?),
+            (true, None) => {
+                return Err("The Highlights/Shadows guard needs its proxy.".to_string());
+            }
+            (false, _) => None,
+        };
         let processor_lock = lock_processor(
             context,
             processor_slot,
@@ -17006,13 +17037,20 @@ pub fn measure_tone_proxy_for_image(
         for (variant, pipeline) in compiled {
             processor.keep_probe_variant(&variant, pipeline);
         }
-        processor.probe_tone_proxy_on_images(images, adjustments)
+        still_wanted(wanted)?;
+        processor.probe_tone_proxy_on_views(
+            adjustments,
+            tone.as_ref().map(|i| (&i.view, i.width, i.height)),
+            guard.as_ref().map(|i| (&i.view, i.width, i.height)),
+            wanted,
+        )
     };
     // The guard search runs on the CPU after the processor is free again:
     // frames waiting for it need not wait for the search too.
-    processor_slot
-        .scoped(|| gpu_scoped(&context.device, measure).and_then(|probes| probes))
-        .map(ToneProxyProbes::measures)
+    let probes =
+        processor_slot.scoped(|| gpu_scoped(&context.device, measure).and_then(|probes| probes))?;
+    still_wanted(wanted)?;
+    Ok(probes.measures())
 }
 
 /// The specialized export variants of `adjustments`' tone proxy probe
