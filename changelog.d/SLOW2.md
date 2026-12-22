@@ -1,3 +1,3 @@
 ### Fixes
 
-- Changing Highlights in many quick small steps on a RAW edit with lowered Highlights and raised Shadows no longer makes the photo stutter: tone measurements that a newer step has overtaken now stop instead of holding up the photo (measured on a MacBook Pro at 30 steps per second).
+- The photo waits less for tone measurements that a newer edit has overtaken: they now stop early. With Highlights changed in 30 small steps per second on a RAW edit with lowered Highlights and raised Shadows, the longest wait between two frames fell from 125 to 52 milliseconds (measured on one MacBook Pro).

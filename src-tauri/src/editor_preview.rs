@@ -3030,11 +3030,19 @@ impl ToneProxySessionCache {
         Some(token)
     }
 
-    /// A drag shows another state: the settled frames before it are never
-    /// shown again (a newer request came), so their measurement ends rather
-    /// than hold the processor. The release waits for one of its own.
-    fn drag(&mut self) {
-        self.pending = None;
+    /// A newer frame of the state `key` (None: it needs no measures) ends
+    /// the measurement it needs no more, rather than leave it to hold the
+    /// processor: a drag any, since the settled frames before it are never
+    /// shown again and its release starts one of its own; a settled frame,
+    /// if it is the one on display (`shown`), that of another state.
+    fn show(&mut self, key: Option<u64>, is_interactive: bool, shown: impl FnOnce() -> bool) {
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|pending| is_interactive || (Some(pending.key) != key && shown()))
+        {
+            self.pending = None;
+        }
     }
 
     /// Whether settled frames still wait for the measurement `token`.
@@ -3250,10 +3258,19 @@ fn ensure_preview_tone_proxy(
     adjustments: &mut rawtonic_engine::image_processing::PreparedAdjustments,
     refresh: &dyn Fn() -> Option<SettledRefresh>,
 ) -> Result<Option<SettledMeasure>, CommandError> {
-    if !rawtonic_gpu::tone_proxy::needs_proxy(&adjustments.uniforms) {
-        return Ok(None);
+    let key = rawtonic_gpu::tone_proxy::needs_proxy(&adjustments.uniforms)
+        .then(|| rawtonic_gpu::tone_proxy::measures_key(adjustments));
+    if let Some(cache) = develop
+        .tone_proxy_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_mut()
+    {
+        cache.show(key, is_interactive, || refresh().is_some());
     }
-    let key = rawtonic_gpu::tone_proxy::measures_key(adjustments);
+    let Some(key) = key else {
+        return Ok(None);
+    };
     let wants_guard = rawtonic_gpu::tone_proxy::needs_guard(&adjustments.uniforms);
     let wants_anchors = adjustments.uniforms.needs_whites_blacks_anchors();
     let base_weak = Arc::downgrade(base_image);
@@ -3269,18 +3286,7 @@ fn ensure_preview_tone_proxy(
                 if let Some(measures) = rawtonic_gpu::tone_proxy::get_entry(&mut cache.entries, key)
                 {
                     adjustments.uniforms.set_tone_proxy(measures);
-                    // Back at a measured state: another one's measurement
-                    // has no frame to show any more.
-                    if !is_interactive
-                        && cache.pending.as_ref().is_some_and(|p| p.key != key)
-                        && refresh().is_some()
-                    {
-                        cache.pending = None;
-                    }
                     return Ok(None);
-                }
-                if is_interactive {
-                    cache.drag();
                 }
                 if is_interactive && let Some(measures) = drag_measures(&cache.entries) {
                     adjustments.uniforms.set_tone_proxy(measures);
@@ -6740,7 +6746,8 @@ mod tone_proxy_drag_tests {
         let shown = Arc::default();
         let mut cache = cache();
         let before = cache.wait_for(1, 7, frame(&shown, "before")).unwrap();
-        cache.drag();
+        // Also with the state's own key, or a state without measures.
+        cache.show(Some(1), true, || false);
         assert!(!cache.waits_for(&before));
         // Released on the state the drag began at.
         let release = cache.wait_for(1, 7, frame(&shown, "release")).unwrap();
@@ -6749,6 +6756,24 @@ mod tone_proxy_drag_tests {
             resubmit();
         }
         assert_eq!(*shown.lock().unwrap(), ["release"]);
+    }
+
+    #[test]
+    fn a_settled_frame_on_display_ends_the_measurement_of_another_state() {
+        let shown = Arc::default();
+        // At a state already measured, and at one that needs no measures.
+        for key in [Some(2), None] {
+            let mut cache = cache();
+            let left = cache.wait_for(1, 7, frame(&shown, "left")).unwrap();
+            cache.show(Some(1), false, || true);
+            assert!(cache.waits_for(&left), "its own state: still wanted");
+            cache.show(key, false, || false);
+            assert!(cache.waits_for(&left), "not the frame on display");
+            cache.show(key, false, || true);
+            assert!(!cache.waits_for(&left));
+            // Back again: measured anew.
+            assert!(cache.wait_for(1, 7, frame(&shown, "back")).is_some());
+        }
     }
 
     #[test]
