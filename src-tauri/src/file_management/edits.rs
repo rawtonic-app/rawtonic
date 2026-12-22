@@ -6483,6 +6483,8 @@ mod tests {
     #[test]
     fn running_stale_open_photo_thumbnail_cannot_overwrite_newer_cache_or_event() {
         let _serial = crate::state::lock::lock_recover(&OPEN_PHOTO_THUMBNAIL_TEST_LOCK);
+        // Its jobs are admitted by free memory, as below (CIMEM1).
+        let _memory = crate::memory_pressure::AmpleMemory::assume();
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("scan.dng").to_string_lossy().into_owned();
         let cache_dir = dir.path().join("thumbnails");
@@ -6590,6 +6592,9 @@ mod tests {
     fn open_raw_fallback_waits_for_primary_decode_reuses_matching_decode_and_reserves_broker_fallback()
      {
         let _serial = crate::state::lock::lock_recover(&OPEN_PHOTO_THUMBNAIL_TEST_LOCK);
+        // The reservations asserted here are admitted by free memory; a full
+        // CI runner held the job back past the timeout (CIMEM1).
+        let _memory = crate::memory_pressure::AmpleMemory::assume();
         let pixels: u64 = 4096 * 3072;
 
         // Part 1: while PrimaryDecode is active, an open RAW with mismatched

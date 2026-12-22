@@ -119,6 +119,31 @@ pub fn work_headroom() -> Option<u64> {
     Some(headroom(total, system.available_memory(), own))
 }
 
+/// Above 0 while a test needs the memory budget to have room whatever the
+/// host has free ([`AmpleMemory`]).
+#[cfg(test)]
+static AMPLE_MEMORY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// For a test of something else than memory: while it lives, [`reading`]
+/// reports all of the physical memory available.
+#[cfg(test)]
+pub(crate) struct AmpleMemory;
+
+#[cfg(test)]
+impl AmpleMemory {
+    pub(crate) fn assume() -> Self {
+        AMPLE_MEMORY.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Self
+    }
+}
+
+#[cfg(test)]
+impl Drop for AmpleMemory {
+    fn drop(&mut self) {
+        AMPLE_MEMORY.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 /// The memory now for the memory budget (`memory_broker`): physical,
 /// available and the app's own (`app_memory`).
 pub fn reading() -> rawtonic_runtime::memory_budget::Reading {
@@ -130,6 +155,12 @@ pub fn reading() -> rawtonic_runtime::memory_budget::Reading {
     let app = app_memory(system);
     #[cfg(feature = "qa-control")]
     let available = qa::available(available, app);
+    #[cfg(test)]
+    let available = if AMPLE_MEMORY.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+        total
+    } else {
+        available
+    };
     rawtonic_runtime::memory_budget::Reading {
         total,
         available,
