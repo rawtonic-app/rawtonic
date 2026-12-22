@@ -134,6 +134,15 @@ export interface PreviousAdjustments {
   adjustments: Adjustments;
 }
 
+/** `generate_uncropped_preview`'s answer (editor_preview.rs, `UncroppedPreview`). */
+interface UncroppedPreview {
+  url: string;
+  borrowedMeasures: boolean;
+}
+/** After the last step before the uncropped photo gets its own tone
+ * measures: past the released frame, which must not wait for them. */
+const UNCROPPED_AT_REST_MS = 800;
+
 export function useImageProcessing(
   transformWrapperRef: React.RefObject<TransformWrapperHandle | null>,
   prevAdjustmentsRef: React.RefObject<PreviousAdjustments | null>,
@@ -172,6 +181,7 @@ export function useImageProcessing(
 
   const uncroppedJobIdRef = useRef(0);
   const latestUncroppedJobIdRef = useRef(0);
+  const uncroppedAtRestRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const lastAnalyticsTimeRef = useRef<number>(0);
   const activeWaveformChannelRef = useRef(activeWaveformChannel);
@@ -975,15 +985,30 @@ export function useImageProcessing(
       throttle(
         (adj: Adjustments) => {
           if (!useEditorStore.getState().selectedImage?.isReady) return;
-          const jobId = ++uncroppedJobIdRef.current;
-          invoke<string>(Invokes.GenerateUncroppedPreview, { jsAdjustments: adj })
-            .then((dataUrl) => {
-              if (jobId >= latestUncroppedJobIdRef.current) {
+          clearTimeout(uncroppedAtRestRef.current);
+          const request = (ownMeasures: boolean) => {
+            const jobId = ++uncroppedJobIdRef.current;
+            invoke<UncroppedPreview>(Invokes.GenerateUncroppedPreview, { jsAdjustments: adj, ownMeasures })
+              .then(({ url, borrowedMeasures }) => {
+                if (jobId < latestUncroppedJobIdRef.current) return;
                 latestUncroppedJobIdRef.current = jobId;
-                useEditorStore.getState().setEditor({ uncroppedAdjustedPreviewUrl: dataUrl });
-              }
-            })
-            .catch(console.error);
+                useEditorStore.getState().setEditor({ uncroppedAdjustedPreviewUrl: url });
+                if (borrowedMeasures && jobId === uncroppedJobIdRef.current) atRest(jobId);
+              })
+              .catch(console.error);
+          };
+          // It showed the tones measured on the photo's own frame, so a drag
+          // never waits for a measurement; once the photo is at rest it gets
+          // its own, unless a later step or another panel replaced it.
+          const atRest = (jobId: number) => {
+            uncroppedAtRestRef.current = setTimeout(() => {
+              if (jobId !== uncroppedJobIdRef.current || useUIStore.getState().activePanel !== Panel.Crop) return;
+              const editor = useEditorStore.getState();
+              if (editor.isSliderDragging) atRest(jobId);
+              else if (editor.adjustments === adj && editor.selectedImage?.isReady) request(true);
+            }, UNCROPPED_AT_REST_MS);
+          };
+          request(false);
         },
         30,
         { leading: true, trailing: true }

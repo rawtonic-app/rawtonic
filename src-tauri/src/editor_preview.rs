@@ -3178,9 +3178,9 @@ impl ToneProxySessionCache {
     }
 
     /// The measures of the recipe state `key` of `photo`, on whichever of
-    /// its bases: the uncropped photo of the Crop panel differs from the
-    /// frame they were made for by its framing only, and a geometry control
-    /// renders it anew on every step.
+    /// its bases: they stand in for the uncropped photo of the Crop panel
+    /// while a geometry control renders it anew on every step
+    /// ([`UncroppedPreview`]).
     fn of_state(
         &self,
         photo: &ToneProxyPhoto,
@@ -6799,12 +6799,26 @@ pub(crate) async fn apply_adjustments(
     }
 }
 
+/// The Crop panel's uncropped photo in a webview.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct UncroppedPreview {
+    url: String,
+    /// It took the tone measures of the photo's own frame, whose geometry
+    /// or crop can differ: the editor asks for one with its own once the
+    /// photo is at rest.
+    borrowed_measures: bool,
+}
+
+/// `own_measures`: measure this picture's tones even where the photo's own
+/// frame has measures of the same recipe state.
 #[tauri::command]
 pub(crate) async fn generate_uncropped_preview(
     js_adjustments: serde_json::Value,
+    own_measures: Option<bool>,
     state: tauri::State<'_, AppState>,
     app_handle: tauri::AppHandle,
-) -> Result<String, String> {
+) -> Result<UncroppedPreview, String> {
     let develop = tauri::Manager::state::<DevelopSession>(&app_handle);
     let context = get_or_init_gpu_context(
         &app_handle.state::<crate::state::gpu::GpuState>(),
@@ -6970,7 +6984,10 @@ pub(crate) async fn generate_uncropped_preview(
         );
         uncropped_adjustments.global.detail_scale = scale_for_gpu;
         uncropped_adjustments.global.show_clipping = 0;
-        if rawtonic_gpu::tone_proxy::needs_proxy(&uncropped_adjustments.uniforms) {
+        let mut borrowed_measures = false;
+        if own_measures != Some(true)
+            && rawtonic_gpu::tone_proxy::needs_proxy(&uncropped_adjustments.uniforms)
+        {
             let photo = ToneProxyPhoto {
                 path: path.clone(),
                 load: state.source.load_image_generation.load(Ordering::SeqCst),
@@ -6984,10 +7001,11 @@ pub(crate) async fn generate_uncropped_preview(
                 .unwrap_or_else(|e| e.into_inner())
                 .as_ref()
                 .and_then(|cache| cache.of_state(&photo, key));
-            // Without them the renderer measures: about 200 ms per step on
-            // an RTX 3080 with the processor held, which the photo's own
-            // frames of a geometry drag then wait for (LINREL1).
+            // Without them the renderer measures on every step of a drag
+            // with the processor held, and the photo's own frames wait
+            // (notes: benchmark-results/linrel1-2026-12-22).
             if let Some(measures) = measures {
+                borrowed_measures = true;
                 uncropped_adjustments.uniforms.set_tone_proxy(measures);
             }
         }
@@ -7030,8 +7048,10 @@ pub(crate) async fn generate_uncropped_preview(
                 .encode_rgb(&rgb_pixels, width, height)
             {
                 let base64_str = general_purpose::STANDARD.encode(&bytes);
-                let data_url = format!("data:image/jpeg;base64,{}", base64_str);
-                return Ok(data_url);
+                return Ok(UncroppedPreview {
+                    url: format!("data:image/jpeg;base64,{base64_str}"),
+                    borrowed_measures,
+                });
             }
         }
 

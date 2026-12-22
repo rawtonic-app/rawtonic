@@ -128,6 +128,48 @@ it('rerenders browser previews when clipping and soft proof change without savin
   expect(debouncedSave).not.toHaveBeenCalled();
 });
 
+it("gives the crop panel's uncropped photo its own tone measures once a drag has ended", async () => {
+  const asked = () => vi.mocked(invoke).mock.calls.filter(([name]) => name === Invokes.GenerateUncroppedPreview);
+  const answers: ((value: unknown) => void)[] = [];
+  vi.mocked(invoke).mockImplementation(
+    (name) =>
+      new Promise((resolve) => {
+        if (name === Invokes.GenerateUncroppedPreview) answers.push(resolve);
+      })
+  );
+  const answer = (url: string, borrowedMeasures: boolean) =>
+    act(async () => answers.shift()!({ url, borrowedMeasures }));
+  const rest = (ms: number) => act(async () => void vi.advanceTimersByTime(ms));
+  useUIStore.setState({ activePanel: Panel.Crop });
+  mount();
+  expect(asked()[0][1]).toMatchObject({ ownMeasures: false });
+  await answer('opened', false);
+  await rest(2000);
+  // Its own already: no second request.
+  expect(asked()).toHaveLength(1);
+
+  act(() =>
+    useEditorStore.setState({
+      isSliderDragging: true,
+      adjustments: { ...structuredClone(INITIAL_ADJUSTMENTS), rotation: 2 }
+    })
+  );
+  await rest(50);
+  await answer('dragged', true);
+  // Held still, still dragging: no measurement.
+  await rest(3000);
+  expect(asked()).toHaveLength(2);
+  act(() => useEditorStore.setState({ isSliderDragging: false }));
+  await rest(1000);
+  expect(asked()).toHaveLength(3);
+  expect(asked()[2][1]).toMatchObject({ ownMeasures: true, jsAdjustments: { rotation: 2 } });
+  await answer('own', false);
+  expect(useEditorStore.getState().uncroppedAdjustedPreviewUrl).toBe('own');
+  await rest(3000);
+  expect(asked()).toHaveLength(3);
+  useUIStore.setState({ activePanel: Panel.Adjustments });
+});
+
 it('asks for a released frame again, in its latest state, once its tone measures are in', async () => {
   let ready = (_path: string) => {};
   vi.mocked(listen).mockImplementation(async (event, handler) => {
