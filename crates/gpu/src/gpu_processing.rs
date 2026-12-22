@@ -12709,6 +12709,57 @@ impl GpuProcessor {
             }))
     }
 
+    /// Whether a preview's probes of `adjustments` render at once
+    /// (`probe_variant`): always but under a compile limit, where a display
+    /// variant that covers the photo has to be compiled, with Glow or
+    /// Halation the terms pass too.
+    fn probes_compiled(&self, adjustments: &crate::image_processing::PreparedAdjustments) -> bool {
+        if !self.display_shader.probe_output() {
+            return true;
+        }
+        let photo = export_display_features(adjustments);
+        self.preview_pipelines
+            .supersets(preview_features(adjustments))
+            .any(|pipeline| pipeline.get().is_some())
+            && (!effect_passes::EffectPasses::terms_wanted(preview_features(adjustments))
+                || self
+                    .effect_passes
+                    .as_ref()
+                    .is_some_and(|passes| passes.terms_compiled(photo)))
+    }
+
+    /// Asks once for the display variant a preview's probes of
+    /// `adjustments` render with, as its frame would, without waiting:
+    /// whether `probe_variant` answers at once now, with a variant or
+    /// because it failed to compile.
+    fn ask_probe_variant(
+        &self,
+        adjustments: &crate::image_processing::PreparedAdjustments,
+    ) -> Result<bool, String> {
+        if !self.display_shader.probe_output() || self.effect_passes.is_none() {
+            return Ok(true);
+        }
+        let mut photo = boxed_uniforms(adjustments);
+        photo.global.show_clipping = 0;
+        // Superseded at once: `preview_pipeline` starts or joins the
+        // compile and ends instead of waiting for it.
+        match frame_supersession::supersedable(|| true, || self.preview_pipeline(&photo, false)) {
+            Ok((_, true)) => return Ok(true),
+            Ok((_, false)) => {}
+            Err(error) if is_superseded(&error) => return Ok(false),
+            Err(error) => return Err(error),
+        }
+        // The general pipeline shows the photo; the probes need the variant.
+        let features = export_display_features(adjustments);
+        if self.preview_pipelines[features].get().is_some()
+            || self.preview_failed[features].load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Ok(true);
+        }
+        self.compile_preview_variant(features);
+        Ok(false)
+    }
+
     /// Export variant `features` folded (`display_variant_ir`: without the
     /// branches its constants and its tone bits decide), in `slot`; a
     /// variant over `EXPORT_INLINED_CEILING` is refused with a clear error
@@ -17141,6 +17192,7 @@ pub fn measure_tone_proxy_while(
         return Err("The Whites/Blacks anchors need a downsampled proxy.".to_string());
     }
     let compiled = compile_probe_variants_apart(context, processor_slot, adjustments, caller_id)?;
+    wait_for_probe_variant(context, processor_slot, adjustments, caller_id, wanted)?;
     // Not with compiled variants in hand: the processor keeps them first.
     if compiled.is_empty() {
         still_wanted(wanted)?;
@@ -17231,6 +17283,66 @@ fn compile_probe_variants_apart(
             Some((variant, pipeline))
         })
         .collect())
+}
+
+/// Under a compile limit: waits until the slot's processor has the display
+/// variant the probes of `adjustments` render with (`probe_variant`), while
+/// `wanted`, without holding the processor: another photo's frames render
+/// meanwhile, however long the compile takes.
+fn wait_for_probe_variant(
+    context: &GpuContext,
+    processor_slot: &GpuProcessorSlot,
+    adjustments: &crate::image_processing::PreparedAdjustments,
+    caller_id: &str,
+    wanted: &dyn Fn() -> bool,
+) -> Result<(), String> {
+    if !compile_limited() || !adjustments.uniforms.needs_tone_proxy() {
+        return Ok(());
+    }
+    // Shown as a compile the photo waits for.
+    let mut pending = None;
+    loop {
+        let ready = processor_slot.scoped(|| {
+            gpu_scoped(&context.device, || {
+                lock_processor(
+                    context,
+                    processor_slot,
+                    1,
+                    1,
+                    foreground_turn(caller_id, false),
+                )?
+                .as_ref()
+                .unwrap()
+                .processor
+                .ask_probe_variant(adjustments)
+            })
+            .and_then(|ready| ready)
+        })?;
+        if ready {
+            return Ok(());
+        }
+        pending.get_or_insert_with(PendingCompile::new);
+        still_wanted(wanted)?;
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// Whether [`measure_tone_proxy_while`] measures `adjustments` without a
+/// shader compile that takes long: always but under a compile limit, where
+/// the compile can take a minute and gigabytes (AMD on Windows with
+/// Vulkan). A measurement nobody waits for yet asks first.
+pub fn tone_measures_need_no_compile(
+    processor_slot: &GpuProcessorSlot,
+    adjustments: &crate::image_processing::PreparedAdjustments,
+) -> bool {
+    !compile_limited()
+        || !adjustments.uniforms.needs_tone_proxy()
+        || processor_turns::TURNS
+            .lock(processor_slot, false)
+            .is_ok_and(|slot| {
+                slot.as_ref()
+                    .is_some_and(|state| state.processor.probes_compiled(adjustments))
+            })
 }
 
 /// [`compile_probe_variants_apart`], kept in the slot's processor at once:

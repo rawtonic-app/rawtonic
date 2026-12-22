@@ -30,6 +30,10 @@ fn probed_edits() -> Vec<(&'static str, serde_json::Value)> {
         ("whites, blacks", json!({"whites": 30, "blacks": -20})),
         ("all four", tones.clone()),
         (
+            "strong",
+            json!({"exposure": 2.0, "highlights": -100, "shadows": 100, "whites": 30, "blacks": -20}),
+        ),
+        (
             "noise reduction",
             with(json!({"lumaNoiseReduction": 40, "colorNoiseReduction": 60})),
         ),
@@ -147,7 +151,7 @@ fn probes_need_no_variant_over_the_ceiling() {
 fn tone_sliders_take_the_variant_the_editor_compiles() {
     let opened = adjustments_of(&json!({}));
     let (jobs, _) = idle_compiles::planned_jobs(preview_features(&opened), &opened);
-    for (name, edit) in &probed_edits()[..7] {
+    for (name, edit) in &probed_edits()[..8] {
         let features = export_display_features(&adjustments_of(edit));
         assert!(jobs.contains(&features), "{name}: {features} not planned");
     }
@@ -182,8 +186,14 @@ const SIZE: (u32, u32) = (1500, 1000);
 /// name and colour at (u, v) in 0..1 with a hash per pixel.
 type Scene = (&'static str, fn(f32, f32, f32) -> [f32; 3]);
 
-fn scenes() -> [Scene; 5] {
+fn scenes() -> [Scene; 6] {
     [
+        // Its bright and dark fields bring the guard to act (strong edits).
+        ("checkerboard", |u, v, _| {
+            let bright = ((u * 12.0) as u32 + (v * 8.0) as u32).is_multiple_of(2);
+            let level = (2.0f32).powf(-6.0 + 8.0 * u) * if bright { 1.0 } else { 0.25 };
+            [level, level * 0.9, level * 1.1]
+        }),
         ("ramp", |u, v, _| {
             let level = (2.0f32).powf(-10.0 + 12.0 * u);
             [level, level * (0.7 + 0.3 * v), level * 0.8]
@@ -295,7 +305,7 @@ fn tone_sliders_render_under_a_compile_limit() {
     let context = context();
     set_compile_limit(Some(1));
     let image =
-        scene_image(scenes()[1].1).resize_exact(300, 200, image::imageops::FilterType::Triangle);
+        scene_image(scenes()[2].1).resize_exact(300, 200, image::imageops::FilterType::Triangle);
     let slot = GpuProcessorSlot::new(None);
     let mut failed = Vec::new();
     let mut before = (0, 0);
@@ -363,7 +373,7 @@ fn a_refused_guard_probe_leaves_the_full_correction() {
     }
     let context = context();
     set_compile_limit(Some(1));
-    let image = scene_image(scenes()[1].1);
+    let image = scene_image(scenes()[2].1);
     let processor = GpuProcessor::for_exports(context, SIZE.0, SIZE.1).unwrap();
     let adjustments = adjustments_of(&json!({"shadows": 30}));
     let features = export_display_features(&adjustments);
@@ -373,6 +383,49 @@ fn a_refused_guard_probe_leaves_the_full_correction() {
         .unwrap();
     assert_eq!(measures.guard_step, Some(1.0));
     drop(processor);
+    super::super::wait_for_device_threads();
+    set_compile_limit(None);
+}
+
+/// Under a compile limit a measurement in the background never holds the
+/// processor while its variant compiles, ends once nobody wants it, and one
+/// ahead of use (`tone_measures_need_no_compile`) sees that it would compile.
+#[test]
+#[ignore = "GPU; sets the process-wide compile limit, so it runs in a process of its own (`alone`)"]
+fn a_background_measurement_leaves_the_processor_free() {
+    if !alone("a_background_measurement_leaves_the_processor_free") {
+        return;
+    }
+    let context = context();
+    let slot = GpuProcessorSlot::new(None);
+    let shadows = adjustments_of(&json!({"shadows": 30}));
+    assert!(tone_measures_need_no_compile(&slot, &shadows));
+    set_compile_limit(Some(1));
+    let glow = adjustments_of(&json!({"shadows": 30, "glowAmount": 30}));
+    let neutral = adjustments_of(&json!({}));
+    let ahead = |adjustments| tone_measures_need_no_compile(&slot, adjustments);
+    assert!(!ahead(&shadows) && ahead(&neutral));
+    let images = crate::tone_proxy::ProxyImages::of(&scene_image(scenes()[2].1), true);
+    let measure = |adjustments, wanted: &dyn Fn() -> bool| {
+        measure_tone_proxy_while(&context, &slot, &images, adjustments, "test", wanted)
+    };
+    // Wanted until it waits for its compile, seen with the processor free.
+    let waits = std::cell::Cell::new(0);
+    let superseded = measure(&shadows, &|| {
+        assert!(slot.try_lock().is_ok(), "the processor is held");
+        waits.set(waits.get() + 1);
+        waits.get() < 4
+    });
+    assert!(superseded.is_err_and(|error| is_superseded(&error)));
+    assert!(!ahead(&shadows), "compiled before it was asked for");
+    let measures = measure(&shadows, &|| true).unwrap();
+    assert!(measures.guard_step.is_some());
+    // The one variant serves Glow too, whose terms pass is still missing.
+    assert!(ahead(&shadows) && !ahead(&glow));
+    assert_eq!(compiled(&slot).1, 0);
+    measure(&glow, &|| true).unwrap();
+    assert!(ahead(&glow));
+    drop(slot);
     super::super::wait_for_device_threads();
     set_compile_limit(None);
 }
@@ -397,7 +450,7 @@ fn limited_probes_measure_as_elsewhere() {
     let edits: Vec<_> = probed_edits()
         .into_iter()
         .filter(|(name, _)| {
-            all || ["shadows", "whites, blacks", "all four", "noise reduction"].contains(name)
+            all || ["highlights, shadows", "whites, blacks", "strong"].contains(name)
         })
         .collect();
     let images: Vec<_> = scenes()
@@ -424,6 +477,7 @@ fn limited_probes_measure_as_elsewhere() {
     assert_eq!(limited, measure(), "not deterministic");
     let slot = GpuProcessorSlot::new(None);
     let (mut worst_h, mut worst_t, mut worst_step, mut worst) = (0.0f64, 0.0f64, 0.0f32, 0u16);
+    let mut guarded = 0;
     let mut index = 0;
     for (scene, image) in &images {
         for (name, edit) in &edits {
@@ -437,6 +491,7 @@ fn limited_probes_measure_as_elsewhere() {
             assert_eq!(a.guard_step.is_some(), b.guard_step.is_some());
             let step = a.guard_step.unwrap_or(0.0) - b.guard_step.unwrap_or(0.0);
             worst_step = worst_step.max(step.abs());
+            guarded += usize::from(a.guard_step.is_some_and(|step| step < 1.0));
             // The same export with either measures.
             let export = |measures| {
                 let mut adjustments = adjustments_of(edit);
@@ -478,6 +533,7 @@ fn limited_probes_measure_as_elsewhere() {
     drop(slot);
     super::super::wait_for_device_threads();
     set_compile_limit(None);
+    assert!(guarded > 0, "the guard acts nowhere");
     assert!(worst_h <= 0.05 && worst_t <= 0.05, "{worst_h} {worst_t}");
     assert!(worst_step <= 0.02, "{worst_step}");
     assert!(worst <= 257, "{worst} of 65535");

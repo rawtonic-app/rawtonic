@@ -410,6 +410,8 @@ enum Ahead {
     Done,
     /// Its decode is not in memory yet.
     NotDecoded,
+    /// The graphics driver would have to compile a shader for it.
+    NotCompiled,
     /// The editor wanted the processor: again when it is quiet.
     Interrupted,
 }
@@ -442,7 +444,7 @@ fn run(app: &tauri::AppHandle) {
             let still_asked = || lock_recover(wanted).paths.contains(&path);
             match measure_ahead(app, &path, &|| quiet() && still_asked()) {
                 Ahead::Done => lock_recover(wanted).paths.retain(|p| *p != path),
-                Ahead::NotDecoded => {}
+                Ahead::NotDecoded | Ahead::NotCompiled => {}
                 Ahead::Interrupted => {
                     idle_at = None;
                     std::thread::sleep(LOOK_AGAIN);
@@ -558,6 +560,11 @@ fn measure_ahead(app: &tauri::AppHandle, path: &str, wanted: &dyn Fn() -> bool) 
     }
     if !wanted() {
         return Ahead::Interrupted;
+    }
+    // Never a slow shader compile for a photograph nobody opened: its own
+    // first frame waits for the same one and measures then.
+    if !crate::gpu_processing::tone_measures_need_no_compile(&gpu.processor, &adjustments) {
+        return Ahead::NotCompiled;
     }
     #[cfg(feature = "performance-profiling")]
     let _stage = crate::performance::PerformanceStage::new("tone_measures_ahead");
