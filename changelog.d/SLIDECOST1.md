@@ -1,3 +1,0 @@
-### Fixes
-
-- Dragging a slider on a RAW photo in a large window redraws the picture faster. On a Mac mini M4 Pro each picture takes about a fifth less time for Exposure, Highlights, Shadows and Clarity, and about a tenth less for noise reduction and sharpening, which had become slower since beta.4. The photos look the same. On NVIDIA graphics cards this can change an export by a rounding step far too small to see; on the Mac exports stay identical.

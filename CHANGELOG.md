@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+## 0.1.0-beta.6 — 2026-12-23
+
+Raising Shadows works again on Windows PCs with AMD graphics. In beta.5 it could stop the preview and every export with a "too complex" message. Sliders, letting go of a slider, starting the next one and switching photos are also quicker than in beta.5 in most of the cases we measured on a Mac.
+
+### Highlights
+
+- Library thumbnails are now kept with the session or catalog. They stay when the system or a cleaning tool empties the app's cache, and they come along when you take a session to another computer. Thumbnails you already have are taken over.
+
+### Fixes
+
+- With the preview resolution set above 1920 px, Develop now keeps more of its intermediate results while you drag a slider, instead of working them out again for every frame. In the app on an M5 Pro with 24 GB, dragging Highlights on one strongly edited photo drew about 52 instead of 38 frames per second at 2560 px. This applies to Apple silicon Macs and computers with integrated graphics and more than 8 GB of memory. The preview can use more graphics memory: in separate measurements on the same Mac up to about 0.1 GB more at 2560 px and 0.6 GB more at 3840 px.
+
+- On RAW edits with lowered Highlights or raised Shadows, or with Whites or Blacks changed, dragging a geometry or lens slider no longer measures the photo's tones again for every frame once they have been measured. With Direct WGPU Render on (macOS and Windows), letting go in the fitted view no longer waits for that measurement either, once the photo's tone measurements for these sliders are in place: the final fine-tuning of the tones follows a moment later, as with the tone sliders. On Linux, with that option off, and zoomed in between the fitted view and 100 %, letting go still waits for it.
+
+- On Windows computers with AMD graphics, measuring a photo for Shadows, Highlights, Whites and Blacks now reuses the shader its preview already has. Before, raising Shadows on a new raw edit asked for a shader over the app's size limit for these drivers and stopped the preview and every export with "This photo's edits are too complex for this graphics chip's driver".
+
+- Dragging a slider on a RAW photo in a large window redraws the picture faster. On a Mac mini M4 Pro each picture takes about a fifth less time for Exposure, Highlights, Shadows and Clarity, and about a tenth less for noise reduction and sharpening, which had become slower since beta.4. The photos look the same. On NVIDIA graphics cards this can change an export by a rounding step far too small to see; on the Mac exports stay identical.
+
+- On new RAW edits with lowered Highlights or raised Shadows, letting go of a tone slider in the fitted view again shows the photo about as quickly as in beta.4 once the photo's tone measurements are in place (measured on a Mac mini); beta.5 waited about a tenth of a second each time. The final fine-tuning of Highlights and Shadows follows a moment later. The first time you lower Highlights or raise Shadows on a photo, or first move Whites or Blacks after that, letting go still waits for the measurement: about a tenth of a second, longer in the first sessions after an update.
+- In the first sessions after installing beta.5, the photo could freeze for up to five seconds after letting go of a tone slider while the app prepared its tone measurement. That preparation no longer holds up the photo while you keep editing.
+
+- The photo waits less for tone measurements that a newer edit has overtaken: they now stop early. With Highlights changed in 30 small steps per second on a RAW edit with lowered Highlights and raised Shadows, the longest wait between two frames fell from 125 to 52 milliseconds (measured on one MacBook Pro).
+
+- Sony RAW files in the M and S sizes no longer show a slight colour cast when the camera's stored white balance differs from the one it used while writing the file (seen on the α9 III, α7CR and FX2).
+
+- Switching to another photo in Develop usually no longer waits for the tone measurement of its edit: Rawtonic keeps the measurements of photos shown before, also from an earlier session, and measures the neighbours in the filmstrip ahead. Since beta.5 every switch to a RAW with lowered Highlights, raised Shadows, raised Whites or lowered Blacks waited for it. Where no matching measurement is kept (a photo further away not shown in this version yet, another crop, or a cropped photo at another preview size) the switch still waits once.
+
+- On a Mac, a click zoom in Develop pauses much less shortly before it arrives. The photo now moves with the screen's own refresh, and developing the sharp view holds up those frames for a shorter time. On an M5 Pro with one strongly edited photo, the longest pause between two pictures of the zoom to 100 % fell from about 100 to 28 ms, and the sharp view is there as soon as before. On a 120 Hz screen single frames can still be missing.
+
 ## 0.1.0-beta.5 — 2026-12-21
 
 On a new RAW edit, lift Shadows to see into dark areas without brightening the midtones as much. Lower Highlights to bring back detail in bright areas. Raise Whites to turn pale snow or a light background white.
