@@ -17281,9 +17281,13 @@ fn measure_tone_proxy_in_turns(
     Ok(probes.measures())
 }
 
-/// Whether the render of `source` measures its tone proxy in turns of its
-/// own first ([`measure_tone_proxy_in_turns`]): the whole photo's, in the
-/// background, on the processor the Develop view's frames wait for.
+/// The grid tiles' and Develop placeholders' renders.
+pub const THUMBNAIL_CALLER: &str = "generate_thumbnail_data";
+
+/// The photo whose render measures its tone proxy in turns of its own first
+/// ([`measure_tone_proxy_in_turns`]): a thumbnail's, on the processor the
+/// Develop view's frames wait for. Layer images exported on that processor
+/// measure as they did: their full source would be uploaded twice.
 fn measures_in_turns<'a>(
     context: &GpuContext,
     processor_slot: &GpuProcessorSlot,
@@ -17296,7 +17300,7 @@ fn measures_in_turns<'a>(
     };
     let max_dim = context.limits.max_texture_dimension_2d;
     (!processor_slot.background_only()
-        && !foreground_turn(caller_id, false)
+        && caller_id == THUMBNAIL_CALLER
         && adjustments.photo_placement.is_none()
         && image.width().max(image.height()) <= max_dim
         && crate::tone_proxy::needs_proxy(&adjustments.uniforms))

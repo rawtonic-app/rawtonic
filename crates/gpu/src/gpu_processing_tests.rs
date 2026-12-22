@@ -16840,7 +16840,7 @@ fn a_thumbnail_frees_the_processor_between_its_tone_measures() {
                 .unwrap();
                 (rendered, GUARD_SEARCHES.take())
             };
-            let (in_turns, searches) = render("generate_thumbnail_data");
+            let (in_turns, searches) = render(THUMBNAIL_CALLER);
             let guarded = recipe.get("shadows").is_some();
             assert_eq!(searches, vec![false; usize::from(guarded)], "{recipe}");
             // A foreground turn's render measures while it holds it.
