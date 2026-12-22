@@ -647,3 +647,35 @@ fn a_thumbnail_measures_in_turns_with_its_pictures_variant() {
     set_compile_limit(None);
     assert!(guarded > 0, "the guard acts nowhere");
 }
+
+/// Under a compile limit the wait before a measurement brings everything its
+/// probes compile, Glow's and Halation's terms pass too, so none of it
+/// compiles while they hold the processor.
+#[test]
+#[ignore = "GPU; sets the process-wide compile limit, so it runs in a process of its own (`alone`)"]
+fn the_wait_for_a_probe_variant_brings_its_terms_pass() {
+    if !alone("the_wait_for_a_probe_variant_brings_its_terms_pass") {
+        return;
+    }
+    let context = context();
+    set_compile_limit(Some(1));
+    for effect in ["glowAmount", "halationAmount"] {
+        for for_export in [false, true] {
+            let adjustments = adjustments_of(&json!({"shadows": 30, effect: 30}));
+            let slot = GpuProcessorSlot::new(None);
+            // Asked between the turns: the processor is free.
+            let free = || {
+                assert!(slot.try_lock().is_ok(), "the processor is held");
+                true
+            };
+            wait_for_probe_variant(&context, &slot, &adjustments, "test", for_export, &free)
+                .unwrap();
+            assert!(
+                tone_measures_need_no_compile(&slot, &adjustments),
+                "{effect}, export {for_export}"
+            );
+        }
+    }
+    super::super::wait_for_device_threads();
+    set_compile_limit(None);
+}

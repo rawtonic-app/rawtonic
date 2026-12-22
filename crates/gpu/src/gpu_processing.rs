@@ -12734,39 +12734,54 @@ impl GpuProcessor {
     }
 
     /// Asks once for the display variant the probes of `adjustments` render
-    /// with, a preview's as its frame would, without waiting: whether
-    /// `probe_variant` answers at once now, with a variant or because it
-    /// failed to compile.
+    /// with, a preview's as its frame would, and with Glow or Halation for
+    /// the terms pass, without waiting: whether the probes compile nothing
+    /// now (a variant that failed to compile is not made again).
     fn ask_probe_variant(
         &self,
         adjustments: &crate::image_processing::PreparedAdjustments,
         for_export: bool,
     ) -> Result<bool, String> {
-        if !self.display_shader.probe_output() || self.effect_passes.is_none() {
+        let Some(passes) = self
+            .effect_passes
+            .as_ref()
+            .filter(|_| self.display_shader.probe_output())
+        else {
             return Ok(true);
+        };
+        // Superseded at once: a compile is started or joined and not waited
+        // for. `None` while it runs.
+        fn ask<T>(compile: impl FnOnce() -> Result<T, String>) -> Result<Option<T>, String> {
+            match frame_supersession::supersedable(|| true, compile) {
+                Ok(compiled) => Ok(Some(compiled)),
+                Err(error) if is_superseded(&error) => Ok(None),
+                Err(error) => Err(error),
+            }
         }
+        let features = export_display_features(adjustments);
+        let mut compiled = false;
         if !for_export {
             let mut photo = boxed_uniforms(adjustments);
             photo.global.show_clipping = 0;
-            // Superseded at once: `preview_pipeline` starts or joins the
-            // compile and ends instead of waiting for it.
-            match frame_supersession::supersedable(|| true, || self.preview_pipeline(&photo, false))
-            {
-                Ok((_, true)) => return Ok(true),
-                Ok((_, false)) => {}
-                Err(error) if is_superseded(&error) => return Ok(false),
-                Err(error) => return Err(error),
+            match ask(|| self.preview_pipeline(&photo, false))? {
+                // The general pipeline shows the photo; the probes need the
+                // variant.
+                Some((_, variant)) => compiled = variant,
+                None => return Ok(false),
             }
         }
-        // The general pipeline shows the photo; the probes need the variant.
-        let features = export_display_features(adjustments);
-        if self.preview_pipelines[features].get().is_some()
-            || self.preview_failed[features].load(std::sync::atomic::Ordering::Acquire)
-        {
+        if !compiled && self.preview_pipelines[features].get().is_none() {
+            if self.preview_failed[features].load(std::sync::atomic::Ordering::Acquire) {
+                return Ok(true);
+            }
+            self.compile_preview_variant(features);
+            return Ok(false);
+        }
+        if !effect_passes::EffectPasses::terms_wanted(preview_features(adjustments)) {
             return Ok(true);
         }
-        self.compile_preview_variant(features);
-        Ok(false)
+        ask(|| passes.terms_pipeline(&self.context.device, features, false))
+            .map(|terms| terms.is_some())
     }
 
     /// Export variant `features` folded (`display_variant_ir`: without the
