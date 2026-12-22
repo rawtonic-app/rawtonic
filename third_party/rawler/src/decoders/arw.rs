@@ -199,16 +199,22 @@ impl<'a> Decoder for ArwDecoder<'a> {
       other => other,
     });
 
-    // Rawtonic patch (SYCC1): the YCbCr raws hold white-balanced RGB; turn
-    // them back into camera RGB so the SR2 multipliers stay the as-shot
-    // white balance. Without levels or multipliers the data stay balanced
-    // and the white balance is unity, as before.
+    // Rawtonic patch (SYCC1, SONYMS1): the YCbCr raws hold white-balanced
+    // RGB; turn them back into camera RGB so the SR2 multipliers stay the
+    // as-shot white balance. The gains in the samples are those of tag 0x7039,
+    // which can differ from the as-shot multipliers; without the tag they are
+    // taken to be the as-shot ones. Without levels or multipliers the data
+    // stay balanced and the white balance is unity, as before.
     let mut wb = params.wb;
     if cpp == 3 {
       let black_yuv = black.map(|black| black[0].saturating_mul(2));
+      let baked = raw
+        .get_entry(ExifTag::SonyBakedWhiteBalance)
+        .and_then(|entry| baked_white_balance(&entry.value))
+        .unwrap_or([wb[0], wb[1], wb[2]]);
       match black_yuv
         .zip(white)
-        .and_then(|(black, white)| ycbcr_camera_rgb_scale(wb, black, white).map(|scale| (black, scale)))
+        .and_then(|(black, white)| ycbcr_camera_rgb_scale(wb, baked, black, white).map(|scale| (black, scale)))
       {
         Some((black, (gains, scaled_white))) => {
           if !dummy {
@@ -893,29 +899,49 @@ fn copy_rggb_tile(strip: &mut [u16], width: usize, x: usize, tile: &[u16], tile_
 /// Rawtonic patch (SYCC1): per-channel gains and the new white level that
 /// turn the white-balanced RGB of a Sony YCbCr raw (the M and S raw sizes and
 /// some crop modes of recent bodies: ILCE-9M3, ILCE-7M4, ILCE-7RM5,
-/// ILCE-7CR, ...) back into camera RGB. The camera applies its as-shot
-/// multipliers before the YCbCr encoding and still stores them in the SR2
-/// data; dividing them out lets them work as the as-shot white balance, as
-/// for the same body's Bayer files (rawler used unity, so an ILCE-9M3 file
-/// read 3304 K / tint -192 where Camera Raw reads 5300 K / +17). Every
-/// channel is scaled by `gain / wb[c]`, `gain` the largest multiplier, and the
-/// white level by `gain`, so no gain is below 1 and no code up to the white
-/// level merges with its neighbour. `gain` is capped so the white level stays
-/// in 16 bits (about 4.2 at the 14-bit levels, against as-shot multipliers of
+/// ILCE-7CR, ...) back into camera RGB. The camera multiplies the samples by
+/// `baked` (`baked_white_balance`) before the YCbCr encoding and stores the
+/// as-shot multipliers `wb` in the SR2 data; dividing `baked` out lets `wb`
+/// work as the as-shot white balance, as for the same body's Bayer files
+/// (rawler used unity, so an ILCE-9M3 file read 3304 K / tint -192 where
+/// Camera Raw reads 5300 K / +17). Every channel is scaled by
+/// `gain / baked[c]`, `gain` the largest baked multiplier, and the white level
+/// by `gain`, so no gain is below 1 and no code up to the white level merges
+/// with its neighbour. Green keeps its brightness whatever the two balances
+/// are, as in the same body's Bayer files. `gain` is capped so the white level
+/// stays in 16 bits (about 4.2 at the 14-bit levels, against multipliers of
 /// 1.2 to 3.2 in the files checked); past the cap the channels with the
 /// largest multipliers are scaled down and lose that part of their
 /// precision. Samples so far above the white level that they exceed 16 bits
 /// after scaling saturate there. `None` if a level or multiplier is unusable.
-fn ycbcr_camera_rgb_scale(wb: [f32; 4], black: u16, white: u16) -> Option<([f32; 3], u16)> {
+fn ycbcr_camera_rgb_scale(wb: [f32; 4], baked: [f32; 3], black: u16, white: u16) -> Option<([f32; 3], u16)> {
   let wb = [wb[0], wb[1], wb[2]];
-  if white <= black || wb.iter().any(|m| !m.is_finite() || *m <= 0.0) {
+  if white <= black || wb.iter().chain(&baked).any(|m| !m.is_finite() || *m <= 0.0) {
     return None;
   }
   let range = (white - black) as f32;
   let headroom = (u16::MAX - black) as f32 / range;
-  let gain = wb.iter().copied().fold(0.0f32, f32::max).min(headroom);
+  let gain = baked.iter().copied().fold(0.0f32, f32::max).min(headroom);
   let scaled_white = (black as f32 + range * gain).round().min(u16::MAX as f32) as u16;
-  Some((wb.map(|m| gain / m), scaled_white))
+  Some((baked.map(|m| gain / m), scaled_white))
+}
+
+/// Rawtonic patch (SONYMS1): the white balance gains a Sony camera multiplied
+/// into the samples of a YCbCr raw, green at 1, from tag 0x7039 of the raw
+/// IFD: three rationals, as-shot multiplier over gain in the samples. The two
+/// differ by up to 7 % per channel in the files checked. `None` unless there
+/// are three usable gains.
+fn baked_white_balance(value: &Value) -> Option<[f32; 3]> {
+  let Value::Rational(ratios) = value else {
+    return None;
+  };
+  let [red, green, blue] = ratios.as_slice() else {
+    return None;
+  };
+  if red.d == 0 || green.d == 0 || blue.d == 0 {
+    return None;
+  }
+  Some([red.d as f32 / green.d as f32, 1.0, blue.d as f32 / green.d as f32])
 }
 
 /// Rawtonic patch (SYCC1): applies `ycbcr_camera_rgb_scale`'s gains to
@@ -1016,16 +1042,18 @@ pub enum SR2SubIFD {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::formats::tiff::Rational;
 
   /// Rawtonic (SYCC1): ILCE-9M3 YCbCr raw levels and SR2 as-shot multipliers
   /// (2191 / 1024 / 1724, normalised as `normalize_wb` does).
   const WB: [f32; 4] = [2191.0 / 1024.0, 1.0, 1724.0 / 1024.0, f32::NAN];
+  const AS_SHOT: [f32; 3] = [WB[0], WB[1], WB[2]];
   const BLACK: u16 = 1024;
   const WHITE: u16 = 16383;
 
   #[test]
   fn ycbcr_raw_becomes_camera_rgb_under_the_as_shot_multipliers() {
-    let (gains, white) = ycbcr_camera_rgb_scale(WB, BLACK, WHITE).expect("usable levels");
+    let (gains, white) = ycbcr_camera_rgb_scale(WB, AS_SHOT, BLACK, WHITE).expect("usable levels");
     // Balanced grey, a balanced colour, black, a clipped white and a sample below black.
     let balanced: [[u16; 3]; 5] = [[5000, 5000, 5000], [9000, 4000, 2500], [BLACK; 3], [WHITE; 3], [1000, 1010, 1020]];
     let mut data: Vec<u16> = balanced.iter().flatten().copied().collect();
@@ -1050,7 +1078,7 @@ mod tests {
 
   #[test]
   fn ycbcr_white_level_stays_in_sixteen_bits() {
-    let (gains, white) = ycbcr_camera_rgb_scale([1.0, 1.0, 9.0, f32::NAN], BLACK, WHITE).expect("usable levels");
+    let (gains, white) = ycbcr_camera_rgb_scale([1.0, 1.0, 9.0, f32::NAN], [1.0, 1.0, 9.0], BLACK, WHITE).expect("usable levels");
     assert_eq!(white, u16::MAX);
     // Past the cap the blue channel is scaled down: neighbouring codes may merge,
     // but every sample up to the white level still develops to its value within
@@ -1082,8 +1110,148 @@ mod tests {
 
   #[test]
   fn ycbcr_without_usable_levels_or_multipliers_is_left_alone() {
-    assert!(ycbcr_camera_rgb_scale([1.0, 1.0, f32::NAN, f32::NAN], BLACK, WHITE).is_none());
-    assert!(ycbcr_camera_rgb_scale([0.0, 1.0, 1.5, f32::NAN], BLACK, WHITE).is_none());
-    assert!(ycbcr_camera_rgb_scale(WB, WHITE, BLACK).is_none());
+    assert!(ycbcr_camera_rgb_scale([1.0, 1.0, f32::NAN, f32::NAN], AS_SHOT, BLACK, WHITE).is_none());
+    assert!(ycbcr_camera_rgb_scale([0.0, 1.0, 1.5, f32::NAN], AS_SHOT, BLACK, WHITE).is_none());
+    assert!(ycbcr_camera_rgb_scale(WB, AS_SHOT, WHITE, BLACK).is_none());
+    assert!(ycbcr_camera_rgb_scale(WB, [0.0, 1.0, 1.0], BLACK, WHITE).is_none());
+  }
+
+  fn ratios(values: [(u32, u32); 3]) -> Value {
+    Value::Rational(values.map(|(n, d)| Rational::new(n, d)).to_vec())
+  }
+
+  #[test]
+  fn ycbcr_baked_gains_are_the_denominators_relative_to_green() {
+    // An ILCE-9M3 file whose samples carry other gains than its as-shot 2191 / 1024 / 1724.
+    let baked = baked_white_balance(&ratios([(2191, 2030), (1024, 1024), (1724, 1792)])).expect("three gains");
+    assert_eq!(baked, [2030.0 / 1024.0, 1.0, 1792.0 / 1024.0]);
+    let baked = baked_white_balance(&ratios([(1, 3000), (1, 1500), (1, 2250)])).expect("three gains");
+    assert_eq!(baked, [2.0, 1.0, 1.5]);
+    // Unusable: a zero gain, too few values, another type.
+    assert!(baked_white_balance(&ratios([(2191, 2030), (1024, 0), (1724, 1792)])).is_none());
+    assert!(baked_white_balance(&Value::Rational(vec![Rational::new(1, 1)])).is_none());
+    assert!(baked_white_balance(&Value::Short(vec![2030, 1024, 1792])).is_none());
+  }
+
+  /// A little-endian IFD placed at file offset `at`: `(tag, type, count, data)`
+  /// entries in tag order, data of more than four bytes behind the directory.
+  fn ifd_bytes(at: usize, entries: &[(u16, u16, u32, Vec<u8>)]) -> Vec<u8> {
+    let mut directory = (entries.len() as u16).to_le_bytes().to_vec();
+    let mut values: Vec<u8> = Vec::new();
+    let values_at = at + 2 + entries.len() * 12 + 4;
+    for (tag, typ, count, data) in entries {
+      directory.extend(tag.to_le_bytes());
+      directory.extend(typ.to_le_bytes());
+      directory.extend(count.to_le_bytes());
+      if data.len() <= 4 {
+        directory.extend(data);
+        directory.resize(directory.len() + 4 - data.len(), 0);
+      } else {
+        directory.extend(((values_at + values.len()) as u32).to_le_bytes());
+        values.extend(data);
+      }
+    }
+    directory.extend(0u32.to_le_bytes());
+    directory.extend(values);
+    directory
+  }
+
+  fn long(tag: u16, value: u32) -> (u16, u16, u32, Vec<u8>) {
+    (tag, 4, 1, value.to_le_bytes().to_vec())
+  }
+
+  fn shorts(tag: u16, values: [u16; 4]) -> (u16, u16, u32, Vec<u8>) {
+    (tag, 3, 4, values.iter().flat_map(|v| v.to_le_bytes()).collect())
+  }
+
+  /// A synthetic YCbCr ARW with the ILCE-9M3 levels and as-shot multipliers of
+  /// `WB`, and tag 0x7039 as given. No image data: decode it with `dummy`.
+  fn ycbcr_arw(baked: Option<[(u32, u32); 3]>) -> Vec<u8> {
+    const RAW_IFD: usize = 8;
+    const PRIVATE_IFD: usize = 512;
+    const SR2: usize = 640;
+    const KEY: u32 = 0x1234_5678;
+    let mut entries = vec![
+      long(0x0100, 512),
+      long(0x0101, 512),
+      long(0x0102, 15),
+      long(0x0103, 7),
+      long(0x0111, SR2 as u32),
+      long(0x0115, 3),
+      long(0x0117, 0),
+      long(0x0142, 512),
+      long(0x0143, 512),
+      long(0x0144, SR2 as u32),
+    ];
+    if let Some(ratios) = baked {
+      let data: Vec<u8> = ratios.iter().flat_map(|(n, d)| [n.to_le_bytes(), d.to_le_bytes()].concat()).collect();
+      entries.push((0x7039, 5, 3, data));
+    }
+    entries.push((0xC634, 1, 4, (PRIVATE_IFD as u32).to_le_bytes().to_vec()));
+
+    let mut sr2 = ifd_bytes(
+      SR2,
+      &[shorts(0x7310, [512; 4]), shorts(0x7313, [2191, 1024, 1024, 1724]), shorts(0x787f, [15360; 4])],
+    );
+    sr2.resize(sr2.len().next_multiple_of(4), 0);
+    // The stream cipher is its own inverse.
+    let encrypted = ArwDecoder::sony_decrypt(&sr2, 0, sr2.len(), KEY).expect("encrypt");
+    let private = ifd_bytes(
+      PRIVATE_IFD,
+      &[
+        long(0x7200, SR2 as u32),
+        long(0x7201, encrypted.len() as u32),
+        (0x7221, 7, 4, KEY.to_le_bytes().to_vec()),
+      ],
+    );
+
+    let mut file = b"II\x2a\x00\x08\x00\x00\x00".to_vec();
+    file.extend(ifd_bytes(RAW_IFD, &entries));
+    assert!(file.len() <= PRIVATE_IFD);
+    file.resize(PRIVATE_IFD, 0);
+    file.extend(private);
+    file.resize(SR2, 0);
+    file.extend(encrypted);
+    file
+  }
+
+  #[test]
+  fn ycbcr_raw_image_reads_tag_7039_and_falls_back_to_as_shot() {
+    let loader = RawLoader::new();
+    let decode = |baked| {
+      let source = RawSource::new_from_slice(&ycbcr_arw(baked));
+      let tiff = GenericTiffReader::new(&mut source.reader(), 0, 0, None, &[]).expect("tiff");
+      let decoder = ArwDecoder {
+        rawloader: &loader,
+        makernote: tiff.root_ifd().clone(),
+        camera: Camera::default(),
+        tiff,
+      };
+      let image = decoder.raw_image(&source, &RawDecodeParams::default(), true).expect("raw image");
+      assert_eq!(image.wb_coeffs[..3], AS_SHOT, "the as-shot white balance stays");
+      image.whitelevel.0
+    };
+    // The white level is scaled by the largest gain taken to be in the samples.
+    let range = (WHITE - BLACK) as f32;
+    let white = |gain: f32| vec![(BLACK as f32 + range * gain).round() as u32; 3];
+    assert_eq!(decode(Some([(2191, 2030), (1024, 1024), (1724, 1792)])), white(2030.0 / 1024.0));
+    assert_eq!(decode(None), white(WB[0]));
+    assert_eq!(decode(Some([(2191, 2030), (1024, 0), (1724, 1792)])), white(WB[0]));
+  }
+
+  #[test]
+  fn ycbcr_samples_lose_the_baked_gains_not_the_as_shot_multipliers() {
+    // A grey of the scene under the as-shot light: camera RGB is 1 / WB, the
+    // samples hold that times the baked gains.
+    let baked = [2030.0 / 1024.0, 1.0, 1792.0 / 1024.0];
+    let (gains, white) = ycbcr_camera_rgb_scale(WB, baked, BLACK, WHITE).expect("usable levels");
+    let mut data: Vec<u16> = (0..3).map(|c| (BLACK as f32 + 5000.0 * baked[c] / WB[c]).round() as u16).collect();
+    unbalance_rgb(&mut data, gains, BLACK);
+    let range = (white - BLACK) as f32;
+    let developed: Vec<f32> = (0..3).map(|c| (data[c] as f32 - BLACK as f32) / range * WB[c]).collect();
+    assert!(developed.iter().all(|v| (v / developed[1] - 1.0).abs() < 1e-3), "{developed:?}");
+    // Green keeps the brightness it has in the samples.
+    let green = 5000.0 / (WHITE - BLACK) as f32;
+    assert!((developed[1] / green - 1.0).abs() < 1e-3, "{developed:?}");
   }
 }
