@@ -985,6 +985,21 @@ retain their existing LRU/offline protection and separate 1:1 expiry policy. Suc
 validated opaque cache keys. Preview clearing and size limits live only in Storage; Preview settings link there, and the
 all/1:1 clear choices share one confirmed native action.
 
+Grid tiles of photographs in a session or catalog folder live in that library's `.cache/thumbnails`; those of other
+photographs, and of libraries that cannot be written, in the app's cache folder (`file_management::tile_folders`). Tiles
+an earlier version kept in the app's folder move to the library at their first lookup. A library on another volume than
+the app's cache (external drive, network share) is read through the app's folder, so the grid does not wait for that
+volume; a background thread keeps a copy in the library, which is used when the app's folder lacks the tile. A library
+that refuses a copy (full drive) is left alone for a minute, then a later lookup queues the copy again. Never create a
+library's tiles folder outside a folder that is a library now (`prepare`), and never follow a link in place of `.cache`
+or `thumbnails` (`leads_elsewhere`): those tiles stay in the app's folder. Tile keys spell paths in a library with `/`
+on every system; tiles Windows cached before that are found by their old key (`with_old_spelling`). The webview may load only files
+directly in a tiles folder a lookup opened (`serve_from`: asset protocol scope and `rawtonic-thumb`). The thumbnail limit
+applies to the app's folder and, on its own, to the open library's; Storage counts and clears both as Thumbnails
+(clearing the library's cache leaves its tiles). The
+`performance-profiling` log lines `thumbnail_lookup` and `thumbnail_made` name each lookup's key parts: compare a miss
+with the photo's last hit to find what changed.
+
 For a never-edited RAW without a proxy or defaults, `file_management::thumbnails::scaled_camera_preview`
 decodes the large camera JPEG from the same mapping used for the camera crop. Unlike import, the Library
 keeps the full preview track on CR3. Scaled DCT decoding retains at least 5/8 of each dimension and at
