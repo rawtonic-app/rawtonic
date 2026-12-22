@@ -313,6 +313,13 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
   } | null>(null);
   const wgpuSyncRef = useRef<number | null>(null);
   const syncWgpuNowRef = useRef<() => void>(() => {});
+  /** The zoom animation the native display draws by itself (macOS), at the
+   * screen's own refresh: the placement it ends at goes out once (`sent`) and
+   * no placement in between, which would stop it. */
+  const nativeZoomRef = useRef<{ target: TransformState; startTime: number; duration: number; sent: boolean } | null>(
+    null
+  );
+  const nativeZoomSupportedRef = useRef(false);
   const lastWgpuTransformRef = useRef<string | null>(null);
   const lastCropSelectionRef = useRef<string | null>(null);
 
@@ -745,7 +752,10 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
   const applyTransform = useCallback(
     (x: number, y: number, scale: number, animating = false) => {
       // Any other transform (a wheel, a pan, a reset) ends the animation.
-      if (!animating) animationTargetRef.current = null;
+      if (!animating) {
+        animationTargetRef.current = null;
+        nativeZoomRef.current = null;
+      }
       appliedRef.current += 1;
       transformStateRef.current = { positionX: x, positionY: y, scale };
       setTransformState({ scale, positionX: x, positionY: y });
@@ -796,6 +806,12 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
     if (animationFrameId.current) cancelAnimationFrame(animationFrameId.current);
     animationFrameId.current = null;
     animationTargetRef.current = null;
+    // Stopped on the way (a press on the photograph): the display stops
+    // where the viewer did. A new animation or transform replaces it at once.
+    if (nativeZoomRef.current) {
+      nativeZoomRef.current = null;
+      syncWgpuRef.current();
+    }
   }, []);
 
   const animateTransform = useCallback(
@@ -821,6 +837,10 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
       reportDisplaySize(boundedTarget.scale);
 
       const startTime = performance.now();
+      if (nativeZoomSupportedRef.current) {
+        nativeZoomRef.current = { target, startTime, duration, sent: false };
+        syncWgpuNowRef.current();
+      }
 
       const step = (currentTime: number) => {
         const elapsed = currentTime - startTime;
@@ -1876,6 +1896,8 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
 
       const state = wgpuStateRef.current;
       const container = imageContainerRef.current;
+      const nativeZoom = state.isCropping ? null : nativeZoomRef.current;
+      if (nativeZoom?.sent) return;
 
       if (!container) {
         scheduleSync();
@@ -1950,9 +1972,7 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
         return;
       }
 
-      const scale = transformStateRef.current.scale;
-      const posX = transformStateRef.current.positionX;
-      const posY = transformStateRef.current.positionY;
+      const { scale, positionX: posX, positionY: posY } = nativeZoom?.target ?? transformStateRef.current;
 
       const cw = currentRect.width;
       const ch = currentRect.height;
@@ -2034,6 +2054,7 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
         isInvoking = true;
 
         const isZoomedIn = drawsSharpPixels(scale, pixelatedScaleRef.current);
+        if (nativeZoom) nativeZoom.sent = true;
 
         invoke(Invokes.UpdateWgpuTransform, {
           payload: {
@@ -2065,10 +2086,21 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
               !state.isCropping && Math.abs(scale - 1) < 1e-3 && Math.abs(posX) < 0.5 && Math.abs(posY) < 0.5
                 ? viewerArea
                 : null,
-            viewerArea
+            viewerArea,
+            zoom: nativeZoom
+              ? {
+                  durationMs: Math.max(nativeZoom.startTime + nativeZoom.duration - performance.now(), 0),
+                  sharpWidth: baseW * pixelatedScaleRef.current * dpr,
+                  screenPoint: [window.screenX + window.innerWidth / 2, window.screenY + window.innerHeight / 2]
+                }
+              : null
           }
         })
-          .catch((err) => console.warn('WGPU Sync Error:', err))
+          .catch((err) => {
+            console.warn('WGPU Sync Error:', err);
+            // The viewer's own frames place the photograph after all.
+            if (nativeZoomRef.current === nativeZoom) nativeZoomRef.current = null;
+          })
           .finally(() => {
             isInvoking = false;
             if (isEffectActive) syncWgpu();
@@ -2081,11 +2113,17 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
     syncWgpu();
 
     const container = imageContainerRef.current;
-    const resizeObserver = new ResizeObserver(scheduleSync);
+    // A new size or display scale moves the placement a zoom under way ends
+    // at: the viewer's own frames finish that zoom.
+    const syncNewSize = () => {
+      nativeZoomRef.current = null;
+      scheduleSync();
+    };
+    const resizeObserver = new ResizeObserver(syncNewSize);
     if (container) {
       resizeObserver.observe(container);
     }
-    window.addEventListener('resize', scheduleSync);
+    window.addEventListener('resize', syncNewSize);
     // The crop frame moves with every drag step without rendering the
     // editor: its placement goes to the display from here.
     const unsubscribeCrop = cropSelection.subscribe((selection, previous) => {
@@ -2124,7 +2162,7 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
 
     // A new display scale changes the device pixels the placement is sent in,
     // not the layout: no resize need come with it (DSHOTG4).
-    const stopScale = watchDevicePixelRatio(scheduleSync);
+    const stopScale = watchDevicePixelRatio(syncNewSize);
 
     return () => {
       isEffectActive = false;
@@ -2140,7 +2178,7 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
         wgpuSyncRef.current = null;
       }
       resizeObserver.disconnect();
-      window.removeEventListener('resize', scheduleSync);
+      window.removeEventListener('resize', syncNewSize);
     };
   }, [cropSelection]);
 
@@ -2847,6 +2885,8 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
   const isWgpuActive = appSettings?.useWgpuRenderer !== false && (hasRenderedFirstFrame || holdingNativeFrame);
   // Read by applyTransform; a hint already set lapses within its settle time.
   browserFramesRef.current = !isWgpuActive;
+  nativeZoomSupportedRef.current =
+    osPlatform === 'macos' && isWgpuActive && hasRenderedFirstFrame && !isCropping && !nativeMultiView;
   // Both panes draw the same snapped pan (side by side's before pane too).
   const shownView = shownTransform(transformState);
   const zoomTarget = animationTargetRef.current?.scale ?? transformState.scale;

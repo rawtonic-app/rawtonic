@@ -123,6 +123,23 @@ pub struct WgpuTransformPayload {
     /// (`split` is then the after pane's left edge); `None` = overlaid split.
     #[serde(default)]
     pub split_offset: Option<f32>,
+    /// The display moves the photograph there itself (`zoom_motion`); None:
+    /// it is there at once.
+    #[serde(default)]
+    pub zoom: Option<ZoomPayload>,
+}
+
+/// A zoom animation to the placement it comes with.
+#[derive(serde::Deserialize, Debug, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub struct ZoomPayload {
+    pub duration_ms: f64,
+    /// The photograph's width on screen from which its pixels are drawn
+    /// sharp-edged.
+    pub sharp_width: f32,
+    /// A point of the window on its display (points).
+    pub screen_point: [f64; 2],
 }
 
 /// Recipe keys that place the photograph in the frame. The split's before
@@ -1358,7 +1375,20 @@ pub(crate) async fn update_wgpu_transform(
                 crop_rotation: payload.crop_rotation.to_radians(),
                 crop_selection: payload.crop_selection,
             };
-            display.viewport = payload.viewport;
+            display.stop_zoom();
+            #[cfg(target_os = "macos")]
+            let zoom = payload.zoom.filter(|_| !payload.hold).and_then(|zoom| {
+                let duration =
+                    std::time::Duration::from_secs_f64((zoom.duration_ms / 1000.0).clamp(0.0, 1.0));
+                let serial =
+                    display.start_zoom(geometry, duration, payload.viewport, zoom.sharp_width)?;
+                Some((serial, zoom.screen_point))
+            });
+            #[cfg(not(target_os = "macos"))]
+            let zoom: Option<()> = None;
+            if zoom.is_none() {
+                display.viewport = payload.viewport;
+            }
             display.viewer_area = payload.viewer_area.or(display.viewer_area);
             display.split_x = payload.split;
             display.split_vertical = payload.split_vertical;
@@ -1372,7 +1402,12 @@ pub(crate) async fn update_wgpu_transform(
             } else {
                 display.pending_geometry = None;
                 display.pending_for = None;
-                display.geometry = geometry;
+                if zoom.is_none() {
+                    if display.geometry.rect != geometry.rect {
+                        rawtonic_rawdecode::gpu_submit::display_moved();
+                    }
+                    display.geometry = geometry;
+                }
                 display.apply_geometry();
             }
             display.latest_transform.clip = [
@@ -1387,6 +1422,12 @@ pub(crate) async fn update_wgpu_transform(
             }
             display.latest_transform.bg_primary = payload.bg_primary;
             display.latest_transform.bg_secondary = payload.bg_secondary;
+            #[cfg(target_os = "macos")]
+            if let Some((serial, screen_point)) = zoom {
+                drop(display_lock);
+                crate::zoom_motion::run(context, serial, screen_point);
+                return;
+            }
             display.latest_transform.pixelated = if payload.pixelated { 1.0 } else { 0.0 };
 
             context.queue.write_buffer(

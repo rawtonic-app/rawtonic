@@ -10,6 +10,7 @@ pub mod gpu_processing;
 pub mod memory_turns;
 pub mod pipeline_cache;
 pub mod tone_proxy;
+mod zoom_motion;
 
 use rawtonic_engine::{
     base_colour, camera_profile, image_processing, lut, mask_generation, scopes,

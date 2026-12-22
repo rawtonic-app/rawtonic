@@ -7,7 +7,7 @@ use image::Luma;
 use image::{DynamicImage, GenericImageView, GrayImage, ImageBuffer, Rgba};
 use std::num::NonZero;
 
-use rawtonic_rawdecode::gpu_submit;
+use rawtonic_rawdecode::gpu_submit::{self, wait_without_blocking};
 use rawtonic_rawdecode::gpu_util::create_buffer_init;
 use wgpu::util::{DeviceExt, TextureDataOrder};
 
@@ -19,6 +19,7 @@ use crate::image_processing::{
 use crate::lut::Lut;
 use crate::mask_generation::MaskBitmap;
 use crate::scopes::{ClippedSides, LayerClipMarks, LayerMasks};
+use crate::zoom_motion::ZoomMotion;
 use rawtonic_engine::color_noise::{self, ChromaPyramid};
 use rawtonic_engine::output_color_space::OutputColorSpace;
 use rawtonic_engine::recipe_versions::{
@@ -607,29 +608,6 @@ fn submit_and_wait(
         let _ = tx.send(());
     });
     wait_without_blocking(&context.device, &done)
-}
-
-/// Polls the device until `done` receives, sleeping between polls. A
-/// blocking poll holds wgpu's fence lock while it waits and so stalls every
-/// other thread's submissions meanwhile (other export workers' passes,
-/// display frames).
-pub(crate) fn wait_without_blocking<T>(
-    device: &wgpu::Device,
-    done: &std::sync::mpsc::Receiver<T>,
-) -> Result<T, String> {
-    let deadline = Instant::now() + std::time::Duration::from_secs(60);
-    loop {
-        device
-            .poll(wgpu::PollType::Poll)
-            .map_err(|e| format!("Failed while polling the GPU: {e}"))?;
-        match done.try_recv() {
-            Ok(value) => return Ok(value),
-            Err(std::sync::mpsc::TryRecvError::Empty) if Instant::now() < deadline => {
-                std::thread::sleep(std::time::Duration::from_micros(200));
-            }
-            Err(error) => return Err(format!("GPU work did not finish: {error}")),
-        }
-    }
 }
 
 /// Photos of this width fail to build their GPU pyramid (tests of the
@@ -2847,6 +2825,9 @@ pub struct WgpuDisplay {
     /// The photograph `pending_geometry` was sent for (None: the next frame
     /// of any photograph takes it).
     pub pending_for: Option<String>,
+    /// The zoom animation under way and its number (`start_zoom`).
+    zoom: Option<(u64, ZoomMotion)>,
+    zooms_started: u64,
     /// The viewer's area (device pixels) while it shows the photograph to
     /// fit, so a native activation can place the next one exactly as the
     /// webview does (contain, centred); None while zoomed or cropping.
@@ -3213,6 +3194,8 @@ impl WgpuDisplay {
                 crop_selection: None,
             },
             pending_geometry: None,
+            zoom: None,
+            zooms_started: 0,
             pending_for: None,
             viewport: None,
             next_frame_uncropped: false,
@@ -3283,6 +3266,88 @@ impl WgpuDisplay {
         }
     }
 
+    /// Starts a zoom animation from where the photograph is now to the
+    /// placement `to`, drawn by `step_zoom` calls with the number returned.
+    /// None: there is no photograph on screen to move from.
+    pub fn start_zoom(
+        &mut self,
+        to: DisplayGeometry,
+        duration: std::time::Duration,
+        viewport: Option<[f32; 4]>,
+        sharp_width: f32,
+    ) -> Option<u64> {
+        self.zoom = None;
+        let shown = self.current_bind_group.is_some()
+            && !self.frame_uncropped
+            && self.geometry.rect[0] > -1.0e5;
+        if !shown {
+            return None;
+        }
+        self.zooms_started += 1;
+        // Fit holds once the zoom has ended there (`resize`,
+        // `unstretched_rect` fit the photograph into it).
+        self.viewport = None;
+        self.zoom = Some((
+            self.zooms_started,
+            ZoomMotion::new(
+                self.geometry,
+                to,
+                Instant::now(),
+                duration,
+                viewport,
+                sharp_width,
+            ),
+        ));
+        Some(self.zooms_started)
+    }
+
+    /// Ends the zoom animation where it is: another placement follows.
+    pub fn stop_zoom(&mut self) {
+        self.zoom = None;
+    }
+
+    /// Draws the zoom under way at its end.
+    pub fn finish_zoom(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        if let Some((serial, end)) = self.zoom.as_ref().map(|(n, motion)| (*n, motion.end())) {
+            self.step_zoom(device, queue, serial, end);
+        }
+    }
+
+    /// Draws zoom `serial` where it is at `now`. Whether it goes on (false
+    /// also when another placement or zoom has replaced it).
+    pub fn step_zoom(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        serial: u64,
+        now: Instant,
+    ) -> bool {
+        let Some((_, motion)) = self.zoom.as_ref().filter(|(n, _)| *n == serial) else {
+            return false;
+        };
+        let (geometry, ended) = motion.at(now);
+        let sharp = motion.draws_sharp_pixels(&geometry);
+        let viewport = motion.viewport;
+        self.geometry = geometry;
+        self.latest_transform.pixelated = if sharp { 1.0 } else { 0.0 };
+        if ended {
+            self.viewport = viewport;
+            self.zoom = None;
+        }
+        self.apply_geometry();
+        #[cfg(feature = "performance-profiling")]
+        log::info!(
+            "[PERF] {}",
+            serde_json::json!({
+                "stage": "display_zoom_step", "epoch_ms": crate::performance::epoch_ms(),
+                "rect": self.latest_transform.rect, "ended": ended
+            })
+        );
+        gpu_submit::display_moved();
+        self.render(device, queue);
+        !ended
+    }
+
     /// Called when a new frame of the photograph `frame` is bound for
     /// presentation. A waiting placement is taken only by a frame of the
     /// photograph it was sent for: a late frame of the photograph left keeps
@@ -3291,6 +3356,7 @@ impl WgpuDisplay {
     pub fn present_frame_geometry(&mut self, frame: Option<&str>) {
         if pending_taken_by(self.pending_for.as_deref(), frame) {
             if let Some(geometry) = self.pending_geometry.take() {
+                self.zoom = None;
                 self.geometry = geometry;
             }
             self.pending_for = None;
@@ -3680,6 +3746,7 @@ impl WgpuDisplay {
         self.config.width = width.max(1);
         self.config.height = height.max(1);
         self.surface.configure(device, &self.config);
+        self.zoom = None;
         let current = DisplayPlacement {
             window: self.latest_transform.window,
             clip: self.latest_transform.clip,
@@ -3943,7 +4010,7 @@ impl WgpuDisplay {
             multi.then_some(&self.multi),
             primary,
         );
-        gpu_submit::submit(device, queue, "display draw", 0, Some(encoder.finish()));
+        gpu_submit::submit_at_once(device, queue, "display draw", 0, Some(encoder.finish()));
         queue.present(output);
         self.missed_present = false;
         // Handed to the window server, not yet on screen. Pointer
@@ -4050,6 +4117,7 @@ impl WgpuDisplay {
             editor_window,
         );
         let rect = fit_placement(area, width, height);
+        self.zoom = None;
         self.geometry = DisplayGeometry {
             rect,
             crop_rect: rect,
@@ -18516,7 +18584,8 @@ fn render_dynamic_image(
     }
 
     if submit_final_encoder {
-        gpu_submit::submit(
+        // The display is locked: waiting here would hold up its next draw.
+        gpu_submit::submit_at_once(
             device,
             queue,
             "render finish",
