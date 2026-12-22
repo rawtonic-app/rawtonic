@@ -35,6 +35,13 @@ thread_local! {
     static SHARED_SCOPE: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many turns this thread holds; lets tests tell what a render does
+    /// while others wait for the processor.
+    pub(super) static HELD: Cell<usize> = const { Cell::new(0) };
+}
+
 #[derive(Default)]
 struct State {
     /// A render holds its turn (it has or is about to lock the slot).
@@ -303,6 +310,10 @@ impl ProcessorTurns {
             }
         }
         let takes_turn = !slot.background_only;
+        #[cfg(test)]
+        if takes_turn {
+            HELD.with(|held| held.set(held.get() + 1));
+        }
         state.taken |= takes_turn;
         state.foreground_runs |= foreground;
         drop(state);
@@ -428,6 +439,8 @@ impl<T> Drop for TurnGuard<'_, T> {
         if !self.takes_turn {
             return;
         }
+        #[cfg(test)]
+        HELD.with(|held| held.set(held.get() - 1));
         let mut state = self.turns.state();
         if let Some(unresolved) = self.pending {
             // Under the turns' lock: no background render sees the turn

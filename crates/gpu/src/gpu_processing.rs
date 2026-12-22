@@ -13171,55 +13171,44 @@ impl GpuProcessor {
         guard: Option<(&wgpu::TextureView, u32, u32)>,
         wanted: &dyn Fn() -> bool,
     ) -> Result<ToneProxyProbes, String> {
-        let u = &adjustments.uniforms;
-        let mut measures = crate::image_processing::ToneProxyMeasures::default();
-        if u.needs_whites_blacks_anchors() {
-            let (view, width, height) =
-                tone.ok_or_else(|| "The Whites/Blacks anchors need a proxy.".to_string())?;
-            let proxy = crate::tone_proxy::build_proxy_adjustments(adjustments);
-            let pixels = self.render_tone_probe(view, width, height, proxy)?;
-            measures.anchors = Some(
-                crate::tone_proxy::anchors_from_u16_rgba(&pixels).ok_or_else(|| {
-                    "The Whites/Blacks anchor render has no finite pixel.".to_string()
-                })?,
-            );
-        }
-        if u.needs_highlights_shadows_guard() {
-            let (view, width, height) =
-                guard.ok_or_else(|| "The Highlights/Shadows guard needs a proxy.".to_string())?;
-            let mut with_anchors = adjustments.clone();
-            with_anchors
-                .uniforms
-                .set_tone_proxy(crate::image_processing::ToneProxyMeasures {
-                    anchors: measures.anchors,
-                    guard_step: None,
-                });
-            still_wanted(wanted)?;
-            let pass0 = self.render_tone_probe(
-                view,
-                width,
-                height,
-                crate::tone_proxy::build_guard_adjustments(&with_anchors, 0),
-            )?;
-            still_wanted(wanted)?;
-            let pass1 = self.render_tone_probe(
-                view,
-                width,
-                height,
-                crate::tone_proxy::build_guard_adjustments(&with_anchors, 1),
-            )?;
-            let proxy = crate::tone_proxy::guard_proxy_from_u16(&pass0, &pass1, width, height)
-                .ok_or_else(|| {
-                    "The Highlights/Shadows guard render has the wrong size.".to_string()
-                })?;
-            return Ok(ToneProxyProbes {
-                measures,
-                guard: Some(proxy),
-            });
-        }
-        Ok(ToneProxyProbes {
-            measures,
-            guard: None,
+        probe_tone_proxy(
+            adjustments,
+            &mut || self.probe_anchors(adjustments, tone),
+            &mut |with_anchors, pass| {
+                still_wanted(wanted)?;
+                self.probe_guard(with_anchors, guard, pass)
+            },
+        )
+    }
+
+    /// Tone version 29's anchors, one probe render on `tone`.
+    fn probe_anchors(
+        &self,
+        adjustments: &crate::image_processing::PreparedAdjustments,
+        tone: Option<(&wgpu::TextureView, u32, u32)>,
+    ) -> Result<(f64, f64), String> {
+        let (view, width, height) =
+            tone.ok_or_else(|| "The Whites/Blacks anchors need a proxy.".to_string())?;
+        let proxy = crate::tone_proxy::build_proxy_adjustments(adjustments);
+        let pixels = self.render_tone_probe(view, width, height, proxy)?;
+        crate::tone_proxy::anchors_from_u16_rgba(&pixels)
+            .ok_or_else(|| "The Whites/Blacks anchor render has no finite pixel.".to_string())
+    }
+
+    /// Pass `pass` (0 or 1) of tone version 30's guard probe on `guard`.
+    fn probe_guard(
+        &self,
+        with_anchors: &crate::image_processing::PreparedAdjustments,
+        guard: Option<(&wgpu::TextureView, u32, u32)>,
+        pass: u32,
+    ) -> Result<GuardPass, String> {
+        let (view, width, height) =
+            guard.ok_or_else(|| "The Highlights/Shadows guard needs a proxy.".to_string())?;
+        let probe = crate::tone_proxy::build_guard_adjustments(with_anchors, pass);
+        Ok(GuardPass {
+            pixels: self.render_tone_probe(view, width, height, probe)?,
+            width,
+            height,
         })
     }
 
@@ -17162,6 +17151,158 @@ impl ProbeVariantCompile {
     }
 }
 
+/// One pass of the guard probe as read back.
+struct GuardPass {
+    pixels: Vec<u16>,
+    width: u32,
+    height: u32,
+}
+
+/// The probe renders the tone proxy measures of `adjustments` need, in
+/// their order: `anchors`, then `guard` with those anchors for its two
+/// passes.
+fn probe_tone_proxy(
+    adjustments: &crate::image_processing::PreparedAdjustments,
+    anchors: &mut dyn FnMut() -> Result<(f64, f64), String>,
+    guard: &mut dyn FnMut(
+        &crate::image_processing::PreparedAdjustments,
+        u32,
+    ) -> Result<GuardPass, String>,
+) -> Result<ToneProxyProbes, String> {
+    let u = &adjustments.uniforms;
+    let mut measures = crate::image_processing::ToneProxyMeasures::default();
+    if u.needs_whites_blacks_anchors() {
+        measures.anchors = Some(anchors()?);
+    }
+    if !u.needs_highlights_shadows_guard() {
+        return Ok(ToneProxyProbes {
+            measures,
+            guard: None,
+        });
+    }
+    let mut with_anchors = adjustments.clone();
+    with_anchors.uniforms.set_tone_proxy(measures);
+    let first = guard(&with_anchors, 0)?;
+    let second = guard(&with_anchors, 1)?;
+    let proxy = crate::tone_proxy::guard_proxy_from_u16(
+        &first.pixels,
+        &second.pixels,
+        first.width,
+        first.height,
+    )
+    .ok_or_else(|| "The Highlights/Shadows guard render has the wrong size.".to_string())?;
+    Ok(ToneProxyProbes {
+        measures,
+        guard: Some(proxy),
+    })
+}
+
+/// The tone proxy measures a background render of the whole photo `image`
+/// would take while it holds the processor (`ensure_tone_proxy_cached`:
+/// the same upload, GPU downsample and probe renders, so the same numbers),
+/// each probe render in a turn of its own and the guard search with the
+/// processor free. A thumbnail held it for about 200 ms after an edit, and
+/// the first frame of the photo opened meanwhile waited (notes:
+/// benchmark-results/switch2-2026-12-22).
+fn measure_tone_proxy_in_turns(
+    context: &GpuContext,
+    processor_slot: &GpuProcessorSlot,
+    image: &DynamicImage,
+    adjustments: &crate::image_processing::PreparedAdjustments,
+    caller_id: &str,
+) -> Result<crate::image_processing::ToneProxyMeasures, String> {
+    use crate::tone_proxy::{GUARD_LONG_EDGE, LONG_EDGE, ToneProxyInput};
+    let (width, height) = image.dimensions();
+    let u = &adjustments.uniforms;
+    let turn = |work: &mut dyn FnMut(&GpuProcessor) -> Result<(), String>| {
+        processor_slot.scoped(|| {
+            gpu_scoped(&context.device, || {
+                let lock = lock_processor(
+                    context,
+                    processor_slot,
+                    width.min(GUARD_LONG_EDGE),
+                    height.min(GUARD_LONG_EDGE),
+                    foreground_turn(caller_id, false),
+                )?;
+                work(&lock.as_ref().unwrap().processor)
+            })
+            .and_then(|done| done)
+        })
+    };
+    let source = gpu_scoped(&context.device, || {
+        create_input_texture(
+            &context.device,
+            &context.queue,
+            image,
+            INPUT_UPLOAD_BAND_ROWS,
+        )
+    })??;
+    let source = source.create_view(&Default::default());
+    let (mut tone, mut guard): (Option<ToneProxyInput>, Option<ToneProxyInput>) = (None, None);
+    turn(&mut |processor| {
+        if u.needs_whites_blacks_anchors() {
+            processor.tone_proxy_view(&mut tone, &source, width, height, LONG_EDGE)?;
+        }
+        if u.needs_highlights_shadows_guard() {
+            processor.tone_proxy_view(&mut guard, &source, width, height, GUARD_LONG_EDGE)?;
+        }
+        Ok(())
+    })?;
+    // A photo no larger than a proxy is its own.
+    let view = |proxy: &'_ Option<ToneProxyInput>| match proxy {
+        Some(input) => (input.view.clone(), input.width, input.height),
+        None => (source.clone(), width, height),
+    };
+    let (tone, guard) = (view(&tone), view(&guard));
+    let probes = probe_tone_proxy(
+        adjustments,
+        &mut || {
+            let mut anchors = None;
+            turn(&mut |processor| {
+                anchors =
+                    Some(processor.probe_anchors(adjustments, Some((&tone.0, tone.1, tone.2)))?);
+                Ok(())
+            })?;
+            anchors.ok_or_else(|| "The Whites/Blacks anchors were not measured.".to_string())
+        },
+        &mut |with_anchors, pass| {
+            let mut read = None;
+            turn(&mut |processor| {
+                read = Some(processor.probe_guard(
+                    with_anchors,
+                    Some((&guard.0, guard.1, guard.2)),
+                    pass,
+                )?);
+                Ok(())
+            })?;
+            read.ok_or_else(|| "The Highlights/Shadows guard was not measured.".to_string())
+        },
+    )?;
+    Ok(probes.measures())
+}
+
+/// Whether the render of `source` measures its tone proxy in turns of its
+/// own first ([`measure_tone_proxy_in_turns`]): the whole photo's, in the
+/// background, on the processor the Develop view's frames wait for.
+fn measures_in_turns<'a>(
+    context: &GpuContext,
+    processor_slot: &GpuProcessorSlot,
+    source: &RenderSource<'a>,
+    adjustments: &crate::image_processing::PreparedAdjustments,
+    caller_id: &str,
+) -> Option<&'a DynamicImage> {
+    let RenderSource::Image { image, .. } = source else {
+        return None;
+    };
+    let max_dim = context.limits.max_texture_dimension_2d;
+    (!processor_slot.background_only()
+        && !foreground_turn(caller_id, false)
+        && adjustments.photo_placement.is_none()
+        && image.width().max(image.height()) <= max_dim
+        && crate::tone_proxy::needs_proxy(&adjustments.uniforms))
+    .then_some(*image)
+}
+
 /// The tone proxy measures as their GPU renders leave them: tone version
 /// 29's anchors and, where tone version 30's guard acts, its probe, whose
 /// guard step [`Self::measures`] searches on the CPU.
@@ -17170,10 +17311,20 @@ struct ToneProxyProbes {
     guard: Option<rawtonic_engine::highlights_shadows_guard::GuardProxy>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// This thread's guard searches: whether it held the processor's turn.
+    static GUARD_SEARCHES: std::cell::RefCell<Vec<bool>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 impl ToneProxyProbes {
     fn measures(self) -> crate::image_processing::ToneProxyMeasures {
         let mut measures = self.measures;
         if let Some(proxy) = &self.guard {
+            #[cfg(test)]
+            GUARD_SEARCHES.with_borrow_mut(|searches| {
+                searches.push(processor_turns::HELD.with(std::cell::Cell::get) > 0)
+            });
             measures.guard_step =
                 Some(rawtonic_engine::highlights_shadows_guard::guard_step(proxy));
         }
@@ -17254,7 +17405,7 @@ pub fn process_and_get_dynamic_image_inner(
     processor_slot: &GpuProcessorSlot,
     image_cache: &Mutex<Option<GpuImageCache>>,
     source: RenderSource,
-    request: RenderRequest,
+    mut request: RenderRequest,
     caller_id: &str,
     output_precision: RenderOutputPrecision,
     output_to_display: bool,
@@ -17309,6 +17460,22 @@ pub fn process_and_get_dynamic_image_inner(
     // variants compiled.
     if !output_to_display {
         prepare_probe_variants(context, processor_slot, &request.adjustments, caller_id)?;
+        if let Some(image) = measures_in_turns(
+            context,
+            processor_slot,
+            &source,
+            &request.adjustments,
+            caller_id,
+        ) {
+            let measures = measure_tone_proxy_in_turns(
+                context,
+                processor_slot,
+                image,
+                &request.adjustments,
+                caller_id,
+            )?;
+            request.adjustments.uniforms.set_tone_proxy(measures);
+        }
     }
     let render = || {
         render_dynamic_image(
