@@ -22,6 +22,10 @@
 //! includes the work queued before it and the wait for the poll, never
 //! shorter than its own GPU time and often much longer.
 
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::sync::Mutex;
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 /// Submissions that take longer than this are logged: a quarter of
@@ -74,10 +78,108 @@ pub fn stop_timing() {
     TIMED.store(false, std::sync::atomic::Ordering::Release);
 }
 
+/// Submissions one thread keeps queued while the photograph on screen moves
+/// ([`display_moved`]). The queue runs them in order, so a draw of the moving
+/// photograph waits for all of them: a 100 % region's passes queued at once
+/// (about 95 ms on an M5 Pro with Highlights, Clarity and Dehaze) froze the
+/// end of the zoom that asked for them (ZOOMEND1). Eight still overlap on the
+/// GPU as before (the region was as soon there); with two or four it idled
+/// between them and the region came 10 to 35 ms later.
+const QUEUED_WHILE_MOVING: usize = 8;
+
+/// The photograph counts as moving this long after it was last placed: over
+/// two frames of a 60 Hz screen.
+const MOVING_FOR: Duration = Duration::from_millis(40);
+
+static LAST_MOVED: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// The display has just placed the photograph elsewhere (a zoom, a pan).
+pub fn display_moved() {
+    *LAST_MOVED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+}
+
+fn display_moving() -> bool {
+    LAST_MOVED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_some_and(|at| at.elapsed() < MOVING_FOR)
+}
+
+thread_local! {
+    /// This thread's submissions made while the photograph moved, oldest
+    /// first; each receives once it is done.
+    static QUEUED: RefCell<VecDeque<Receiver<()>>> = const { RefCell::new(VecDeque::new()) };
+}
+
+/// Hands the oldest of `queued` to `wait` until one more submission makes at
+/// most `limit`.
+fn make_room<T>(queued: &mut VecDeque<T>, limit: usize, mut wait: impl FnMut(T)) {
+    while queued.len() >= limit {
+        let Some(oldest) = queued.pop_front() else {
+            return;
+        };
+        wait(oldest);
+    }
+}
+
+/// Polls the device until `done` receives, sleeping between polls. A
+/// blocking poll holds wgpu's fence lock while it waits and so stalls every
+/// other thread's submissions meanwhile (other export workers' passes,
+/// display frames).
+pub fn wait_without_blocking<T>(device: &wgpu::Device, done: &Receiver<T>) -> Result<T, String> {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        device
+            .poll(wgpu::PollType::Poll)
+            .map_err(|e| format!("Failed while polling the GPU: {e}"))?;
+        match done.try_recv() {
+            Ok(value) => return Ok(value),
+            Err(std::sync::mpsc::TryRecvError::Empty) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_micros(200));
+            }
+            Err(error) => return Err(format!("GPU work did not finish: {error}")),
+        }
+    }
+}
+
 /// Submits `buffers` to `queue` (of `device`) like `wgpu::Queue::submit`,
 /// and logs the submission as "`label`, `pixels` px" when it took longer
-/// than [`SLOW_SUBMISSION`] (see the module docs).
+/// than [`SLOW_SUBMISSION`] (see the module docs). While the photograph on
+/// screen moves it first waits until few of this thread's submissions are
+/// queued ([`QUEUED_WHILE_MOVING`]), so that the display's draws come
+/// through between them. Work the display is locked for goes through
+/// [`submit_at_once`].
 pub fn submit<I>(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &'static str,
+    pixels: u64,
+    buffers: I,
+) -> wgpu::SubmissionIndex
+where
+    I: IntoIterator<Item = wgpu::CommandBuffer>,
+{
+    if !display_moving() {
+        return submit_at_once(device, queue, label, pixels, buffers);
+    }
+    QUEUED.with_borrow_mut(|queued| {
+        make_room(queued, QUEUED_WHILE_MOVING, |oldest| {
+            // A lost device never finishes; its errors surface elsewhere.
+            let _ = wait_without_blocking(device, &oldest);
+        });
+    });
+    let index = submit_at_once(device, queue, label, pixels, buffers);
+    let (sender, done) = std::sync::mpsc::channel();
+    queue.on_submitted_work_done(move || {
+        let _ = sender.send(());
+    });
+    QUEUED.with_borrow_mut(|queued| queued.push_back(done));
+    index
+}
+
+/// [`submit`] without waiting for earlier work: the display's own draws, and
+/// work submitted while the display is locked.
+pub fn submit_at_once<I>(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     label: &'static str,
@@ -242,6 +344,27 @@ fn slow(took: Duration) -> Option<Duration> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_moving_photograph_keeps_the_queue_short() {
+        let mut queued = VecDeque::new();
+        let mut waited = Vec::new();
+        for submission in 0..6 {
+            make_room(&mut queued, 4, |oldest| waited.push(oldest));
+            queued.push_back(submission);
+            assert!(queued.len() <= 4);
+        }
+        // Only the oldest are waited for, in their order.
+        assert_eq!(waited, [0, 1]);
+    }
+
+    #[test]
+    fn a_photograph_at_rest_holds_nothing_back() {
+        display_moved();
+        assert!(display_moving());
+        std::thread::sleep(MOVING_FOR);
+        assert!(!display_moving());
+    }
 
     #[test]
     fn a_submission_names_only_failures_while_it_ran() {

@@ -558,7 +558,7 @@ impl DownsamplePipeline {
             .map_async(wgpu::MapMode::Read, move |result| {
                 let _ = tx.send(result);
             });
-        crate::gpu_processing::wait_without_blocking(device, &rx)?
+        gpu_submit::wait_without_blocking(device, &rx)?
             .map_err(|e| format!("The Whites/Blacks proxy readback failed: {e}"))?;
         let rgb: Vec<f32> = {
             let mapped = readback
