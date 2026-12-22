@@ -30,6 +30,8 @@ Per-pixel code in `shader.wgsl`: a `var` array indexed in a loop, a constant tab
 
 GPU startup guard updates lock the persistent file beside `gpu-start.json` and atomically replace the JSON. Keep shader waits outside the lock, then compare the saved state under the lock before clearing Vulkan's exclusion.
 
+Under a compile limit (`device_start::compile_limit`: AMD on Windows with Vulkan; `RAWTONIC_GPU_COMPILE_CONCURRENCY=1` forces it) nothing may compile an export variant of its own: pictures, exports and the tone proxy's probes all render with display variants. A new render that stores measures from `main` needs its store in `display_variant_ir::with_probe_output` and a `probe_variant`, otherwise it fails there with `GPU_EXPORT_TOO_COMPLEX` or makes the preview wait for a cold compile (GUARDCAP1, beta.5). Work nobody waits for yet (measures of neighbour photos) first asks `tone_measures_need_no_compile`, and a background measurement waits for its variant without holding the processor (`wait_for_probe_variant`). `probes_need_no_variant_over_the_ceiling` checks the sizes without a GPU; `probe_variant::tone_sliders_render_under_a_compile_limit` renders them.
+
 The preview tests' shared device helpers apply the app's driver-specific shader compile limit. The limit is process-wide, so tests that reset a temporary compile limit must preserve the driver's limit.
 
 For Fit readback validation use `WGPU_VALIDATION=1 cargo test --workspace --locked --test fit_readback -- --ignored`. The integration test builds the GPU library with production texture usages. Unit tests alone can hide missing copy permissions because `float_texture` adds `COPY_SRC` under `cfg(test)`.
