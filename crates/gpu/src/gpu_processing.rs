@@ -9635,7 +9635,15 @@ impl GpuProcessor {
         // The 8-bit display source with the passes: the terms pass and the
         // finish pass into the 8-bit tile compile from it.
         let pass_shader = passes
-            .then(|| DisplayShader::with_passes(shader_source, tone_split::here()))
+            .then(|| {
+                // Under a compile limit the tone proxy's probes render with
+                // the display variants too (`probe_variant`).
+                DisplayShader::with_passes_and_probes(
+                    shader_source,
+                    tone_split::here(),
+                    compile_limited(),
+                )
+            })
             .filter(|shader| shader.effect_passes());
 
         let mut bind_group_layout_entries = vec![
@@ -12532,6 +12540,7 @@ impl GpuProcessor {
                 outputs,
                 streams,
                 false,
+                None,
             )
         };
         let alone = outputs
@@ -12638,21 +12647,66 @@ impl GpuProcessor {
     ) -> Result<(&wgpu::ComputePipeline, bool), String> {
         let features = export_display_features(adjustments);
         log::info!("GPU export renders with display variant {features}");
+        if let Some(pipeline) = self.wait_for_display_variant(features) {
+            return Ok((pipeline, true));
+        }
+        log::error!(
+            "Display variant {features} unavailable for an export; using the export variant"
+        );
+        self.export_pipeline(adjustments, output)
+            .map(|pipeline| (pipeline, false))
+    }
+
+    /// Display variant `features`, compiled here if this processor has none
+    /// yet; `None` if it failed to compile.
+    fn wait_for_display_variant(&self, features: usize) -> Option<&wgpu::ComputePipeline> {
         loop {
             if let Some(pipeline) = self.preview_pipelines[features].get() {
-                return Ok((pipeline, true));
+                return Some(pipeline);
             }
             if self.preview_failed[features].load(std::sync::atomic::Ordering::Acquire) {
-                log::error!(
-                    "Display variant {features} unavailable for an export; using the export variant"
-                );
-                return self
-                    .export_pipeline(adjustments, output)
-                    .map(|pipeline| (pipeline, false));
+                return None;
             }
             self.compile_preview_variant(features);
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
+    }
+
+    /// The display variant the tone proxy's probes of `adjustments` (the
+    /// edit itself) render with on a processor made under a compile limit:
+    /// the one the edit's own picture renders with, so a probe never adds a
+    /// compile. As an export variant of its own the guard probe of raised
+    /// Shadows was 226k inlined expressions, over `EXPORT_INLINED_CEILING`,
+    /// and every other probe a cold compile the preview waited for
+    /// (GUARDCAP1). An export (`for_export`) takes the variant its recipe
+    /// names (`export_display_features`), so its measures do not depend on
+    /// the session; a preview any compiled one that covers the edit, as its
+    /// frame does. `None` without a compile limit, and if the variant failed
+    /// to compile: the probe then takes its export variant.
+    fn probe_variant(
+        &self,
+        adjustments: &crate::image_processing::PreparedAdjustments,
+        for_export: bool,
+    ) -> Result<Option<ProbeVariant>, String> {
+        if !self.display_shader.probe_output() || self.effect_passes.is_none() {
+            return Ok(None);
+        }
+        let features = export_display_features(adjustments);
+        let mut pipeline = None;
+        if !for_export {
+            // The photo's own variant, not a view's (`show_clipping`).
+            let mut photo = boxed_uniforms(adjustments);
+            photo.global.show_clipping = 0;
+            let (frame, variant) = self.preview_pipeline(&photo, false)?;
+            // A general pipeline standing in has no float output.
+            pipeline = variant.then_some(frame);
+        }
+        Ok(pipeline
+            .or_else(|| self.wait_for_display_variant(features))
+            .map(|pipeline| ProbeVariant {
+                pipeline: pipeline.clone(),
+                features,
+            }))
     }
 
     /// Export variant `features` folded (`display_variant_ir`: without the
@@ -13102,20 +13156,23 @@ impl GpuProcessor {
             &[],
             &mut [],
             false,
+            None,
         )?;
         Ok((pixels.remove(0), out_width, out_height, x, y))
     }
 
     /// A tone proxy probe render of `adjustments` on a downsampled proxy
-    /// source (`width` × `height`), read back as 16-bit RGBA.
+    /// source (`width` × `height`), read back as 16-bit RGBA; with display
+    /// variant `variant` (`probe_variant`) or its own export variant.
     fn render_tone_probe(
         &self,
         proxy_view: &wgpu::TextureView,
         width: u32,
         height: u32,
         adjustments: crate::image_processing::PreparedAdjustments,
+        variant: Option<&ProbeVariant>,
     ) -> Result<Vec<u16>, String> {
-        let (pixels, ..) = self.run_in_window(
+        let (mut pixels, ..) = self.render_window(
             proxy_view,
             width,
             height,
@@ -13137,8 +13194,12 @@ impl GpuProcessor {
             None,
             None,
             None,
+            &[],
+            &mut [],
+            false,
+            variant,
         )?;
-        let RenderedPixels::U16(pixels) = pixels else {
+        let RenderedPixels::U16(pixels) = pixels.remove(0) else {
             return Err("The tone proxy render returned no 16-bit pixels.".to_string());
         };
         Ok(pixels)
@@ -13149,15 +13210,16 @@ impl GpuProcessor {
     /// on `guard` (downsampled proxy sources with their sizes,
     /// `tone_proxy::dims` and `tone_proxy::GUARD_LONG_EDGE`). The guard reads
     /// the edit with its Whites and Blacks, so it is measured after the
-    /// anchors, with them.
+    /// anchors, with them. `for_export`: `probe_variant`.
     fn measure_tone_proxy_on_views(
         &self,
         adjustments: &crate::image_processing::PreparedAdjustments,
         tone: Option<(&wgpu::TextureView, u32, u32)>,
         guard: Option<(&wgpu::TextureView, u32, u32)>,
+        for_export: bool,
     ) -> Result<crate::image_processing::ToneProxyMeasures, String> {
         Ok(self
-            .probe_tone_proxy_on_views(adjustments, tone, guard, &|| true)?
+            .probe_tone_proxy_on_views(adjustments, tone, guard, for_export, &|| true)?
             .measures())
     }
 
@@ -13169,15 +13231,22 @@ impl GpuProcessor {
         adjustments: &crate::image_processing::PreparedAdjustments,
         tone: Option<(&wgpu::TextureView, u32, u32)>,
         guard: Option<(&wgpu::TextureView, u32, u32)>,
+        for_export: bool,
         wanted: &dyn Fn() -> bool,
     ) -> Result<ToneProxyProbes, String> {
         let u = &adjustments.uniforms;
+        let variant = if u.needs_tone_proxy() {
+            self.probe_variant(adjustments, for_export)?
+        } else {
+            None
+        };
+        let variant = variant.as_ref();
         let mut measures = crate::image_processing::ToneProxyMeasures::default();
         if u.needs_whites_blacks_anchors() {
             let (view, width, height) =
                 tone.ok_or_else(|| "The Whites/Blacks anchors need a proxy.".to_string())?;
             let proxy = crate::tone_proxy::build_proxy_adjustments(adjustments);
-            let pixels = self.render_tone_probe(view, width, height, proxy)?;
+            let pixels = self.render_tone_probe(view, width, height, proxy, variant)?;
             measures.anchors = Some(
                 crate::tone_proxy::anchors_from_u16_rgba(&pixels).ok_or_else(|| {
                     "The Whites/Blacks anchor render has no finite pixel.".to_string()
@@ -13195,18 +13264,37 @@ impl GpuProcessor {
                     guard_step: None,
                 });
             still_wanted(wanted)?;
-            let pass0 = self.render_tone_probe(
+            let pass0 = match self.render_tone_probe(
                 view,
                 width,
                 height,
                 crate::tone_proxy::build_guard_adjustments(&with_anchors, 0),
-            )?;
+                variant,
+            ) {
+                // Only where the picture's display variant failed to compile
+                // (`probe_variant`): the correction at its full strength, as
+                // a region without the whole photo renders it, rather than
+                // no picture. The anchors have no such stand-in: without
+                // them Whites and Blacks would do nothing.
+                Err(error) if error == rawtonic_runtime::gpu_memory::GPU_EXPORT_TOO_COMPLEX => {
+                    log::error!(
+                        "Highlights/Shadows guard probe refused; rendering the correction at full strength"
+                    );
+                    measures.guard_step = Some(1.0);
+                    return Ok(ToneProxyProbes {
+                        measures,
+                        guard: None,
+                    });
+                }
+                pixels => pixels?,
+            };
             still_wanted(wanted)?;
             let pass1 = self.render_tone_probe(
                 view,
                 width,
                 height,
                 crate::tone_proxy::build_guard_adjustments(&with_anchors, 1),
+                variant,
             )?;
             let proxy = crate::tone_proxy::guard_proxy_from_u16(&pass0, &pass1, width, height)
                 .ok_or_else(|| {
@@ -13224,11 +13312,13 @@ impl GpuProcessor {
     }
 
     /// The tone proxy measures on a CPU image (the whole photo), downsampled
-    /// here; on this already locked processor.
+    /// here; on this already locked processor. `for_export`:
+    /// `probe_variant`.
     fn measure_tone_proxy_on_cpu_image(
         &self,
         image: &DynamicImage,
         adjustments: &crate::image_processing::PreparedAdjustments,
+        for_export: bool,
     ) -> Result<crate::image_processing::ToneProxyMeasures, String> {
         let u = &adjustments.uniforms;
         let tone = u
@@ -13256,6 +13346,7 @@ impl GpuProcessor {
             adjustments,
             tone.as_ref().map(|i| (&i.view, i.width, i.height)),
             guard.as_ref().map(|i| (&i.view, i.width, i.height)),
+            for_export,
         )
     }
 
@@ -13263,8 +13354,8 @@ impl GpuProcessor {
     /// renders (`probe_tone_proxy_on_views`) this processor has not compiled
     /// yet. The guard probes' variants are planned without the anchors,
     /// which set no feature; a variant planned wrong only compiles in the
-    /// render, as before. None under a compile limit, whose export variants
-    /// are folded (`folded_export_pipeline`).
+    /// render, as before. None under a compile limit, where the probes take
+    /// a display variant (`probe_variant`).
     fn missing_probe_variants(
         &self,
         adjustments: &crate::image_processing::PreparedAdjustments,
@@ -13355,6 +13446,7 @@ impl GpuProcessor {
 
     /// The tone proxy measures of the whole photo `input_view` (`width` ×
     /// `height`), downsampled on the GPU (or proxies cached for it).
+    /// `for_export`: `probe_variant`.
     fn measure_tone_proxy_from_view(
         &self,
         input_view: &wgpu::TextureView,
@@ -13362,6 +13454,7 @@ impl GpuProcessor {
         height: u32,
         adjustments: &crate::image_processing::PreparedAdjustments,
         cached: Option<&mut crate::tone_proxy::ToneProxyCache>,
+        for_export: bool,
     ) -> Result<crate::image_processing::ToneProxyMeasures, String> {
         let u = &adjustments.uniforms;
         let (mut own_tone, mut own_guard) = (None, None);
@@ -13391,22 +13484,32 @@ impl GpuProcessor {
         } else {
             None
         };
-        self.measure_tone_proxy_on_views(adjustments, tone, guard)
+        self.measure_tone_proxy_on_views(adjustments, tone, guard, for_export)
     }
 
     /// Sets the tone proxy measures of `adjustments` (tone version 29's
     /// Whites/Blacks tables, tone version 30's guard step) from the image
     /// `cache` holds (the whole photo), measured once per recipe state they
-    /// depend on.
+    /// depend on. `for_export`: `probe_variant`.
     fn ensure_tone_proxy_cached(
         &self,
         cache: &mut GpuImageCache,
         adjustments: &mut crate::image_processing::PreparedAdjustments,
+        for_export: bool,
     ) -> Result<(), String> {
         if !crate::tone_proxy::needs_proxy(&adjustments.uniforms) {
             return Ok(());
         }
-        let key = crate::tone_proxy::measures_key(adjustments);
+        let mut key = crate::tone_proxy::measures_key(adjustments);
+        if for_export && self.display_shader.probe_output() {
+            // Two recipes of one photo can share the measures' inputs but
+            // not the display variant that measures them: each export takes
+            // its own, as when it renders alone.
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            (key, export_display_features(adjustments)).hash(&mut hasher);
+            key = hasher.finish();
+        }
         let proxy_cache = cache.tone_proxy.get_or_insert_default();
         let measures = match proxy_cache.get(key) {
             Some(measures) => measures,
@@ -13417,6 +13520,7 @@ impl GpuProcessor {
                     cache.height,
                     adjustments,
                     Some(&mut **proxy_cache),
+                    for_export,
                 )?;
                 proxy_cache.insert(key, measures);
                 measures
@@ -13431,7 +13535,9 @@ impl GpuProcessor {
     /// (`encode_deferred`); then `output_precision` and the request's output
     /// space are not used. One rendering per output, in order, then with
     /// `readback_analytics` (an 8-bit CPU readback) its `analytics_output`.
-    /// Display frames always write theirs to the display targets.
+    /// Display frames always write theirs to the display targets. `probe`:
+    /// the display variant a tone proxy probe renders with
+    /// (`probe_variant`).
     #[allow(clippy::too_many_arguments)]
     fn render_window(
         &self,
@@ -13449,6 +13555,7 @@ impl GpuProcessor {
         outputs: &[RenderOutput],
         streams: &mut [Option<RowStream<'_>>],
         readback_analytics: bool,
+        probe: Option<&ProbeVariant>,
     ) -> Result<(Vec<RenderedPixels>, u32, u32, u32, u32), String> {
         // A frame for the window holds idle compiles back at the start until
         // it has every pipeline it needs, its effect passes' too
@@ -13491,6 +13598,7 @@ impl GpuProcessor {
                 height,
                 &request.adjustments,
                 None,
+                readback_shader == ReadbackShader::Export,
             )?;
             request.adjustments.uniforms.set_tone_proxy(measures);
         }
@@ -13532,6 +13640,7 @@ impl GpuProcessor {
         let display_shader = output_to_display
             || export_display
             || export_with_display_finish
+            || probe.is_some()
             || (matches!(
                 readback_shader,
                 ReadbackShader::Display
@@ -13640,9 +13749,9 @@ impl GpuProcessor {
         if deferred && (output_to_display || readback_shader != ReadbackShader::Export) {
             return Err("Several outputs of one render are only made for exports.".to_string());
         }
-        let high_precision_tile = (!deferred
-            && output_precision == RenderOutputPrecision::SixteenBit)
-            .then(|| self.high_precision_tile(tile_size));
+        let high_precision_tile =
+            (!deferred && probe.is_none() && output_precision == RenderOutputPrecision::SixteenBit)
+                .then(|| self.high_precision_tile(tile_size));
         let high_precision_layout = deferred || high_precision_tile.is_some();
         if readback_analytics && (output_to_display || high_precision_layout) {
             return Err("Analytics read back only 8-bit CPU renders.".to_string());
@@ -13656,6 +13765,7 @@ impl GpuProcessor {
             && !output_to_display
             && !export_display
             && !export_with_display_finish
+            && probe.is_none()
             && !force_full_preparation
             && !force_general_pipeline)
             .then(|| self.export_detail_pipeline(&request.adjustments))
@@ -13664,13 +13774,27 @@ impl GpuProcessor {
         // Whether the pipeline is a display variant: with the effect passes
         // a main pass, which the finish pass follows.
         let mut display_variant = false;
+        let probe_tile = probe
+            .and(self.effect_passes.as_ref())
+            .map(|passes| passes.colour_tile(self));
         let (
             mut output_pipeline,
             output_bgl,
             output_tile_texture,
             output_tile_view,
             bytes_per_pixel,
-        ) = if deferred {
+        ) = if let Some((probe, tile)) = probe.zip(probe_tile) {
+            // The main pass stores the probe in the float colour tile
+            // (`with_probe_output`), not in its 8-bit output.
+            display_variant = true;
+            (
+                &probe.pipeline,
+                &self.main_bgl,
+                &tile.texture,
+                &self.tile_output_texture_view,
+                16,
+            )
+        } else if deferred {
             let tile = self.deferred_tile(tile_size);
             (
                 if force_full_preparation || force_general_pipeline {
@@ -13966,7 +14090,7 @@ impl GpuProcessor {
                     .iter_mut()
                     .for_each(PreparedLayer::evaluate_neutral_rgb_curves);
             }
-            if export_display || export_with_display_finish {
+            if export_display || export_with_display_finish || probe.is_some() {
                 // Exports evaluate every curve exactly: the display's
                 // curve tables are approximations within a tolerance. A
                 // global curve sampled into a table (> 16 points; only the
@@ -14006,6 +14130,7 @@ impl GpuProcessor {
                     && display_shader
                     && !export_display
                     && !export_with_display_finish
+                    && probe.is_none()
                     && !force_full_preparation
                     && !force_general_pipeline
                     && !test_override
@@ -14061,7 +14186,11 @@ impl GpuProcessor {
                 Some((
                     passes.terms_pipeline(
                         device,
-                        export_display_features(&request.adjustments),
+                        // A probe takes the terms pass of its picture.
+                        probe.map_or_else(
+                            || export_display_features(&request.adjustments),
+                            |probe| probe.features,
+                        ),
                         summed_variant,
                     )?,
                     passes,
@@ -15430,7 +15559,7 @@ impl GpuProcessor {
                         binding: effect_passes::COLOUR_OUTPUT_BINDING,
                         resource: wgpu::BindingResource::TextureView(match &finish_pass {
                             Some((_, colour, _, _)) => &colour.view,
-                            None => passes.no_colour(),
+                            None => probe_tile.map_or(passes.no_colour(), |tile| &tile.view),
                         }),
                     });
                     if self.display_shader.tone_split().is_some() {
@@ -16503,7 +16632,11 @@ fn render_in_windows(
     // So do tone version 29's Whites/Blacks anchors and tone version 30's
     // guard step.
     if crate::tone_proxy::needs_proxy(&request.adjustments.uniforms) {
-        let measures = processor.measure_tone_proxy_on_cpu_image(image, &request.adjustments)?;
+        let measures = processor.measure_tone_proxy_on_cpu_image(
+            image,
+            &request.adjustments,
+            readback_shader == ReadbackShader::Export,
+        )?;
         request.adjustments.uniforms.set_tone_proxy(measures);
     }
     let is_raw = request.adjustments.global.is_raw_image != 0;
@@ -17042,6 +17175,9 @@ pub fn measure_tone_proxy_while(
             adjustments,
             tone.as_ref().map(|i| (&i.view, i.width, i.height)),
             guard.as_ref().map(|i| (&i.view, i.width, i.height)),
+            // The app measures here for previews only; exports measure in
+            // their own render.
+            false,
             wanted,
         )
     };
@@ -17128,6 +17264,15 @@ fn prepare_probe_variants(
         })
         .and_then(|kept| kept)
     })
+}
+
+/// The display variant a tone proxy probe renders with
+/// (`GpuProcessor::probe_variant`).
+struct ProbeVariant {
+    pipeline: wgpu::ComputePipeline,
+    /// The features its terms pass compiles with (`effect_passes`): the
+    /// picture's.
+    features: usize,
 }
 
 /// A specialized 16-bit export variant a tone proxy probe render needs
@@ -17596,7 +17741,7 @@ fn render_outputs(
     })??;
     // Tone version 29's Whites/Blacks anchors, once per recipe state for
     // the kept upload.
-    processor.ensure_tone_proxy_cached(cache, &mut request.adjustments)?;
+    processor.ensure_tone_proxy_cached(cache, &mut request.adjustments, true)?;
 
     #[cfg(feature = "performance-profiling")]
     let run_stage = crate::performance::PerformanceStage::new("gpu_run");
@@ -18338,13 +18483,19 @@ fn render_dynamic_image(
     // photo, else the render fails rather than show Whites and Blacks
     // without their effect.
     if crate::tone_proxy::needs_proxy(&request.adjustments.uniforms) {
+        let for_export = readback_shader == ReadbackShader::Export;
         match &placed {
-            None => processor.ensure_tone_proxy_cached(cache, &mut request.adjustments)?,
+            None => {
+                processor.ensure_tone_proxy_cached(cache, &mut request.adjustments, for_export)?
+            }
             Some(placed)
                 if placed.image.dimensions() == (placed.photo_width, placed.photo_height) =>
             {
-                let measures = processor
-                    .measure_tone_proxy_on_cpu_image(&placed.image, &request.adjustments)?;
+                let measures = processor.measure_tone_proxy_on_cpu_image(
+                    &placed.image,
+                    &request.adjustments,
+                    for_export,
+                )?;
                 request.adjustments.uniforms.set_tone_proxy(measures);
             }
             // Without the whole photo a region renders tone version 30's
@@ -18440,6 +18591,7 @@ fn render_dynamic_image(
         &[],
         &mut [stream],
         readback_analytics,
+        None,
     )?;
     #[cfg(feature = "performance-profiling")]
     {

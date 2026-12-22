@@ -16706,7 +16706,7 @@ fn hlsh_v30_guard_judges_a_layer_correction() {
             adjustments.uniforms.mask_adjustments[0].highlights = layer / 120.0;
         }
         processor
-            .measure_tone_proxy_on_cpu_image(&image, &adjustments)
+            .measure_tone_proxy_on_cpu_image(&image, &adjustments, true)
             .unwrap()
             .guard_step
     };
@@ -16753,7 +16753,7 @@ fn tone_proxy_probe_variants_compiled_apart_are_the_renders_own() {
             "{recipe}"
         );
         let measured = own
-            .measure_tone_proxy_on_cpu_image(&image, &adjustments)
+            .measure_tone_proxy_on_cpu_image(&image, &adjustments, true)
             .unwrap();
         assert!(
             own.missing_probe_variants(&adjustments).is_empty(),
@@ -16854,6 +16854,7 @@ fn hlsh_v30_guard_probe_reads_the_edit_before_the_correction() {
                 .unwrap(),
             ),
             &adjustments,
+            true,
         )
         .unwrap();
     assert!(measures.guard_step.is_some());
@@ -16870,6 +16871,7 @@ fn hlsh_v30_guard_probe_reads_the_edit_before_the_correction() {
                 width,
                 height,
                 crate::tone_proxy::build_guard_adjustments(&adjustments, pass),
+                None,
             )
             .unwrap()
     };
@@ -17007,7 +17009,7 @@ fn whites_blacks_v29_render_cost() {
         let adjustments = raw_look_adjustments(&recipe, (3, 2.0));
         let start = std::time::Instant::now();
         processor
-            .measure_tone_proxy_on_cpu_image(&proxy, &adjustments)
+            .measure_tone_proxy_on_cpu_image(&proxy, &adjustments, true)
             .unwrap();
         if frame >= 5 {
             times.push(start.elapsed().as_secs_f64() * 1000.0);
@@ -17160,7 +17162,7 @@ fn hlsh_v30_render_cost() {
         let adjustments = raw_look_adjustments(&recipe, (3, 2.0));
         let start = std::time::Instant::now();
         let measures = processor
-            .measure_tone_proxy_on_cpu_image(&guard, &adjustments)
+            .measure_tone_proxy_on_cpu_image(&guard, &adjustments, true)
             .unwrap();
         if frame >= 5 {
             times.push(start.elapsed().as_secs_f64() * 1000.0);
@@ -23586,6 +23588,9 @@ mod slider_response;
 #[path = "clarity_rim_tests.rs"]
 mod clarity_rim;
 
+#[path = "probe_variant_tests.rs"]
+mod probe_variant;
+
 #[test]
 #[ignore = "requires native GPU; queued Relight geometry outlives the reuse cache"]
 fn relight_queued_depth_survives_cache_eviction() {
@@ -24231,6 +24236,7 @@ fn one_render_for_several_outputs_matches_their_own_renders() {
                 &render_outputs,
                 &mut [],
                 false,
+                None,
             )
             .unwrap();
         for (index, (together, expected)) in together.iter().zip(&expected).enumerate() {
@@ -32427,6 +32433,7 @@ fn clipping_warnings_stay_out_of_the_analytics_image() {
                     &[],
                     &mut [],
                     true,
+                    None,
                 )
                 .unwrap();
             let [RenderedPixels::U8(display), RenderedPixels::U8(analytics)] =
