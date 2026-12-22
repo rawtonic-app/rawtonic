@@ -479,6 +479,15 @@ fn create_context(
     let info = adapter.get_info();
     log_adapter(&info);
     crate::contribute::note_gpu(&info);
+    // An integrated GPU works in the system's memory, which bounds how much
+    // large previews keep between frames.
+    rawtonic_gpu::gpu_processing::set_shared_memory(
+        if info.device_type == wgpu::DeviceType::IntegratedGpu {
+            crate::memory_pressure::total_memory()
+        } else {
+            0
+        },
+    );
     // An integrated GPU shares the system's memory: where its shader
     // compiles run under a limit (AMD's Windows Vulkan driver), the AI
     // models' GPU check alone took a 15 GB Radeon 680M laptop to 10.6 GB

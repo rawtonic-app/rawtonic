@@ -663,7 +663,7 @@ halos, rims, outlines, blotches, banding and hue shifts, which `scripts/check.sh
 
 `gpu` (gpu_processing: GpuProcessor, shader variants + WGSL in `crates/gpu/src/shaders/`, readback, WgpuDisplay
 presentation, `GpuContext::headless`, GPU equivalence tests; `clarity_base`: Clarity version 4's block field and version 5's level fields (`shaders/clarity_levels.wgsl`: per reference level the blurred, clipped offsets of every pixel from it, `LevelShape` and radius as parameters, so other local operators can use them), made once
-per input and read into each tile's large blur alpha, where the main shader reads them (Clarity 5 and Dehaze 4–5 share one level field); `clarity_lower`: lowered Clarity's fields (`shaders/clarity_lower.wgsl`: two self-guided filters of log luminance and a glow, on blocks anchored at the photo's origin, made once per input, kept with the blurs and read bilinearly by the main shader's `clarity_lower_gain`); `tone_proxy`: the anchors of tone version 29's Whites/Blacks (engine `whites_blacks`), the whole photo area-downsampled to 768 px (`shaders/tone_proxy_downsample.wgsl`, or on the CPU for windowed exports and the preview) and rendered with the probe `WHITES_BLACKS_PROBE`, cached per recipe state on `GpuImageCache` (the preview: `DevelopSession::tone_proxy_cache`, `editor_preview::ensure_preview_tone_proxy`); `edge_gate`: per 8 × 8 input block, whether tone version 25's side level (`edge_v25_side`) can open anywhere its rings reach (`shaders/edge_gate.wgsl`, made once per input, kept with the blurs); the main shader skips the side level's sixteen samples where it cannot, and a render without the gate keeps every bit (`tone_version_25_edge_gate_keeps_every_pixel`); `clarity_rim_tests`: Clarity on narrow bright bars (rims, mottle); `device_start`: the device with a backend fallback, Windows
+per input and read into each tile's large blur alpha, where the main shader reads them (Clarity 5 and Dehaze 4–5 share one level field); `clarity_lower`: lowered Clarity's fields (`shaders/clarity_lower.wgsl`: two self-guided filters of log luminance and a glow, on blocks anchored at the photo's origin, made once per input, kept with the blurs and read bilinearly by the main shader's `clarity_lower_gain`); `zoom_motion`: a click zoom the native display draws by itself (`WgpuDisplay::start_zoom`, `step_zoom`; the macOS refresh thread is `src-tauri/src/zoom_motion.rs`); `tone_proxy`: the anchors of tone version 29's Whites/Blacks (engine `whites_blacks`), the whole photo area-downsampled to 768 px (`shaders/tone_proxy_downsample.wgsl`, or on the CPU for windowed exports and the preview) and rendered with the probe `WHITES_BLACKS_PROBE`, cached per recipe state on `GpuImageCache` (the preview: `DevelopSession::tone_proxy_cache`, `editor_preview::ensure_preview_tone_proxy`); `edge_gate`: per 8 × 8 input block, whether tone version 25's side level (`edge_v25_side`) can open anywhere its rings reach (`shaders/edge_gate.wgsl`, made once per input, kept with the blurs); the main shader skips the side level's sixteen samples where it cannot, and a render without the gate keeps every bit (`tone_version_25_edge_gate_keeps_every_pixel`); `clarity_rim_tests`: Clarity on narrow bright bars (rims, mottle); `device_start`: the device with a backend fallback, Windows
 Vulkan/DX12 and never OpenGL (`usable_backends`: wgpu's WGL backend panics on a context lock held over 1 s), every
 failure named, backends to leave out (`avoid`) and each step announced (`on_step`) for the app's start guard
 `src-tauri/src/gpu_start_guard.rs` (a flag naming backends and step while a windowed start's device starts and its first
@@ -984,6 +984,21 @@ retain their existing LRU/offline protection and separate 1:1 expiry policy. Suc
 (including the decoded-preview path) refresh cache-family last-use timestamps through one batched IPC accepting only
 validated opaque cache keys. Preview clearing and size limits live only in Storage; Preview settings link there, and the
 all/1:1 clear choices share one confirmed native action.
+
+Grid tiles of photographs in a session or catalog folder live in that library's `.cache/thumbnails`; those of other
+photographs, and of libraries that cannot be written, in the app's cache folder (`file_management::tile_folders`). Tiles
+an earlier version kept in the app's folder move to the library at their first lookup. A library on another volume than
+the app's cache (external drive, network share) is read through the app's folder, so the grid does not wait for that
+volume; a background thread keeps a copy in the library, which is used when the app's folder lacks the tile. A library
+that refuses a copy (full drive) is left alone for a minute, then a later lookup queues the copy again. Never create a
+library's tiles folder outside a folder that is a library now (`prepare`), and never follow a link in place of `.cache`
+or `thumbnails` (`leads_elsewhere`): those tiles stay in the app's folder. Tile keys spell paths in a library with `/`
+on every system; tiles Windows cached before that are found by their old key (`with_old_spelling`). The webview may load only files
+directly in a tiles folder a lookup opened (`serve_from`: asset protocol scope and `rawtonic-thumb`). The thumbnail limit
+applies to the app's folder and, on its own, to the open library's; Storage counts and clears both as Thumbnails
+(clearing the library's cache leaves its tiles). The
+`performance-profiling` log lines `thumbnail_lookup` and `thumbnail_made` name each lookup's key parts: compare a miss
+with the photo's last hit to find what changed.
 
 For a never-edited RAW without a proxy or defaults, `file_management::thumbnails::scaled_camera_preview`
 decodes the large camera JPEG from the same mapping used for the camera crop. Unlike import, the Library

@@ -42,6 +42,8 @@ On a return from a native region to Fit, check for a second `preview_job` with a
 
 For 100% preview checks, compare the device-pixel width of the displayed crop with the crop in image pixels before applying preview quality settings. For a native region, `wgpu_preview` reports the whole photo dimensions. Check the actual upload in `gpu_resources` and the output area in `display_region`. Pan beyond the margin and check the new region after `viewSettled`. Join `display_frame_bound` and `display_present` by frame number and verify sharpness on a backing-pixel capture. Presentation logs measure submission to the window server only.
 
+On macOS the native display draws click zooms itself: the webview sends the end placement once with `zoom`, and any later placement stops the motion. Its own frames then only move the overlays. Code that moves the photograph on screen calls `gpu_submit::display_moved()`, so render threads keep their GPU queue short meanwhile. Work submitted while the display is locked uses `gpu_submit::submit_at_once`, never `submit`, which may wait. Judge smoothness by screen recordings or the drawables' presented times: `display_present` logs the hand-over and showed even frames while the screen stood still.
+
 ## Tone and wide blurs
 
 The photo gate exercises the wide colour grid through Dehaze and Clarity with Dehaze. Check Glow separately on full-size images. The grid starts at radius 64 (short side above 1701 px). `wide_colour_grid_matches_export` covers cached preview changes and `clarity_version_4_windows_match_whole_renders` checks windows with unaligned origins.

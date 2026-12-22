@@ -85,7 +85,7 @@ Two halves, mid-migration (ADR 0001). **Before changing a crate, read its part o
 
 **Frontend (`src/`)** — React 19 + zustand stores (`src/store/`) + Tailwind 4, i18next. `src/components/studio/` is the original Rawtonic Library/Develop workspace; `components/panel`, `modals` etc. are inherited RapidRAW UI (the Develop canvas `panel/Editor.tsx`, Preferences, the context-menu dialogs); the studio's tools dialog now holds only Export. Tauri command names are collected in the `Invokes` enum in `src/components/ui/AppProperties.tsx` (including session and library commands); most backend interaction lives in `src/hooks/` (`useImageLoader`, `useImageProcessing`, `useThumbnails`, `useTauriListeners`, …).
 
-**Session layout on disk:** `session.json`, `session.sqlite` (WAL), `Capture/`, `Selects/`, `Output/`, `Trash/`, `masks/`, `.cache/`. Asset paths are relative so closed sessions can be moved. Catalog SQLite connections are never shared across threads; catalog work runs in blocking workers for IPC.
+**Session layout on disk:** `session.json`, `session.sqlite` (WAL), `Capture/`, `Selects/`, `Output/`, `Trash/`, `masks/`, `.cache/` (rebuildable: `previews/`, grid tiles in `thumbnails/`). Asset paths are relative so closed sessions can be moved. Catalog SQLite connections are never shared across threads; catalog work runs in blocking workers for IPC.
 
 ## Before you touch …
 

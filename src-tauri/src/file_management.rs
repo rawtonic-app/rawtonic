@@ -19,6 +19,7 @@ mod operations;
 mod presets;
 pub mod rename_plan;
 mod thumbnails;
+pub(crate) mod tile_folders;
 mod xmp_sync;
 
 pub use albums::*;
