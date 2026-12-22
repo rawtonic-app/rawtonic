@@ -1,0 +1,4 @@
+### Fixes
+
+- On new RAW edits with lowered Highlights or raised Shadows, letting go of a tone slider in the fitted view again shows the photo about as quickly as in beta.4 once the photo's tone measurements are in place (measured on a Mac mini); beta.5 waited about a tenth of a second each time. The final fine-tuning of Highlights and Shadows follows a moment later. The first time you lower Highlights or raise Shadows on a photo, or first move Whites or Blacks after that, letting go still waits for the measurement: about a tenth of a second, longer in the first sessions after an update.
+- In the first sessions after installing beta.5, the photo could freeze for up to five seconds after letting go of a tone slider while the app prepared its tone measurement. That preparation no longer holds up the photo while you keep editing.

@@ -7,7 +7,7 @@ use image::Luma;
 use image::{DynamicImage, GenericImageView, GrayImage, ImageBuffer, Rgba};
 use std::num::NonZero;
 
-use rawtonic_rawdecode::gpu_submit;
+use rawtonic_rawdecode::gpu_submit::{self, wait_without_blocking};
 use rawtonic_rawdecode::gpu_util::create_buffer_init;
 use wgpu::util::{DeviceExt, TextureDataOrder};
 
@@ -19,6 +19,7 @@ use crate::image_processing::{
 use crate::lut::Lut;
 use crate::mask_generation::MaskBitmap;
 use crate::scopes::{ClippedSides, LayerClipMarks, LayerMasks};
+use crate::zoom_motion::ZoomMotion;
 use rawtonic_engine::color_noise::{self, ChromaPyramid};
 use rawtonic_engine::output_color_space::OutputColorSpace;
 use rawtonic_engine::recipe_versions::{
@@ -607,29 +608,6 @@ fn submit_and_wait(
         let _ = tx.send(());
     });
     wait_without_blocking(&context.device, &done)
-}
-
-/// Polls the device until `done` receives, sleeping between polls. A
-/// blocking poll holds wgpu's fence lock while it waits and so stalls every
-/// other thread's submissions meanwhile (other export workers' passes,
-/// display frames).
-pub(crate) fn wait_without_blocking<T>(
-    device: &wgpu::Device,
-    done: &std::sync::mpsc::Receiver<T>,
-) -> Result<T, String> {
-    let deadline = Instant::now() + std::time::Duration::from_secs(60);
-    loop {
-        device
-            .poll(wgpu::PollType::Poll)
-            .map_err(|e| format!("Failed while polling the GPU: {e}"))?;
-        match done.try_recv() {
-            Ok(value) => return Ok(value),
-            Err(std::sync::mpsc::TryRecvError::Empty) if Instant::now() < deadline => {
-                std::thread::sleep(std::time::Duration::from_micros(200));
-            }
-            Err(error) => return Err(format!("GPU work did not finish: {error}")),
-        }
-    }
 }
 
 /// Photos of this width fail to build their GPU pyramid (tests of the
@@ -2847,6 +2825,9 @@ pub struct WgpuDisplay {
     /// The photograph `pending_geometry` was sent for (None: the next frame
     /// of any photograph takes it).
     pub pending_for: Option<String>,
+    /// The zoom animation under way and its number (`start_zoom`).
+    zoom: Option<(u64, ZoomMotion)>,
+    zooms_started: u64,
     /// The viewer's area (device pixels) while it shows the photograph to
     /// fit, so a native activation can place the next one exactly as the
     /// webview does (contain, centred); None while zoomed or cropping.
@@ -3213,6 +3194,8 @@ impl WgpuDisplay {
                 crop_selection: None,
             },
             pending_geometry: None,
+            zoom: None,
+            zooms_started: 0,
             pending_for: None,
             viewport: None,
             next_frame_uncropped: false,
@@ -3283,6 +3266,88 @@ impl WgpuDisplay {
         }
     }
 
+    /// Starts a zoom animation from where the photograph is now to the
+    /// placement `to`, drawn by `step_zoom` calls with the number returned.
+    /// None: there is no photograph on screen to move from.
+    pub fn start_zoom(
+        &mut self,
+        to: DisplayGeometry,
+        duration: std::time::Duration,
+        viewport: Option<[f32; 4]>,
+        sharp_width: f32,
+    ) -> Option<u64> {
+        self.zoom = None;
+        let shown = self.current_bind_group.is_some()
+            && !self.frame_uncropped
+            && self.geometry.rect[0] > -1.0e5;
+        if !shown {
+            return None;
+        }
+        self.zooms_started += 1;
+        // Fit holds once the zoom has ended there (`resize`,
+        // `unstretched_rect` fit the photograph into it).
+        self.viewport = None;
+        self.zoom = Some((
+            self.zooms_started,
+            ZoomMotion::new(
+                self.geometry,
+                to,
+                Instant::now(),
+                duration,
+                viewport,
+                sharp_width,
+            ),
+        ));
+        Some(self.zooms_started)
+    }
+
+    /// Ends the zoom animation where it is: another placement follows.
+    pub fn stop_zoom(&mut self) {
+        self.zoom = None;
+    }
+
+    /// Draws the zoom under way at its end.
+    pub fn finish_zoom(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        if let Some((serial, end)) = self.zoom.as_ref().map(|(n, motion)| (*n, motion.end())) {
+            self.step_zoom(device, queue, serial, end);
+        }
+    }
+
+    /// Draws zoom `serial` where it is at `now`. Whether it goes on (false
+    /// also when another placement or zoom has replaced it).
+    pub fn step_zoom(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        serial: u64,
+        now: Instant,
+    ) -> bool {
+        let Some((_, motion)) = self.zoom.as_ref().filter(|(n, _)| *n == serial) else {
+            return false;
+        };
+        let (geometry, ended) = motion.at(now);
+        let sharp = motion.draws_sharp_pixels(&geometry);
+        let viewport = motion.viewport;
+        self.geometry = geometry;
+        self.latest_transform.pixelated = if sharp { 1.0 } else { 0.0 };
+        if ended {
+            self.viewport = viewport;
+            self.zoom = None;
+        }
+        self.apply_geometry();
+        #[cfg(feature = "performance-profiling")]
+        log::info!(
+            "[PERF] {}",
+            serde_json::json!({
+                "stage": "display_zoom_step", "epoch_ms": crate::performance::epoch_ms(),
+                "rect": self.latest_transform.rect, "ended": ended
+            })
+        );
+        gpu_submit::display_moved();
+        self.render(device, queue);
+        !ended
+    }
+
     /// Called when a new frame of the photograph `frame` is bound for
     /// presentation. A waiting placement is taken only by a frame of the
     /// photograph it was sent for: a late frame of the photograph left keeps
@@ -3291,6 +3356,7 @@ impl WgpuDisplay {
     pub fn present_frame_geometry(&mut self, frame: Option<&str>) {
         if pending_taken_by(self.pending_for.as_deref(), frame) {
             if let Some(geometry) = self.pending_geometry.take() {
+                self.zoom = None;
                 self.geometry = geometry;
             }
             self.pending_for = None;
@@ -3680,6 +3746,7 @@ impl WgpuDisplay {
         self.config.width = width.max(1);
         self.config.height = height.max(1);
         self.surface.configure(device, &self.config);
+        self.zoom = None;
         let current = DisplayPlacement {
             window: self.latest_transform.window,
             clip: self.latest_transform.clip,
@@ -3943,7 +4010,7 @@ impl WgpuDisplay {
             multi.then_some(&self.multi),
             primary,
         );
-        gpu_submit::submit(device, queue, "display draw", 0, Some(encoder.finish()));
+        gpu_submit::submit_at_once(device, queue, "display draw", 0, Some(encoder.finish()));
         queue.present(output);
         self.missed_present = false;
         // Handed to the window server, not yet on screen. Pointer
@@ -4050,6 +4117,7 @@ impl WgpuDisplay {
             editor_window,
         );
         let rect = fit_placement(area, width, height);
+        self.zoom = None;
         self.geometry = DisplayGeometry {
             rect,
             crop_rect: rect,
@@ -5424,6 +5492,8 @@ pub struct GpuProcessor {
     layer_sums_off: wgpu::Buffer,
     layer_sums: Mutex<Option<LayerSumsCache>>,
     blur_cache: Mutex<BlurCache>,
+    /// `SHARED_MEMORY` when the processor was made.
+    shared_memory: u64,
     readback_pool: ReadbackPool,
     /// The multi-scale colour noise reduction's passes (None if they failed
     /// to compile: the cross-bilateral filter runs).
@@ -6339,21 +6409,58 @@ struct BlurCache {
 }
 
 /// With the luminance noise reduction's three blur levels and the detail
-/// stage, the app's largest preview (2304 x 1728, two tiles) needs 177 MB
-/// and a four-tile 2200 x 2100 frame 231 MB (192 MB before 2026-10-07).
+/// stage, a 2304 x 1728 preview (two tiles) needs 177 MB and a four-tile
+/// 2200 x 2100 frame 231 MB (192 MB before 2026-10-07). The budget of
+/// previews up to `BLUR_CACHE_LONG_EDGE`, of regions, and of every frame
+/// where the memory is not known; `blur_cache_budget` raises it.
 const BLUR_CACHE_BYTES: usize = 256 * 1024 * 1024;
 
+/// The long edge `BLUR_CACHE_BYTES` is meant for (the app's default preview)
+/// and the one the budget stops growing at (its largest preview setting).
+const BLUR_CACHE_LONG_EDGE: usize = 1920;
+const BLUR_CACHE_MAX_LONG_EDGE: usize = 3840;
+
+/// A machine with 8 GB has no room to spare (BUG46: an 8 GB M1 runs into
+/// memory pressure) and keeps `BLUR_CACHE_BYTES`; of what a machine has
+/// beyond that, the blur cache may take a 24th: 597 MiB in all with 16 GB,
+/// 938 MiB with 24 GB.
+const BLUR_CACHE_NO_SPARE_MEMORY: u64 = 8 << 30;
+const BLUR_CACHE_SPARE_SHARE: u64 = 24;
+
+/// The blur cache's budget for a whole `width` x `height` preview on a GPU
+/// that shares `shared_memory` bytes with the system (0: unknown). It grows
+/// with the preview's area: a recipe whose fields and tiles do not fit
+/// rebuilds them in every frame of a drag (BLURCACHE1: 31-38 ms instead of
+/// 17-18 ms at 2560 px on an M5 Pro).
+fn blur_cache_budget(width: u32, height: u32, shared_memory: u64) -> usize {
+    let long = (width.max(height) as usize).clamp(BLUR_CACHE_LONG_EDGE, BLUR_CACHE_MAX_LONG_EDGE);
+    let wanted = BLUR_CACHE_BYTES * long * long / (BLUR_CACHE_LONG_EDGE * BLUR_CACHE_LONG_EDGE);
+    let spare = shared_memory.saturating_sub(BLUR_CACHE_NO_SPARE_MEMORY) / BLUR_CACHE_SPARE_SHARE;
+    let bound = BLUR_CACHE_BYTES.saturating_add(usize::try_from(spare).unwrap_or(usize::MAX));
+    wanted.min(bound)
+}
+
+/// The system memory the GPU works in, in bytes; 0 where it is not known or
+/// the GPU has its own (a discrete GPU, whose size wgpu does not report).
+/// Processors made afterwards bound their blur cache by it.
+static SHARED_MEMORY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn set_shared_memory(bytes: u64) {
+    SHARED_MEMORY.store(bytes, std::sync::atomic::Ordering::Release);
+}
+
 impl BlurCache {
-    /// What the tiles may take beside the fields the frame read. A field is
-    /// made once per input and read by every tile, so it takes its room in
-    /// `BLUR_CACHE_BYTES` and the tiles only get what is left: before, a level
-    /// field was memory the budget never saw, and a tile was kept beside it as
-    /// if it were not there (TEXMEM1: Structure version 4's field of the app's
-    /// largest preview reached 471 MiB, more than the whole budget, beside up
-    /// to 177 MB of tiles). A field larger than the whole budget leaves none:
-    /// it is the frame's working set, a tile can be rebuilt.
-    fn tile_budget(&self) -> usize {
-        BLUR_CACHE_BYTES.saturating_sub(self.field_bytes)
+    /// What the tiles may take of `budget` (`blur_cache_budget`) beside the
+    /// fields the frame read. A field is made once per input and read by every
+    /// tile, so it takes its room in the budget and the tiles only get what is
+    /// left: before, a level field was memory the budget never saw, and a tile
+    /// was kept beside it as if it were not there (TEXMEM1: Structure version
+    /// 4's field of a 2304 x 1728 preview reached 471 MiB, more than the whole
+    /// budget, beside up to 177 MB of tiles). A field larger than the whole
+    /// budget leaves none: it is the frame's working set, a tile can be
+    /// rebuilt.
+    fn tile_budget(&self, budget: usize) -> usize {
+        budget.saturating_sub(self.field_bytes)
     }
 }
 
@@ -10521,6 +10628,7 @@ impl GpuProcessor {
             layer_sums_off,
             layer_sums: Mutex::new(None),
             blur_cache: Mutex::new(BlurCache::default()),
+            shared_memory: SHARED_MEMORY.load(std::sync::atomic::Ordering::Acquire),
             readback_pool: ReadbackPool::default(),
             chroma_pipelines,
             tone_proxy_downsample: std::sync::OnceLock::new(),
@@ -13048,6 +13156,19 @@ impl GpuProcessor {
         tone: Option<(&wgpu::TextureView, u32, u32)>,
         guard: Option<(&wgpu::TextureView, u32, u32)>,
     ) -> Result<crate::image_processing::ToneProxyMeasures, String> {
+        Ok(self
+            .probe_tone_proxy_on_views(adjustments, tone, guard)?
+            .measures())
+    }
+
+    /// The GPU part of [`Self::measure_tone_proxy_on_views`]: the anchors
+    /// and the guard probe's renders, without the CPU guard search.
+    fn probe_tone_proxy_on_views(
+        &self,
+        adjustments: &crate::image_processing::PreparedAdjustments,
+        tone: Option<(&wgpu::TextureView, u32, u32)>,
+        guard: Option<(&wgpu::TextureView, u32, u32)>,
+    ) -> Result<ToneProxyProbes, String> {
         let u = &adjustments.uniforms;
         let mut measures = crate::image_processing::ToneProxyMeasures::default();
         if u.needs_whites_blacks_anchors() {
@@ -13087,11 +13208,15 @@ impl GpuProcessor {
                 .ok_or_else(|| {
                     "The Highlights/Shadows guard render has the wrong size.".to_string()
                 })?;
-            measures.guard_step = Some(rawtonic_engine::highlights_shadows_guard::guard_step(
-                &proxy,
-            ));
+            return Ok(ToneProxyProbes {
+                measures,
+                guard: Some(proxy),
+            });
         }
-        Ok(measures)
+        Ok(ToneProxyProbes {
+            measures,
+            guard: None,
+        })
     }
 
     /// The tone proxy measures on a CPU image (the whole photo), downsampled
@@ -13122,13 +13247,14 @@ impl GpuProcessor {
         )
     }
 
-    /// The tone proxy measures on the whole photo already downsampled
-    /// (`tone_proxy::ProxyImages`); on this already locked processor.
-    fn measure_tone_proxy_on_images(
+    /// The GPU part of the tone proxy measures on the whole photo already
+    /// downsampled (`tone_proxy::ProxyImages`); on this already locked
+    /// processor ([`ToneProxyProbes::measures`] finishes them).
+    fn probe_tone_proxy_on_images(
         &self,
         images: &crate::tone_proxy::ProxyImages,
         adjustments: &crate::image_processing::PreparedAdjustments,
-    ) -> Result<crate::image_processing::ToneProxyMeasures, String> {
+    ) -> Result<ToneProxyProbes, String> {
         let u = &adjustments.uniforms;
         let tone = u
             .needs_whites_blacks_anchors()
@@ -13141,11 +13267,77 @@ impl GpuProcessor {
             }
             (false, _) => None,
         };
-        self.measure_tone_proxy_on_views(
+        self.probe_tone_proxy_on_views(
             adjustments,
             tone.as_ref().map(|i| (&i.view, i.width, i.height)),
             guard.as_ref().map(|i| (&i.view, i.width, i.height)),
         )
+    }
+
+    /// The specialized export variants of `adjustments`' tone proxy probe
+    /// renders (`probe_tone_proxy_on_views`) this processor has not compiled
+    /// yet. The guard probes' variants are planned without the anchors,
+    /// which set no feature; a variant planned wrong only compiles in the
+    /// render, as before. None under a compile limit, whose export variants
+    /// are folded (`folded_export_pipeline`).
+    fn missing_probe_variants(
+        &self,
+        adjustments: &crate::image_processing::PreparedAdjustments,
+    ) -> Vec<ProbeVariantCompile> {
+        if compile_limited() {
+            return Vec::new();
+        }
+        let u = &adjustments.uniforms;
+        let mut probes = Vec::new();
+        if u.needs_whites_blacks_anchors() {
+            probes.push(crate::tone_proxy::build_proxy_adjustments(adjustments));
+        }
+        if u.needs_highlights_shadows_guard() {
+            for pass in [0, 1] {
+                probes.push(crate::tone_proxy::build_guard_adjustments(
+                    adjustments,
+                    pass,
+                ));
+            }
+        }
+        let (shader, layout) = self.main_module(MainOutput::SixteenBit);
+        let mut missing: Vec<ProbeVariantCompile> = Vec::new();
+        for mut probe in probes {
+            // As `render_window` prepares a probe's request: no look
+            // table, no chroma pyramid.
+            probe.uniforms.global.has_lut = 0;
+            set_anchor_v23_segments(&mut probe.uniforms);
+            probe.uniforms.global.color_noise[0] = 0.0;
+            let Some(features) = export_variant(&probe, false, export_detail_pass(&probe)) else {
+                continue;
+            };
+            if self.high_precision_export_pipelines[features]
+                .get()
+                .is_none()
+                && !missing.iter().any(|m| m.features == features)
+            {
+                missing.push(ProbeVariantCompile {
+                    device: Arc::clone(&self.context.device),
+                    shader: shader.clone(),
+                    layout: layout.clone(),
+                    features,
+                });
+            }
+        }
+        missing
+    }
+
+    /// Keeps `pipeline`, compiled for `variant` without this processor, as
+    /// its own export variant; not if the processor was replaced meanwhile.
+    fn keep_probe_variant(&self, variant: &ProbeVariantCompile, pipeline: wgpu::ComputePipeline) {
+        let (shader, layout) = self.main_module(MainOutput::SixteenBit);
+        if Arc::ptr_eq(&self.context.device, &variant.device)
+            && *shader == variant.shader
+            && *layout == variant.layout
+        {
+            // Compiled meanwhile by a render: that one stays.
+            let _ = self.high_precision_export_pipelines[variant.features].set(Some(pipeline));
+        }
     }
 
     /// A downsampled proxy uploaded as every render input is (f16, rounded
@@ -13409,6 +13601,14 @@ impl GpuProcessor {
             &self.blur_cache
         } else {
             &background_blur_cache
+        };
+        // Only a whole preview raises the budget: a region of a photo leaves
+        // the tiles of every place it was panned over behind, which a larger
+        // budget would only keep longer.
+        let blur_budget = if request.adjustments.photo_placement.is_none() {
+            blur_cache_budget(width, height, self.shared_memory)
+        } else {
+            BLUR_CACHE_BYTES
         };
 
         #[cfg(test)]
@@ -14501,7 +14701,7 @@ impl GpuProcessor {
         ) <= blur_cache
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .tile_budget();
+            .tile_budget(blur_budget);
         for tile_y in start_tile_y..end_tile_y {
             for tile_x in start_tile_x..end_tile_x {
                 let x_start_unclamped = tile_x * tile_size;
@@ -14934,7 +15134,7 @@ impl GpuProcessor {
                             } else {
                                 detail_bytes
                             }
-                            <= cache.tile_budget())
+                            <= cache.tile_budget(blur_budget))
                     .then(|| self.detail_pipeline_slot(detail_slot_of(adjustments)))
                     .flatten()
                 });
@@ -14980,7 +15180,7 @@ impl GpuProcessor {
                 // The fields take their room first (`tile_budget`): a tile
                 // kept beside them was drawn from memory the budget counts
                 // (TEXMEM1).
-                let budget = cache.tile_budget();
+                let budget = cache.tile_budget(blur_budget);
                 while cache.bytes + tile.bytes > budget {
                     let Some(oldest) = cache.tiles.pop_back() else {
                         break;
@@ -16793,6 +16993,7 @@ pub fn measure_tone_proxy_for_image(
     if crate::tone_proxy::dims(tw, th) != (tw, th) {
         return Err("The Whites/Blacks anchors need a downsampled proxy.".to_string());
     }
+    let compiled = compile_probe_variants_apart(context, processor_slot, adjustments, caller_id)?;
     let measure = || {
         let processor_lock = lock_processor(
             context,
@@ -16802,9 +17003,144 @@ pub fn measure_tone_proxy_for_image(
             foreground_turn(caller_id, false),
         )?;
         let processor = &processor_lock.as_ref().unwrap().processor;
-        processor.measure_tone_proxy_on_images(images, adjustments)
+        for (variant, pipeline) in compiled {
+            processor.keep_probe_variant(&variant, pipeline);
+        }
+        processor.probe_tone_proxy_on_images(images, adjustments)
     };
-    processor_slot.scoped(|| gpu_scoped(&context.device, measure).and_then(|anchors| anchors))
+    // The guard search runs on the CPU after the processor is free again:
+    // frames waiting for it need not wait for the search too.
+    processor_slot
+        .scoped(|| gpu_scoped(&context.device, measure).and_then(|probes| probes))
+        .map(ToneProxyProbes::measures)
+}
+
+/// The specialized export variants of `adjustments`' tone proxy probe
+/// renders that the processor of `processor_slot` lacks
+/// (`GpuProcessor::missing_probe_variants`), compiled without holding it:
+/// frames waiting for the processor need not wait for these compiles. The
+/// caller keeps them in the processor (`GpuProcessor::keep_probe_variant`)
+/// once it holds it; a variant that failed to compile here compiles in the
+/// render, as before.
+fn compile_probe_variants_apart(
+    context: &GpuContext,
+    processor_slot: &GpuProcessorSlot,
+    adjustments: &crate::image_processing::PreparedAdjustments,
+    caller_id: &str,
+) -> Result<Vec<(ProbeVariantCompile, wgpu::ComputePipeline)>, String> {
+    if !crate::tone_proxy::needs_proxy(&adjustments.uniforms) {
+        return Ok(Vec::new());
+    }
+    let missing = processor_slot.scoped(|| {
+        gpu_scoped(&context.device, || {
+            Ok(lock_processor(
+                context,
+                processor_slot,
+                1,
+                1,
+                foreground_turn(caller_id, false),
+            )?
+            .as_ref()
+            .unwrap()
+            .processor
+            .missing_probe_variants(adjustments))
+        })
+        .and_then(|missing| missing)
+    })?;
+    Ok(missing
+        .into_iter()
+        .filter_map(|variant| {
+            let pipeline = gpu_scoped(&context.device, || variant.compile().ok())
+                .inspect_err(|e| log::warn!("Tone proxy probe variant compile failed: {e}"))
+                .ok()
+                .flatten()?;
+            Some((variant, pipeline))
+        })
+        .collect())
+}
+
+/// [`compile_probe_variants_apart`], kept in the slot's processor at once:
+/// for a render that measures the tone proxy itself (`render_window`), so
+/// it does not compile them while it holds the processor (a thumbnail after
+/// each edit, SLOW1).
+fn prepare_probe_variants(
+    context: &GpuContext,
+    processor_slot: &GpuProcessorSlot,
+    adjustments: &crate::image_processing::PreparedAdjustments,
+    caller_id: &str,
+) -> Result<(), String> {
+    let compiled = compile_probe_variants_apart(context, processor_slot, adjustments, caller_id)?;
+    if compiled.is_empty() {
+        return Ok(());
+    }
+    processor_slot.scoped(|| {
+        gpu_scoped(&context.device, || {
+            let processor_lock = lock_processor(
+                context,
+                processor_slot,
+                1,
+                1,
+                foreground_turn(caller_id, false),
+            )?;
+            let processor = &processor_lock.as_ref().unwrap().processor;
+            for (variant, pipeline) in compiled {
+                processor.keep_probe_variant(&variant, pipeline);
+            }
+            Ok(())
+        })
+        .and_then(|kept| kept)
+    })
+}
+
+/// A specialized 16-bit export variant a tone proxy probe render needs
+/// (`GpuProcessor::missing_probe_variants`), compiled without the processor
+/// and then kept in its table as its own compile would have been
+/// (`GpuProcessor::keep_probe_variant`). Before a new app version's shaders
+/// are in the driver's cache, one compile took about 5 s on an M4 Pro
+/// while display frames waited for the processor (notes:
+/// benchmark-results/slow1-2026-12-21).
+struct ProbeVariantCompile {
+    device: Arc<wgpu::Device>,
+    shader: wgpu::ShaderModule,
+    layout: wgpu::PipelineLayout,
+    features: usize,
+}
+
+impl ProbeVariantCompile {
+    /// The pipeline `GpuProcessor::export_pipeline_with` compiles for this
+    /// variant (16-bit output, not folded).
+    fn compile(&self) -> Result<wgpu::ComputePipeline, String> {
+        create_preview_pipeline(
+            &self.device,
+            &self.shader,
+            None,
+            &self.layout,
+            self.features,
+            true,
+            false,
+            false,
+            false,
+        )
+    }
+}
+
+/// The tone proxy measures as their GPU renders leave them: tone version
+/// 29's anchors and, where tone version 30's guard acts, its probe, whose
+/// guard step [`Self::measures`] searches on the CPU.
+struct ToneProxyProbes {
+    measures: crate::image_processing::ToneProxyMeasures,
+    guard: Option<rawtonic_engine::highlights_shadows_guard::GuardProxy>,
+}
+
+impl ToneProxyProbes {
+    fn measures(self) -> crate::image_processing::ToneProxyMeasures {
+        let mut measures = self.measures;
+        if let Some(proxy) = &self.guard {
+            measures.guard_step =
+                Some(rawtonic_engine::highlights_shadows_guard::guard_step(proxy));
+        }
+        measures
+    }
 }
 
 /// The colour noise measurement of `image` as a render of it with
@@ -16930,6 +17266,11 @@ pub fn process_and_get_dynamic_image_inner(
             paste_piece(out, &rendered, piece.x - roi.x, piece.y - roi.y)?;
         }
         return out.ok_or_else(|| "A region without pixels.".to_string());
+    }
+    // A render that measures the tone proxy itself finds its probes'
+    // variants compiled.
+    if !output_to_display {
+        prepare_probe_variants(context, processor_slot, &request.adjustments, caller_id)?;
     }
     let render = || {
         render_dynamic_image(
@@ -18243,7 +18584,8 @@ fn render_dynamic_image(
     }
 
     if submit_final_encoder {
-        gpu_submit::submit(
+        // The display is locked: waiting here would hold up its next draw.
+        gpu_submit::submit_at_once(
             device,
             queue,
             "render finish",
