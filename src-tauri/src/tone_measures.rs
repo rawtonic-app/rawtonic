@@ -7,15 +7,22 @@
 //! - [`ToneMeasures`] keeps what was measured, a few numbers per recipe
 //!   state. A frame takes them only for the same file, decoder settings,
 //!   preparation, pixels and recipe state; everything else measures.
+//! - They are also written beside the photograph's previews in `.cache`
+//!   (one small file each, rebuildable), so a jump to a photograph edited in
+//!   an earlier session does not measure either. Another build of the app
+//!   or another GPU never takes them ([`maker`]).
 //! - A worker measures the filmstrip neighbours ahead ([`ask`]), once their
 //!   decode is in memory and while the app is quiet, by the same functions
 //!   and from the same base as their first frame.
 
+use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use image::DynamicImage;
 use rawtonic_engine::image_processing::ToneProxyMeasures;
+use rawtonic_gpu::gpu_processing::GpuContext;
+use serde::{Deserialize, Serialize};
 use tauri::Manager;
 
 use crate::app_state::AppState;
@@ -29,20 +36,23 @@ use crate::state::source::LoadedImage;
 const PHOTOS: usize = 64;
 /// Recipe states kept per photograph.
 const STATES: usize = 8;
+/// Measures kept in a photograph's file: its virtual copies, another GPU's.
+const STORED: usize = 24;
 
 /// Which pixels a photograph's measures belong to: its RAW (a virtual copy
-/// shares it), the file's stamp with the decoder settings and variant, and
-/// the AI Denoise it was developed with.
+/// shares it), the file's stamp with the decoder settings and variant, the
+/// AI Denoise it was developed with, and what measured it ([`maker`]).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PhotoIdentity {
     source: String,
     made: ProxyKey,
     ai_denoise: Option<String>,
+    maker: String,
 }
 
 /// The image measured: its preparation (geometry, lens, retouching) and a
 /// sample of its pixels ([`pixel_sample`]).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct MeasuredImage {
     pub preparation_key: u64,
     pub pixels: u64,
@@ -50,6 +60,7 @@ pub(crate) struct MeasuredImage {
     pub of_decode: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Entry {
     image: MeasuredImage,
     /// `rawtonic_gpu::tone_proxy::measures_key`.
@@ -131,6 +142,151 @@ impl ToneMeasures {
     }
 }
 
+/// This build of the app and the GPU it renders with. A changed shader,
+/// search or hash makes other measures without any version to tell: the
+/// app's file stands for all of them. None when it cannot be read.
+pub(crate) fn maker(context: &GpuContext) -> Option<String> {
+    static BUILD: OnceLock<Option<String>> = OnceLock::new();
+    let build = BUILD
+        .get_or_init(|| {
+            let meta = std::fs::metadata(std::env::current_exe().ok()?).ok()?;
+            let made = meta.modified().ok()?;
+            let made = made.duration_since(std::time::UNIX_EPOCH).ok()?;
+            Some(format!(
+                "{} {} {}",
+                env!("CARGO_PKG_VERSION"),
+                meta.len(),
+                made.as_nanos()
+            ))
+        })
+        .as_ref()?;
+    let gpu = context.device.adapter_info();
+    Some(format!(
+        "{build} {} {:?} {}",
+        gpu.name, gpu.backend, gpu.driver_info
+    ))
+}
+
+/// One measurement in a photograph's file. Floats as their bits: a frame
+/// must get exactly what was measured.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Stored {
+    maker: String,
+    made: ProxyKey,
+    ai_denoise: Option<String>,
+    image: MeasuredImage,
+    state: u64,
+    anchors: Option<(u64, u64)>,
+    guard_step: Option<u32>,
+}
+
+impl Stored {
+    fn of(photo: &PhotoIdentity, entry: &Entry) -> Self {
+        Self {
+            maker: photo.maker.clone(),
+            made: photo.made.clone(),
+            ai_denoise: photo.ai_denoise.clone(),
+            image: entry.image,
+            state: entry.state,
+            anchors: entry
+                .measures
+                .anchors
+                .map(|(h, t)| (h.to_bits(), t.to_bits())),
+            guard_step: entry.measures.guard_step.map(f32::to_bits),
+        }
+    }
+
+    fn is_of(&self, photo: &PhotoIdentity) -> bool {
+        self.maker == photo.maker && self.made == photo.made && self.ai_denoise == photo.ai_denoise
+    }
+
+    fn entry(&self) -> Entry {
+        Entry {
+            image: self.image,
+            state: self.state,
+            measures: ToneProxyMeasures {
+                anchors: self
+                    .anchors
+                    .map(|(h, t)| (f64::from_bits(h), f64::from_bits(t))),
+                guard_step: self.guard_step.map(f32::from_bits),
+            },
+        }
+    }
+}
+
+/// What the file at `path` keeps; nothing when it is missing or damaged.
+fn read(path: &Path) -> Vec<Stored> {
+    std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// Puts `entry` of `photo` first in the file at `path`.
+fn write(path: &Path, photo: &PhotoIdentity, entry: &Entry) -> anyhow::Result<()> {
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _one_at_a_time = lock_recover(&WRITING);
+    let new = Stored::of(photo, entry);
+    let mut kept = read(path);
+    if kept.contains(&new) {
+        return Ok(());
+    }
+    kept.retain(|old| !(old.is_of(photo) && old.image == new.image && old.state == new.state));
+    kept.insert(0, new);
+    kept.truncate(STORED);
+    rawtonic_fs::atomic_write(path, serde_json::to_vec(&kept)?)
+}
+
+/// Loads what the file of `photo` keeps of it, unless it is in memory.
+fn load(develop: &DevelopSession, photo: &PhotoIdentity) {
+    let known = |kept: &ToneMeasures| kept.photos.iter().any(|(of, _)| of == photo);
+    if known(&lock_recover(&develop.tone_measures)) {
+        return;
+    }
+    let Some(path) = preview_proxy::tone_measures_path(Path::new(&photo.source)) else {
+        return;
+    };
+    let entries: Vec<Entry> = read(&path)
+        .iter()
+        .filter(|stored| stored.is_of(photo))
+        .take(STATES)
+        .map(Stored::entry)
+        .collect();
+    let mut kept = lock_recover(&develop.tone_measures);
+    if !entries.is_empty() && !known(&kept) {
+        kept.photos.insert(0, (photo.clone(), entries));
+        kept.photos.truncate(PHOTOS);
+    }
+}
+
+/// Keeps `measures` for the photograph's next opening, in memory and, off
+/// this thread, in its file.
+pub(crate) fn remember(
+    develop: &DevelopSession,
+    photo: PhotoIdentity,
+    image: MeasuredImage,
+    state: u64,
+    measures: ToneProxyMeasures,
+) {
+    lock_recover(&develop.tone_measures).remember(&photo, image, state, measures);
+    let Some(path) = preview_proxy::tone_measures_path(Path::new(&photo.source)) else {
+        return;
+    };
+    let entry = Entry {
+        image,
+        state,
+        measures,
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        // Only beside previews: a session gone meanwhile is not made anew.
+        if path.parent().is_some_and(Path::is_dir)
+            && let Err(e) = write(&path, &photo, &entry)
+        {
+            log::debug!("Tone measures not written: {e}");
+        }
+    });
+}
+
 /// Up to 4096 pixels spread over `image` and its size, hashed: the same
 /// decode prepared the same way gives the same, a file replaced within its
 /// stamp's resolution or a decode by another backend does not.
@@ -157,6 +313,7 @@ pub(crate) fn identity(
     develop: &DevelopSession,
     settings: &crate::app_settings::AppSettings,
     loaded: &LoadedImage,
+    maker: &dyn Fn() -> Option<String>,
 ) -> Option<PhotoIdentity> {
     let source = Arc::downgrade(&loaded.image);
     let (path, _) = parse_virtual_path(&loaded.path);
@@ -179,7 +336,9 @@ pub(crate) fn identity(
         source: name.to_string(),
         made: preview_proxy::current_key(&path, settings, variant)?,
         ai_denoise: loaded.ai_denoise.map(|ai| format!("{ai:?}")),
+        maker: maker()?,
     };
+    load(develop, &photo);
     lock_recover(&develop.tone_measures).identified = Some((source, photo.clone()));
     Some(photo)
 }
@@ -317,11 +476,16 @@ fn measure_ahead(app: &tauri::AppHandle, path: &str, wanted: &dyn Fn() -> bool) 
     else {
         return Ahead::NotDecoded;
     };
+    let Some(maker) = maker(&context) else {
+        return Ahead::Done;
+    };
     let photo = PhotoIdentity {
         source: source.to_string(),
         made: made.expect("just made"),
         ai_denoise: None,
+        maker,
     };
+    load(&develop, &photo);
     let loaded = LoadedImage {
         path: path.to_string(),
         image,
@@ -369,7 +533,7 @@ fn measure_ahead(app: &tauri::AppHandle, path: &str, wanted: &dyn Fn() -> bool) 
         wanted,
     ) {
         Ok(measures) => {
-            lock_recover(&develop.tone_measures).remember(&photo, image, state_key, measures);
+            remember(&develop, photo, image, state_key, measures);
             Ahead::Done
         }
         Err(e) if crate::gpu_processing::is_superseded(&e) => Ahead::Interrupted,
@@ -399,6 +563,7 @@ mod tests {
                 engine: 1,
             },
             ai_denoise: None,
+            maker: "build gpu".into(),
         }
     }
 
@@ -427,6 +592,10 @@ mod tests {
             made(|made| made.engine += 1),
             PhotoIdentity {
                 ai_denoise: Some("50".into()),
+                ..here.clone()
+            },
+            PhotoIdentity {
+                maker: "build another gpu".into(),
                 ..here.clone()
             },
         ] {
@@ -462,6 +631,59 @@ mod tests {
         assert_eq!(kept.of_decode(&here, 3, 1), None);
         assert_eq!(kept.exact(&here, &IMAGE, 1), None);
         assert_eq!(kept.exact(&here, &preview, 1), Some(MEASURED));
+    }
+
+    /// A jump to a photograph edited in an earlier session.
+    #[test]
+    fn the_file_gives_a_later_session_the_same_measures_and_no_others() {
+        let folder = tempfile::tempdir().unwrap();
+        let session = folder.path();
+        rawtonic_fs::atomic_write(&session.join("session.json"), "{}").unwrap();
+        let raw = session.join("Capture").join("a.nef");
+        std::fs::create_dir_all(raw.parent().unwrap()).unwrap();
+        let here = photo(&raw.to_string_lossy());
+        let path = preview_proxy::tone_measures_path(&raw).unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        // Not a short decimal: the bits come back.
+        let measures = ToneProxyMeasures {
+            anchors: Some((90.0 + 1.0 / 3.0, 0.1 + 0.2)),
+            guard_step: Some(1.0 / 3.0),
+        };
+        let entry = |state| Entry {
+            image: IMAGE,
+            state,
+            measures,
+        };
+        write(&path, &here, &entry(1)).unwrap();
+        write(&path, &here, &entry(2)).unwrap();
+        write(&path, &here, &entry(1)).unwrap();
+        assert_eq!(read(&path).len(), 2);
+        let later = |photo: &PhotoIdentity, state| {
+            let develop = DevelopSession::default();
+            load(&develop, photo);
+            lock_recover(&develop.tone_measures).exact(photo, &IMAGE, state)
+        };
+        assert_eq!(later(&here, 1), Some(measures));
+        assert_eq!(later(&here, 2), Some(measures));
+        assert_eq!(later(&here, 3), None, "another recipe state");
+        let mut replaced = here.clone();
+        replaced.made.modified_ns += 1;
+        let updated = PhotoIdentity {
+            maker: "new build gpu".into(),
+            ..here.clone()
+        };
+        for other in [replaced, updated] {
+            assert_eq!(later(&other, 1), None, "{other:?}");
+        }
+        for state in 0..STORED as u64 + 3 {
+            write(&path, &here, &entry(state)).unwrap();
+        }
+        assert_eq!(read(&path).len(), STORED);
+        // Damaged: measured again, then written anew.
+        std::fs::write(&path, b"{").unwrap();
+        assert_eq!(later(&here, 1), None);
+        write(&path, &here, &entry(1)).unwrap();
+        assert_eq!(later(&here, 1), Some(measures));
     }
 
     #[test]

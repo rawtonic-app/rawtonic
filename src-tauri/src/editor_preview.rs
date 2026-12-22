@@ -3543,11 +3543,7 @@ impl SettledMeasureJob {
             }
         };
         if let (Some((image, photo)), Some(measures)) = (remember, measures) {
-            develop
-                .tone_measures
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remember(&photo, image, key, measures);
+            crate::tone_measures::remember(&develop, photo, image, key, measures);
         }
         // Another photo or preparation: nothing to store or show again.
         let waiting = Self::with_cache(&develop, &base, preparation_key, |cache| {
@@ -3805,16 +3801,8 @@ fn ensure_preview_tone_proxy(
     .proxy_images = Some(images);
     drop(guard);
     if let Some(by) = remember {
-        develop
-            .tone_measures
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remember(
-                &by.photo,
-                by.image(base_image, preparation_key),
-                key,
-                measures,
-            );
+        let image = by.image(base_image, preparation_key);
+        crate::tone_measures::remember(develop, by.photo, image, key, measures);
     }
     adjustments.uniforms.set_tone_proxy(measures);
     Ok(None)
@@ -4337,7 +4325,8 @@ fn process_preview_job(
         &mut final_adjustments,
         &settled_refresh,
         &|| {
-            let photo = crate::tone_measures::identity(develop, settings, &loaded_image)?;
+            let maker = || crate::tone_measures::maker(context);
+            let photo = crate::tone_measures::identity(develop, settings, &loaded_image, &maker)?;
             let decode_key =
                 if recipe_has_no_base_image_transform(&adjustments_clone, loaded_image.is_raw) {
                     0
@@ -7346,7 +7335,10 @@ mod tone_proxy_drag_tests {
                 measures: None,
             };
             RememberedPhoto {
-                photo: crate::tone_measures::identity(&develop, &settings, &loaded).unwrap(),
+                photo: crate::tone_measures::identity(&develop, &settings, &loaded, &|| {
+                    Some("build gpu".into())
+                })
+                .unwrap(),
                 of_decode: !interim,
                 interim,
             }
