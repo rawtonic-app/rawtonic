@@ -189,16 +189,18 @@ jobs:
 
   # Unsharded, the artefact gate's three tests ran for 93 min on this runner
   # image's software Vulkan with the test binaries already built (run
-  # 50391099774, 2026-12-18); each job measures a share of the grid's charts
+  # 50391099774, 2026-12-18). Since tone version 30 it takes much longer (about
+  # 12 min per chart measured with the export ceiling lifted, run 51011270664);
+  # each job measures a share of the grid's 30 charts
   # (scripts/artefact_gate.sh I/N, N = the matrix's size).
   artefacts:
     if: ${{ github.event_name != 'pull_request' && !inputs.windows_only && !inputs.windows_app_only }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - name: Free disk space
         run: |
