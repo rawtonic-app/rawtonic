@@ -2991,11 +2991,89 @@ pub(crate) struct ToneProxySessionCache {
     preparation_key: u64,
     proxy_images: rawtonic_gpu::tone_proxy::ProxyImages,
     entries: Vec<(u64, rawtonic_engine::image_processing::ToneProxyMeasures)>,
-    /// The recipe state measured in the background for settled frames
-    /// ([`SettledMeasure`]) and how each of them is shown again
-    /// once its measures are in; its other frames start no second
-    /// measurement.
-    pending: Option<(u64, Vec<Resubmit>)>,
+    /// The measurement running in the background for settled frames.
+    pending: Option<PendingMeasure>,
+}
+
+/// The recipe state measured in the background for settled frames
+/// ([`SettledMeasure`]) and how each of them is shown again once its
+/// measures are in; its other frames start no second measurement.
+struct PendingMeasure {
+    key: u64,
+    /// The photo load (`load_image_generation`) of its frames: the photo
+    /// opened again waits for no measurement of the load before, which ends.
+    load: usize,
+    /// The measurement itself: a later one of the same state is another.
+    token: Arc<()>,
+    frames: Vec<Resubmit>,
+}
+
+impl ToneProxySessionCache {
+    /// Has a settled frame wait for the measures of `key`; the token of the
+    /// measurement to start when none of this state and photo load runs. It
+    /// replaces one of another state, which then ends.
+    fn wait_for(&mut self, key: u64, load: usize, frame: Resubmit) -> Option<Arc<()>> {
+        if let Some(pending) = &mut self.pending
+            && pending.key == key
+            && pending.load == load
+        {
+            pending.frames.push(frame);
+            return None;
+        }
+        let token = Arc::new(());
+        self.pending = Some(PendingMeasure {
+            key,
+            load,
+            token: Arc::clone(&token),
+            frames: vec![frame],
+        });
+        Some(token)
+    }
+
+    /// A newer frame of the state `key` (None: it needs no measures) ends
+    /// the measurement it needs no more, rather than leave it to hold the
+    /// processor: a drag any, since the settled frames before it are never
+    /// shown again and its release starts one of its own; a settled frame,
+    /// if it is the one on display (`shown`), that of another state.
+    fn show(&mut self, key: Option<u64>, is_interactive: bool, shown: impl FnOnce() -> bool) {
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|pending| is_interactive || (Some(pending.key) != key && shown()))
+        {
+            self.pending = None;
+        }
+    }
+
+    /// Whether settled frames still wait for the measurement `token`.
+    fn waits_for(&self, token: &Arc<()>) -> bool {
+        self.pending
+            .as_ref()
+            .is_some_and(|pending| Arc::ptr_eq(&pending.token, token))
+    }
+
+    /// Stores the measures of `key`, or notes that the measurement `token`
+    /// failed (None); the frames to show again.
+    fn finish(
+        &mut self,
+        key: u64,
+        token: &Arc<()>,
+        measures: Option<rawtonic_engine::image_processing::ToneProxyMeasures>,
+    ) -> Vec<Resubmit> {
+        let Some(measures) = measures else {
+            // The frames keep the drag's measures; the next settled frame
+            // of this state measures again.
+            if self.waits_for(token) {
+                self.pending = None;
+            }
+            return Vec::new();
+        };
+        rawtonic_gpu::tone_proxy::insert_entry(&mut self.entries, key, measures);
+        // Also the frames of a later measurement of the same state.
+        self.pending
+            .take_if(|pending| pending.key == key)
+            .map_or_else(Vec::new, |pending| pending.frames)
+    }
 }
 
 /// Resubmits a settled native frame's request (it checks that the request
@@ -3006,6 +3084,7 @@ type Resubmit = Box<dyn FnOnce() + Send + 'static>;
 /// are in the cache (see [`ensure_preview_tone_proxy`]).
 pub(crate) struct SettledRefresh {
     app: tauri::AppHandle,
+    load: usize,
     resubmit: Resubmit,
 }
 
@@ -3027,7 +3106,9 @@ fn settled_stand_in(
 /// when this is dropped: after the frame that shows the drag's measures
 /// meanwhile, so that frame does not wait for its probe renders on the
 /// processor. Its thread stores the measures and shows the settled frames
-/// waiting for them again (`ToneProxySessionCache::pending`).
+/// waiting for them again (`ToneProxySessionCache::pending`). It ends early
+/// once none does: a drag began, a later settled state took its place or
+/// another photo loads.
 pub(crate) struct SettledMeasure(Option<SettledMeasureJob>);
 
 struct SettledMeasureJob {
@@ -3036,6 +3117,8 @@ struct SettledMeasureJob {
     base: std::sync::Weak<DynamicImage>,
     preparation_key: u64,
     key: u64,
+    load: usize,
+    token: Arc<()>,
     images: rawtonic_gpu::tone_proxy::ProxyImages,
     adjustments: rawtonic_engine::image_processing::PreparedAdjustments,
 }
@@ -3049,31 +3132,31 @@ impl Drop for SettledMeasure {
 }
 
 impl SettledMeasureJob {
-    /// Pending entry of `key` in the open photo's cache, if still there.
-    fn with_cache(
+    /// `work` on the cache of the measured photo and preparation, if it is
+    /// still the open one.
+    fn with_cache<T>(
         develop: &DevelopSession,
         base: &std::sync::Weak<DynamicImage>,
         preparation_key: u64,
-        work: impl FnOnce(&mut ToneProxySessionCache),
-    ) {
+        work: impl FnOnce(&mut ToneProxySessionCache) -> T,
+    ) -> Option<T> {
         let mut guard = develop
             .tone_proxy_cache
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        if let Some(cache) = guard
+        guard
             .as_mut()
             .filter(|cache| cache.preparation_key == preparation_key && cache.base.ptr_eq(base))
-        {
-            work(cache);
-        }
+            .map(work)
     }
 
     fn start(self) {
-        let (app, base, preparation_key, key) = (
+        let (app, base, preparation_key, key, token) = (
             self.app.clone(),
             self.base.clone(),
             self.preparation_key,
             self.key,
+            Arc::clone(&self.token),
         );
         let spawned = std::thread::Builder::new()
             .name("tone-proxy-measure".into())
@@ -3084,13 +3167,7 @@ impl SettledMeasureJob {
             log::warn!("Tone proxy measures of a settled frame could not start: {e}");
             let develop = app.state::<DevelopSession>();
             Self::with_cache(&develop, &base, preparation_key, |cache| {
-                if cache
-                    .pending
-                    .as_ref()
-                    .is_some_and(|(pending, _)| *pending == key)
-                {
-                    cache.pending = None;
-                }
+                cache.finish(key, &token, None)
             });
         }
     }
@@ -3102,42 +3179,44 @@ impl SettledMeasureJob {
             base,
             preparation_key,
             key,
+            load,
+            token,
             images,
             adjustments,
         } = self;
         #[cfg(feature = "performance-profiling")]
         let _stage = crate::performance::PerformanceStage::new("tone_proxy_settled_measure");
         let gpu = app.state::<crate::state::gpu::GpuState>();
-        let measured = gpu_processing::measure_tone_proxy_for_image(
+        let develop = app.state::<DevelopSession>();
+        let loads = Arc::clone(&app.state::<AppState>().source.load_image_generation);
+        let measured = gpu_processing::measure_tone_proxy_while(
             &context,
             &gpu.processor,
             &images,
             &adjustments,
             "apply_adjustments",
+            &|| {
+                loads.load(Ordering::SeqCst) == load
+                    && Self::with_cache(&develop, &base, preparation_key, |cache| {
+                        cache.waits_for(&token)
+                    }) == Some(true)
+            },
         );
-        let develop = app.state::<DevelopSession>();
-        let mut waiting = Vec::new();
+        let measures = match measured {
+            Ok(measures) => Some(measures),
+            // Nobody waits for it: the later state's own measurement shows
+            // its frames, a photo opened again starts a new one.
+            Err(e) if gpu_processing::is_superseded(&e) => return,
+            Err(e) => {
+                log::warn!("Tone proxy measures of a settled frame failed: {e}");
+                None
+            }
+        };
         // Another photo or preparation: nothing to store or show again.
-        Self::with_cache(&develop, &base, preparation_key, |cache| {
-            // A later state may have replaced the pending one: its own
-            // measurement shows its frames.
-            match cache.pending.take() {
-                Some((pending, frames)) if pending == key => waiting = frames,
-                other => cache.pending = other,
-            }
-            match &measured {
-                Ok(measures) => {
-                    rawtonic_gpu::tone_proxy::insert_entry(&mut cache.entries, key, *measures);
-                }
-                // The frames keep the drag's measures; the next settled
-                // frame of this state measures again.
-                Err(e) => {
-                    log::warn!("Tone proxy measures of a settled frame failed: {e}");
-                    waiting.clear();
-                }
-            }
+        let waiting = Self::with_cache(&develop, &base, preparation_key, |cache| {
+            cache.finish(key, &token, measures)
         });
-        for resubmit in waiting {
+        for resubmit in waiting.into_iter().flatten() {
             resubmit();
         }
     }
@@ -3179,10 +3258,19 @@ fn ensure_preview_tone_proxy(
     adjustments: &mut rawtonic_engine::image_processing::PreparedAdjustments,
     refresh: &dyn Fn() -> Option<SettledRefresh>,
 ) -> Result<Option<SettledMeasure>, CommandError> {
-    if !rawtonic_gpu::tone_proxy::needs_proxy(&adjustments.uniforms) {
-        return Ok(None);
+    let key = rawtonic_gpu::tone_proxy::needs_proxy(&adjustments.uniforms)
+        .then(|| rawtonic_gpu::tone_proxy::measures_key(adjustments));
+    if let Some(cache) = develop
+        .tone_proxy_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_mut()
+    {
+        cache.show(key, is_interactive, || refresh().is_some());
     }
-    let key = rawtonic_gpu::tone_proxy::measures_key(adjustments);
+    let Some(key) = key else {
+        return Ok(None);
+    };
     let wants_guard = rawtonic_gpu::tone_proxy::needs_guard(&adjustments.uniforms);
     let wants_anchors = adjustments.uniforms.needs_whites_blacks_anchors();
     let base_weak = Arc::downgrade(base_image);
@@ -3220,33 +3308,28 @@ fn ensure_preview_tone_proxy(
                         settled_stand_in(&cache.entries, wants_guard, wants_anchors)
                     && let Some(refresh) = refresh()
                 {
-                    let SettledRefresh { app, resubmit } = refresh;
-                    match &mut cache.pending {
-                        // Measured in the background already: shown again
-                        // with the others waiting for it.
-                        Some((pending, waiting)) if *pending == key => {
-                            waiting.push(resubmit);
-                            adjustments.uniforms.set_tone_proxy(stand_in);
-                            return Ok(None);
-                        }
-                        _ => {
-                            let measure = SettledMeasure(Some(SettledMeasureJob {
-                                app,
-                                context: context.clone(),
-                                base: base_weak.clone(),
-                                preparation_key,
-                                key,
-                                images: rawtonic_gpu::tone_proxy::ProxyImages {
-                                    tone: Arc::clone(&images.tone),
-                                    guard: images.guard.clone(),
-                                },
-                                adjustments: adjustments.clone(),
-                            }));
-                            cache.pending = Some((key, vec![resubmit]));
-                            adjustments.uniforms.set_tone_proxy(stand_in);
-                            return Ok(Some(measure));
-                        }
-                    }
+                    let SettledRefresh {
+                        app,
+                        load,
+                        resubmit,
+                    } = refresh;
+                    // None: measured in the background already, shown again
+                    // with the others waiting for it.
+                    let measure = cache.wait_for(key, load, resubmit).map(|token| {
+                        SettledMeasure(Some(SettledMeasureJob {
+                            app,
+                            context: context.clone(),
+                            base: base_weak.clone(),
+                            preparation_key,
+                            key,
+                            load,
+                            token,
+                            images,
+                            adjustments: adjustments.clone(),
+                        }))
+                    });
+                    adjustments.uniforms.set_tone_proxy(stand_in);
+                    return Ok(measure);
                 }
                 Some(images)
             }
@@ -3781,6 +3864,7 @@ fn process_preview_job(
             let channel = active_waveform_channel.map(str::to_owned);
             SettledRefresh {
                 app: app.clone(),
+                load,
                 resubmit: Box::new(move || {
                     let state = retry_app.state::<AppState>();
                     // Never replay an old edit over a newer edit or a new photo.
@@ -6518,8 +6602,9 @@ mod preview_error_tests {
 
 #[cfg(test)]
 mod tone_proxy_drag_tests {
-    use super::{drag_measures, settled_stand_in};
+    use super::{ToneProxySessionCache, drag_measures, settled_stand_in};
     use rawtonic_engine::image_processing::ToneProxyMeasures;
+    use std::sync::{Arc, Mutex};
 
     #[test]
     fn a_drag_frame_takes_the_latest_anchors_and_guard_step() {
@@ -6578,6 +6663,129 @@ mod tone_proxy_drag_tests {
             Some(guard_only[0].1)
         );
         assert_eq!(settled_stand_in(&[], true, false), None);
+    }
+
+    const MEASURED: ToneProxyMeasures = ToneProxyMeasures {
+        anchors: Some((90.0, 1.0)),
+        guard_step: Some(0.5),
+    };
+
+    fn cache() -> ToneProxySessionCache {
+        let image = image::DynamicImage::new_rgb32f(4, 4);
+        ToneProxySessionCache {
+            base: std::sync::Weak::new(),
+            preparation_key: 0,
+            proxy_images: rawtonic_gpu::tone_proxy::ProxyImages::of(&image, false),
+            entries: Vec::new(),
+            pending: None,
+        }
+    }
+
+    /// A settled frame that notes its name in `shown` when shown again.
+    fn frame(shown: &Arc<Mutex<Vec<&'static str>>>, name: &'static str) -> super::Resubmit {
+        let shown = Arc::clone(shown);
+        Box::new(move || shown.lock().unwrap().push(name))
+    }
+
+    #[test]
+    fn a_later_settled_state_ends_the_measurement_before_it() {
+        let shown = Arc::default();
+        let mut cache = cache();
+        let a = cache.wait_for(1, 7, frame(&shown, "a")).unwrap();
+        assert!(cache.waits_for(&a));
+        // Another frame of the same state starts no second measurement.
+        assert!(cache.wait_for(1, 7, frame(&shown, "a2")).is_none());
+        let b = cache.wait_for(2, 7, frame(&shown, "b")).unwrap();
+        assert!(!cache.waits_for(&a), "nobody waits for the first state");
+        // It failed or was past its last check: the later state still waits.
+        assert!(cache.finish(1, &a, None).is_empty());
+        assert!(cache.finish(1, &a, Some(MEASURED)).is_empty());
+        assert!(cache.waits_for(&b));
+        for resubmit in cache.finish(2, &b, Some(MEASURED)) {
+            resubmit();
+        }
+        assert_eq!(*shown.lock().unwrap(), ["b"]);
+        assert!(cache.pending.is_none());
+    }
+
+    #[test]
+    fn a_return_to_a_state_whose_measurement_ended_early_is_shown_again() {
+        let shown = Arc::default();
+        let mut cache = cache();
+        let first = cache.wait_for(1, 7, frame(&shown, "first")).unwrap();
+        let _b = cache.wait_for(2, 7, frame(&shown, "b")).unwrap();
+        // Back at the first state: its measurement may have ended already.
+        let again = cache.wait_for(1, 7, frame(&shown, "again")).unwrap();
+        assert!(!cache.waits_for(&first));
+        assert!(cache.waits_for(&again));
+        // The first one failing late takes no frame from the second.
+        assert!(cache.finish(1, &first, None).is_empty());
+        assert!(cache.waits_for(&again));
+        for resubmit in cache.finish(1, &again, Some(MEASURED)) {
+            resubmit();
+        }
+        assert_eq!(*shown.lock().unwrap(), ["again"]);
+    }
+
+    #[test]
+    fn the_first_measurement_of_a_state_serves_a_return_to_it() {
+        let shown = Arc::default();
+        let mut cache = cache();
+        let first = cache.wait_for(1, 7, frame(&shown, "first")).unwrap();
+        cache.wait_for(2, 7, frame(&shown, "b")).unwrap();
+        let again = cache.wait_for(1, 7, frame(&shown, "again")).unwrap();
+        for resubmit in cache.finish(1, &first, Some(MEASURED)) {
+            resubmit();
+        }
+        assert_eq!(*shown.lock().unwrap(), ["again"]);
+        assert!(!cache.waits_for(&again), "nothing left to measure");
+    }
+
+    #[test]
+    fn a_drag_ends_the_measurement_and_its_release_starts_one() {
+        let shown = Arc::default();
+        let mut cache = cache();
+        let before = cache.wait_for(1, 7, frame(&shown, "before")).unwrap();
+        // Also with the state's own key, or a state without measures.
+        cache.show(Some(1), true, || false);
+        assert!(!cache.waits_for(&before));
+        // Released on the state the drag began at.
+        let release = cache.wait_for(1, 7, frame(&shown, "release")).unwrap();
+        assert!(cache.waits_for(&release));
+        for resubmit in cache.finish(1, &release, Some(MEASURED)) {
+            resubmit();
+        }
+        assert_eq!(*shown.lock().unwrap(), ["release"]);
+    }
+
+    #[test]
+    fn a_settled_frame_on_display_ends_the_measurement_of_another_state() {
+        let shown = Arc::default();
+        // At a state already measured, and at one that needs no measures.
+        for key in [Some(2), None] {
+            let mut cache = cache();
+            let left = cache.wait_for(1, 7, frame(&shown, "left")).unwrap();
+            cache.show(Some(1), false, || true);
+            assert!(cache.waits_for(&left), "its own state: still wanted");
+            cache.show(key, false, || false);
+            assert!(cache.waits_for(&left), "not the frame on display");
+            cache.show(key, false, || true);
+            assert!(!cache.waits_for(&left));
+            // Back again: measured anew.
+            assert!(cache.wait_for(1, 7, frame(&shown, "back")).is_some());
+        }
+    }
+
+    #[test]
+    fn a_photo_opened_again_waits_for_no_measurement_of_its_last_load() {
+        let shown = Arc::default();
+        let mut cache = cache();
+        // Its measurement ends once another photo loads and leaves the
+        // entry behind.
+        let left = cache.wait_for(1, 7, frame(&shown, "left")).unwrap();
+        let back = cache.wait_for(1, 9, frame(&shown, "back"));
+        assert!(back.is_some_and(|back| cache.waits_for(&back)));
+        assert!(!cache.waits_for(&left));
     }
 }
 
