@@ -44,6 +44,8 @@ For 100% preview checks, compare the device-pixel width of the displayed crop wi
 
 On macOS the native display draws click zooms itself: the webview sends the end placement once with `zoom`, and any later placement stops the motion. Its own frames then only move the overlays. Code that moves the photograph on screen calls `gpu_submit::display_moved()`, so render threads keep their GPU queue short meanwhile. Work submitted while the display is locked uses `gpu_submit::submit_at_once`, never `submit`, which may wait. Judge smoothness by screen recordings or the drawables' presented times: `display_present` logs the hand-over and showed even frames while the screen stood still.
 
+Geometry, lens, crop and retouching controls make a new preview base, on a drag for every frame. A cache of anything measured on the photo must not measure again for each base before the frame shows: the tone proxy (`cached_tone_proxy` in `src-tauri/src/editor_preview.rs`) takes the measures of the base before for the drag and the first settled frame and measures the new one in the background. Whose measures may stand in is decided by `ToneProxyPhoto` (path, load, decode, negative), never by the recipe key alone. When timing sliders, include one of these controls: the tone sliders keep their base and do not show such a cost.
+
 ## Tone and wide blurs
 
 The photo gate exercises the wide colour grid through Dehaze and Clarity with Dehaze. Check Glow separately on full-size images. The grid starts at radius 64 (short side above 1701 px). `wide_colour_grid_matches_export` covers cached preview changes and `clarity_version_4_windows_match_whole_renders` checks windows with unaligned origins.
