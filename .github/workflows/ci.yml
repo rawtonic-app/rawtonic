@@ -1,7 +1,11 @@
 # Quality gates on Linux after every merge into main (and on demand), and the
-# core tests and desktop compile check on Windows. Before a merge the Linux gates run
-# locally: scripts/check.sh (which also runs shellcheck when installed). macOS
-# is checked there.
+# core tests and desktop compile check on Windows. Pull requests run the Linux
+# format and clippy job and the Windows desktop compile check. Before a merge
+# the Linux gates run locally: scripts/check.sh (which also runs shellcheck when
+# installed). macOS is checked there.
+#
+# The Linux gates are parallel jobs; `verify` is green only when all of them
+# succeeded. A new Linux job belongs in its `needs` and its count.
 name: Quality gates
 on:
   push:
@@ -9,26 +13,31 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - '**/*.rs'
+      - '**/*.wgsl'
       - '**/Cargo.toml'
       - Cargo.lock
+      - '.cargo/**'
+      - 'vendor/**'
       - 'src-tauri/**'
       - .github/workflows/ci.yml
       - rust-toolchain.toml
   workflow_dispatch:
     inputs:
       windows_only:
-        description: Run only the Windows core job (for a branch under test)
+        description: Run only the Windows core jobs (for a branch under test)
         type: boolean
         default: false
       windows_app_only:
         description: Run only the Windows desktop compile check
         type: boolean
         default: false
-# Merges come in bursts; each run checks the whole of main, so a newer push
-# makes the older run redundant (every merge already passed scripts/check.sh).
+# A newer push to a pull request or branch makes the older run redundant. On
+# main a running run always finishes: merges come in bursts and would otherwise
+# cancel every full run. A newer push only replaces the run still waiting.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ inputs.windows_only }}-${{ inputs.windows_app_only }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
@@ -36,10 +45,94 @@ env:
   # filled the runner's disk while linking; CI needs no debugger symbols.
   CARGO_PROFILE_DEV_DEBUG: "0"
 jobs:
-  verify:
+  # Also on pull requests: code that only Linux compiles (or does not use).
+  lint:
+    if: ${{ !inputs.windows_only && !inputs.windows_app_only }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.1
+          components: rustfmt, clippy
+      - run: cargo fmt --all --check
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux-lint
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Linux native dependencies
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libssl-dev librsvg2-dev patchelf libxdo-dev cmake nasm libgphoto2-dev
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The tether helper with camera support (links libgphoto2, ADR 0012).
+      - run: cargo clippy -p rawtonic-tether --all-targets --locked --features gphoto2 -- -D warnings
+
+  # Licences, dependencies, layering and the ship.sh test.
+  gates:
     if: ${{ github.event_name != 'pull_request' && !inputs.windows_only && !inputs.windows_app_only }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 240
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.1
+      # cargo-deny as a binary on the pinned toolchain: the Docker action
+      # installs the toolchain again and ran out of disk after the build.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny@0.20.2
+      - run: cargo deny check licenses bans sources
+      # Vulnerabilities and unsound crates fail; unmaintained ones warn here and
+      # fail in advisories.yml and the release workflows (ADR 0005).
+      - run: cargo deny check -W unmaintained advisories
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-shear@1.14.0
+      - run: cargo shear
+      - run: npm ci
+      - name: Notices shipped with the app
+        run: |
+          cmp THIRD_PARTY_NOTICES.md src-tauri/resources/licenses/THIRD_PARTY_NOTICES.md
+          cmp licenses/Adobe-DNG-Specification-Patent-License.txt src-tauri/resources/licenses/Adobe-DNG-Specification-Patent-License.txt
+          python3 scripts/third_party_licenses.py --check
+      - run: scripts/check_layering.sh
+      - run: sh scripts/ship_test.sh
+
+  frontend:
+    if: ${{ github.event_name != 'pull_request' && !inputs.windows_only && !inputs.windows_app_only }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run i18n:check
+      # Every UI state renders without crashing in Chromium (UISH1). The layout findings gate is
+      # scripts/check.sh: its baseline is made on macOS, whose fonts differ from this runner's.
+      - run: npx playwright-core install --with-deps chromium-headless-shell
+      - run: npm run ui:shots -- --selftest
+      - run: npm run ui:shots -- --size 1013x607 --lang en --no-gate
+      - run: npm run build
+      # The contribution relay (services/relay, ADR 0017).
+      - run: npm ci --prefix services/relay --no-audit --no-fund
+      - run: npm --prefix services/relay run typecheck
+      - run: npm --prefix services/relay test
+
+  test:
+    if: ${{ github.event_name != 'pull_request' && !inputs.windows_only && !inputs.windows_app_only }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
     steps:
       # The runner image's preinstalled SDKs we do not use, ~30 GB.
       - name: Free disk space
@@ -55,49 +148,22 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.98.1
-          components: rustfmt, clippy
+      # The artefact jobs build the same test binaries and only restore this.
       - uses: Swatinem/rust-cache@v2
-      # cargo-deny as a binary on the pinned toolchain: the Docker action
-      # installs the toolchain again and ran out of disk after the build.
-      - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-deny@0.20.2
-      - run: cargo deny check licenses bans sources
-      # Vulnerabilities and unsound crates fail; unmaintained ones warn here and
-      # fail in advisories.yml and the release workflows (ADR 0005).
-      - run: cargo deny check -W unmaintained advisories
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-shear@1.14.0
-      - run: cargo shear
+          shared-key: verify
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Linux native dependencies
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libssl-dev librsvg2-dev patchelf libxdo-dev cmake nasm libgphoto2-dev mesa-vulkan-drivers
       - run: npm ci
-      - name: Notices shipped with the app
-        run: |
-          cmp THIRD_PARTY_NOTICES.md src-tauri/resources/licenses/THIRD_PARTY_NOTICES.md
-          cmp licenses/Adobe-DNG-Specification-Patent-License.txt src-tauri/resources/licenses/Adobe-DNG-Specification-Patent-License.txt
-          python3 scripts/third_party_licenses.py --check
-      - run: npm run typecheck
-      - run: npm run lint
-      - run: npm test
-      - run: npm run i18n:check
-      # Every UI state renders without crashing in Chromium (UISH1). The layout findings gate is
-      # scripts/check.sh: its baseline is made on macOS, whose fonts differ from this runner's.
-      - run: npx playwright-core install --with-deps chromium-headless-shell
-      - run: npm run ui:shots -- --selftest
-      - run: npm run ui:shots -- --size 1013x607 --lang en --no-gate
       - run: npm run build
-      # The contribution relay (services/relay, ADR 0017).
-      - run: npm ci --prefix services/relay --no-audit --no-fund
-      - run: npm --prefix services/relay run typecheck
-      - run: npm --prefix services/relay test
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      # The tether helper with camera support (links libgphoto2, ADR 0012).
-      - run: cargo clippy -p rawtonic-tether --all-targets --locked --features gphoto2 -- -D warnings
-      - run: scripts/check_layering.sh
       - name: Run workspace tests
+        env:
+          # One software-GPU shader compile at a time, and no compiles ahead of
+          # use. Without this a new processor compiles the start pipelines in
+          # parallel, which used all of the runner's 16 GB and swap (CIMEM1).
+          RAWTONIC_GPU_COMPILE_CONCURRENCY: "1"
+          LP_NUM_THREADS: "4"
         run: |
           # Record resource pressure while the tests run in case the runner stops
           # before the final diagnostic step.
@@ -115,7 +181,48 @@ jobs:
           trap 'kill -- -"$sampler" 2>/dev/null || true; wait "$sampler" 2>/dev/null || true' EXIT
           # Serialize heavy software-GPU tests. A flag keeps the limit out of
           # child test processes, where it can change the libtest output format.
-          cargo test --workspace --locked -- --test-threads 1
+          # --no-fail-fast: one run names every failing test binary.
+          cargo test --workspace --locked --no-fail-fast -- --test-threads 1
+      - if: always()
+        name: Final disk usage
+        run: df -h /
+
+  # Unsharded, the artefact gate's three tests ran for 93 min on this runner
+  # image's software Vulkan with the test binaries already built (run
+  # 50391099774, 2026-12-18). Since tone version 30 it takes much longer (about
+  # 12 min per chart measured with the export ceiling lifted, run 51011270664);
+  # each job measures a share of the grid's 30 charts
+  # (scripts/artefact_gate.sh I/N, N = the matrix's size).
+  artefacts:
+    if: ${{ github.event_name != 'pull_request' && !inputs.windows_only && !inputs.windows_app_only }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /usr/local/share/boost /opt/hostedtoolcache/CodeQL /usr/share/swift
+          df -h /
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: verify
+          save-if: false
+      - name: Linux native dependencies
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libssl-dev librsvg2-dev patchelf libxdo-dev cmake nasm libgphoto2-dev mesa-vulkan-drivers
+      - run: npm ci
+      - run: npm run build
       - name: Render artefact charts (software Vulkan)
         env:
           WGPU_BACKEND: vulkan
@@ -124,11 +231,26 @@ jobs:
           RUST_TEST_THREADS: "1"
           RAWTONIC_GPU_COMPILE_CONCURRENCY: "1"
           LP_NUM_THREADS: "4"
-        run: scripts/artefact_gate.sh
-      - run: sh scripts/ship_test.sh
+        run: scripts/artefact_gate.sh ${{ matrix.shard }}/${{ strategy.job-total }}
       - if: always()
         name: Final disk usage
         run: df -h /
+
+  # Green only when every Linux part succeeded: a failed, cancelled or skipped
+  # part makes it red.
+  verify:
+    needs: [lint, gates, frontend, test, artefacts]
+    if: ${{ always() && github.event_name != 'pull_request' && !inputs.windows_only && !inputs.windows_app_only }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every part succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$NEEDS" | jq -e '[.[].result] | length == 5 and all(. == "success")' >/dev/null
+
   # The file-safety and core crates on Windows (G77): rename over existing or
   # open files, sharing violations, read-only attributes, reserved names, long
   # paths and the recycle bin behave differently there.
@@ -151,7 +273,8 @@ jobs:
           rustc --version
       - uses: Swatinem/rust-cache@v2
         with:
-          key: windows-core
+          shared-key: windows-core-windows-core
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest@0.9.104
@@ -162,6 +285,27 @@ jobs:
           -p rawtonic-metadata -p rawtonic-naming -p rawtonic-contribute -p rawtonic-interop
           -p rawtonic-merge -p rawtonic-cli -p rawtonic-tether -p rawtonic-recipe
           -p rawtonic-runtime -p rawtonic-rawdecode -p rawtonic-engine -p rawtonic-onnx
+
+  # Beside windows-core: the doc tests build apart from the tests anyway.
+  windows-doc:
+    if: ${{ github.event_name != 'pull_request' && !inputs.windows_app_only }}
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --no-self-update
+          rustc --version
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-core-windows-core
+          save-if: false
       - name: Doc tests
         run: >-
           cargo test --locked --doc
