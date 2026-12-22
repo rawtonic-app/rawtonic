@@ -16763,6 +16763,30 @@ fn tone_proxy_probe_variants_compiled_apart_are_the_renders_own() {
         let apart =
             measure_tone_proxy_for_image(&context, &slot, &images, &adjustments, "test").unwrap();
         assert_eq!(apart, measured, "{recipe}");
+        // Nobody waits any more: it ends at any of its checks, asks no
+        // further one, and the next measurement finds the processor as if
+        // nothing had run.
+        let asked = std::cell::Cell::new(0);
+        for ends_at in 1.. {
+            asked.set(0);
+            let ended =
+                measure_tone_proxy_while(&context, &slot, &images, &adjustments, "test", &|| {
+                    asked.set(asked.get() + 1);
+                    asked.get() < ends_at
+                });
+            match ended {
+                Err(e) => {
+                    assert!(is_superseded(&e), "{recipe}: {e}");
+                    assert_eq!(asked.get(), ends_at, "{recipe}");
+                }
+                Ok(measures) => {
+                    assert_eq!(measures, measured, "{recipe}");
+                    // Before, after the compiles, on the processor, before the search.
+                    assert!(ends_at > 4, "{recipe}: {ends_at}");
+                    break;
+                }
+            }
+        }
     }
 }
 

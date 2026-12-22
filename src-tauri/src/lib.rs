@@ -145,6 +145,8 @@ mod window_limits;
 mod window_menu;
 mod window_state;
 mod xmp_review;
+#[cfg(target_os = "macos")]
+mod zoom_motion;
 
 // Engine layers extracted from this crate (ADR 0009). Re-exported under
 // their former module names so `crate::<module>` paths keep resolving.

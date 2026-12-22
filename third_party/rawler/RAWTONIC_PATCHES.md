@@ -852,6 +852,28 @@ writes DNG only for merges), and the RAF orientation turn for S2Pro/GX680
   of these files change too; the app's `ENGINE_VERSION` 67 renews their
   cached previews and thumbnails.
 
+## Sony YCbCr raws: gains in the samples from tag 0x7039 (2026-12-21, SONYMS1)
+
+- `src/tags.rs` (`SonyBakedWhiteBalance`), `src/decoders/arw.rs`
+  (`baked_white_balance`, `ycbcr_camera_rgb_scale`): the raw IFD of the YCbCr
+  raws has tag 0x7039, three rationals of the as-shot multiplier over the gain
+  the camera multiplied into the samples. The two differ in part of the files
+  (raw.pixls.us ILCE-9M3, ILCE-7CR, ILME-FX2: up to 7 % per channel). The
+  decoder divided the as-shot multipliers out of the samples, which left that
+  difference as a colour cast. It now divides out the denominators, relative
+  to green, and keeps the as-shot multipliers as the white balance. Against
+  the full-size file of the same scene the grey a*/b* error went from
+  -1.7 / -2.4 to +0.4 / +0.4 (ILCE-9M3 M) and from +0.7 / +2.2 to
+  +0.2 / -0.7 (ILCE-7CR M).
+- Files without a usable tag are decoded as before, and so are files whose
+  gains equal the as-shot multipliers. Bayer files do not reach this code.
+- RAWmakase pull request 1623 (MIT) described the meaning of the denominators;
+  no code or constants were taken from it.
+- Unit tests `ycbcr_baked_gains_are_the_denominators_relative_to_green`,
+  `ycbcr_samples_lose_the_baked_gains_not_the_as_shot_multipliers`. No recipe
+  version key (decoder defect); the app's `ENGINE_VERSION` 69 renews cached
+  previews and thumbnails.
+
 ## Selected dnglab camera definitions (2026-12-14)
 
 The following files under `data/cameras/` come from dnglab commit

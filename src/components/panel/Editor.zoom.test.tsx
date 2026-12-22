@@ -1160,5 +1160,64 @@ describe('Editor zoom', () => {
       });
       useEditorStore.setState({ hasRenderedFirstFrame: false });
     });
+
+    it('hands a click zoom to the native display once and stops it where a press does (ZOOMEND1)', async () => {
+      withMargins({ width: 400, height: 300, offsetX: 0, offsetY: 0, containerWidth: 400, containerHeight: 300 });
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 300));
+      const frames: FrameRequestCallback[] = [];
+      vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+      const now = 1000;
+      vi.spyOn(performance, 'now').mockImplementation(() => now);
+      useSettingsStore.setState({ osPlatform: 'macos', appSettings: { keybinds: {} } as AppSettings });
+      useEditorStore.setState({ hasRenderedFirstFrame: true });
+      const settle = () => act(async () => void (await Promise.resolve()));
+      const sent = () =>
+        vi
+          .mocked(invoke)
+          .mock.calls.filter(([command]) => command === Invokes.UpdateWgpuTransform)
+          .map(([, args]) => (args as { payload: { width: number; zoom: { durationMs: number } | null } }).payload);
+      const ref = createRef<TransformWrapperHandle>();
+      render(<Editor onContextMenu={() => {}} transformWrapperRef={ref} />);
+      const wrapper = ref.current!.instance.wrapperComponent!;
+      try {
+        await settle();
+        vi.mocked(invoke).mockClear();
+        const at = { button: 0, clientX: 100, clientY: 80 };
+        act(() => {
+          fireEvent.pointerDown(wrapper, at);
+          fireEvent.pointerUp(wrapper, at);
+          fireEvent.click(wrapper, at);
+        });
+        const target = ref.current!.instance.targetTransformState.scale;
+        expect(target).toBeGreaterThan(1);
+        const step = frames.at(-1)!;
+        await settle();
+        const zooms = () => sent().filter((payload) => payload.zoom);
+        expect(zooms()).toHaveLength(1);
+        expect(zooms()[0].width).toBeCloseTo(400 * target, 3);
+        expect(zooms()[0].zoom!.durationMs).toBeGreaterThan(0);
+
+        // The viewer's own frames send nothing that would stop it.
+        const count = sent().length;
+        for (const elapsed of [20, 60]) {
+          act(() => step(now + elapsed));
+          await settle();
+        }
+        expect(sent()).toHaveLength(count);
+
+        // A press stops both at the viewer's place.
+        act(() => {
+          fireEvent.pointerDown(wrapper, at);
+        });
+        for (const frame of frames.splice(0)) act(() => frame(now + 70));
+        await settle();
+        const { scale } = ref.current!.instance.transformState;
+        expect(scale).toBeLessThan(target);
+        expect(sent().at(-1)).toMatchObject({ zoom: null });
+        expect(sent().at(-1)!.width).toBeCloseTo(400 * scale, 3);
+      } finally {
+        useEditorStore.setState({ hasRenderedFirstFrame: false });
+      }
+    });
   });
 });

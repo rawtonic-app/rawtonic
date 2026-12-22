@@ -348,6 +348,7 @@ pub struct ToneProxyInput {
 /// The whole photo downsampled for the tone proxy measures: to
 /// [`LONG_EDGE`] for the anchors and, where tone version 30's guard needs
 /// it, to [`GUARD_LONG_EDGE`].
+#[derive(Clone)]
 pub struct ProxyImages {
     pub tone: std::sync::Arc<DynamicImage>,
     pub guard: Option<std::sync::Arc<DynamicImage>>,
@@ -558,7 +559,7 @@ impl DownsamplePipeline {
             .map_async(wgpu::MapMode::Read, move |result| {
                 let _ = tx.send(result);
             });
-        crate::gpu_processing::wait_without_blocking(device, &rx)?
+        gpu_submit::wait_without_blocking(device, &rx)?
             .map_err(|e| format!("The Whites/Blacks proxy readback failed: {e}"))?;
         let rgb: Vec<f32> = {
             let mapped = readback
