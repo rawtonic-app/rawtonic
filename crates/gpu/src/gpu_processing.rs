@@ -7653,9 +7653,14 @@ const DETAIL_FEATURES: usize = 1
 /// `cached_detail`). Not under a compile limit, whose exports take display
 /// or folded variants.
 fn export_detail_pass(adjustments: &crate::image_processing::PreparedAdjustments) -> bool {
+    !compile_limited() && recipe_takes_detail_pass(adjustments)
+}
+
+/// [`export_detail_pass`] as far as the recipe decides it, whatever the
+/// process's compile limit.
+fn recipe_takes_detail_pass(adjustments: &crate::image_processing::PreparedAdjustments) -> bool {
     adjustments.detail_pass_export
         && adjustments.specialized_export
-        && !compile_limited()
         && adjustments.global.region_curve_active[1] == 0
         && adjustments.global.show_clipping == 0
         && preview_features(adjustments) & ((1 << 0) | (1 << 4)) != 0
