@@ -2792,10 +2792,45 @@ fn lifted_high_iso_blacks_stay_neutral() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// `ARTEFACT_GATE_SHARD=I/N` (`scripts/artefact_gate.sh I/N`, CI): the gate
+/// measures every N-th chart of `charts()` from the I-th (1-based), so N jobs
+/// together measure every chart once. Unset: every chart.
+fn chart_shard(value: Option<&str>) -> (usize, usize) {
+    let Some(value) = value else { return (1, 1) };
+    value
+        .split_once('/')
+        .and_then(|(i, n)| Some((i.parse().ok()?, n.parse().ok()?)))
+        .filter(|&(i, n)| 1 <= i && i <= n)
+        .unwrap_or_else(|| panic!("ARTEFACT_GATE_SHARD={value}: want I/N with 1 <= I <= N"))
+}
+
+fn in_shard(chart: usize, (i, n): (usize, usize)) -> bool {
+    chart % n == i - 1
+}
+
+#[test]
+fn artefact_shards_measure_every_chart_once() {
+    assert_eq!(chart_shard(None), (1, 1));
+    assert_eq!(chart_shard(Some("2/6")), (2, 6));
+    for bad in ["", "3", "0/6", "7/6", "1/0"] {
+        assert!(
+            std::panic::catch_unwind(|| chart_shard(Some(bad))).is_err(),
+            "{bad:?} must not name a shard"
+        );
+    }
+    for n in 1..=8 {
+        for chart in 0..60 {
+            let shards = (1..=n).filter(|&i| in_shard(chart, (i, n))).count();
+            assert_eq!(shards, 1, "chart {chart} of {n} shards");
+        }
+    }
+}
+
 #[test]
 #[ignore = "requires a native GPU; every local operator at strong ordinary settings on generated charts (ARTG1)"]
 fn artefact_gate() {
     let started = Instant::now();
+    let shard = chart_shard(std::env::var("ARTEFACT_GATE_SHARD").ok().as_deref());
     let context = context();
     let _drain = DrainCompiles;
     rawtonic_engine::edge_fringe::gpu::register(context.device.clone(), context.queue.clone());
@@ -2851,7 +2886,13 @@ fn artefact_gate() {
     let mut measured_known: BTreeMap<(String, String, &'static str, String), bool> =
         BTreeMap::new();
     let mut table = Vec::new();
-    for chart in &charts {
+    let mine: Vec<&GateChart> = charts
+        .iter()
+        .enumerate()
+        .filter(|&(i, _)| in_shard(i, shard))
+        .map(|(_, chart)| chart)
+        .collect();
+    for &chart in &mine {
         let defaults = render_lab(&context, &slot, chart, &base);
         let bare_render = render_lab(&context, &slot, chart, &bare());
         // The defaults' own row is measured against the bare chart with the
@@ -3002,6 +3043,11 @@ fn artefact_gate() {
         }
     }
     for e in known_failures() {
+        // Another shard's chart is that shard's to check; a name no chart has
+        // fails in every shard.
+        if charts.iter().any(|c| c.name == e.chart) && !mine.iter().any(|c| c.name == e.chart) {
+            continue;
+        }
         let key = (
             e.row.clone(),
             e.chart.clone(),
@@ -3027,8 +3073,18 @@ fn artefact_gate() {
     println!(
         "artefact gate: {} cells of {} charts in {:.1} s",
         table.len(),
-        charts.len(),
+        mine.len(),
         started.elapsed().as_secs_f64()
+    );
+    println!(
+        "artefact gate shard {}/{} of {} charts: {}",
+        shard.0,
+        shard.1,
+        charts.len(),
+        mine.iter()
+            .map(|c| c.name.as_str())
+            .collect::<Vec<_>>()
+            .join("; ")
     );
     if let Ok(path) = std::env::var("ARTEFACT_GATE_OUT") {
         let text = serde_json::to_string_pretty(&json!({

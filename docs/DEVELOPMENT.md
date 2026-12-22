@@ -141,7 +141,9 @@ RAW/JPEG files sharing a sidecar stem require pair-ownership resolution and are 
 
 ## Build and verify
 
-The Quality gates workflow runs `windows-app` on pushes to main and on pull requests into main that change a Cargo manifest, `Cargo.lock`, `src-tauri/`, the workflow itself or the Rust toolchain pin. It runs `cargo check -p rawtonic-app --locked --all-targets` on Windows Server 2025. Selecting the desktop crate directly checks the features it gets in its own build, since other workspace members can enable extra features. The job compiles the app and its test targets without running tests or creating a bundle. The separate `windows-core` job runs core and engine tests on main and on demand.
+The Quality gates workflow (`.github/workflows/ci.yml`) runs on Linux as parallel jobs: `lint` (rustfmt and clippy), `gates` (licences, dependencies, layering, ship test), `frontend`, `test` (workspace tests) and six `artefacts` jobs that share the artefact gate's charts (`scripts/artefact_gate.sh I/6`). `verify` is green only when all of them succeeded; a failed, cancelled or skipped job makes it red. On main a newer push replaces a waiting run, never a running one. Pull requests into main that change Rust, a shader, a Cargo manifest, `Cargo.lock`, `.cargo/`, `vendor/`, `src-tauri/`, the workflow or the toolchain pin run `lint` and `windows-app`.
+
+`windows-app` runs `cargo check -p rawtonic-app --locked --all-targets` on Windows Server 2025. Selecting the desktop crate directly checks the features it gets in its own build, since other workspace members can enable extra features. The job compiles the app and its test targets without running tests or creating a bundle. The separate `windows-core` and `windows-doc` jobs run core and engine tests and their doc tests on main and on demand.
 
 When a changed `Cargo.lock` package depends on `windows` before or after the change, `scripts/check.sh` prints a warning pointing to `windows-app`. To run just that job on a pushed branch, use `gh workflow run ci.yml --ref <branch> -f windows_app_only=true`.
 
