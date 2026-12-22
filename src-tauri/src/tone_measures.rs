@@ -58,6 +58,10 @@ pub(crate) struct MeasuredImage {
     pub pixels: u64,
     /// Made from the full decode, not from a stored preview.
     pub of_decode: bool,
+    /// The size its preview base was asked for (0: the plain source), None
+    /// for another image than a photograph's first frame measures (the whole
+    /// photograph transformed at full resolution).
+    pub base_dim: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -102,17 +106,20 @@ impl ToneMeasures {
     }
 
     /// For a frame of a stored preview shown until the decode is in: the
-    /// measures of the same preparation and recipe state on the decode it
-    /// stands in for, which the decode's frame takes next. The preview's
-    /// own would differ a little and change with that frame.
+    /// measures of the same preparation, base size and recipe state on the
+    /// decode it stands in for, which the decode's frame takes next. The
+    /// preview's own would differ a little and change with that frame.
     pub fn of_decode(
         &mut self,
         photo: &PhotoIdentity,
-        preparation_key: u64,
+        (preparation_key, base_dim): (u64, u32),
         state: u64,
     ) -> Option<ToneProxyMeasures> {
         self.find(photo, |e| {
-            e.state == state && e.image.of_decode && e.image.preparation_key == preparation_key
+            e.state == state
+                && e.image.of_decode
+                && e.image.preparation_key == preparation_key
+                && e.image.base_dim == Some(base_dim)
         })
     }
 
@@ -214,8 +221,12 @@ impl Stored {
     }
 }
 
-/// What the file at `path` keeps; nothing when it is missing or damaged.
+/// What the file at `path` keeps; nothing when it is missing, damaged or
+/// only in the cloud (never downloaded: measuring is quicker).
 fn read(path: &Path) -> Vec<Stored> {
+    if crate::file_management::is_cloud_placeholder(path) {
+        return Vec::new();
+    }
     std::fs::read(path)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -452,6 +463,17 @@ fn may_read_ahead(source: &Path, sidecar: &Path) -> bool {
         && !is_cloud_placeholder(sidecar)
 }
 
+/// Whether every file `recipe` names (camera profile, LUT, raster masks) is
+/// on this computer: the worker downloads none.
+fn resources_are_local(recipe: &mut serde_json::Value, library: Option<&Path>) -> bool {
+    let mut local = true;
+    rawtonic_metadata::resources::visit(recipe, &mut |name| {
+        local &= !rawtonic_engine::camera_profile::resolve(name, library)
+            .is_some_and(|file| crate::file_management::is_cloud_placeholder(&file));
+    });
+    local
+}
+
 /// Measures the first frame of `path` ahead, with its stored recipe, while
 /// `wanted`.
 fn measure_ahead(app: &tauri::AppHandle, path: &str, wanted: &dyn Fn() -> bool) -> Ahead {
@@ -471,7 +493,11 @@ fn measure_ahead(app: &tauri::AppHandle, path: &str, wanted: &dyn Fn() -> bool) 
         return Ahead::Done;
     }
     let source = source_path.to_string_lossy();
-    let recipe = crate::editor_preview::stored_activation_recipe(path);
+    let mut recipe = crate::editor_preview::stored_activation_recipe(path);
+    let library = crate::photo_library::library_of_str(path);
+    if !resources_are_local(&mut recipe, library.as_deref()) {
+        return Ahead::Done;
+    }
     // The decodes in memory were made without AI Denoise.
     if rawtonic_engine::image_loader::ai_denoise_amount(&recipe) > 0.0 {
         return Ahead::Done;
@@ -509,9 +535,11 @@ fn measure_ahead(app: &tauri::AppHandle, path: &str, wanted: &dyn Fn() -> bool) 
         decoder: None,
         measures,
     };
-    let Some((base, preparation_key, adjustments)) = crate::editor_preview::first_frame_tone_source(
-        &state, &develop, &settings, &loaded, &recipe,
-    ) else {
+    let Some((base, (preparation_key, base_dim), adjustments)) =
+        crate::editor_preview::first_frame_tone_source(
+            &state, &develop, &settings, &loaded, &recipe,
+        )
+    else {
         return Ahead::Done;
     };
     drop(loaded);
@@ -520,6 +548,7 @@ fn measure_ahead(app: &tauri::AppHandle, path: &str, wanted: &dyn Fn() -> bool) 
         preparation_key,
         pixels: pixel_sample(&base),
         of_decode: true,
+        base_dim: Some(base_dim),
     };
     if lock_recover(&develop.tone_measures)
         .exact(&photo, &image, state_key)
@@ -584,6 +613,7 @@ mod tests {
         preparation_key: 3,
         pixels: 4,
         of_decode: true,
+        base_dim: Some(1920),
     };
 
     #[test]
@@ -613,7 +643,7 @@ mod tests {
             },
         ] {
             assert_eq!(kept.exact(&other, &IMAGE, 1), None, "{other:?}");
-            assert_eq!(kept.of_decode(&other, 3, 1), None, "{other:?}");
+            assert_eq!(kept.of_decode(&other, (3, 1920), 1), None, "{other:?}");
         }
         for image in [
             MeasuredImage {
@@ -626,10 +656,18 @@ mod tests {
         }
         assert_eq!(kept.exact(&here, &IMAGE, 2), None, "another recipe state");
         // The stored preview's frame: the decode's, but of its own
-        // preparation and recipe state.
-        assert_eq!(kept.of_decode(&here, 3, 1), Some(MEASURED));
-        assert_eq!(kept.of_decode(&here, 9, 1), None);
-        assert_eq!(kept.of_decode(&here, 3, 2), None);
+        // preparation, base size and recipe state.
+        assert_eq!(kept.of_decode(&here, (3, 1920), 1), Some(MEASURED));
+        assert_eq!(kept.of_decode(&here, (9, 1920), 1), None);
+        assert_eq!(kept.of_decode(&here, (3, 1920), 2), None);
+        assert_eq!(kept.of_decode(&here, (3, 2560), 1), None, "resized viewer");
+        // Nor what 100 % measured on the whole transformed photograph.
+        let whole = MeasuredImage {
+            base_dim: None,
+            ..IMAGE
+        };
+        kept.remember(&here, whole, 5, MEASURED);
+        assert_eq!(kept.of_decode(&here, (3, 1920), 5), None);
     }
 
     #[test]
@@ -641,7 +679,7 @@ mod tests {
             ..IMAGE
         };
         kept.remember(&here, preview, 1, MEASURED);
-        assert_eq!(kept.of_decode(&here, 3, 1), None);
+        assert_eq!(kept.of_decode(&here, (3, 1920), 1), None);
         assert_eq!(kept.exact(&here, &IMAGE, 1), None);
         assert_eq!(kept.exact(&here, &preview, 1), Some(MEASURED));
     }
@@ -657,6 +695,19 @@ mod tests {
         assert!(!may_read_ahead(&file("b.nef"), &file("b.nef.rrdata")));
         simulate_cloud_placeholder(&file("c.nef"));
         assert!(!may_read_ahead(&file("c.nef"), &file("c.nef.rrdata")));
+        // Files the recipe names, also a mask's and in the library's folder.
+        let library = Some(folder.path());
+        let mut recipe = serde_json::json!({
+            "cameraProfile": "profiles/a.dcp",
+            "masks": [{ "raster_path": file("mask.png") }],
+        });
+        assert!(resources_are_local(&mut recipe, library));
+        simulate_cloud_placeholder(&file("mask.png"));
+        assert!(!resources_are_local(&mut recipe, library));
+        recipe["masks"] = serde_json::json!([]);
+        assert!(resources_are_local(&mut recipe, library));
+        simulate_cloud_placeholder(&folder.path().join("profiles").join("a.dcp"));
+        assert!(!resources_are_local(&mut recipe, library));
     }
 
     /// A jump to a photograph edited in an earlier session.
@@ -705,6 +756,13 @@ mod tests {
             write(&path, &here, &entry(state)).unwrap();
         }
         assert_eq!(read(&path).len(), STORED);
+        // Another photograph's file, evicted to the cloud: not opened.
+        let cloud = photo(&session.join("Capture").join("c.nef").to_string_lossy());
+        let cloud_path = preview_proxy::tone_measures_path(Path::new(&cloud.source)).unwrap();
+        write(&cloud_path, &cloud, &entry(1)).unwrap();
+        assert_eq!(later(&cloud, 1), Some(measures));
+        crate::file_management::simulate_cloud_placeholder(&cloud_path);
+        assert_eq!(later(&cloud, 1), None);
         // Damaged: measured again, then written anew.
         std::fs::write(&path, b"{").unwrap();
         assert_eq!(later(&here, 1), None);

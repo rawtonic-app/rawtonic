@@ -2985,7 +2985,8 @@ pub(crate) fn stored_activation_recipe(path: &str) -> serde_json::Value {
 
 /// What the first settled frame of `loaded` (a full decode) with `recipe`
 /// measures its tone proxy on: the image, its preparation key
-/// (`preview_tone_proxy_source`) and the frame's adjustments. The preview
+/// (`preview_tone_proxy_source`) with the size its base is made for (0: the
+/// plain decode) and the frame's adjustments. The preview
 /// base is the reusable one, built here where it is missing. None when the
 /// frame needs no measures or its base is not built ahead
 /// (`prepare_base_ahead`).
@@ -2997,7 +2998,7 @@ pub(crate) fn first_frame_tone_source(
     recipe: &serde_json::Value,
 ) -> Option<(
     Arc<DynamicImage>,
-    u64,
+    (u64, u32),
     rawtonic_engine::image_processing::PreparedAdjustments,
 )> {
     let masks = mask_definitions_from_json(recipe);
@@ -3006,7 +3007,7 @@ pub(crate) fn first_frame_tone_source(
         return None;
     }
     if recipe_has_no_base_image_transform(recipe, loaded.is_raw) {
-        return Some((Arc::clone(&loaded.image), 0, adjustments(None)));
+        return Some((Arc::clone(&loaded.image), (0, 0), adjustments(None)));
     }
     let preview_dim = state.preview.last_preview_dim.load(Ordering::Relaxed);
     let preparation_key = preview_cache::preparation_key(recipe);
@@ -3022,7 +3023,7 @@ pub(crate) fn first_frame_tone_source(
         kept()
     })?;
     let adjustments = adjustments(base.measures.as_ref());
-    Some((base.image, preparation_key, adjustments))
+    Some((base.image, (preparation_key, preview_dim), adjustments))
 }
 
 /// The image whose downsampled copy gives tone version 29's Whites/Blacks
@@ -3400,6 +3401,8 @@ struct RememberedPhoto {
     of_decode: bool,
     /// Its source is shown only until the decode is in (`interim_source`).
     interim: bool,
+    /// `tone_measures::MeasuredImage::base_dim` of its source.
+    base_dim: Option<u32>,
 }
 
 impl RememberedPhoto {
@@ -3412,17 +3415,18 @@ impl RememberedPhoto {
             preparation_key,
             pixels: crate::tone_measures::pixel_sample(base),
             of_decode: self.of_decode,
+            base_dim: self.base_dim,
         }
     }
 
     /// The measures of recipe state `key` on `base`. `decode_key`: the
-    /// preparation key the decode's frame would measure with.
+    /// preparation key and base size the decode's frame would measure with.
     fn find(
         &self,
         develop: &DevelopSession,
         base: &DynamicImage,
         preparation_key: u64,
-        decode_key: u64,
+        decode_key: (u64, u32),
         key: u64,
     ) -> Option<rawtonic_engine::image_processing::ToneProxyMeasures> {
         let image = self.image(base, preparation_key);
@@ -3604,8 +3608,8 @@ enum Remembered {
 
 /// The measures kept of several photographs (`tone_measures`) for a settled
 /// frame of recipe state `key` on `base`, unless the open photo's own cache
-/// holds them. `remembered`: whose they are and the preparation key of the
-/// decode's frame.
+/// holds them. `remembered`: whose they are and the preparation key and
+/// base size of the decode's frame.
 fn take_remembered(
     develop: &DevelopSession,
     photo: &ToneProxyPhoto,
@@ -3613,7 +3617,7 @@ fn take_remembered(
     preparation_key: u64,
     key: u64,
     is_interactive: bool,
-    remembered: &dyn Fn() -> Option<(RememberedPhoto, u64)>,
+    remembered: &dyn Fn() -> Option<(RememberedPhoto, (u64, u32))>,
 ) -> Remembered {
     let weak = Arc::downgrade(base);
     let measured_here = || {
@@ -3665,8 +3669,8 @@ fn take_remembered(
 /// of the base before stand in the same way, as long as it is the same
 /// `photo` ([`ToneProxyPhoto`]), never another's. A photo opened again, and
 /// one measured ahead, takes its own exact measures from those kept of
-/// several photographs (`remembered`, with the preparation key of the
-/// decode's frame; `tone_measures`).
+/// several photographs (`remembered`, with the preparation key and base size
+/// of the decode's frame; `tone_measures`).
 #[allow(clippy::too_many_arguments)]
 fn ensure_preview_tone_proxy(
     context: &gpu_processing::GpuContext,
@@ -3678,7 +3682,7 @@ fn ensure_preview_tone_proxy(
     is_interactive: bool,
     adjustments: &mut rawtonic_engine::image_processing::PreparedAdjustments,
     refresh: &dyn Fn() -> Option<SettledRefresh>,
-    remembered: &dyn Fn() -> Option<(RememberedPhoto, u64)>,
+    remembered: &dyn Fn() -> Option<(RememberedPhoto, (u64, u32))>,
 ) -> Result<Option<SettledMeasure>, CommandError> {
     let key = rawtonic_gpu::tone_proxy::needs_proxy(&adjustments.uniforms)
         .then(|| rawtonic_gpu::tone_proxy::measures_key(adjustments));
@@ -4329,15 +4333,21 @@ fn process_preview_job(
             let photo = crate::tone_measures::identity(develop, settings, &loaded_image, &maker)?;
             let decode_key =
                 if recipe_has_no_base_image_transform(&adjustments_clone, loaded_image.is_raw) {
-                    0
+                    (0, 0)
                 } else {
-                    base_preparation_key
+                    (base_preparation_key, base_dim)
                 };
+            let base_dim = if Arc::ptr_eq(&tone_proxy_source, &loaded_image.image) {
+                Some(0)
+            } else {
+                Arc::ptr_eq(&tone_proxy_source, &final_preview_base).then_some(base_dim)
+            };
             Some((
                 RememberedPhoto {
                     photo,
                     of_decode: source_scale >= 1.0,
                     interim,
+                    base_dim,
                 },
                 decode_key,
             ))
@@ -7341,8 +7351,10 @@ mod tone_proxy_drag_tests {
                 .unwrap(),
                 of_decode: !interim,
                 interim,
+                base_dim: Some(1920),
             }
         };
+        let viewer = std::cell::Cell::new(1920);
         let decode = new_base();
         let first = photo(&decode);
         let take = |photo: &ToneProxyPhoto,
@@ -7351,7 +7363,7 @@ mod tone_proxy_drag_tests {
                     key,
                     by: RememberedPhoto| {
             take_remembered(&develop, photo, base, preparation, key, false, &|| {
-                Some((by.clone(), 5))
+                Some((by.clone(), (5, viewer.get())))
             })
         };
         let base = new_base();
@@ -7377,6 +7389,12 @@ mod tone_proxy_drag_tests {
         let preview = Arc::new(image::DynamicImage::new_rgb32f(2, 2));
         let found = take(&photo(&preview), &preview, 5, 1, by(&preview, true));
         assert!(matches!(found, Remembered::Take(m) if m == MEASURED));
+        // Not once the viewer has another size: the decode's frame would
+        // measure another base, and the tones would shift with it.
+        viewer.set(2560);
+        let found = take(&photo(&new_base()), &preview, 5, 1, by(&preview, true));
+        assert!(matches!(found, Remembered::Measure(Some(_))));
+        viewer.set(1920);
         // Not for another recipe state, preparation or other pixels.
         let other_pixels = Arc::new(image::DynamicImage::new_rgb32f(4, 5));
         for (base, preparation, key) in
