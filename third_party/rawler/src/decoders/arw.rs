@@ -1133,6 +1133,112 @@ mod tests {
     assert!(baked_white_balance(&Value::Short(vec![2030, 1024, 1792])).is_none());
   }
 
+  /// A little-endian IFD placed at file offset `at`: `(tag, type, count, data)`
+  /// entries in tag order, data of more than four bytes behind the directory.
+  fn ifd_bytes(at: usize, entries: &[(u16, u16, u32, Vec<u8>)]) -> Vec<u8> {
+    let mut directory = (entries.len() as u16).to_le_bytes().to_vec();
+    let mut values: Vec<u8> = Vec::new();
+    let values_at = at + 2 + entries.len() * 12 + 4;
+    for (tag, typ, count, data) in entries {
+      directory.extend(tag.to_le_bytes());
+      directory.extend(typ.to_le_bytes());
+      directory.extend(count.to_le_bytes());
+      if data.len() <= 4 {
+        directory.extend(data);
+        directory.resize(directory.len() + 4 - data.len(), 0);
+      } else {
+        directory.extend(((values_at + values.len()) as u32).to_le_bytes());
+        values.extend(data);
+      }
+    }
+    directory.extend(0u32.to_le_bytes());
+    directory.extend(values);
+    directory
+  }
+
+  fn long(tag: u16, value: u32) -> (u16, u16, u32, Vec<u8>) {
+    (tag, 4, 1, value.to_le_bytes().to_vec())
+  }
+
+  fn shorts(tag: u16, values: [u16; 4]) -> (u16, u16, u32, Vec<u8>) {
+    (tag, 3, 4, values.iter().flat_map(|v| v.to_le_bytes()).collect())
+  }
+
+  /// A synthetic YCbCr ARW with the ILCE-9M3 levels and as-shot multipliers of
+  /// `WB`, and tag 0x7039 as given. No image data: decode it with `dummy`.
+  fn ycbcr_arw(baked: Option<[(u32, u32); 3]>) -> Vec<u8> {
+    const RAW_IFD: usize = 8;
+    const PRIVATE_IFD: usize = 512;
+    const SR2: usize = 640;
+    const KEY: u32 = 0x1234_5678;
+    let mut entries = vec![
+      long(0x0100, 512),
+      long(0x0101, 512),
+      long(0x0102, 15),
+      long(0x0103, 7),
+      long(0x0111, SR2 as u32),
+      long(0x0115, 3),
+      long(0x0117, 0),
+      long(0x0142, 512),
+      long(0x0143, 512),
+      long(0x0144, SR2 as u32),
+    ];
+    if let Some(ratios) = baked {
+      let data: Vec<u8> = ratios.iter().flat_map(|(n, d)| [n.to_le_bytes(), d.to_le_bytes()].concat()).collect();
+      entries.push((0x7039, 5, 3, data));
+    }
+    entries.push((0xC634, 1, 4, (PRIVATE_IFD as u32).to_le_bytes().to_vec()));
+
+    let mut sr2 = ifd_bytes(
+      SR2,
+      &[shorts(0x7310, [512; 4]), shorts(0x7313, [2191, 1024, 1024, 1724]), shorts(0x787f, [15360; 4])],
+    );
+    sr2.resize(sr2.len().next_multiple_of(4), 0);
+    // The stream cipher is its own inverse.
+    let encrypted = ArwDecoder::sony_decrypt(&sr2, 0, sr2.len(), KEY).expect("encrypt");
+    let private = ifd_bytes(
+      PRIVATE_IFD,
+      &[
+        long(0x7200, SR2 as u32),
+        long(0x7201, encrypted.len() as u32),
+        (0x7221, 7, 4, KEY.to_le_bytes().to_vec()),
+      ],
+    );
+
+    let mut file = b"II\x2a\x00\x08\x00\x00\x00".to_vec();
+    file.extend(ifd_bytes(RAW_IFD, &entries));
+    assert!(file.len() <= PRIVATE_IFD);
+    file.resize(PRIVATE_IFD, 0);
+    file.extend(private);
+    file.resize(SR2, 0);
+    file.extend(encrypted);
+    file
+  }
+
+  #[test]
+  fn ycbcr_raw_image_reads_tag_7039_and_falls_back_to_as_shot() {
+    let loader = RawLoader::new();
+    let decode = |baked| {
+      let source = RawSource::new_from_slice(&ycbcr_arw(baked));
+      let tiff = GenericTiffReader::new(&mut source.reader(), 0, 0, None, &[]).expect("tiff");
+      let decoder = ArwDecoder {
+        rawloader: &loader,
+        makernote: tiff.root_ifd().clone(),
+        camera: Camera::default(),
+        tiff,
+      };
+      let image = decoder.raw_image(&source, &RawDecodeParams::default(), true).expect("raw image");
+      assert_eq!(image.wb_coeffs[..3], AS_SHOT, "the as-shot white balance stays");
+      image.whitelevel.0
+    };
+    // The white level is scaled by the largest gain taken to be in the samples.
+    let range = (WHITE - BLACK) as f32;
+    let white = |gain: f32| vec![(BLACK as f32 + range * gain).round() as u32; 3];
+    assert_eq!(decode(Some([(2191, 2030), (1024, 1024), (1724, 1792)])), white(2030.0 / 1024.0));
+    assert_eq!(decode(None), white(WB[0]));
+    assert_eq!(decode(Some([(2191, 2030), (1024, 0), (1724, 1792)])), white(WB[0]));
+  }
+
   #[test]
   fn ycbcr_samples_lose_the_baked_gains_not_the_as_shot_multipliers() {
     // A grey of the scene under the as-shot light: camera RGB is 1 / WB, the
