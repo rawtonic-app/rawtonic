@@ -615,6 +615,16 @@ impl EffectPasses {
         })
     }
 
+    /// Whether a frame of `features` finds its terms pass
+    /// (`terms_pipeline`) compiled.
+    pub(super) fn terms_compiled(&self, features: usize) -> bool {
+        self.terms_pipelines
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&(features & TERMS_FEATURES, false))
+            .is_some_and(|cell| cell.pipeline.get().is_some())
+    }
+
     /// The tiles the terms pass writes and the main pass reads.
     pub(super) fn terms_tiles(&self, processor: &GpuProcessor) -> &[HighPrecisionTile; 2] {
         self.terms_tiles.get_or_init(|| {
