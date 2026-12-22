@@ -361,8 +361,11 @@ pub(crate) fn identity(
 /// copies of one take up to 25 MB.
 const LEFT: usize = 2;
 
-/// The measurement of a photograph's last frame that its leaving ended.
+/// The measurement of a photograph's settled frame that ended early: a step
+/// away, or a newer frame of the same photograph.
 pub(crate) struct LeftMeasure {
+    /// The photograph's path (a virtual copy's own).
+    pub path: String,
     pub photo: PhotoIdentity,
     pub image: MeasuredImage,
     /// `rawtonic_gpu::tone_proxy::measures_key` of `adjustments`.
@@ -385,7 +388,7 @@ impl Wanted {
     /// Keeps `left` to be finished: a photograph's latest only, the latest
     /// [`LEFT`] photographs.
     fn leave(&mut self, left: LeftMeasure) {
-        self.left.retain(|kept| kept.photo != left.photo);
+        self.left.retain(|kept| kept.path != left.path);
         self.left.insert(0, left);
         self.left.truncate(LEFT);
     }
@@ -393,9 +396,16 @@ impl Wanted {
     /// Puts back a measurement the editor interrupted, behind those left
     /// meanwhile.
     fn put_back(&mut self, left: LeftMeasure) {
-        if self.left.len() < LEFT && self.left.iter().all(|kept| kept.photo != left.photo) {
+        if self.left.len() < LEFT && self.left.iter().all(|kept| kept.path != left.path) {
             self.left.push(left);
         }
+    }
+
+    /// The next measurement to finish while `open` is the open photograph,
+    /// whose own frames measure it: what it left is dropped.
+    fn next_left(&mut self, open: &str) -> Option<LeftMeasure> {
+        self.left.retain(|kept| kept.path != open);
+        (!self.left.is_empty()).then(|| self.left.remove(0))
     }
 }
 
@@ -419,8 +429,8 @@ pub(crate) fn ask(app: &tauri::AppHandle, paths: Vec<String>) {
     }
 }
 
-/// Finishes `left` once the app is quiet, so the photograph opened again
-/// takes its measures.
+/// Finishes `left` once the app is quiet and unless its photograph is still
+/// open then, so the photograph opened again takes its measures.
 pub(crate) fn finish_later(app: &tauri::AppHandle, left: LeftMeasure) {
     if started(app) {
         change(|wanted| wanted.leave(left));
@@ -491,10 +501,8 @@ fn run(app: &tauri::AppHandle) {
         }
         // Before the photographs ahead: coming back is as likely as a step on,
         // and these need no decode.
-        let left = {
-            let mut state = lock_recover(wanted);
-            (!state.left.is_empty()).then(|| state.left.remove(0))
-        };
+        let open = lock_recover(&app.state::<AppState>().source.current_source).clone();
+        let left = lock_recover(wanted).next_left(&open);
         if let Some(left) = left {
             if measure_left(app, &left, &quiet) == Ahead::Interrupted {
                 lock_recover(wanted).put_back(left);
@@ -727,6 +735,7 @@ mod tests {
     fn left(source: &str, state: u64) -> LeftMeasure {
         let base = DynamicImage::new_rgb32f(2, 2);
         LeftMeasure {
+            path: source.into(),
             photo: photo(source),
             image: IMAGE,
             state,
@@ -766,6 +775,10 @@ mod tests {
         assert_eq!(kept(&wanted), named(&[("a.nef", 4), ("b.nef", 2)]));
         wanted.leave(left("c.nef", 5));
         assert_eq!(kept(&wanted), named(&[("c.nef", 5), ("a.nef", 4)]));
+        // Of the open photograph (a drag ended it) none, of others the latest.
+        let next = wanted.next_left("c.nef").unwrap();
+        assert_eq!((next.path.as_str(), next.state), ("a.nef", 4));
+        assert!(wanted.left.is_empty());
     }
 
     const IMAGE: MeasuredImage = MeasuredImage {
