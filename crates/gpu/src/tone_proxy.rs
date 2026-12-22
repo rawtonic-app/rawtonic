@@ -141,7 +141,8 @@ pub fn anchors_from_u16_rgba(pixels: &[u16]) -> Option<(f64, f64)> {
     rawtonic_engine::whites_blacks::anchors(&lumas)
 }
 
-/// Whether `adjustments` needs tone version 30's guard step and it is not
+/// Whether `adjustments` needs tone version 30's guard step (some raised
+/// Exposure with lowered Highlights) and it is not
 /// set yet (`AllAdjustments::needs_highlights_shadows_guard`).
 pub fn needs_guard(adjustments: &AllAdjustments) -> bool {
     adjustments.needs_highlights_shadows_guard()
@@ -736,6 +737,59 @@ mod tests {
             key(json!({"toneVersion": 30, "highlights": -60, "sharpness": 40})),
             base
         );
+    }
+
+    #[test]
+    fn the_guard_is_measured_only_with_raised_exposure_and_lowered_highlights() {
+        // `layers`: Exposure (EV) and Highlights (slider) of each layer.
+        let edit = |recipe: serde_json::Value, layers: &[(f32, f32)]| {
+            let mut edit = recipe;
+            edit["toneVersion"] = json!(30);
+            let mut adjustments = get_all_adjustments_from_json(
+                &edit,
+                true,
+                Some(rawtonic_engine::baseline_exposure::CAMERA_RAW_MODE),
+            );
+            adjustments.uniforms.mask_count = layers.len() as u32;
+            for (i, &(exposure, highlights)) in layers.iter().enumerate() {
+                let layer = &mut adjustments.uniforms.mask_adjustments[i];
+                (layer.exposure, layer.highlights) = (exposure, highlights / 120.0);
+            }
+            adjustments
+        };
+        // Nothing to measure: the whole correction, also where a drag brings
+        // the guard step of a state before.
+        for (recipe, layers) in [
+            (json!({"highlights": -100}), &[][..]),
+            (json!({"highlights": -100, "shadows": 100}), &[]),
+            (json!({"exposure": -1.0, "highlights": -100}), &[]),
+            (json!({"exposure": 2.0, "shadows": 100}), &[]),
+            (json!({}), &[(0.0, -100.0)]),
+            (json!({"exposure": -1.0, "highlights": -100}), &[(0.5, 0.0)]),
+            (json!({"exposure": 1.0, "highlights": 50}), &[(0.0, -30.0)]),
+        ] {
+            let mut adjustments = edit(recipe.clone(), layers);
+            assert!(!needs_proxy(&adjustments.uniforms), "{recipe} {layers:?}");
+            adjustments.uniforms.set_tone_proxy(ToneProxyMeasures {
+                anchors: None,
+                guard_step: Some(0.4),
+            });
+            assert_eq!(
+                adjustments.uniforms.highlights_shadows, [0.0; 4],
+                "{recipe} {layers:?}"
+            );
+        }
+        // The photo, a layer or both together bring the two.
+        for (recipe, layers) in [
+            (json!({"exposure": 0.1, "highlights": -10}), &[][..]),
+            (json!({"highlights": -100}), &[(0.5, 0.0)]),
+            (json!({"exposure": 0.5}), &[(0.0, -100.0)]),
+            (json!({}), &[(0.5, 0.0), (0.0, -100.0)]),
+            (json!({"exposure": -0.5, "highlights": -20}), &[(1.0, 0.0)]),
+        ] {
+            let adjustments = edit(recipe.clone(), layers);
+            assert!(needs_guard(&adjustments.uniforms), "{recipe} {layers:?}");
+        }
     }
 
     #[test]

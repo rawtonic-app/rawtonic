@@ -16739,9 +16739,9 @@ fn tone_proxy_probe_variants_compiled_apart_are_the_renders_own() {
     let images = crate::tone_proxy::ProxyImages::of(&image, true);
     let version = rawtonic_engine::image_processing::RENDER_VERSION;
     for recipe in [
-        json!({ "renderVersion": version, "toneVersion": 30, "highlights": -60, "shadows": 40, "whites": 20, "blacks": -15 }),
+        json!({ "renderVersion": version, "toneVersion": 30, "exposure": 0.5, "highlights": -60, "shadows": 40, "whites": 20, "blacks": -15 }),
         json!({ "renderVersion": version, "toneVersion": 30, "whites": 30, "clarity": -20 }),
-        json!({ "renderVersion": version, "toneVersion": 30, "exposure": 1.0, "shadows": 50, "structure": 30 }),
+        json!({ "renderVersion": version, "toneVersion": 30, "exposure": 1.0, "highlights": -50, "shadows": 50, "structure": 30 }),
     ] {
         let adjustments = raw_look_adjustments(&recipe, (3, 2.0));
         let own = GpuProcessor::new(context.clone(), width, height).unwrap();

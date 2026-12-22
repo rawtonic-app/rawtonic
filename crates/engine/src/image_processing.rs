@@ -5308,7 +5308,30 @@ impl AllAdjustments {
     /// Whether the renderer still has to measure tone version 30's guard
     /// step for this render.
     pub fn needs_highlights_shadows_guard(&self) -> bool {
-        self.highlights_shadows[0] < 0.5 && !self.is_tone_probe() && self.highlights_shadows_v30()
+        self.highlights_shadows[0] < 0.5
+            && !self.is_tone_probe()
+            && self.highlights_shadows_v30()
+            && self.raises_exposure_and_lowers_highlights()
+    }
+
+    /// Whether some pixel can get a raised Exposure and lowered Highlights
+    /// from the photo's sliders and its layers' together. Only such edits
+    /// ever got a guard step below 1; every other one renders the whole
+    /// correction without a measurement
+    /// (notes: benchmark-results/toneroot1-2026-12-22). The layers count in
+    /// full, whatever their opacity and mask.
+    fn raises_exposure_and_lowers_highlights(&self) -> bool {
+        let count = (self.mask_count as usize).min(MAX_MASKS);
+        let (exposure, highlights) = self.mask_adjustments[..count].iter().fold(
+            (self.global.exposure, self.global.highlights),
+            |(exposure, highlights), layer| {
+                (
+                    exposure + layer.exposure.max(0.0),
+                    highlights + layer.highlights.min(0.0),
+                )
+            },
+        );
+        exposure > 0.0 && highlights < 0.0
     }
 
     /// Whether the renderer still has to measure the photo's tone proxy
@@ -5321,14 +5344,17 @@ impl AllAdjustments {
 
     /// Sets the photo's tone proxy measures: tone version 29's Whites/Blacks
     /// tables from the anchors and tone version 30's guard step, where
-    /// measured.
+    /// measured. A drag may bring another recipe state's guard step: an edit
+    /// that needs none ignores it.
     pub fn set_tone_proxy(&mut self, measures: ToneProxyMeasures) {
         if let Some((h, t)) = measures.anchors {
             self.set_whites_blacks_anchors(h, t);
         } else if self.needs_whites_blacks_anchors() {
             self.set_whites_blacks_anchors(100.0, 0.0);
         }
-        if let Some(step) = measures.guard_step {
+        if let Some(step) = measures.guard_step
+            && self.needs_highlights_shadows_guard()
+        {
             self.highlights_shadows = [1.0, step, 0.0, 0.0];
         }
     }
