@@ -141,8 +141,8 @@ pub fn anchors_from_u16_rgba(pixels: &[u16]) -> Option<(f64, f64)> {
     rawtonic_engine::whites_blacks::anchors(&lumas)
 }
 
-/// Whether `adjustments` needs tone version 30's guard step (some raised
-/// Exposure with lowered Highlights) and it is not
+/// Whether `adjustments` needs tone version 30's guard step (lowered
+/// Highlights with a raised Exposure or another white balance) and it is not
 /// set yet (`AllAdjustments::needs_highlights_shadows_guard`).
 pub fn needs_guard(adjustments: &AllAdjustments) -> bool {
     adjustments.needs_highlights_shadows_guard()
@@ -740,7 +740,7 @@ mod tests {
     }
 
     #[test]
-    fn the_guard_is_measured_only_with_raised_exposure_and_lowered_highlights() {
+    fn the_guard_is_measured_only_where_it_can_act() {
         // `layers`: Exposure (EV) and Highlights (slider) of each layer.
         let edit = |recipe: serde_json::Value, layers: &[(f32, f32)]| {
             let mut edit = recipe;
@@ -764,6 +764,7 @@ mod tests {
             (json!({"highlights": -100, "shadows": 100}), &[]),
             (json!({"exposure": -1.0, "highlights": -100}), &[]),
             (json!({"exposure": 2.0, "shadows": 100}), &[]),
+            (json!({"temperature": -100, "shadows": 100}), &[]),
             (json!({}), &[(0.0, -100.0)]),
             (json!({"exposure": -1.0, "highlights": -100}), &[(0.5, 0.0)]),
             (json!({"exposure": 1.0, "highlights": 50}), &[(0.0, -30.0)]),
@@ -782,6 +783,16 @@ mod tests {
         // The photo, a layer or both together bring the two.
         for (recipe, layers) in [
             (json!({"exposure": 0.1, "highlights": -10}), &[][..]),
+            (json!({"temperature": -100, "highlights": -100}), &[]),
+            (json!({"tint": -100, "highlights": -100}), &[]),
+            (
+                json!({"whiteBalance": "custom", "wbTemperature": 3000, "wbTint": 0, "highlights": -100}),
+                &[],
+            ),
+            (
+                json!({"cameraProfile": "profiles/Own.dcp", "highlights": -100}),
+                &[],
+            ),
             (json!({"highlights": -100}), &[(0.5, 0.0)]),
             (json!({"exposure": 0.5}), &[(0.0, -100.0)]),
             (json!({}), &[(0.5, 0.0), (0.0, -100.0)]),

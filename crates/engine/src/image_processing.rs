@@ -5311,27 +5311,28 @@ impl AllAdjustments {
         self.highlights_shadows[0] < 0.5
             && !self.is_tone_probe()
             && self.highlights_shadows_v30()
-            && self.raises_exposure_and_lowers_highlights()
+            && self.highlights_shadows_guard_can_act()
     }
 
-    /// Whether some pixel can get a raised Exposure and lowered Highlights
-    /// from the photo's sliders and its layers' together. Only such edits
-    /// ever got a guard step below 1; every other one renders the whole
-    /// correction without a measurement
+    /// Whether the guard can hold the correction back: some pixel gets
+    /// lowered Highlights together with a raised Exposure or another white
+    /// balance than the photo's own, from the photo's sliders and its
+    /// layers' together. Only such edits ever got a guard step below 1;
+    /// every other one renders the whole correction without a measurement
     /// (notes: benchmark-results/toneroot1-2026-12-22). The layers count in
     /// full, whatever their opacity and mask.
-    fn raises_exposure_and_lowers_highlights(&self) -> bool {
-        let count = (self.mask_count as usize).min(MAX_MASKS);
-        let (exposure, highlights) = self.mask_adjustments[..count].iter().fold(
-            (self.global.exposure, self.global.highlights),
-            |(exposure, highlights), layer| {
-                (
-                    exposure + layer.exposure.max(0.0),
-                    highlights + layer.highlights.min(0.0),
-                )
-            },
-        );
-        exposure > 0.0 && highlights < 0.0
+    fn highlights_shadows_guard_can_act(&self) -> bool {
+        let g = &self.global;
+        let layers = &self.mask_adjustments[..(self.mask_count as usize).min(MAX_MASKS)];
+        let highlights = g.highlights + layers.iter().map(|l| l.highlights.min(0.0)).sum::<f32>();
+        let exposure = g.exposure + layers.iter().map(|l| l.exposure.max(0.0)).sum::<f32>();
+        // A Kelvin balance or a camera profile, before or after
+        // `camera_profile::apply`, or the relative sliders.
+        let balanced = g.white_balance[0] > 0.5
+            || g.camera_profile != [0; 4]
+            || (g.temperature, g.tint) != (0.0, 0.0)
+            || layers.iter().any(|l| (l.temperature, l.tint) != (0.0, 0.0));
+        highlights < 0.0 && (exposure > 0.0 || balanced)
     }
 
     /// Whether the renderer still has to measure the photo's tone proxy
