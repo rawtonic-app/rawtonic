@@ -17614,30 +17614,30 @@ fn measure_tone_proxy_in_turns(
     };
     // The processor may be another in each turn (a render ran out of graphics
     // memory, the device was lost): its variants are made with it free too.
-    let probe =
-        |work: &mut dyn FnMut(&GpuProcessor, Option<&ProbeVariant>) -> Result<(), String>| {
-            let mut made = false;
-            loop {
-                let mut ready = false;
-                turn(&mut |processor| {
-                    // Without a compile limit a variant that failed to
-                    // compile apart compiles in the render, as before.
-                    ready = (made && !compile_limited())
-                        || processor.probes_ready(adjustments, for_export)?;
-                    if ready {
-                        let variant = processor.probe_variant(adjustments, for_export)?;
-                        work(processor, variant.as_ref())?;
-                    }
-                    Ok(())
-                })?;
+    type Probe<'a> = dyn FnMut(&GpuProcessor, Option<&ProbeVariant>) -> Result<(), String> + 'a;
+    let probe = |work: &mut Probe<'_>| {
+        let mut made = false;
+        loop {
+            let mut ready = false;
+            turn(&mut |processor| {
+                // Without a compile limit a variant that failed to
+                // compile apart compiles in the render, as before.
+                ready = (made && !compile_limited())
+                    || processor.probes_ready(adjustments, for_export)?;
                 if ready {
-                    return Ok::<(), String>(());
+                    let variant = processor.probe_variant(adjustments, for_export)?;
+                    work(processor, variant.as_ref())?;
                 }
-                prepare_probe_variants(context, processor_slot, adjustments, caller_id)?;
-                wait()?;
-                made = true;
+                Ok(())
+            })?;
+            if ready {
+                return Ok::<(), String>(());
             }
-        };
+            prepare_probe_variants(context, processor_slot, adjustments, caller_id)?;
+            wait()?;
+            made = true;
+        }
+    };
     wait()?;
     let source = gpu_scoped(&context.device, || {
         create_input_texture(

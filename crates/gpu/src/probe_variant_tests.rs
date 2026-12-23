@@ -665,7 +665,12 @@ fn the_wait_for_a_probe_variant_brings_its_terms_pass() {
     set_compile_limit(Some(1));
     for effect in ["glowAmount", "halationAmount"] {
         for for_export in [false, true] {
-            let adjustments = adjustments_of(&json!({"shadows": 30, effect: 30}));
+            let edit = json!({"exposure": 2.0, "highlights": -100, effect: 30});
+            let adjustments = adjustments_of(&edit);
+            assert!(
+                adjustments.uniforms.needs_highlights_shadows_guard(),
+                "nothing to probe"
+            );
             let slot = GpuProcessorSlot::new(None);
             // Asked between the turns: the processor is free.
             let free = || {
@@ -674,8 +679,10 @@ fn the_wait_for_a_probe_variant_brings_its_terms_pass() {
             };
             wait_for_probe_variant(&context, &slot, &adjustments, "test", for_export, &free)
                 .unwrap();
+            let lock = slot.lock().unwrap();
+            let processor = &lock.as_ref().expect("a processor").processor;
             assert!(
-                tone_measures_need_no_compile(&slot, &adjustments),
+                processor.probes_compiled(&adjustments),
                 "{effect}, export {for_export}"
             );
         }

@@ -669,8 +669,8 @@ mod tests {
     fn a_background_render_waits_for_a_preparation_only_so_long() {
         let turns = turns();
         let slot = ProcessorSlot::new(());
-        let _preparation = turns.prepare();
         let started = Instant::now();
+        let _preparation = turns.prepare();
         drop(turns.lock(&slot, false).unwrap());
         assert!(started.elapsed() >= PREPARATION_LIMIT);
         assert!(started.elapsed() < PREPARATION_LIMIT * 5);
