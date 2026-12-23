@@ -16925,8 +16925,9 @@ fn a_thumbnail_frees_the_processor_between_its_tone_measures() {
         let image =
             DynamicImage::ImageRgb32F(image::Rgb32FImage::from_raw(width, height, pixels).unwrap());
         let version = rawtonic_engine::image_processing::RENDER_VERSION;
+        let mut guarded_recipes = 0;
         for recipe in [
-            json!({ "renderVersion": version, "toneVersion": 30, "highlights": -90, "shadows": 70, "whites": 20, "blacks": -15, "clarity": 20, "colorNoiseReduction": 25, "sharpness": 30 }),
+            json!({ "renderVersion": version, "toneVersion": 30, "exposure": 0.5, "highlights": -90, "shadows": 70, "whites": 20, "blacks": -15, "clarity": 20, "colorNoiseReduction": 25, "sharpness": 30 }),
             json!({ "renderVersion": version, "toneVersion": 30, "whites": 30 }),
             json!({ "renderVersion": version, "toneVersion": 30, "exposure": 1.0, "shadows": 60 }),
         ] {
@@ -16957,13 +16958,18 @@ fn a_thumbnail_frees_the_processor_between_its_tone_measures() {
                 (rendered, GUARD_SEARCHES.take())
             };
             let (in_turns, searches) = render(THUMBNAIL_CALLER);
-            let guarded = recipe.get("shadows").is_some();
+            // Only where the guard can act (GUARDSKIP1).
+            let guarded = raw_look_adjustments(&recipe, (3, 2.0))
+                .uniforms
+                .needs_highlights_shadows_guard();
+            guarded_recipes += usize::from(guarded);
             assert_eq!(searches, vec![false; usize::from(guarded)], "{recipe}");
             // A foreground turn's render measures while it holds it.
             let (whole, searches) = render(MULTI_VIEW_LIVE_CALLER);
             assert_eq!(searches, vec![true; usize::from(guarded)], "{recipe}");
             assert!(in_turns == whole, "{recipe} at {width}x{height}");
         }
+        assert!(guarded_recipes > 0, "no recipe measures the guard");
     }
 }
 

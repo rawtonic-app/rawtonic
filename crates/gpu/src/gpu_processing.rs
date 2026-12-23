@@ -12763,6 +12763,12 @@ impl GpuProcessor {
         if !self.display_shader.probe_output() || self.effect_passes.is_none() {
             return Ok(None);
         }
+        #[cfg(test)]
+        if processor_turns::HELD.with(std::cell::Cell::get) > 0
+            && !self.probes_compiled(adjustments)
+        {
+            COLD_PROBES.with(|cold| cold.set(cold.get() + 1));
+        }
         let features = export_display_features(adjustments);
         let mut pipeline = None;
         if !for_export {
@@ -12798,6 +12804,19 @@ impl GpuProcessor {
                     .effect_passes
                     .as_ref()
                     .is_some_and(|passes| passes.terms_compiled(photo)))
+    }
+
+    /// Whether the probes of `adjustments` render now without a compile, or
+    /// with one nothing can bring ahead (a variant that failed to compile).
+    fn probes_ready(
+        &self,
+        adjustments: &crate::image_processing::PreparedAdjustments,
+        for_export: bool,
+    ) -> Result<bool, String> {
+        if compile_limited() {
+            return self.ask_probe_variant(adjustments, for_export);
+        }
+        Ok(self.missing_probe_variants(adjustments).is_empty())
     }
 
     /// Asks once for the display variant the probes of `adjustments` render
@@ -17560,6 +17579,8 @@ fn measure_tone_proxy_in_turns(
     let (width, height) = image.dimensions();
     let u = &adjustments.uniforms;
     let turn = |work: &mut dyn FnMut(&GpuProcessor) -> Result<(), String>| {
+        #[cfg(test)]
+        BEFORE_TURN.with_borrow_mut(|before| before.as_mut().map(|before| before()));
         processor_slot.scoped(|| {
             gpu_scoped(&context.device, || {
                 let lock = lock_processor(
@@ -17574,14 +17595,43 @@ fn measure_tone_proxy_in_turns(
             .and_then(|done| done)
         })
     };
-    wait_for_probe_variant(
-        context,
-        processor_slot,
-        adjustments,
-        caller_id,
-        for_export,
-        &|| true,
-    )?;
+    let wait = || {
+        wait_for_probe_variant(
+            context,
+            processor_slot,
+            adjustments,
+            caller_id,
+            for_export,
+            &|| true,
+        )
+    };
+    // The processor may be another in each turn (a render ran out of graphics
+    // memory, the device was lost): its variants are made with it free too.
+    let probe =
+        |work: &mut dyn FnMut(&GpuProcessor, Option<&ProbeVariant>) -> Result<(), String>| {
+            let mut made = false;
+            loop {
+                let mut ready = false;
+                turn(&mut |processor| {
+                    // Without a compile limit a variant that failed to
+                    // compile apart compiles in the render, as before.
+                    ready = (made && !compile_limited())
+                        || processor.probes_ready(adjustments, for_export)?;
+                    if ready {
+                        let variant = processor.probe_variant(adjustments, for_export)?;
+                        work(processor, variant.as_ref())?;
+                    }
+                    Ok(())
+                })?;
+                if ready {
+                    return Ok::<(), String>(());
+                }
+                prepare_probe_variants(context, processor_slot, adjustments, caller_id)?;
+                wait()?;
+                made = true;
+            }
+        };
+    wait()?;
     let source = gpu_scoped(&context.device, || {
         create_input_texture(
             &context.device,
@@ -17611,28 +17661,18 @@ fn measure_tone_proxy_in_turns(
         adjustments,
         &mut || {
             let mut anchors = None;
-            turn(&mut |processor| {
-                // Asked in each turn: the processor may be another by then.
-                let variant = processor.probe_variant(adjustments, for_export)?;
-                anchors = Some(processor.probe_anchors(
-                    adjustments,
-                    Some((&tone.0, tone.1, tone.2)),
-                    variant.as_ref(),
-                )?);
+            probe(&mut |processor, variant| {
+                let tone = Some((&tone.0, tone.1, tone.2));
+                anchors = Some(processor.probe_anchors(adjustments, tone, variant)?);
                 Ok(())
             })?;
             anchors.ok_or_else(|| "The Whites/Blacks anchors were not measured.".to_string())
         },
         &mut |with_anchors, pass| {
             let mut read = None;
-            turn(&mut |processor| {
-                let variant = processor.probe_variant(adjustments, for_export)?;
-                read = Some(processor.probe_guard(
-                    with_anchors,
-                    Some((&guard.0, guard.1, guard.2)),
-                    pass,
-                    variant.as_ref(),
-                )?);
+            probe(&mut |processor, variant| {
+                let guard = Some((&guard.0, guard.1, guard.2));
+                read = Some(processor.probe_guard(with_anchors, guard, pass, variant)?);
                 Ok(())
             })?;
             read.ok_or_else(|| "The Highlights/Shadows guard was not measured.".to_string())
@@ -17676,7 +17716,15 @@ struct ToneProxyProbes {
 }
 
 #[cfg(test)]
+type BeforeTurn = Box<dyn FnMut()>;
+
+#[cfg(test)]
 thread_local! {
+    /// Runs before each turn of this thread's `measure_tone_proxy_in_turns`.
+    static BEFORE_TURN: std::cell::RefCell<Option<BeforeTurn>> = const { std::cell::RefCell::new(None) };
+    /// This thread's probes that found their variant not compiled while they
+    /// held the processor's turn.
+    static COLD_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// This thread's guard searches: whether it held the processor's turn.
     static GUARD_SEARCHES: std::cell::RefCell<Vec<bool>> = const { std::cell::RefCell::new(Vec::new()) };
 }

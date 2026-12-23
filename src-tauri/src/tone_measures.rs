@@ -19,6 +19,7 @@
 //!   is gone by then, and coming back would measure again.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
@@ -366,6 +367,8 @@ const LEFT: usize = 2;
 pub(crate) struct LeftMeasure {
     /// The photograph's path (a virtual copy's own).
     pub path: String,
+    /// When its frame asked for it ([`next_order`]).
+    pub order: u64,
     pub photo: PhotoIdentity,
     pub image: MeasuredImage,
     /// `rawtonic_gpu::tone_proxy::measures_key` of `adjustments`.
@@ -374,12 +377,26 @@ pub(crate) struct LeftMeasure {
     pub adjustments: rawtonic_engine::image_processing::PreparedAdjustments,
 }
 
+/// The place of a settled frame's measurement among all of them, over the
+/// photographs' loads and the states of each: a later one is higher. An ended
+/// measurement reports from its own thread, so not always in this order.
+pub(crate) fn next_order() -> u64 {
+    static ORDER: AtomicU64 = AtomicU64::new(1);
+    ORDER.fetch_add(1, Ordering::Relaxed)
+}
+
+/// How many photographs' newest measurement is remembered to refuse an older
+/// one that reports late.
+const MEASURED: usize = 8;
+
 /// What the worker still measures ahead.
 #[derive(Default)]
 struct Wanted {
     paths: Vec<String>,
     /// Left photographs' measurements, the latest left first.
     left: Vec<LeftMeasure>,
+    /// Photographs' newest measurement done or being finished: path, order.
+    measured: Vec<(String, u64)>,
     /// Raised by each request and each decode that comes in.
     changes: u64,
 }
@@ -387,25 +404,41 @@ struct Wanted {
 impl Wanted {
     /// Keeps `left` to be finished: a photograph's latest only, the latest
     /// [`LEFT`] photographs.
+    /// [`LEFT`] photographs, in whatever order they report. Also puts back
+    /// one the editor interrupted.
     fn leave(&mut self, left: LeftMeasure) {
+        let kept = self.left.iter().map(|kept| (&kept.path, kept.order));
+        let measured = self.measured.iter().map(|(path, order)| (path, *order));
+        if kept
+            .chain(measured)
+            .any(|(path, order)| *path == left.path && order > left.order)
+        {
+            return;
+        }
         self.left.retain(|kept| kept.path != left.path);
-        self.left.insert(0, left);
+        self.left.push(left);
+        self.left.sort_by_key(|kept| std::cmp::Reverse(kept.order));
         self.left.truncate(LEFT);
     }
 
-    /// Puts back a measurement the editor interrupted, behind those left
-    /// meanwhile.
-    fn put_back(&mut self, left: LeftMeasure) {
-        if self.left.len() < LEFT && self.left.iter().all(|kept| kept.path != left.path) {
-            self.left.push(left);
-        }
+    /// The measurement `order` of the photograph at `path` is done or being
+    /// finished: none before it is wanted any more.
+    fn measured(&mut self, path: &str, order: u64) {
+        self.left
+            .retain(|kept| kept.path != path || kept.order > order);
+        let before = self.measured.iter().position(|(of, _)| of == path);
+        let before = before.map_or(0, |at| self.measured.remove(at).1);
+        self.measured.insert(0, (path.into(), order.max(before)));
+        self.measured.truncate(MEASURED);
     }
 
     /// The next measurement to finish while `open` is the open photograph,
     /// whose own frames measure it: what it left is dropped.
     fn next_left(&mut self, open: &str) -> Option<LeftMeasure> {
         self.left.retain(|kept| kept.path != open);
-        (!self.left.is_empty()).then(|| self.left.remove(0))
+        let next = (!self.left.is_empty()).then(|| self.left.remove(0))?;
+        self.measured(&next.path, next.order);
+        Some(next)
     }
 }
 
@@ -413,6 +446,7 @@ static WANTED: (Mutex<Wanted>, Condvar) = (
     Mutex::new(Wanted {
         paths: Vec::new(),
         left: Vec::new(),
+        measured: Vec::new(),
         changes: 0,
     }),
     Condvar::new(),
@@ -435,6 +469,12 @@ pub(crate) fn finish_later(app: &tauri::AppHandle, left: LeftMeasure) {
     if started(app) {
         change(|wanted| wanted.leave(left));
     }
+}
+
+/// The settled frame's measurement `order` of the photograph at `path` is
+/// done: an older one that ended early is not finished any more.
+pub(crate) fn settled(path: &str, order: u64) {
+    lock_recover(&WANTED.0).measured(path, order);
 }
 
 /// Whether the worker runs, started here the first time.
@@ -507,7 +547,7 @@ fn run(app: &tauri::AppHandle) {
         let left = lock_recover(wanted).next_left(&open);
         if let Some(left) = left {
             if measure_left(app, &left, &quiet) == Ahead::Interrupted {
-                lock_recover(wanted).put_back(left);
+                lock_recover(wanted).leave(left);
                 std::thread::sleep(LOOK_AGAIN);
             }
             continue;
@@ -744,10 +784,12 @@ mod tests {
         }
     }
 
+    /// A measurement of recipe state `state`, asked for in that order.
     fn left(source: &str, state: u64) -> LeftMeasure {
         let base = DynamicImage::new_rgb32f(2, 2);
         LeftMeasure {
             path: source.into(),
+            order: state,
             photo: photo(source),
             image: IMAGE,
             state,
@@ -777,13 +819,14 @@ mod tests {
         // The same photograph again: its latest state only.
         wanted.leave(left("a.nef", 3));
         assert_eq!(kept(&wanted), named(&[("a.nef", 3), ("b.nef", 2)]));
-        // One interrupted goes behind those left meanwhile, never over them.
-        let interrupted = wanted.left.remove(0);
-        wanted.put_back(interrupted);
-        assert_eq!(kept(&wanted), named(&[("b.nef", 2), ("a.nef", 3)]));
-        let interrupted = wanted.left.remove(1);
+        // One interrupted comes back, but never over one left meanwhile.
+        let interrupted = wanted.next_left("").unwrap();
+        assert_eq!(kept(&wanted), named(&[("b.nef", 2)]));
+        wanted.leave(interrupted);
+        assert_eq!(kept(&wanted), named(&[("a.nef", 3), ("b.nef", 2)]));
+        let interrupted = wanted.next_left("").unwrap();
         wanted.leave(left("a.nef", 4));
-        wanted.put_back(interrupted);
+        wanted.leave(interrupted);
         assert_eq!(kept(&wanted), named(&[("a.nef", 4), ("b.nef", 2)]));
         wanted.leave(left("c.nef", 5));
         assert_eq!(kept(&wanted), named(&[("c.nef", 5), ("a.nef", 4)]));
@@ -791,6 +834,38 @@ mod tests {
         let next = wanted.next_left("c.nef").unwrap();
         assert_eq!((next.path.as_str(), next.state), ("a.nef", 4));
         assert!(wanted.left.is_empty());
+    }
+
+    /// SWITCH3: each ended measurement reports from its own thread, so an
+    /// older one may come last. It never takes a newer one's place, neither
+    /// one kept nor one being finished nor one its own frame got done.
+    #[test]
+    fn an_older_measurement_that_reports_late_replaces_no_newer_one() {
+        let mut wanted = Wanted::default();
+        let kept = |wanted: &Wanted| {
+            let of = |left: &LeftMeasure| (left.path.clone(), left.order);
+            wanted.left.iter().map(of).collect::<Vec<_>>()
+        };
+        wanted.leave(left("a.nef", 5));
+        wanted.leave(left("a.nef", 3));
+        assert_eq!(kept(&wanted), [("a.nef".to_string(), 5)]);
+        // Being finished: the late one is not measured after it.
+        let taken = wanted.next_left("b.nef").unwrap();
+        wanted.leave(left("a.nef", 4));
+        assert!(wanted.left.is_empty());
+        // Interrupted, it comes back itself.
+        wanted.leave(taken);
+        assert_eq!(kept(&wanted), [("a.nef".to_string(), 5)]);
+        // A settled frame's own measurement drops those before it.
+        wanted.measured("a.nef", 6);
+        wanted.leave(left("a.nef", 5));
+        assert!(wanted.left.is_empty());
+        // Of several photographs the latest left stay, not the last to report.
+        wanted.leave(left("c.nef", 9));
+        wanted.leave(left("b.nef", 8));
+        wanted.leave(left("d.nef", 7));
+        let latest = [("c.nef".to_string(), 9), ("b.nef".to_string(), 8)];
+        assert_eq!(kept(&wanted), latest);
     }
 
     const IMAGE: MeasuredImage = MeasuredImage {

@@ -683,3 +683,53 @@ fn the_wait_for_a_probe_variant_brings_its_terms_pass() {
     super::super::wait_for_device_threads();
     set_compile_limit(None);
 }
+
+/// SWITCH3: a processor rebuilt between a thumbnail's turns (out of graphics
+/// memory, a lost device) has none of the variants its probes need. They are
+/// made with the processor free, and the measures stay the same.
+#[test]
+#[ignore = "GPU; sets the process-wide compile limit, so it runs in a process of its own (`alone`)"]
+fn a_processor_rebuilt_between_turns_never_waits_cold() {
+    if !alone("a_processor_rebuilt_between_turns_never_waits_cold") {
+        return;
+    }
+    let context = context();
+    set_compile_limit(Some(1));
+    let adjustments = adjustments_of(
+        &json!({"exposure": 2.0, "highlights": -100, "shadows": 100, "whites": 30, "blacks": -20}),
+    );
+    let image = scene_image(scenes()[0].1);
+    for for_export in [false, true] {
+        let slot = Arc::new(GpuProcessorSlot::new(None));
+        let measure = || {
+            measure_tone_proxy_in_turns(
+                &context,
+                &slot,
+                &image,
+                &adjustments,
+                THUMBNAIL_CALLER,
+                for_export,
+            )
+            .unwrap()
+        };
+        let undisturbed = measure();
+        // Before the second and the third turn, the anchors' and the
+        // guard's first pass.
+        for rebuilt in [2, 3] {
+            COLD_PROBES.set(0);
+            let (of, mut turn) = (Arc::clone(&slot), 0);
+            BEFORE_TURN.set(Some(Box::new(move || {
+                turn += 1;
+                if turn == rebuilt {
+                    assert!(of.take_if_idle().is_some(), "no processor to rebuild");
+                }
+            })));
+            let measures = measure();
+            BEFORE_TURN.set(None);
+            assert_eq!(COLD_PROBES.get(), 0, "export {for_export}, turn {rebuilt}");
+            assert_eq!(measures, undisturbed, "export {for_export}, turn {rebuilt}");
+        }
+    }
+    super::super::wait_for_device_threads();
+    set_compile_limit(None);
+}

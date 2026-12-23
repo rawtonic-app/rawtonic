@@ -3398,6 +3398,8 @@ struct SettledMeasureJob {
     key: u64,
     /// The photo's path (a virtual copy's own) and load.
     path: String,
+    /// `tone_measures::next_order`.
+    order: u64,
     load: usize,
     token: Arc<()>,
     /// The base downsampled, None for a new base: its thread does it.
@@ -3513,6 +3515,7 @@ impl SettledMeasureJob {
             preparation_key,
             key,
             path,
+            order,
             load,
             token,
             images,
@@ -3561,6 +3564,7 @@ impl SettledMeasureJob {
                 if let Some((image, photo)) = remember {
                     let left = crate::tone_measures::LeftMeasure {
                         path,
+                        order,
                         photo,
                         image,
                         state: key,
@@ -3577,6 +3581,7 @@ impl SettledMeasureJob {
             }
         };
         if let (Some((image, photo)), Some(measures)) = (remember, measures) {
+            crate::tone_measures::settled(&path, order);
             crate::tone_measures::remember(&develop, photo, image, key, measures);
         }
         // Another photo or preparation: nothing to store or show again.
@@ -3849,6 +3854,7 @@ fn ensure_preview_tone_proxy(
                     preparation_key,
                     key,
                     path: photo.path.clone(),
+                    order: crate::tone_measures::next_order(),
                     load: photo.load,
                     token,
                     images,
