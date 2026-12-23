@@ -26,10 +26,12 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
 import urllib.request
@@ -172,6 +174,20 @@ def cannot_run():
     return ""
 
 
+def fetch(url, path, wanted):
+    """Downloads into a new file of its own and publishes it only with the right SHA-256, never over an existing one."""
+    handle, part = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".part", dir=path.parent)
+    try:
+        with urllib.request.urlopen(url) as reply, os.fdopen(handle, "wb") as out:
+            shutil.copyfileobj(reply, out)
+        if hashlib.sha256(Path(part).read_bytes()).hexdigest() != wanted:
+            raise logic.Invalid(f"{path.name}: the downloaded file has another SHA-256")
+        with contextlib.suppress(FileExistsError):   # one that came meanwhile stays and is checked by the caller
+            os.link(part, path)
+    finally:
+        os.unlink(part)
+
+
 def photos():
     """The gate's photographs, fetched once and checked by SHA-256 on every run."""
     folder = work() / "photos"
@@ -184,11 +200,7 @@ def photos():
         path = folder / name
         if not path.is_file():
             say(f"fetching {name} from raw.pixls.us")
-            part = path.with_suffix(".part")
-            with urllib.request.urlopen("https://raw.pixls.us/data/" + urllib.parse.quote(source)) as reply, \
-                    open(part, "wb") as out:
-                shutil.copyfileobj(reply, out)
-            part.rename(path)
+            fetch("https://raw.pixls.us/data/" + urllib.parse.quote(source), path, wanted)
         if hashlib.sha256(path.read_bytes()).hexdigest() != wanted:
             raise logic.Invalid(f"{path} is not the expected photograph (SHA-256); remove it to fetch it again")
         paths.append(path)
@@ -217,10 +229,11 @@ def build(ref):
 
 
 def prune(keep, newest=6):
-    """Release builds stay; of the others only the newest."""
+    """Release builds stay; of the gate's other builds only the newest. Anything else in the folder is not touched."""
     tagged = set(git("tag", "--list", "v*", "--format=%(objectname) %(*objectname)").split())
     others = [p for p in (work() / "builds").iterdir()
-              if p.is_dir() and p not in keep and p.name.split("-")[0] not in tagged]
+              if re.fullmatch(r"[0-9a-f]{40}-[0-9a-f]{8}", p.name) and (p / "build.json").is_file()
+              and not p.is_symlink() and p not in keep and p.name.split("-")[0] not in tagged]
     for path in sorted(others, key=lambda p: p.stat().st_mtime, reverse=True)[newest:]:
         shutil.rmtree(path)
 

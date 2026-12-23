@@ -1,9 +1,11 @@
 """Tests of the speed gate's decisions with made-up numbers (standard library only; run by scripts/check.sh)."""
+import hashlib
 import json
 import random
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -270,6 +272,63 @@ class Accepted(unittest.TestCase):
         self.assertEqual(self.outcome(self.row(40))[0], "fail")
         self.assertEqual(self.outcome(self.row(31), self.row(31, "large NR"))[0], "fail")
         self.assertEqual(self.outcome(self.row(28, scatter=30.0))[0], "invalid")
+
+
+class Files(unittest.TestCase):
+    """The gate never touches files it did not make."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.dir = Path(folder.name).resolve()
+
+    def test_a_download_replaces_nothing(self):
+        source, target = self.dir / "source", self.dir / "z6.nef"
+        source.write_bytes(b"raw")
+        wanted = hashlib.sha256(b"raw").hexdigest()
+        (self.dir / "z6.part").write_bytes(b"mine")
+        with self.assertRaises(logic.Invalid):
+            gate.fetch(source.as_uri(), target, "0" * 64)
+        self.assertFalse(target.exists())
+        gate.fetch(source.as_uri(), target, wanted)
+        self.assertEqual(target.read_bytes(), b"raw")
+        target.write_bytes(b"another")
+        gate.fetch(source.as_uri(), target, wanted)
+        self.assertEqual(target.read_bytes(), b"another")
+        self.assertEqual((self.dir / "z6.part").read_bytes(), b"mine")
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["source", "z6.nef", "z6.part"])
+
+    def test_only_its_own_worktree_is_reset(self):
+        def git(*args, cwd):
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args], cwd=cwd,
+                           check=True, capture_output=True)
+        for case in ("checkout", "folder in a checkout"):
+            with self.subTest(case):
+                work = self.dir / case
+                src = work / "src"
+                src.mkdir(parents=True)
+                git("init", "-q", cwd=src if case == "checkout" else work)
+                (src / "kept.nef").write_text("committed")
+                git("add", ".", cwd=src)
+                git("commit", "-qm", "x", cwd=src)
+                (src / "kept.nef").write_text("edited")
+                (src / "new.nef").write_text("untracked")
+                done = subprocess.run(["bash", str(HERE / "build.sh"), "HEAD", str(work), str(work / "out"), "id", "p"],
+                                      cwd=HERE, capture_output=True, text=True)
+                self.assertEqual(done.returncode, 1, done.stderr)
+                self.assertIn("not the speed gate's own worktree", done.stdout)
+                self.assertEqual((src / "kept.nef").read_text(), "edited")
+                self.assertTrue((src / "new.nef").exists())
+
+    def test_only_its_own_builds_are_removed(self):
+        builds = self.dir / "builds"
+        for name in [f"{i:040x}-{0:08x}" for i in range(3)] + ["photos", "f" * 40 + "-00000000"]:
+            (builds / name).mkdir(parents=True)
+            if name != "f" * 40 + "-00000000":
+                (builds / name / "build.json").write_text("{}")
+        with patch.object(gate, "work", lambda: self.dir):
+            gate.prune(keep=set(), newest=0)
+        self.assertEqual(sorted(p.name for p in builds.iterdir()), ["f" * 40 + "-00000000", "photos"])
 
 
 if __name__ == "__main__":

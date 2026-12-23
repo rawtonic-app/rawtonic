@@ -789,15 +789,19 @@ fi
 class GreenMain(unittest.TestCase):
     """release.sh asks for main's CI result before it turns the draft into a release."""
 
-    def publish(self, ci_exit):
+    def publish(self, ci_exit, speed_exit=0):
         text = (Path(__file__).resolve().parents[1] / "release.sh").read_text()
         functions = "".join(
             text[text.index(f"\n{name}() {{"):].split("\n}\n", 1)[0] + "\n}\n"
             for name in ("require_green_main", "st_publish"))
         with tempfile.TemporaryDirectory() as tmp:
             calls = Path(tmp, "calls")
+            gate = Path(tmp, "scripts/speed-gate.sh")
+            gate.parent.mkdir()
+            gate.write_text(f'#!/bin/sh\necho "gate $*"\nexit {speed_exit}\n')
+            gate.chmod(0o755)
             stubs = f'''
-WORK={tmp}; TAG=v1; GH_REPO=o/r; SCRIPTS=s; ASSETS=a; REPO_ROOT=r
+WORK={tmp}; TAG=v1; GH_REPO=o/r; SCRIPTS=s; ASSETS=a; REPO_ROOT={tmp}
 need() {{ :; }}
 sha() {{ echo abc; }}
 fail() {{ echo "FAIL: $*"; exit 1; }}
@@ -821,6 +825,12 @@ gh() {{
                 self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
                 self.assertIn("ci line", run.stdout)
                 self.assertNotIn("PATCH", calls)
+
+    def test_a_draft_without_a_full_speed_pass_is_not_published(self):
+        run, calls = self.publish(0, speed_exit=1)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("gate --full --passed abc", run.stdout)
+        self.assertNotIn("PATCH", calls)
 
     def test_green_main_publishes(self):
         run, calls = self.publish(0)

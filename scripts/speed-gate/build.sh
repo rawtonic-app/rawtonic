@@ -9,11 +9,20 @@ export PATH="$HOME/.cargo/bin:$PATH" CARGO_INCREMENTAL=0 CARGO_TARGET_DIR="$work
 export VITE_RAWTONIC_PERF=1 VITE_RAWTONIC_QA=1
 unset NODE_ENV
 src="$work/src"
-if [ -d "$src" ]; then
+# Only a worktree this script made is reset: its marker lies in the worktree's own git folder, and the top level is
+# compared because git would else find a checkout around a plain folder.
+marker=rawtonic-speed-gate
+if [ -e "$src" ] || [ -L "$src" ]; then
+  if [ -L "$src" ] || [ "$(git -C "$src" rev-parse --show-toplevel 2>/dev/null)" != "$(cd "$src" && pwd -P)" ] ||
+    [ ! -f "$(git -C "$src" rev-parse --absolute-git-dir)/$marker" ]; then
+    echo "$src is not the speed gate's own worktree; nothing was changed (set RAWTONIC_SPEED_DIR to another folder)"
+    exit 1
+  fi
   git -C "$src" checkout -q -f --detach "$sha"
   git -C "$src" clean -fdq
 else
   git -C "$root" worktree add -q --detach "$src" "$sha"
+  touch "$(git -C "$src" rev-parse --absolute-git-dir)/$marker"
 fi
 cd "$src"
 python3 "$probe" "$src"

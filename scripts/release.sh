@@ -1012,6 +1012,8 @@ st_publish() {
   if [ "$draft" = true ]; then
     [ "$target" = "$s" ] || fail "the draft targets $target, not the built commit $s"
     require_green_main
+    # Asked again here: a draft made before the speed gate, or by other means, has no pass.
+    "$REPO_ROOT/scripts/speed-gate.sh" --full --passed "$s" || fail "no full speed gate pass for $s (scripts/speed-gate.sh --full --candidate $s)"
     gh api -X PATCH "repos/$GH_REPO/releases/$id" -f tag_name="$TAG" -f target_commitish="$s" \
       -F draft=false -F prerelease=true -q '.html_url' || fail "publish"
   fi
