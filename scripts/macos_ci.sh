@@ -6,12 +6,17 @@
 # are not always there, and a self-hosted runner has no place on a public
 # repository: anyone's pull request could run code on it.
 #
-#   scripts/macos_ci.sh [--dry-run] [--if-needed] [SHA]
+#   scripts/macos_ci.sh [--dry-run] [--if-needed] [--release-check VERSION] [SHA]
 #
 #   SHA          a commit of origin/main (default: its newest)
 #   --dry-run    run everything, post nothing
 #   --if-needed  do nothing when the commit has a success of the last two days
 #                (an older one is renewed before main_ci.py stops accepting it)
+#   --release-check VERSION
+#                the tip of the branch release-check/VERSION instead of main, for
+#                a release commit that is not on main (a hotfix; release.sh pushes
+#                the branch). SHA, if given, must be that tip. Such a status
+#                counts for that release only, never for main.
 #
 # Exit 0: everything passed (and is posted) or nothing to do. 1: the build or a
 # test failed, `failure` is posted. 2: no result and nothing posted (a tool is
@@ -30,7 +35,7 @@ REPO=${RAWTONIC_REPO:-rawtonic-app/rawtonic}
 CONTEXT=rawtonic/macos-ci
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 SELF=$HERE/$(basename "$0")
-WORK='' CHILD='' DRY=0 NEEDED=0 SHA=''
+WORK='' CHILD='' DRY=0 NEEDED=0 SHA='' VERSION=''
 
 none() { echo "macos_ci: NO RESULT, nothing posted: $*" >&2; exit 2; }
 # shellcheck disable=SC2329  # called by the traps
@@ -48,21 +53,39 @@ trap interrupted INT TERM HUP
 trap '[ -z "$WORK" ] || rm -rf "$WORK"' EXIT
 
 ARGS=()
-for arg in "$@"; do
-  case $arg in
-    --dry-run) DRY=1; ARGS+=("$arg") ;;
-    --if-needed) NEEDED=1; ARGS+=("$arg") ;;
-    -*) none "unknown option $arg" ;;
-    *) [ -z "$SHA" ] || none "more than one commit given"; SHA=$arg ;;
+while [ $# -gt 0 ]; do
+  case $1 in
+    --dry-run) DRY=1; ARGS+=("$1") ;;
+    --if-needed) NEEDED=1; ARGS+=("$1") ;;
+    --release-check)
+      VERSION=${2:-}
+      [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || none "'$VERSION' is not a version"
+      ARGS+=("$1" "$VERSION"); shift ;;
+    -*) none "unknown option $1" ;;
+    *) [ -z "$SHA" ] || none "more than one commit given"; SHA=$1 ;;
   esac
+  shift
 done
 
 # --- the commit, resolved once ------------------------------------------------
 cd "$HERE/.." || none "no repository"
 SOURCE=$(git rev-parse --show-toplevel) || none "not in a git repository"
-git fetch -q origin +refs/heads/main:refs/remotes/origin/main || none "could not fetch origin/main"
-SHA=$(git rev-parse -q --verify "${SHA:-refs/remotes/origin/main}^{commit}") || none "no such commit"
-git merge-base --is-ancestor "$SHA" refs/remotes/origin/main || none "$SHA is not on origin/main"
+# A branch of the repository itself, never one of a fork.
+case "$(git remote get-url origin)" in
+  *[/:]"$REPO" | *[/:]"$REPO.git") ;;
+  *) none "origin is not $REPO" ;;
+esac
+BRANCH=main
+[ -z "$VERSION" ] || BRANCH=release-check/$VERSION
+REF=refs/remotes/origin/$BRANCH
+git fetch -q origin "+refs/heads/$BRANCH:$REF" || none "could not fetch origin/$BRANCH"
+TIP=$(git rev-parse -q --verify "$REF^{commit}") || none "no origin/$BRANCH"
+SHA=$(git rev-parse -q --verify "${SHA:-$TIP}^{commit}") || none "no such commit"
+if [ -n "$VERSION" ]; then
+  [ "$SHA" = "$TIP" ] || none "$SHA is not the tip of origin/$BRANCH"
+else
+  git merge-base --is-ancestor "$SHA" "$TIP" || none "$SHA is not on origin/main"
+fi
 
 if [ "$NEEDED" = 1 ]; then
   line=$(python3 "$HERE/main_ci.py" --macos "$SHA"); rc=$?

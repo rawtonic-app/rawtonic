@@ -183,6 +183,23 @@ class MacosTest(unittest.TestCase):
         with patch.object(main_ci.subprocess, "run", side_effect=answers):
             self.assertEqual(main_ci.fetch_macos(), [])
 
+    def test_a_hotfix_status_does_not_turn_main_green(self):
+        hotfix, main_tip = f"{9:040x}", f"{8:040x}"
+        now = datetime.datetime.now(datetime.timezone.utc)
+        fresh = {**STATUS, "createdAt": now.isoformat()}
+
+        def github(command, **_):
+            # The hotfix commit has a success, main's history holds none.
+            rev = next(a for a in command if a.startswith("rev="))
+            return page((9, fresh)) if rev == f"rev={hotfix}" else page((8, None))
+
+        with patch.object(main_ci.subprocess, "run", side_effect=github), \
+                patch.object(main_ci, "fetch", return_value=[{**run(9), "created_at": now.isoformat()}]), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(main_ci.main([]), 1)
+            self.assertEqual(main_ci.main(["--complete", hotfix]), 0)
+            self.assertNotEqual(main_ci.main(["--complete", main_tip]), 0)
+
     def test_unreachable_github_is_no_answer(self):
         for answer in (subprocess.CompletedProcess([], 1, "", "error connecting"),
                        subprocess.CompletedProcess([], 0, '{"data": {"repository": {"object": null}}}', "")):

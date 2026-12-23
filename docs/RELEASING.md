@@ -39,7 +39,14 @@ The bump turns that text into `## VERSION — DATE`, adds the `changelog.d/<tick
 
 ## macOS check of the release commit
 
-As soon as `bump` has merged, run `scripts/macos_ci.sh MERGE_SHA` on a Mac (with `RAWTONIC_BUILD_LOCK` set when it is the one that builds the release); `draft` waits for its success on exactly this commit. Before the release also start GitHub's own macOS run, `gh workflow run macos.yml --ref main`: it is informational and its result does not block.
+The stage `bump` (also with `--no-bump`) pushes the release commit to the branch `release-check/VERSION` and starts the complete run there. As soon as it printed `started nightly.yml on release-check/VERSION`, run on a Mac (with `RAWTONIC_BUILD_LOCK` set when it is the one that builds the release):
+
+```sh
+scripts/macos_ci.sh MERGE_SHA                 # a commit on main
+scripts/macos_ci.sh --release-check VERSION   # a hotfix commit that is not on main
+```
+
+`draft` waits for its success on exactly this commit; a hotfix commit's status never counts for main. Before the release also start GitHub's own macOS run, `gh workflow run macos.yml --ref main`: it is informational and its result does not block.
 
 ## What it does
 

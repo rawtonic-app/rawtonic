@@ -51,8 +51,9 @@ STUB
 REALPATH=$PATH
 export PATH="$T/bin:$PATH" SECRET_TOKEN=hush
 
-git init -q --bare "$T/origin.git"
-git clone -q "$T/origin.git" "$T/repo" 2>/dev/null
+ORIGIN=$T/rawtonic-app/rawtonic.git
+git init -q --bare "$ORIGIN"
+git clone -q "$ORIGIN" "$T/repo" 2>/dev/null
 cd "$T/repo"
 mkdir scripts
 cp "$HERE/macos_ci.sh" "$HERE/main_ci.py" scripts/
@@ -94,6 +95,18 @@ expect "dry run" 0 nothing --dry-run
 expect "commit outside main" 2 nothing "$LOCAL"
 [ ! -e "$T/steps" ] || fail "commit outside main: built"
 
+# A hotfix release: the tip of release-check/VERSION and nothing else.
+git push -q origin "$LOCAL:refs/heads/release-check/1.2.3"
+expect "release check" 0 "*statuses/$LOCAL *state=success*context=rawtonic/macos-ci *" --release-check 1.2.3
+grep -qx "head $LOCAL" "$T/steps" || fail "release check: not checked out at the tip"
+expect "release check, tip named" 0 "*statuses/$LOCAL *" --release-check 1.2.3 "$LOCAL"
+for args in "1.2.3 $NEW" "1.2.3 $OLD" 1.2.4 "../main" "1.2.3;x" ""; do
+  # shellcheck disable=SC2086  # version and commit
+  expect "release check of '$args'" 2 nothing --release-check $args
+  [ ! -e "$T/steps" ] || fail "release check of '$args': built"
+done
+RAWTONIC_REPO=someone/fork expect "origin is another repository" 2 nothing
+
 RUST_TEST_THREADS=3 expect "test threads" 0 "$ok"
 grep -q -- '--no-fail-fast --test-threads 3$' "$T/steps" || fail "RUST_TEST_THREADS is not passed on"
 
@@ -134,7 +147,7 @@ rm "$T/fail-ask"
 # Main moves while the tests run: the result belongs to the commit tested.
 echo "git -C '$T/repo' push -q origin '$LOCAL:main'; git -C '$T/repo' fetch -q" >"$T/during"
 expect "main moves" 0 "$ok"
-[ "$(git -C "$T/origin.git" rev-parse main)" = "$LOCAL" ] || fail "main did not move"
+[ "$(git -C "$ORIGIN" rev-parse main)" = "$LOCAL" ] || fail "main did not move"
 
 # Interrupted: ends the step, posts nothing.
 printf 'touch %q\nexec sleep 60\n' "$T/running" >"$T/during"
