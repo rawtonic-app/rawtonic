@@ -235,7 +235,13 @@ def prune(keep, newest=6):
               if re.fullmatch(r"[0-9a-f]{40}-[0-9a-f]{8}", p.name) and (p / "build.json").is_file()
               and not p.is_symlink() and p not in keep and p.name.split("-")[0] not in tagged]
     for path in sorted(others, key=lambda p: p.stat().st_mtime, reverse=True)[newest:]:
-        shutil.rmtree(path)
+        if {p.name for p in path.iterdir()} != {"build.json", "rawtonic", f"{PRODUCT}.app"}:
+            say(f"not removed, holds other files than a build: {path}")
+            continue
+        shutil.rmtree(path / f"{PRODUCT}.app")
+        for name in ("rawtonic", "build.json"):
+            (path / name).unlink()
+        path.rmdir()
 
 
 # --- the run -----------------------------------------------------------------

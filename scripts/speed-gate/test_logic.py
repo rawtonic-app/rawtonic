@@ -302,33 +302,43 @@ class Files(unittest.TestCase):
         def git(*args, cwd):
             subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args], cwd=cwd,
                            check=True, capture_output=True)
-        for case in ("checkout", "folder in a checkout"):
+        for case in ("checkout", "folder in a checkout", "own, on a branch", "own, with a new file"):
             with self.subTest(case):
                 work = self.dir / case
                 src = work / "src"
                 src.mkdir(parents=True)
-                git("init", "-q", cwd=src if case == "checkout" else work)
+                own = case.startswith("own")
+                git("init", "-q", cwd=work if case == "folder in a checkout" else src)
                 (src / "kept.nef").write_text("committed")
                 git("add", ".", cwd=src)
                 git("commit", "-qm", "x", cwd=src)
-                (src / "kept.nef").write_text("edited")
+                if own:
+                    (src / ".git/rawtonic-speed-gate").touch()
+                if case == "own, with a new file":
+                    git("checkout", "-q", "--detach", cwd=src)
+                else:
+                    (src / "kept.nef").write_text("edited")
                 (src / "new.nef").write_text("untracked")
                 done = subprocess.run(["bash", str(HERE / "build.sh"), "HEAD", str(work), str(work / "out"), "id", "p"],
                                       cwd=HERE, capture_output=True, text=True)
                 self.assertEqual(done.returncode, 1, done.stderr)
-                self.assertIn("not the speed gate's own worktree", done.stdout)
-                self.assertEqual((src / "kept.nef").read_text(), "edited")
+                self.assertIn("holds changes or new files" if own else "not the speed gate's own worktree", done.stdout)
+                self.assertEqual((src / "kept.nef").read_text(), "committed" if case.endswith("new file") else "edited")
                 self.assertTrue((src / "new.nef").exists())
 
     def test_only_its_own_builds_are_removed(self):
         builds = self.dir / "builds"
-        for name in [f"{i:040x}-{0:08x}" for i in range(3)] + ["photos", "f" * 40 + "-00000000"]:
-            (builds / name).mkdir(parents=True)
-            if name != "f" * 40 + "-00000000":
+        other, mixed = "f" * 40 + "-00000000", "e" * 40 + "-00000000"
+        for name in [f"{i:040x}-{0:08x}" for i in range(3)] + ["photos", other, mixed]:
+            (builds / name / f"{gate.PRODUCT}.app").mkdir(parents=True)
+            (builds / name / "rawtonic").touch()
+            if name != other:
                 (builds / name / "build.json").write_text("{}")
+        (builds / mixed / "mine.nef").touch()
         with patch.object(gate, "work", lambda: self.dir):
             gate.prune(keep=set(), newest=0)
-        self.assertEqual(sorted(p.name for p in builds.iterdir()), ["f" * 40 + "-00000000", "photos"])
+        self.assertEqual(sorted(p.name for p in builds.iterdir()), [mixed, other, "photos"])
+        self.assertTrue((builds / mixed / "rawtonic").exists())
 
 
 if __name__ == "__main__":
