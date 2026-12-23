@@ -197,7 +197,7 @@ Other outcomes: `ship: opened PR #N (…); not merged (--no-merge)`, `ship: dry 
 
 ### Selected checks
 
-`scripts/check.sh --brief --selected` runs what a change needs before its merge and nothing it cannot affect; `scripts/ship.sh --selected` ships with it. It is being tried out: without the option the full check stays the merge gate.
+`scripts/check.sh --brief --selected` runs what a change needs before its merge and nothing it cannot affect; `scripts/ship.sh --selected` ships with it. It is the merge gate for changes that cannot reach a rendered picture (`PIXELS=0`); for every other change the full check stays the merge gate.
 
 `scripts/changed_scope.py` decides, from the change against the merge base of `origin/main`:
 

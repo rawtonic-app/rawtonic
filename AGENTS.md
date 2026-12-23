@@ -26,7 +26,7 @@ Several agents may work on this repository, one after another or in parallel. Sh
 
 ## Tests and merging (user decision 2026-12-22)
 
-- **Every change:** the affected tests and those of dependent packages, a regression test for every bug fixed (or the PR says why there is none), the second-model review. Whenever file operations or what they depend on are touched, all safety tests run (`fs`, `fileops`, `ingest`, `catalog`, `metadata`, `tether`). An unknown dependency means the full run. The full `scripts/check.sh` is the merge gate until `--selected` (`docs/DEVELOPMENT.md` "Selected checks") is accepted in its place.
+- **Every change:** the affected tests and those of dependent packages, a regression test for every bug fixed (or the PR says why there is none), the second-model review. Whenever file operations or what they depend on are touched, all safety tests run (`fs`, `fileops`, `ingest`, `catalog`, `metadata`, `tether`). An unknown dependency means the full run. The merge gate is the full `scripts/check.sh`; a change that cannot reach a rendered picture (`changed_scope.py`: `PIXELS=0`) may ship with `--selected` (`docs/DEVELOPMENT.md` "Selected checks").
 - **Preview, GPU or slider code, in addition:** the GPU tests of the touched module, a render under the compile limit (`RAWTONIC_GPU_COMPILE_CONCURRENCY=1`), a byte comparison of exports and a short speed test in the app.
 - **Intended pixel change:** the full photo gate before the merge, after the review and the speed test, so that a problem shows before the long run.
 - **Night:** `nightly.yml` runs everything on main, and a maintainer's Mac runs the workspace tests on macOS (`scripts/macos_ci.sh`, posts the commit status `rawtonic/macos-ci`). A red night is repaired first the next day.
@@ -72,7 +72,7 @@ scripts/review.sh [--base REF] | --plan FILE   # second-model review (Codex, rea
 scripts/speed-gate.sh [--full] [--candidate REF]   # the real app against beta.4 (drag, release, next slider, photo switch); ship.sh requires the short run for shader.wgsl, gpu_processing.rs and editor_preview.rs, release.sh --full (user decision 2026-12-22; measuring Mac only) — docs/DEVELOPMENT.md "Speed gate"
 scripts/release.sh [--dry-run] [--no-bump] [--no-draft] [--from STAGE | --only STAGE] VERSION   # a release up to a DRAFT prerelease (bump PR, DMGs, AppImage, Windows, smokes incl. scripted GUI smoke, notes, sums); resumable; never publishes — docs/RELEASING.md
 scripts/check.sh --brief --changed   # while working: only the gates/Rust packages (and dependents) the change touches; never a substitute for the full run. --quick skips Rust tests
-scripts/check.sh --brief --selected   # being tried out: what the change needs before a merge, GPU tests and export comparison included (docs/DEVELOPMENT.md "Selected checks")
+scripts/check.sh --brief --selected   # merge gate for changes that cannot reach a picture: what the change needs, GPU tests and export comparison included (docs/DEVELOPMENT.md "Selected checks")
 
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
