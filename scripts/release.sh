@@ -226,7 +226,7 @@ website_branch_ready() {
 }
 
 # --- stages -----------------------------------------------------------------
-# No release is built or drafted while main's CI is not green (a cancelled run
+# No release is built, drafted or published while main's CI is not green (a cancelled run
 # is not), or while GitHub cannot be asked. There is no option around it: ship
 # the repair of main first (scripts/ship.sh --main-red REASON).
 require_green_main() {
@@ -967,6 +967,7 @@ st_publish() {
   python3 "$SCRIPTS/website.py" verify-assets --assets "$ASSETS" "$WORK/publish-assets.jsonl" || fail "the release's files are not the tested ones"
   if [ "$draft" = true ]; then
     [ "$target" = "$s" ] || fail "the draft targets $target, not the built commit $s"
+    require_green_main
     gh api -X PATCH "repos/$GH_REPO/releases/$id" -f tag_name="$TAG" -f target_commitish="$s" \
       -F draft=false -F prerelease=true -q '.html_url' || fail "publish"
   fi

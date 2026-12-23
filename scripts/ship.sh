@@ -19,7 +19,7 @@
 #                    repairs it; REASON goes into the pull request
 # Nothing is merged while the newest finished ci.yml run on main is not green
 # (scripts/main_ci.py; cancelled is not green) or GitHub cannot be asked. The
-# question is asked before the check and again right before the merge.
+# question is asked before the check and again right before every push of main.
 # The worktree is never removed while the caller's working directory is inside
 # it or the caller runs in an agent worktree (ORCA_WORKTREE_ID, set by Orca): an agent would
 # lose its working directory and could not send its final report. It is then
@@ -69,7 +69,8 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY=1; shift ;;
     --no-review) NO_REVIEW=$2; shift 2 ;;
     --main-red)
-      [ -n "${2:-}" ] || { echo 'ship: --main-red needs the reason' >&2; exit 2; }
+      # A forgotten reason must not swallow the next option (--dry-run).
+      case "${2:-}" in ''|--*) echo 'ship: --main-red needs the reason' >&2; exit 2 ;; esac
       MAIN_RED=$2; shift 2 ;;
     --allow-revert)
       case "$2" in
@@ -98,17 +99,19 @@ EOF
   python3 scripts/check_ship_reverts.py "$@"
 }
 
-# Stops unless main's CI is green or the change is said to repair it.
+# Fails, saying why, unless main's CI is green or the change is said to repair it.
 check_main_ci() {
   ci_status=0
   ci_line=$(python3 scripts/main_ci.py) || ci_status=$?
   case "$ci_status" in
     0) say "$ci_line" ;;
     1)
-      [ -n "$MAIN_RED" ] ||
-        die "main's CI is not green: $ci_line. Wait for a green run, or repair main first; only the repair ships with --main-red REASON"
+      if [ -z "$MAIN_RED" ]; then
+        warn "main's CI is not green: $ci_line. Wait for a green run, or repair main first; only the repair ships with --main-red REASON"
+        return 1
+      fi
       warn "main's CI is not green: $ci_line; merging as its repair: $MAIN_RED" ;;
-    *) die "$ci_line; nothing is merged without it" ;;
+    *) warn "$ci_line; nothing is merged without it"; return 1 ;;
   esac
 }
 
@@ -124,7 +127,7 @@ WORKTREE=$(pwd -P)
 MAIN_DIR=$(git worktree list --porcelain | awk '/^worktree /{w=substr($0,10)} /^branch refs\/heads\/main$/{print w; exit}')
 [ -n "$MAIN_DIR" ] || die "no worktree has main checked out"
 # A pull request alone (--no-merge) may be opened while main is red.
-[ "$MERGE" = 0 ] || check_main_ci
+[ "$MERGE" = 0 ] || check_main_ci || die "not merging into main"
 
 # Why the worktree stays after the merge (empty: it is removed).
 KEEP_WHY=''
@@ -235,8 +238,6 @@ if [ "$MERGE" = 0 ]; then
 fi
 
 STEP=merge
-# The check and the review take long: main can have turned red meanwhile.
-check_main_ci
 say "merge into main ($MAIN_DIR)"
 # Ships from the worktrees of one clone share its main checkout: one at a time.
 LOCK="$(cd "$(git rev-parse --git-common-dir)" && pwd -P)/rawtonic-ship.lock"
@@ -268,6 +269,12 @@ while :; do
       git -C "$MAIN_DIR" reset -q --keep "$MAIN_BEFORE" || warn "local merge not undone: git -C '$MAIN_DIR' reset --keep $MAIN_BEFORE"
       die "the merge with current main fails the check; rebase $BRANCH onto origin/main, fix and ship again"
     fi
+  fi
+  # The check, the review and a retry take long: main can have turned red.
+  STEP="CI state of main"
+  if ! check_main_ci; then
+    git -C "$MAIN_DIR" reset -q --keep "$MAIN_BEFORE" || warn "local merge not undone: git -C '$MAIN_DIR' reset --keep $MAIN_BEFORE"
+    die "not merging into main; the local merge was undone"
   fi
   STEP="push main"
   if PUSH_STATUS=$(LC_ALL=C git -C "$MAIN_DIR" push --porcelain origin main); then
