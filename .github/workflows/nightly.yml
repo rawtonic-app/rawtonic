@@ -1,6 +1,6 @@
 # Everything on main, once a night and on demand: all of ci.yml's jobs whatever
-# the last merges touched, plus the workspace tests on macOS. A push to main runs
-# only what it touches (ci.yml, scripts/changed_scope.py). While the newest
+# the last merges touched. macOS has its own check (scripts/macos_ci.sh). A push to
+# main runs only what it touches (ci.yml, scripts/changed_scope.py). While the newest
 # finished run here is not green, scripts/ship.sh and scripts/release.sh refuse
 # (scripts/main_ci.py). After a repair: gh workflow run nightly.yml --ref main
 #
