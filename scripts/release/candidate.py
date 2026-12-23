@@ -53,7 +53,7 @@ def inputs(work, env):
         "build": [str(work.resolve()), env["GH_REPO"], env["VERSION"], env["SHA_ARG"], env["PREV"],
                   previous["databaseId"], digest(json.dumps(assets).encode()),
                   fingerprint(env["SIGNING_ENV"]), tools,
-                  *[fingerprint(scripts / p) for p in ("release.sh", "release", "docs-shots")]],
+                  *[fingerprint(scripts / p) for p in ("release.sh", "release", "docs-shots", "speed-gate")]],
         "photos": [fingerprint(env["PHOTOS"]), fingerprint(env["PHOTO_SUMS"])],
         "recipes": fingerprint(env["RECIPES"]),
         "gui": [gui, fingerprint(gui)] if gui else [],
@@ -85,7 +85,7 @@ CONSUMERS = {
 FOLLOWERS = {
     "dmg-arm64": {"ident", "dmg-x86_64", "sums"},
     "dmg-x86_64": {"sums"},
-    "qa-app": {"gui", "docs-shots"},
+    "qa-app": {"gui", "docs-shots", "speed"},
     "docs": {"docs-shots", "site"},
     "docs-shots": {"site"},
     "sums": {"notes"},

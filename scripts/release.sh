@@ -49,7 +49,7 @@ REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SCRIPTS="$REPO_ROOT/scripts/release"
 
 STAGES=(preflight bump docs source prev
-  mac-arm64 dmg-arm64 ident mac-x86_64 dmg-x86_64 qa-app gui docs-shots relay
+  mac-arm64 dmg-arm64 ident mac-x86_64 dmg-x86_64 qa-app gui docs-shots relay speed
   linux linux-smoke
   windows
   updater creds sums notes site)
@@ -189,6 +189,7 @@ describe() {
     docs-shots) if [ "$DOCS_SHOTS" = 0 ]; then echo "skipped (--no-docs-shots): the website keeps its screenshots"; else
           echo "the website's screenshot places ({{shot \"id\" …}} in pages/ of origin/main and the docs branches) → WORK/docs-shots/places.txt; python3 scripts/docs-shots/capture.py --app <QA app> --demo ${DOCS_DEMO:-\$RAWTONIC_DOCS_DEMO} --models '$DOCS_MODELS' --places … --out $WORK/docs-shots --port $QA_PORT (fresh HOME, a clone of the demo session, en and de interface; each shot of scripts/docs-shots/shots.json at Retina 2x) → WORK/docs-shots/png/shot-ID[-de].png for site; a failed shot or a place without a shot is listed, never fails the stage; no demo library: skipped with a note"; fi;;
     relay) echo "cargo run --release of a scratch crate on $WT/crates/contribute: send one report to the build's relay and delete it";;
+    speed) echo "scripts/speed-gate.sh --full --candidate SHA: a speed build of SHA against beta.4's, in turns, once the export checks are done (nothing else runs on this Mac); slower than a limit or not clearly measured fails";;
     linux) echo "git archive SHA | ${SSH[*]:-ssh HOST} tar -x -C $LINUX_DIR/$VERSION/src; ${SSH[*]:-ssh HOST} 'flock ${LINUX_LOCK:-LOCK} chrt --other 0 packaging/linux/build-appimage.sh $LINUX_CACHE' (scripts/release/linux.sh build); copy AppImage + .zsync back";;
     linux-smoke) echo "scripts/release/linux.sh smoke on the host: relay string, zsync info, xvfb-run host exports vs the previous AppImage, ubuntu:22.04 ubuntu:24.04 debian:12 fedora:42 container exports";;
     windows) echo "git push origin SHA:refs/heads/$BUILD_BRANCH; gh workflow run windows-installer.yml --ref $BUILD_BRANCH; wait; gh run download -n windows-installer, windows-defender; sha256 -c; log has '<kind> WARP refused cleanly'/'<kind> uninstaller exit 0' per nsis/msi/portable; Defender verdicts (MSI must be clean); relay string (7z on the Linux host); copy setup.exe, .msi, -portable.zip, SHA256SUMS-windows.txt; gh run download -n windows-symbols → release symbols-$TAG in \$RAWTONIC_SYMBOLS_REPO (private); delete $BUILD_BRANCH";;
@@ -291,6 +292,7 @@ st_preflight() {
   key=$(set -a; . "$SIGNING_ENV"; [ -n "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" ] && printf '%s' "${TAURI_SIGNING_PRIVATE_KEY_PATH:-}")
   [ -n "$key" ] && [ -f "$key" ] || fail "$SIGNING_ENV sets no updater key (TAURI_SIGNING_PRIVATE_KEY_PATH and _PASSWORD; docs/RELEASING.md)"
   [ "$(stat -f %Lp "$key")" = 600 ] || fail "the updater key $key is not mode 600"
+  "$REPO_ROOT/scripts/speed-gate.sh" --can-run || fail "the speed gate cannot run here (stage speed)"
   [ -d "$PHOTOS" ] || fail "RAWTONIC_RELEASE_PHOTOS is not a folder"
   load_photos; [ ${#PHOTO_LIST[@]} -gt 0 ] || fail "no RAW photographs in $PHOTOS"
   echo "photographs: ${#PHOTO_LIST[@]} in $PHOTOS"
@@ -552,6 +554,14 @@ st_gui() {
   python3 "$SCRIPTS/gui_smoke.py" --app "$WORK/gui-app/Rawtonic QA release.app" --cli "$WORK/gui-app/rawtonic" \
     --raw "$raw" --port "$QA_PORT" --version "$VERSION" --work "$WORK/gui" || fail "GUI smoke"
   originals_unchanged
+}
+
+# Drags, releases, next slider and photo switch against beta.4 (user decision
+# 2026-12-22).
+st_speed() {
+  need qa-app
+  "$REPO_ROOT/scripts/speed-gate.sh" --full --candidate "$(sha)" \
+    || fail "the speed gate did not pass (above); over a limit only on the user's word, value by value: scripts/speed-gate/accepted.tsv"
 }
 
 # Documentation screenshots made by this release's QA build (scripts/docs-shots/):
@@ -959,7 +969,7 @@ st_site() {
 st_draft() {
   [ "$DRAFT" = 1 ] || fail "draft disabled"
   need sums notes creds site
-  local s; for s in dmg-arm64 dmg-x86_64 ident gui relay linux-smoke windows updater; do need "$s"; done
+  local s; for s in dmg-arm64 dmg-x86_64 ident gui relay speed linux-smoke windows updater; do need "$s"; done
   gh release view "$TAG" -R "$GH_REPO" >/dev/null 2>&1 && fail "$TAG exists already"
   require_gpu_tests "$(sha)"
   require_complete_run "$(sha)"
@@ -1080,7 +1090,9 @@ chain_mac() {
   run_stage mac-x86_64 && run_stage dmg-x86_64
   if run_stage qa-app; then run_stage gui; run_stage docs-shots; fi
   run_stage relay
+  # Alone on this Mac: the export checks would share the GPU with it.
   wait $smokes
+  if [ -f "$STATE/qa-app.ok" ]; then run_stage speed; fi
 }
 chain_linux() { run_stage linux && run_stage linux-smoke; }
 summary() {
@@ -1162,7 +1174,7 @@ main() {
       if [ "$DRAFT" = 0 ]; then tail_steps="updater → sums → notes → site → creds → local verification record"; fi
     fi
     if [ "$PUBLISH" = 1 ]; then echo "publish (only on the user's word): ${PUB_STAGES[*]}"
-    else echo "parallel after 'prev': [mac-arm64 → (dmg-arm64, ident) · mac-x86_64 → dmg-x86_64 · qa-app → gui → docs-shots · relay] ∥ [linux → linux-smoke] ∥ [windows]; then $tail_steps; publish later with --publish"; fi
+    else echo "parallel after 'prev': [mac-arm64 → (dmg-arm64, ident) · mac-x86_64 → dmg-x86_64 · qa-app → gui → docs-shots · relay → speed] ∥ [linux → linux-smoke] ∥ [windows]; then $tail_steps; publish later with --publish"; fi
     for s in "${RUN_STAGES[@]}"; do printf '\n[%s]\n  %s\n' "$s" "$(describe "$s")"; done
     exit 0
   fi

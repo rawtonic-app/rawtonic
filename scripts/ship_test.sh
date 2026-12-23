@@ -61,6 +61,24 @@ cp "$(dirname "$SHIP")/check_ship_reverts.py" "$T/main/scripts/check_ship_revert
 cp "$(dirname "$SHIP")/main_ci.py" "$T/main/scripts/main_ci.py"
 cp "$(dirname "$SHIP")/review.sh" "$T/main/scripts/review.sh"
 cp -R "$(dirname "$SHIP")/review" "$T/main/scripts/review"
+# Speed gate stub: branches named speed* need it; $SPEED_HOST = can this host
+# run it, $SPEED_RUN = the exit code of a run (0 records a pass).
+cat >"$T/main/scripts/speed-gate.sh" <<'EOF'
+#!/bin/sh
+stamp="$(git rev-parse --git-dir)/speed-stub"
+case "$1" in
+  --needed)
+    case "$(git symbolic-ref --short HEAD)" in
+      speedbroken*) echo "stub error"; exit 1 ;;
+      speed*) echo "stub needed" ;;
+      *) echo "stub not needed"; exit 3 ;;
+    esac ;;
+  --passed) [ "$(cat "$stamp" 2>/dev/null)" = "$2" ] && echo "stub pass" ;;
+  --can-run) [ "${SPEED_HOST:-no}" = yes ] || { echo "stub: no measuring Mac"; exit 1; } ;;
+  --candidate) [ "${SPEED_RUN:-0}" = 0 ] || exit "$SPEED_RUN"; echo "$2" >"$stamp" ;;
+esac
+EOF
+chmod +x "$T/main/scripts/speed-gate.sh"
 git -C "$T/main" add scripts
 git -C "$T/main" commit -q -m "chore: start"
 git -C "$T/main" push -q origin main
@@ -125,6 +143,24 @@ git -C "$T/origin.git" rev-parse -q --verify refs/heads/inside >/dev/null && fai
 cmd=$(tail -n 1 "$T/out" | sed 's/.*remove it later with: //')
 sh -c "$cmd" >/dev/null 2>&1 || fail "printed removal command failed: $cmd"
 [ -d "$T/wt-inside" ] && fail "printed removal command left the worktree"
+
+# 4b. Slider or GPU code: refused where the speed gate cannot run (also when
+# the path filter itself fails), --no-merge still opens the pull request.
+for b in speed1 speedbroken; do
+  new_branch "$b"
+  ship "$b" "$T/main" && fail "$b merged without the speed gate"
+  expect_last "$T/out" "ship: FAILED during speed gate (exit 1)*"
+  grep -q "not merged: stub: no measuring Mac" "$T/out" || fail "$b: no reason given"
+  git -C "$T/origin.git" rev-parse -q --verify "refs/heads/$b" >/dev/null && fail "$b was pushed"
+done
+ship speed1 "$T/main" --no-merge || fail "--no-merge without the speed gate exited $?"
+grep -q "Not measured on" "$T/gh-speed1.body" || fail "missing speed gate not named in the pull request"
+# On a measuring host a failing run stops the merge, a passing one goes into the pull request.
+(export SPEED_HOST=yes SPEED_RUN=1; ship speed1 "$T/main") && fail "merged after a failed speed gate"
+expect_last "$T/out" "ship: FAILED during speed gate (exit 1)*"
+(export SPEED_HOST=yes; ship speed1 "$T/main") || fail "ship after a passed speed gate exited $?"
+expect_last "$T/out" "ship: merged PR #7 as *"
+grep -q "stub pass" "$T/gh-speed1.comment" || fail "speed gate result missing from the pull request"
 
 # 5. Agent worktree (ORCA_WORKTREE_ID): kept even when called from elsewhere.
 new_branch orca
