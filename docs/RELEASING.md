@@ -46,6 +46,8 @@ scripts/macos_ci.sh MERGE_SHA                 # a commit on main
 scripts/macos_ci.sh --release-check VERSION   # a hotfix commit that is not on main
 ```
 
+If a complete run of the commit existed before, `bump` starts none and pushes no branch: push it yourself first, `git push origin SHA:refs/heads/release-check/VERSION`.
+
 `draft` waits for its success on exactly this commit; a hotfix commit's status never counts for main. Before the release also start GitHub's own macOS run, `gh workflow run macos.yml --ref main`: it is informational and its result does not block.
 
 ## What it does
