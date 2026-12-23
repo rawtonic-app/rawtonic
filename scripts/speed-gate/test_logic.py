@@ -1,4 +1,5 @@
 """Tests of the speed gate's decisions with made-up numbers (standard library only; run by scripts/check.sh)."""
+import argparse
 import hashlib
 import json
 import random
@@ -174,6 +175,43 @@ class GateTests(unittest.TestCase):
             self.assertEqual([t[0] for s in again for t in s[3]], ["switch"])
         full = {c for c, _ in gate.expected(gate.cell_plan(gate.FULL))}
         self.assertTrue({c for c, _ in gate.expected(gate.cell_plan(gate.MERGE))} <= full)
+
+    def test_the_short_run_never_opens_the_large_window(self):
+        """A display that shows only the small window can make the short run; the release run needs the large one."""
+        for name, windows in (("merge", ["small"]), ("full", ["large"])):
+            opened = []
+
+            class Launch:
+                def __init__(self, *_):
+                    pass
+
+                def start(self, window):
+                    opened.append(window)
+                    raise logic.Invalid("only the window counts here")
+
+                def stop(self):
+                    pass
+
+            with self.subTest(name), tempfile.TemporaryDirectory() as folder, patch.object(session, "Session", Launch), \
+                    patch.object(gate, "photos", lambda: []), patch.object(gate.subprocess, "run") as ran:
+                ran.return_value.returncode = 0
+                run = gate.Run(argparse.Namespace(matrix=name), {"reference": Path(folder)}, Path(folder))
+                with self.assertRaises(logic.Invalid):
+                    run.prepare("reference", gate.cell_plan(gate.MATRIX[name]))
+                self.assertEqual(opened, windows)
+            measured = {window for window, *_ in gate.MATRIX[name]}
+            self.assertEqual(measured, {"small"} if name == "merge" else {"small", "large"})
+
+    def test_a_window_that_does_not_fit_is_no_measurement(self):
+        run = session.Session.__new__(session.Session)
+        run.window = "small"
+        for width, height, scale in ((1440, 868, 2), (1440, 900, 1), (1280, 900, 2)):
+            info = {"width": width, "height": height, "scale": scale, "focused": True}
+            run.qa = type("Qa", (), {"call": lambda self, _, info=info: info})()
+            with self.subTest(info), self.assertRaises(logic.Invalid):
+                run.check_window()
+        run.qa = type("Qa", (), {"call": lambda self, _: {"width": 1440, "height": 900, "scale": 2, "focused": True}})()
+        run.check_window()
 
     def test_probe_fits_the_vendored_file_once(self):
         source = (gate.ROOT / probe.DIAGNOSTICS).read_text()
