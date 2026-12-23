@@ -288,11 +288,12 @@ other_gates() {
   run "scripts: release helpers" python3 scripts/release/test_release.py
   run "scripts: docs screenshot list" python3 scripts/docs-shots/test_shots.py
   run "scripts: photo gate decisions and set" python3 scripts/photo-gate/test_logic.py
+  run "scripts: speed gate decisions" python3 scripts/speed-gate/test_logic.py
   run "scripts: photo gate render set cleanup" python3 scripts/photo-gate/test_retention.py
   run "scripts: photo gate geometry check (skipped without numpy and OpenCV)" python3 scripts/photo-gate/test_measure.py
   run "scripts: dependency report" node --test scripts/dependency_report.test.mjs
   if command -v shellcheck >/dev/null 2>&1; then
-    run "scripts: shellcheck" shellcheck scripts/*.sh scripts/release/*.sh scripts/git-hooks/pre-push
+    run "scripts: shellcheck" shellcheck scripts/*.sh scripts/release/*.sh scripts/speed-gate/*.sh scripts/git-hooks/pre-push
   fi
 }
 

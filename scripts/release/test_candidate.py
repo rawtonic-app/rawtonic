@@ -20,6 +20,7 @@ class Candidate(unittest.TestCase):
         source = Path(__file__).resolve().parent
         shutil.copytree(source, root / "scripts/release")
         (root / "scripts/docs-shots").mkdir()
+        (root / "scripts/speed-gate").mkdir()
         self.script = root / "scripts/release.sh"
         runner = (source.parent / "release.sh").read_text()
         self.assertTrue(runner.endswith("main; exit $?\n"))

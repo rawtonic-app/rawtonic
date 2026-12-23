@@ -31,7 +31,11 @@
 # The full `scripts/check.sh --brief` runs unless it already passed on this
 # exact HEAD with a clean tree (stamp written by check.sh). Then
 # scripts/review.sh must approve this exact HEAD (its stored verdict is reused);
-# its summary and findings go into the pull request. If main moved since the
+# its summary and findings go into the pull request. A change to
+# shader.wgsl, gpu_processing.rs or editor_preview.rs also needs a pass of
+# scripts/speed-gate.sh for this exact HEAD against v0.1.0-beta.4: it runs here on a host set up for it,
+# elsewhere the merge is refused (--no-merge still opens the pull request, and
+# the gate and the merge run on the measuring Mac). If main moved since the
 # branch was checked, `check.sh --brief --quick` runs on the merge before it is
 # pushed (separately green changes can break each other). If origin/main
 # moves before the push, retry the merge and check, up to three attempts.
@@ -142,8 +146,23 @@ esac
 [ "$KEEP" = 0 ] || KEEP_WHY="--keep-worktree"
 REMOVE_CMD="git -C '$MAIN_DIR' worktree remove '$WORKTREE' && git -C '$MAIN_DIR' branch -d '$BRANCH'"
 
-STEP=check
+# The speed gate (user decision 2026-12-22): asked before the long steps, so a
+# host that cannot measure says so at once.
+STEP="speed gate"
 HEAD_SHA=$(git rev-parse HEAD)
+SPEED=needed; SPEED_NOTE=''
+if SPEED_WHY=$(scripts/speed-gate.sh --needed); then :; elif [ $? = 3 ]; then SPEED=''; fi
+say "$SPEED_WHY"
+if [ -n "$SPEED" ] && SPEED_NOTE=$(scripts/speed-gate.sh --passed "$HEAD_SHA"); then
+  SPEED=passed
+  say "speed gate: $SPEED_NOTE"
+elif [ -n "$SPEED" ] && [ "$MERGE" = 1 ]; then
+  say "speed gate: $SPEED_NOTE"
+  SPEED_WHY=$(scripts/speed-gate.sh --can-run) ||
+    die "not merged: $SPEED_WHY; ship with --no-merge here, then run scripts/speed-gate.sh and ship.sh on the measuring Mac"
+fi
+
+STEP=check
 passed() { # stamp name (check-passed: the full check, check-selected)
   stamp="$(git rev-parse --git-dir)/rawtonic-$1"
   [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$HEAD_SHA" ]
@@ -174,6 +193,19 @@ elif [ "$DRY" = 1 ]; then
 else
   say "review"
   scripts/review.sh || die "review did not approve $HEAD_SHA; fix the findings, commit and ship again (verdict: $VERDICT_FILE)"
+fi
+
+if [ "$SPEED" = needed ] && [ "$MERGE" = 1 ]; then
+  STEP="speed gate"
+  if [ "$DRY" = 1 ]; then
+    say "speed gate: would run scripts/speed-gate.sh"
+  else
+    say "speed gate"
+    scripts/speed-gate.sh --candidate "$HEAD_SHA" ||
+      die "the speed gate did not pass; over a limit only with the user's yes, value by value (scripts/speed-gate/accepted.tsv)"
+    SPEED_NOTE=$(scripts/speed-gate.sh --passed "$HEAD_SHA") || die "no speed gate pass was recorded"
+    SPEED=passed
+  fi
 fi
 
 [ -n "$TITLE" ] || TITLE=$(git log --reverse --format=%s origin/main..HEAD | head -n 1)
@@ -212,6 +244,10 @@ for f in v["findings"]:
     print("- [%s] `%s:%s` %s" % (f["severity"], f["file"], f["line"], f["issue"]))
 ' "$VERDICT_FILE" "$HEAD_SHA" >"$NOTE"
 fi
+case "$SPEED" in
+  passed) printf '\n## Speed gate\n\nOn %s: %s\n' "$HEAD_SHA" "$SPEED_NOTE" >>"$NOTE" ;;
+  needed) printf '\n## Speed gate\n\nNot measured on %s; needed before the merge.\n' "$HEAD_SHA" >>"$NOTE" ;;
+esac
 # Keep intentional revert exceptions in the PR body, including reused PRs.
 if [ -n "$ALLOW_REVERTS" ]; then
   printf '\n## Intentional reverts\n\nExplicit --allow-revert exceptions:\n%s' "$ALLOW_REVERTS" >>"$NOTE"
