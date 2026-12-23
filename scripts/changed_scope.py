@@ -33,7 +33,6 @@ Other forms:
   --ci BASE|full           `name=value` lines for ci.yml's job conditions
   --files F...             judge these paths instead of the change (tests, replay)
   --all-gpu-tests          the names of every selectable ignored GPU test
-  --own-limit-gpu-tests    those of them that set the compile limit themselves
 """
 import functools
 import json
@@ -254,13 +253,12 @@ MANUAL_REASON = re.compile(
     r"\bset RAWTONIC_|private RAW|portrait RAW|model pack|isolated (cc\.|desktop)|currently fails|may reset|ORT_DYLIB_PATH|"
     r"\bprints (what|whole-render)")
 MANUAL_NAME = re.compile(r"(_timing_probe|_render_time|_render_cost|_compile_times|_timings)$")
-# They set the compile limit themselves, so none may be set for them.
 OWN_LIMIT = "sets the process-wide compile limit"
 
 
 # Red or unstable on main on Metal when the selection was introduced (2026-12-23), so not a
-# finding about a change. They still run in the night on Linux. Only shorten
-# this list: a repaired test leaves it, a newly red one is a defect.
+# finding about a change. No check runs them on a Mac until they are repaired.
+# Only shorten this list: a repaired test leaves it, a newly red one is a defect.
 KNOWN_RED_ON_METAL = {
     # The guard step differs by 0.036 with a compile limit, 0.02 allowed (GUARDCAP1 follow-up).
     "limited_probes_measure_as_elsewhere",
@@ -269,13 +267,13 @@ KNOWN_RED_ON_METAL = {
 }
 
 
-def gpu_tests_of(source, only=""):
+def gpu_tests_of(source):
     try:
         text = (ROOT / source).read_text(encoding="utf-8")
     except OSError:
         return set()
     return {name for reason, name in IGNORED.findall(text)
-            if only in reason and ("GPU" in reason or OWN_LIMIT in reason) and not MANUAL_REASON.search(reason) and not MANUAL_NAME.search(name)}
+            if ("GPU" in reason or OWN_LIMIT in reason) and not MANUAL_REASON.search(reason) and not MANUAL_NAME.search(name)}
 
 
 def gpu_tests(files, pixels):
@@ -407,9 +405,6 @@ def main(args):
         print("\n".join(ci(None if full else changed_files(base), full)))
     elif args == ["--all-gpu-tests"]:
         print("\n".join(sorted(scope(None)["gpu_tests"])))
-    elif args == ["--own-limit-gpu-tests"]:
-        print("\n".join(sorted({name for f in git("ls-files", "crates/*.rs", "src-tauri/*.rs").split()
-                               for name in gpu_tests_of(f, OWN_LIMIT)} & scope(None)["gpu_tests"])))
     elif args[:1] == ["--files"]:
         print("\n".join(shell(scope(args[1:]))))
     elif args:

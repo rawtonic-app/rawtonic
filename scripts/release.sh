@@ -250,6 +250,13 @@ start_complete_run() {  # SHA
   gh workflow run nightly.yml -R "$GH_REPO" --ref "$CHECK_BRANCH" || fail "start the complete run"
   echo "started nightly.yml on $CHECK_BRANCH ($1)"
 }
+# The ignored GPU tests on this Mac's GPU, once per release commit (about 10 min
+# beside the build); CI has only software Vulkan, where many of them fail.
+require_gpu_tests() {  # SHA
+  [ "$(cat "$STATE/gpu-tests" 2>/dev/null)" != "$1" ] || { echo "GPU tests passed on $1"; return; }
+  (cd "$WT" && ${LOCK[@]+"${LOCK[@]}"} scripts/gpu_tests.sh --all) || fail "GPU tests of $1 (scripts/gpu_tests.sh --all in $WT)"
+  echo "$1" >"$STATE/gpu-tests"
+}
 require_complete_run() {  # SHA
   local line rc i
   for i in $(seq 180); do
@@ -954,6 +961,7 @@ st_draft() {
   need sums notes creds site
   local s; for s in dmg-arm64 dmg-x86_64 ident gui relay linux-smoke windows updater; do need "$s"; done
   gh release view "$TAG" -R "$GH_REPO" >/dev/null 2>&1 && fail "$TAG exists already"
+  require_gpu_tests "$(sha)"
   require_complete_run "$(sha)"
   # After that wait of up to three hours: main can have turned red meanwhile.
   require_green_main
