@@ -5,7 +5,7 @@
 # Usage (from the branch's worktree, clean tree):
 #   scripts/ship.sh [--title "type(scope): summary"] [--body-file FILE]
 #                   [--no-merge] [--keep-worktree] [--dry-run]
-#                   [--no-review REASON] [--main-red REASON]
+#                   [--no-review REASON] [--main-red REASON] [--selected]
 #                   [--allow-revert FILE] (repeatable; recorded in PR body)
 #   --title          PR title (default: the branch's first commit subject)
 #   --body-file      PR description (default: the branch's commit subjects)
@@ -17,8 +17,11 @@
 #                    the pull request (e.g. reviewer unavailable, docs only)
 #   --main-red       merge although main's CI is not green, for a change that
 #                    repairs it; REASON goes into the pull request
-# Nothing is merged while the newest finished ci.yml run on main is not green
-# (scripts/main_ci.py; cancelled is not green) or GitHub cannot be asked. The
+#   --selected       check with `check.sh --selected` instead of the full check.
+#                    Being tried out (docs/DEVELOPMENT.md "Selected checks"); a
+#                    note goes into the pull request
+# Nothing is merged while the newest finished run on main, of ci.yml or of the
+# night (nightly.yml), is not green (scripts/main_ci.py; cancelled is not green) or GitHub cannot be asked. The
 # question is asked before the check and again right before every push of main.
 # The worktree is never removed while the caller's working directory is inside
 # it or the caller runs in an agent worktree (ORCA_WORKTREE_ID, set by Orca): an agent would
@@ -59,7 +62,7 @@ finish() {
 trap finish EXIT
 cd "$RAWTONIC_SHIP_REPO"
 
-TITLE=''; BODY_FILE=''; MERGE=1; KEEP=0; DRY=0; NO_REVIEW=''; ALLOW_REVERTS=''; MAIN_RED=''
+TITLE=''; BODY_FILE=''; MERGE=1; KEEP=0; DRY=0; NO_REVIEW=''; ALLOW_REVERTS=''; MAIN_RED=''; SELECTED=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --title) TITLE=$2; shift 2 ;;
@@ -67,6 +70,7 @@ while [ $# -gt 0 ]; do
     --no-merge) MERGE=0; shift ;;
     --keep-worktree) KEEP=1; shift ;;
     --dry-run) DRY=1; shift ;;
+    --selected) SELECTED=1; shift ;;
     --no-review) NO_REVIEW=$2; shift 2 ;;
     --main-red)
       # A forgotten reason must not swallow the next option (--dry-run).
@@ -140,14 +144,22 @@ REMOVE_CMD="git -C '$MAIN_DIR' worktree remove '$WORKTREE' && git -C '$MAIN_DIR'
 
 STEP=check
 HEAD_SHA=$(git rev-parse HEAD)
-STAMP="$(git rev-parse --git-dir)/rawtonic-check-passed"
-if [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$HEAD_SHA" ]; then
+passed() { # stamp name (check-passed: the full check, check-selected)
+  stamp="$(git rev-parse --git-dir)/rawtonic-$1"
+  [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$HEAD_SHA" ]
+}
+CHECK='scripts/check.sh --brief'
+[ "$SELECTED" = 0 ] || CHECK="$CHECK --selected"
+if passed check-passed; then
+  SELECTED=0
   say "check: already passed on $HEAD_SHA"
+elif [ "$SELECTED" = 1 ] && passed check-selected; then
+  say "check: selected checks already passed on $HEAD_SHA"
 elif [ "$DRY" = 1 ]; then
-  say "check: would run scripts/check.sh --brief (no pass recorded for $HEAD_SHA)"
+  say "check: would run $CHECK (no pass recorded for $HEAD_SHA)"
 else
   say "check"
-  scripts/check.sh --brief
+  $CHECK
 fi
 
 STEP=review
@@ -203,6 +215,9 @@ fi
 # Keep intentional revert exceptions in the PR body, including reused PRs.
 if [ -n "$ALLOW_REVERTS" ]; then
   printf '\n## Intentional reverts\n\nExplicit --allow-revert exceptions:\n%s' "$ALLOW_REVERTS" >>"$NOTE"
+fi
+if [ "$SELECTED" = 1 ]; then
+  printf '\n## Checks\n\nSelected checks only (check.sh --selected), not the full check.\n' >>"$NOTE"
 fi
 if [ -n "$MAIN_RED" ]; then
   printf '\n## Merged on a red main\n\nRepair of main (--main-red): %s\n' "$MAIN_RED" >>"$NOTE"

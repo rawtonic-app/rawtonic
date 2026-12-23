@@ -142,6 +142,7 @@ STATE=$WORK/state LOGS=$WORK/logs ASSETS=$WORK/assets
 WT=$WORK/wt WTQA=$WORK/wtqa PREVD=$WORK/prev
 TAG=v$VERSION
 BUILD_BRANCH=release-build/$VERSION
+CHECK_BRANCH=release-check/$VERSION
 WEBWT=$WORK/website WEB_BRANCH=release-$VERSION
 RAW_RE='\.(arw|raf|nef|nrw|cr2|cr3|rw2|orf|dng|pef|srw|3fr|iiq|x3f)$'
 
@@ -238,6 +239,36 @@ require_green_main() {
     *) fail "$line" ;;
   esac
 }
+# The complete run (nightly.yml: every job, not the selection a push runs) of
+# exactly the release commit. The stage bump starts it, the draft needs it green.
+start_complete_run() {  # SHA
+  local line rc=0
+  line=$(python3 "$REPO_ROOT/scripts/main_ci.py" --complete "$1") || rc=$?
+  echo "$line"
+  case $rc in 0|2) return ;; 1) ;; *) fail "no complete run started" ;; esac
+  git -C "$REPO_ROOT" push -q origin "$1:refs/heads/$CHECK_BRANCH" || fail "push $CHECK_BRANCH"
+  gh workflow run nightly.yml -R "$GH_REPO" --ref "$CHECK_BRANCH" || fail "start the complete run"
+  echo "started nightly.yml on $CHECK_BRANCH ($1)"
+}
+# The ignored GPU tests on this Mac's GPU, once per release commit (about 10 min
+# beside the build); CI has only software Vulkan, where many of them fail.
+require_gpu_tests() {  # SHA
+  [ "$(cat "$STATE/gpu-tests" 2>/dev/null)" != "$1" ] || { echo "GPU tests passed on $1"; return; }
+  (cd "$WT" && ${LOCK[@]+"${LOCK[@]}"} scripts/gpu_tests.sh --all) || fail "GPU tests of $1 (scripts/gpu_tests.sh --all in $WT)"
+  echo "$1" >"$STATE/gpu-tests"
+}
+require_complete_run() {  # SHA
+  local line rc i
+  for i in $(seq 180); do
+    rc=0; line=$(python3 "$REPO_ROOT/scripts/main_ci.py" --complete "$1") || rc=$?
+    [ "$rc" = 2 ] || break
+    [ $((i % 10)) != 1 ] || echo "$line"
+    sleep 60
+  done
+  [ "$rc" = 0 ] || fail "$line. The release needs it green: gh workflow run nightly.yml -R $GH_REPO --ref $CHECK_BRANCH, then rerun"
+  echo "$line"
+  git -C "$REPO_ROOT" push -q origin --delete "$CHECK_BRANCH" 2>/dev/null || true
+}
 resolve_previous() {
   if [ -z "$PREV" ]; then
     PREV=$(gh release list -R "$GH_REPO" --exclude-drafts --limit 30 --json tagName -q '.[].tagName' \
@@ -289,7 +320,7 @@ st_preflight() {
 st_bump() {
   if [ "$BUMP" = 0 ]; then
     local s; s=$(git -C "$REPO_ROOT" rev-parse --verify "${SHA_ARG:-origin/main}^{commit}") || fail "no commit ${SHA_ARG:-origin/main}"
-    check_release_commit "$s"; keep_sha "$s"; echo "building $s without a bump"; return
+    check_release_commit "$s"; keep_sha "$s"; start_complete_run "$s"; echo "building $s without a bump"; return
   fi
   local b=$WORK/bump branch=release-$VERSION
   if [ ! -d "$b" ]; then
@@ -319,7 +350,7 @@ EOF
   [ -n "$merged" ] || fail "ship.sh did not merge (see above)"
   git -C "$REPO_ROOT" fetch -q origin
   merged=$(git -C "$REPO_ROOT" rev-parse "$merged")
-  check_release_commit "$merged"; keep_sha "$merged"; echo "merged as $merged"
+  check_release_commit "$merged"; keep_sha "$merged"; start_complete_run "$merged"; echo "merged as $merged"
 }
 # Every built stage belongs to one commit: a different one needs a new work folder.
 keep_sha() {
@@ -930,6 +961,9 @@ st_draft() {
   need sums notes creds site
   local s; for s in dmg-arm64 dmg-x86_64 ident gui relay linux-smoke windows updater; do need "$s"; done
   gh release view "$TAG" -R "$GH_REPO" >/dev/null 2>&1 && fail "$TAG exists already"
+  require_gpu_tests "$(sha)"
+  require_complete_run "$(sha)"
+  # After that wait of up to three hours: main can have turned red meanwhile.
   require_green_main
   gh release create "$TAG" -R "$GH_REPO" --draft --prerelease --target "$(sha)" \
     --title "Rawtonic $VERSION" --notes-file "$WORK/notes.md" "$ASSETS"/* || fail "gh release create"

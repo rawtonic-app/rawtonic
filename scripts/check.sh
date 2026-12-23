@@ -1,7 +1,7 @@
 #!/bin/sh
 # Every quality gate, run locally before a merge into main (the same checks
 # as Linux CI after the merge). Independent gate groups run concurrently.
-# Usage: scripts/check.sh [--quick] [--brief] [--changed] [--bench]
+# Usage: scripts/check.sh [--quick] [--brief] [--changed | --selected] [--bench]
 #   --quick    skip the Rust test suite
 #   --brief    one line per step; a failing step prints only its last 40 lines
 #              (full log path given) — keeps agent context small
@@ -9,6 +9,12 @@
 #              change against origin/main (or $CHECK_BASE) touches
 #              (scripts/changed_scope.py);
 #              for use while working — run the full check before merging
+#   --selected everything the change against origin/main needs before a merge,
+#              and nothing it cannot affect: --changed plus, where it can reach
+#              pixels, the GPU tests of the touched modules, a render under the
+#              compile limit and a byte comparison of exports. A step this host
+#              cannot run is a failure, not a skip. Being tried out: the full
+#              check stays the merge gate (docs/DEVELOPMENT.md "Selected checks")
 #   --bench    also the hot-path benchmarks A/B against origin/main (or
 #              $CHECK_BASE), failing on a slowdown beyond the noise band
 #              (scripts/bench/ab.sh; ~25 min with its builds, so opt-in: run it before
@@ -18,18 +24,25 @@ set -eu
 cd "$(dirname "$0")/.."
 # Compiler cache on hosts that opt in (RAWTONIC_SCCACHE=1); no-op elsewhere.
 . scripts/sccache_env.sh
-QUICK=0; BRIEF=0; CHANGED=0; BENCH=0
+QUICK=0; BRIEF=0; CHANGED=0; BENCH=0; SELECTED=0
 for arg in "$@"; do
   case "$arg" in
     --quick) QUICK=1 ;;
     --brief) BRIEF=1 ;;
     --changed) CHANGED=1 ;;
+    --selected) CHANGED=1; SELECTED=1 ;;
     --bench) BENCH=1 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
 
-FRONTEND=1; RUST=1; RUST_PKGS=''; DEPS=1; RELAY=1
+if [ "$SELECTED" = 1 ]; then
+  [ "$QUICK" = 0 ] || { echo "--selected runs its tests; it takes no --quick" >&2; exit 2; }
+  # What will merge into main is judged, whatever a stacked branch exported.
+  export CHECK_BASE=origin/main
+fi
+
+FRONTEND=1; RUST=1; RUST_PKGS=''; DEPS=1; RELAY=1; PIXELS=1; GPU_TESTS=''
 # The pass stamp written at the end names the commit the gates ran on, so the
 # run must start and end on that commit with a clean tree.
 START_HEAD=$(git rev-parse HEAD)
@@ -38,9 +51,12 @@ if ! python3 scripts/windows_lock_warning.py; then
   echo "warning: could not inspect Cargo.lock for Windows dependency changes" >&2
 fi
 if [ "$CHANGED" = 1 ]; then
-  eval "$(python3 scripts/changed_scope.py)"
-  printf 'changed scope: frontend=%s rust=%s deps=%s relay=%s packages=%s\n' \
-    "$FRONTEND" "$RUST" "$DEPS" "$RELAY" "${RUST_PKGS:-all}"
+  SCOPE=$(python3 scripts/changed_scope.py) || { echo "changed_scope.py failed" >&2; exit 1; }
+  eval "$SCOPE"
+  # shellcheck disable=SC2086  # one name per word
+  printf 'changed scope: frontend=%s rust=%s deps=%s relay=%s pixels=%s gpu_tests=%s packages=%s\n' \
+    "$FRONTEND" "$RUST" "$DEPS" "$RELAY" "$PIXELS" "$(set -- $GPU_TESTS; echo $#)" \
+    "$([ "$RUST" = 1 ] && echo "${RUST_PKGS:-all}" || echo none)"
 fi
 
 UI_SHOTS_VERDICT=$(python3 scripts/ui_scope.py) || UI_SHOTS_VERDICT='run: ui_scope.py failed'
@@ -206,6 +222,18 @@ rust_gates() {
       printf 'SKIP %-45s (no native GPU configured, set RAWTONIC_GPU_TESTS=1)\n' "rust: artefact gate (GPU)"
     fi
   fi
+  if [ "$SELECTED" = 1 ] && { [ "$PIXELS" = 1 ] || [ -n "$GPU_TESTS" ]; }; then
+    if [ "$(uname -s)" != Darwin ] && [ "${RAWTONIC_GPU_TESTS:-}" != 1 ]; then
+      echo "FAIL GPU tests — the change needs a host with a GPU (RAWTONIC_GPU_TESTS=1) or the full check" >&2
+      exit 1
+    fi
+    if [ "$PIXELS" = 1 ]; then
+      run "gpu: renders under the compile limit" scripts/gpu_tests.sh --limit
+      run "exports: byte comparison with main" python3 scripts/export_bytes.py --base "$CHECK_BASE"
+    fi
+    # shellcheck disable=SC2086  # one name per word
+    [ -z "$GPU_TESTS" ] || run "gpu: tests of the touched modules" scripts/gpu_tests.sh $GPU_TESTS
+  fi
   # The frontend's recipe type is generated from the recipe crate's key
   # registry (crates/recipe/src/ts.rs); fails when src/generated/recipeKeys.ts
   # is stale.
@@ -244,7 +272,8 @@ other_gates() {
     run "relay: typecheck" npm --prefix services/relay run -s typecheck
     run "relay: tests" npm --prefix services/relay test --silent
   fi
-  run "scripts: GPU gate path filter" python3 scripts/changed_scope_test.py
+  run "scripts: export comparison" python3 scripts/export_bytes_test.py
+  run "scripts: selection of checks" python3 scripts/changed_scope_test.py
   run "scripts: changelog gate test" python3 scripts/changelog_gate_test.py
   run "scripts: main CI verdict" python3 scripts/main_ci_test.py
   run "scripts: ship.sh test" sh scripts/ship_test.sh
@@ -294,7 +323,13 @@ if [ "$CHANGED" = 0 ] && [ "$QUICK" = 0 ] && [ "$START_CLEAN" = 1 ] &&
   [ "$(git rev-parse HEAD)" = "$START_HEAD" ] && [ -z "$(git status --porcelain)" ]; then
   git rev-parse HEAD >"$(git rev-parse --git-dir)/rawtonic-check-passed"
 fi
-if [ "$CHANGED" = 1 ]; then
+if [ "$SELECTED" = 1 ] && [ "$START_CLEAN" = 1 ] &&
+  [ "$(git rev-parse HEAD)" = "$START_HEAD" ] && [ -z "$(git status --porcelain)" ]; then
+  git rev-parse HEAD >"$(git rev-parse --git-dir)/rawtonic-check-selected"
+fi
+if [ "$SELECTED" = 1 ]; then
+  printf '\nSelected checks passed.\n'
+elif [ "$CHANGED" = 1 ]; then
   printf '\nChanged-scope checks passed (run the full check before merging).\n'
 else
   printf '\nAll checks passed.\n'
