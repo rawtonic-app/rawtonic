@@ -954,8 +954,9 @@ st_draft() {
   need sums notes creds site
   local s; for s in dmg-arm64 dmg-x86_64 ident gui relay linux-smoke windows updater; do need "$s"; done
   gh release view "$TAG" -R "$GH_REPO" >/dev/null 2>&1 && fail "$TAG exists already"
-  require_green_main
   require_complete_run "$(sha)"
+  # After that wait of up to three hours: main can have turned red meanwhile.
+  require_green_main
   gh release create "$TAG" -R "$GH_REPO" --draft --prerelease --target "$(sha)" \
     --title "Rawtonic $VERSION" --notes-file "$WORK/notes.md" "$ASSETS"/* || fail "gh release create"
   gh release view "$TAG" -R "$GH_REPO" --json url,isDraft,assets -q '.url, .isDraft, (.assets[] | .name + " " + (.size|tostring))'

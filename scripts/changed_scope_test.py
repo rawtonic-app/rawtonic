@@ -135,8 +135,21 @@ class ScopeTest(unittest.TestCase):
         self.assertNotIn("artefact_gate", shader)
         own = scope("crates/gpu/src/probe_variant_tests.rs")["gpu_tests"]
         self.assertIn("tone_sliders_render_under_a_compile_limit", own)
-        self.assertLess(len(own), 10)
-        self.assertFalse(scope("crates/catalog/src/lib.rs")["gpu_tests"])
+        self.assertLess(len(own), 20)
+        self.assertFalse(scope("src-tauri/src/file_operations.rs")["gpu_tests"] - shader)
+
+    def test_every_render_path_selects_renders(self):
+        for path in ("src-tauri/src/editor_preview.rs", "crates/export/src/export_processing.rs",
+                     "crates/cli/src/main.rs", "crates/gpu/src/lib.rs", "crates/engine/src/lib.rs"):
+            with self.subTest(path=path):
+                s = scope(path)
+                self.assertTrue(s["pixels"])
+                self.assertTrue(s["gpu_tests"])
+                # The CLI holds no code of the app.
+                self.assertEqual(s["exports"], not path.startswith("src-tauri/"))
+        self.assertTrue(scope("crates/metadata/src/lib.rs")["exports"])
+        for path in ("src/components/studio/StudioDevelop.tsx", "crates/catalog/src/lib.rs", "src-tauri/src/file_operations.rs"):
+            self.assertFalse(scope(path)["pixels"], path)
 
 
 class CiScopeTest(unittest.TestCase):

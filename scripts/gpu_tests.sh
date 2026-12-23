@@ -3,6 +3,7 @@
 # Usage: scripts/gpu_tests.sh NAME...     those tests
 #        scripts/gpu_tests.sh --limit     the tests that render under the compile
 #                                         limit some drivers need (AMD, Vulkan)
+#        scripts/gpu_tests.sh --all [I/N] every selectable one (the I-th of N parts)
 # Each test runs in its own process: several set process-wide state.
 set -eu
 cd "$(dirname "$0")/.."
@@ -14,8 +15,15 @@ if [ "${1:-}" = --limit ]; then
     several_outputs_under_a_compile_limit_match_their_own_exports \
     luminance_curve_exports_under_a_compile_limit_keep_their_bytes
 fi
-[ $# -gt 0 ] || { echo "usage: scripts/gpu_tests.sh NAME...|--limit" >&2; exit 2; }
+part=''
+if [ "${1:-}" = --all ]; then
+  part=${2:-}
+  # shellcheck disable=SC2046  # one name per word
+  set -- $(python3 scripts/changed_scope.py --all-gpu-tests)
+fi
+[ $# -gt 0 ] || { echo "usage: scripts/gpu_tests.sh NAME...|--limit|--all [I/N]" >&2; exit 2; }
 names=$(printf '%s|' "$@")
 exec cargo nextest run --workspace --locked --no-fail-fast --run-ignored only \
   --test-threads "${RAWTONIC_GPU_TEST_THREADS:-2}" --status-level fail --final-status-level slow \
+  ${part:+--partition "count:$part"} \
   -E "test(/(^|::)(${names%|})\$/)"

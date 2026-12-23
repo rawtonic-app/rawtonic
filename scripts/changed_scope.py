@@ -15,9 +15,11 @@ branch for stacked work) and prints shell assignments:
                   with RUST=1 means the whole workspace
   DEPS=0|1        cargo deny (manifests, lockfile, deny.toml, vendor/)
   RELAY=0|1       the contribution relay's typecheck and tests (services/relay/)
-  PIXELS=0|1      the change can reach rendered pixels: artefact gate, a render
-                  under the compile limit, byte comparison of exports
+  PIXELS=0|1      the change can reach a rendered picture, in the app or in an
+                  export: renders under the compile limit
+  EXPORTS=0|1     it can reach the CLI's exports: byte comparison of exports
   GPU_TESTS=...   names of the ignored GPU tests of the touched modules
+  (the artefact gate has its own answer, --artefact-skip-reason)
 
 RUST_PKGS holds each changed package, every package that depends on it, every
 package whose sources read a changed file outside their own folder
@@ -30,6 +32,7 @@ Other forms:
   --artefact-skip-reason   why the artefact gate is not needed, or nothing
   --ci BASE|full           `name=value` lines for ci.yml's job conditions
   --files F...             judge these paths instead of the change (tests, replay)
+  --all-gpu-tests          the names of every selectable ignored GPU test
 """
 import functools
 import json
@@ -80,6 +83,8 @@ WINDOWS_CORE = SAFETY | {
 
 ARTEFACT_PACKAGES = {"rawtonic-engine", "rawtonic-gpu", "rawtonic-rawdecode"}
 ARTEFACT_PREFIXES = ("crates/engine/", "crates/gpu/", "crates/rawdecode/")
+# The desktop crate is large; its sources that name one of these render.
+RENDERS = re.compile(r"\brawtonic_(gpu|engine|export|rawdecode)\b|\bgpu_processing\b")
 SHADER_SUFFIXES = {".wgsl", ".glsl", ".hlsl", ".metal", ".vert", ".frag", ".spv"}
 
 # Sources that build the path they read outside their package from pieces, so
@@ -228,6 +233,17 @@ def artefact_needed(files):
     return bool(affected(changed, users, test_users) & ARTEFACT_PACKAGES)
 
 
+def renders(path):
+    """Whether a source of the desktop crate takes part in rendering (a deleted
+    or unreadable one counts)."""
+    if not path.startswith("src-tauri/") or not path.endswith(".rs"):
+        return False
+    try:
+        return bool(RENDERS.search((ROOT / path).read_text(encoding="utf-8")))
+    except (OSError, UnicodeDecodeError):
+        return True
+
+
 IGNORED = re.compile(r'#\[ignore\s*=\s*"((?:[^"\\]|\\.)*)"\s*\]\s*(?:#\[[^\]]*\]\s*)*(?:async )?fn (\w+)')
 # Not part of a selection: timing and memory probes, helpers, and tests that
 # need inputs or programs only some hosts have.
@@ -245,12 +261,15 @@ def gpu_tests_of(source):
 
 def gpu_tests(files, pixels):
     """Names of the ignored GPU tests of the touched modules: every one of the
-    GPU crate when something the renderer is built from changed, else those in
-    the changed files themselves."""
+    GPU crate when something the renderer is built from changed, those of the
+    crates and the app built on it when a picture can change, else those in the
+    changed files themselves."""
     sources = {f for f in files if f.endswith(".rs")}
     own_tests = re.compile(r"crates/gpu/(src/\w+_tests|tests/\w+)\.rs$")
     if pixels and any(not own_tests.match(f) and artefact_needed([f]) for f in files):
         sources.update(git("ls-files", "crates/gpu/src/*.rs", "crates/gpu/tests/*.rs").split())
+    if pixels:
+        sources.update(git("ls-files", "crates/export/*.rs", "crates/cli/*.rs", "src-tauri/*.rs").split())
     names = set()
     for source in sources:
         names |= gpu_tests_of(source)
@@ -258,7 +277,8 @@ def gpu_tests(files, pixels):
     return names - {"artefact_gate", "lifted_high_iso_blacks_stay_neutral", "band_leakage_stays_within_camera_raw_bounds"}
 
 
-EVERYTHING = {"frontend": True, "rust": True, "packages": set(), "deps": True, "relay": True, "pixels": True}
+EVERYTHING = {"frontend": True, "rust": True, "packages": set(), "deps": True, "relay": True, "artefacts": True,
+              "pixels": True, "exports": True}
 
 
 def scope(files):
@@ -302,6 +322,7 @@ def scope(files):
             everything = True
     if everything:
         return scope(None)
+    built = affected(pkgs, users, test_users)
     if not rust_all:
         needs = {}
         for used, by in users.items():
@@ -309,10 +330,14 @@ def scope(files):
                 needs.setdefault(name, set()).add(used)
         safety = pkgs & closure(SAFETY, needs) or any(
             f.endswith(".rs") and owner_dir(f, dirs) is not None and uses_safety_crates(f) for f in files)
-        pkgs = affected(pkgs, users, test_users) | readers | (SAFETY if safety else set())
-    pixels = artefact_needed(files)
+        pkgs = built | readers | (SAFETY if safety else set())
+    artefacts = artefact_needed(files)
+    # The CLI also holds commands of crates that no export goes through.
+    exports = artefacts or "rawtonic-export" in built or any(f.startswith("crates/cli/") for f in files)
+    pixels = exports or any(renders(f) for f in files)
     return {"frontend": frontend, "rust": rust, "packages": set() if rust_all else pkgs, "deps": deps,
-            "relay": relay, "pixels": pixels, "gpu_tests": gpu_tests(files, pixels)}
+            "relay": relay, "artefacts": artefacts, "pixels": pixels, "exports": exports,
+            "gpu_tests": gpu_tests(files, pixels)}
 
 
 def shell(s):
@@ -322,6 +347,7 @@ def shell(s):
     yield f"DEPS={int(s['deps'])}"
     yield f"RELAY={int(s['relay'])}"
     yield f"PIXELS={int(s['pixels'])}"
+    yield f"EXPORTS={int(s['exports'])}"
     yield "GPU_TESTS='" + " ".join(sorted(s["gpu_tests"])) + "'"
 
 
@@ -335,7 +361,7 @@ def ci(files, full):
         "lint": s["rust"],
         "frontend": s["frontend"] or s["relay"],
         "test": s["rust"],
-        "artefacts": s["pixels"],
+        "artefacts": s["artefacts"],
         "windows_core": whole or bool(s["packages"] & WINDOWS_CORE),
         "windows_app": s["rust"],
     }
@@ -358,6 +384,8 @@ def main(args):
         base = args[1]
         full = base == "full" or not is_ancestor(base)
         print("\n".join(ci(None if full else changed_files(base), full)))
+    elif args == ["--all-gpu-tests"]:
+        print("\n".join(sorted(scope(None)["gpu_tests"])))
     elif args[:1] == ["--files"]:
         print("\n".join(shell(scope(args[1:]))))
     elif args:
