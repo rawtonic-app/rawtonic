@@ -1,0 +1,41 @@
+# The workspace tests on a GitHub macOS runner, for information only: once a week
+# and on demand (gh workflow run macos.yml --ref main). GitHub at times has no
+# macOS runner to give and cancels the job, so nothing waits for it and
+# scripts/main_ci.py never reads it. What judges main on macOS is
+# scripts/macos_ci.sh on a maintainer's Mac.
+name: macOS (informational)
+on:
+  schedule:
+    - cron: '43 3 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: macos
+          # The repository's caches sit near GitHub's 10 GB limit.
+          save-if: false
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9.104
+      - run: brew install nasm
+      - run: npm ci
+      - run: npm run build
+      - run: cargo nextest run --workspace --locked --no-fail-fast

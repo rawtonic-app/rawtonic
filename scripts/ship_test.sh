@@ -33,8 +33,14 @@ case "$1 $2" in
     echo https://github.com/rawtonic-app/rawtonic/pull/7 | tee "$GH_STATE" ;;
   "api "*)
     [ ! -f "$GH_STATE.offline" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
-    printf '{"workflow_runs": [{"run_number": 1, "status": "completed", "conclusion": "%s", "head_sha": "abc", "html_url": "run-url"}]}\n' \
-      "$(cat "$GH_STATE.ci" 2>/dev/null || echo success)" ;;
+    if [ "$2" = graphql ]; then  # the macOS check's status (scripts/macos_ci.sh)
+      printf '{"data": {"repository": {"object": {"history": {"pageInfo": {"hasNextPage": false}, "nodes": [{"oid": "abc", "status": {"context": {"state": "%s", "createdAt": "%s", "creator": {"login": "nielsfranke"}}}}]}}}}}\n' \
+        "$(cat "$GH_STATE.mac" 2>/dev/null || echo SUCCESS)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+      exit 0
+    fi
+    case "$2" in */nightly.yml/*) state=night ;; *) state=ci ;; esac
+    printf '{"workflow_runs": [{"run_number": 1, "status": "completed", "conclusion": "%s", "head_sha": "abc", "html_url": "run-url", "created_at": "%s"}]}\n' \
+      "$(cat "$GH_STATE.$state" 2>/dev/null || echo success)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ;;
   *) echo "gh stub: unexpected: $*" >&2; exit 1 ;;
 esac
 EOF
@@ -60,6 +66,24 @@ cp "$(dirname "$SHIP")/check_ship_reverts.py" "$T/main/scripts/check_ship_revert
 cp "$(dirname "$SHIP")/main_ci.py" "$T/main/scripts/main_ci.py"
 cp "$(dirname "$SHIP")/review.sh" "$T/main/scripts/review.sh"
 cp -R "$(dirname "$SHIP")/review" "$T/main/scripts/review"
+# Speed gate stub: branches named speed* need it; $SPEED_HOST = can this host
+# run it, $SPEED_RUN = the exit code of a run (0 records a pass).
+cat >"$T/main/scripts/speed-gate.sh" <<'EOF'
+#!/bin/sh
+stamp="$(git rev-parse --git-dir)/speed-stub"
+case "$1" in
+  --needed)
+    case "$(git symbolic-ref --short HEAD)" in
+      speedbroken*) echo "stub error"; exit 1 ;;
+      speed*) echo "stub needed" ;;
+      *) echo "stub not needed"; exit 3 ;;
+    esac ;;
+  --passed) [ "$(cat "$stamp" 2>/dev/null)" = "$2" ] && echo "stub pass" ;;
+  --can-run) [ "${SPEED_HOST:-no}" = yes ] || { echo "stub: no measuring Mac"; exit 1; } ;;
+  --candidate) [ "${SPEED_RUN:-0}" = 0 ] || exit "$SPEED_RUN"; echo "$2" >"$stamp" ;;
+esac
+EOF
+chmod +x "$T/main/scripts/speed-gate.sh"
 git -C "$T/main" add scripts
 git -C "$T/main" commit -q -m "chore: start"
 git -C "$T/main" push -q origin main
@@ -124,6 +148,24 @@ git -C "$T/origin.git" rev-parse -q --verify refs/heads/inside >/dev/null && fai
 cmd=$(tail -n 1 "$T/out" | sed 's/.*remove it later with: //')
 sh -c "$cmd" >/dev/null 2>&1 || fail "printed removal command failed: $cmd"
 [ -d "$T/wt-inside" ] && fail "printed removal command left the worktree"
+
+# 4b. Slider or GPU code: refused where the speed gate cannot run (also when
+# the path filter itself fails), --no-merge still opens the pull request.
+for b in speed1 speedbroken; do
+  new_branch "$b"
+  ship "$b" "$T/main" && fail "$b merged without the speed gate"
+  expect_last "$T/out" "ship: FAILED during speed gate (exit 1)*"
+  grep -q "not merged: stub: no measuring Mac" "$T/out" || fail "$b: no reason given"
+  git -C "$T/origin.git" rev-parse -q --verify "refs/heads/$b" >/dev/null && fail "$b was pushed"
+done
+ship speed1 "$T/main" --no-merge || fail "--no-merge without the speed gate exited $?"
+grep -q "Not measured on" "$T/gh-speed1.body" || fail "missing speed gate not named in the pull request"
+# On a measuring host a failing run stops the merge, a passing one goes into the pull request.
+(export SPEED_HOST=yes SPEED_RUN=1; ship speed1 "$T/main") && fail "merged after a failed speed gate"
+expect_last "$T/out" "ship: FAILED during speed gate (exit 1)*"
+(export SPEED_HOST=yes; ship speed1 "$T/main") || fail "ship after a passed speed gate exited $?"
+expect_last "$T/out" "ship: merged PR #7 as *"
+grep -q "stub pass" "$T/gh-speed1.comment" || fail "speed gate result missing from the pull request"
 
 # 5. Agent worktree (ORCA_WORKTREE_ID): kept even when called from elsewhere.
 new_branch orca
@@ -293,6 +335,17 @@ grep -q 'guard-source.txt' "$T/gh-guard-revert.body" || fail "revert override mi
 # main's CI is not green (a cancelled run counts as such): nothing is merged,
 # except a named repair, whose reason goes into the pull request. Opening a
 # pull request alone is allowed.
+# --selected accepts the selected check's pass and says so in the pull request;
+# without the option that pass is not enough.
+new_branch selected
+gd=$(git -C "$T/wt-selected" rev-parse --git-dir)
+mv "$gd/rawtonic-check-passed" "$gd/rawtonic-check-selected"
+ship selected "$T/wt-selected" --dry-run || fail "dry run without the full check exited $?"
+grep -q "would run scripts/check.sh --brief (no pass" "$T/out" || fail "a selected pass counted as the full check"
+ship selected "$T/main" --selected || fail "--selected exited $?"
+expect_last "$T/out" "ship: merged PR #7 as *"
+grep -q "Selected checks only" "$T/gh-selected.body" || fail "selected checks not named in the pull request"
+
 new_branch red
 before=$(git -C "$T/origin.git" rev-parse main)
 for conclusion in failure cancelled; do
@@ -301,6 +354,12 @@ for conclusion in failure cancelled; do
   expect_last "$T/out" "ship: FAILED during preconditions (exit 1); merge attempts: 0"
   grep -q "main's CI is not green: .*: $conclusion (run-url)" "$T/out" || fail "no reason given for a $conclusion main"
 done
+rm "$T/gh-red.ci"
+echo failure >"$T/gh-red.night"
+ship red "$T/wt-red" && fail "shipped on a main whose night failed"
+grep -q "main's CI is not green: nightly.yml .*: failure" "$T/out" || fail "red night: no reason given"
+rm "$T/gh-red.night"
+echo failure >"$T/gh-red.ci"
 ship red "$T/wt-red" --main-red "" && fail "--main-red without a reason accepted"
 ship red "$T/wt-red" --main-red --dry-run && fail "--main-red took --dry-run as its reason"
 grep -q -- "--main-red needs the reason" "$T/out" || fail "--main-red --dry-run: no reason given"

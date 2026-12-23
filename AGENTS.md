@@ -26,10 +26,11 @@ Several agents may work on this repository, one after another or in parallel. Sh
 
 ## Tests and merging (user decision 2026-12-22)
 
-- **Every change:** the affected tests and those of dependent packages, a regression test for every bug fixed (or the PR says why there is none), the second-model review. Whenever file operations or what they depend on are touched, all safety tests run (`fs`, `fileops`, `ingest`, `catalog`, `metadata`, `tether`). An unknown dependency means the full run. The full `scripts/check.sh` is the merge gate.
+- **Every change:** the affected tests and those of dependent packages, a regression test for every bug fixed (or the PR says why there is none), the second-model review. Whenever file operations or what they depend on are touched, all safety tests run (`fs`, `fileops`, `ingest`, `catalog`, `metadata`, `tether`). An unknown dependency means the full run. The merge gate is the full `scripts/check.sh`; a change that cannot reach a rendered picture (`changed_scope.py`: `PIXELS=0`) may ship with `--selected` (`docs/DEVELOPMENT.md` "Selected checks").
 - **Preview, GPU or slider code, in addition:** the GPU tests of the touched module, a render under the compile limit (`RAWTONIC_GPU_COMPILE_CONCURRENCY=1`), a byte comparison of exports and a short speed test in the app.
 - **Intended pixel change:** the full photo gate before the merge, after the review and the speed test, so that a problem shows before the long run.
-- **Red main:** nothing is merged or released while the newest finished CI run on main is not green (cancelled is not green); `scripts/ship.sh` and `scripts/release.sh` refuse. Repairing main comes first; only the repair ships, with `--main-red REASON`.
+- **Night:** `nightly.yml` runs everything on main, and a maintainer's Mac runs the workspace tests on macOS (`scripts/macos_ci.sh`, posts the commit status `rawtonic/macos-ci`). A red night is repaired first the next day.
+- **Red main:** nothing is merged or released while the newest finished CI run on main or the newest finished night is not green (cancelled is not green), or the newest macOS status is missing, failed or older than three days; `scripts/ship.sh` and `scripts/release.sh` refuse. Repairing main comes first; only the repair ships, with `--main-red REASON`.
 - **Before a release:** the complete check of the final commit, always.
 - **Little at once:** at most two tasks, at most one of them in the image pipeline. A task without a result after half a day gets a decision: finish, park or cut.
 
@@ -66,10 +67,12 @@ npx vitest run src/hooks/useThumbnails.test.ts   # single frontend test file (-t
 npm run build
 npm run i18n:check
 scripts/check.sh --brief       # every gate before a merge into main; CI repeats them on Linux after the merge (not shellcheck; cargo test instead of nextest). --brief: one line per step, failures show their last 40 lines
-scripts/ship.sh [--title T] [--body-file F] [--no-merge] [--keep-worktree] [--dry-run] [--no-review REASON] [--main-red REASON]   # from a clean branch worktree: full check (skipped if it passed on this HEAD) → second-model review (scripts/review.sh; skipped if it approved this HEAD) → push → PR → merge --no-ff into main → delete remote branch; removes worktree + local branch only when called from outside it (never from inside it or an Orca worktree — agents: send your final report, then run the removal command from the last line). Last line: `ship: merged PR #N as <sha>; …` / `ship: FAILED …`
+scripts/ship.sh [--title T] [--body-file F] [--no-merge] [--keep-worktree] [--dry-run] [--no-review REASON] [--main-red REASON] [--selected]   # from a clean branch worktree: full check (skipped if it passed on this HEAD) → second-model review (scripts/review.sh; skipped if it approved this HEAD) → push → PR → merge --no-ff into main → delete remote branch; removes worktree + local branch only when called from outside it (never from inside it or an Orca worktree — agents: send your final report, then run the removal command from the last line). Last line: `ship: merged PR #N as <sha>; …` / `ship: FAILED …`
 scripts/review.sh [--base REF] | --plan FILE   # second-model review (Codex, read-only) of REF..HEAD or of a plan; exit 0 = approve; verdict stored per HEAD for ship.sh
+scripts/speed-gate.sh [--full] [--candidate REF]   # the real app against beta.4 (drag, release, next slider, photo switch); ship.sh requires the short run for shader.wgsl, gpu_processing.rs and editor_preview.rs, release.sh --full (user decision 2026-12-22; measuring Mac only) — docs/DEVELOPMENT.md "Speed gate"
 scripts/release.sh [--dry-run] [--no-bump] [--no-draft] [--from STAGE | --only STAGE] VERSION   # a release up to a DRAFT prerelease (bump PR, DMGs, AppImage, Windows, smokes incl. scripted GUI smoke, notes, sums); resumable; never publishes — docs/RELEASING.md
 scripts/check.sh --brief --changed   # while working: only the gates/Rust packages (and dependents) the change touches; never a substitute for the full run. --quick skips Rust tests
+scripts/check.sh --brief --selected   # merge gate for changes that cannot reach a picture: what the change needs, GPU tests and export comparison included (docs/DEVELOPMENT.md "Selected checks")
 
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings

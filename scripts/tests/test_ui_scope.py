@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from ui_scope import decide  # noqa: E402
+from ui_scope import TEST_FILE, decide  # noqa: E402
 
 
 def verdict(files, **env):
@@ -31,6 +31,14 @@ class UiScope(unittest.TestCase):
     def test_near_misses_skip(self):
         for f in ["src-tauri/src/lib.rs", "services/relay/src/a.ts", "scripts/ui-shotsx.sh", "docs/ui-shots.md"]:
             self.assertEqual(verdict([f]), "skip", f)
+
+    def test_test_sources_skip_and_reach_no_page(self):
+        for f in ["src/a.test.ts", "src/b/C.test.tsx", "src/b/C.testSupport.tsx"]:
+            self.assertEqual(verdict([f]), "skip", f)
+        root = Path(__file__).resolve().parents[2]
+        for source in [*root.glob("src/**/*.ts"), *root.glob("src/**/*.tsx")]:
+            if not TEST_FILE.search(source.name):
+                self.assertNotRegex(source.read_text(), r"""from ['"][^'"]*\.(test|testSupport)['"]""", source)
 
     def test_unknown_base_runs(self):
         self.assertEqual(verdict(None), "run")
