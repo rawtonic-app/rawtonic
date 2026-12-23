@@ -3302,9 +3302,9 @@ impl ToneProxySessionCache {
     }
 }
 
-/// Asks for a settled frame again (it checks that its request is still the
-/// latest): the native display's is submitted once more, a webview's is
-/// reported to the editor, which asks for it ([`MEASURES_READY_EVENT`]).
+/// Asks for a settled frame again: the native display's is submitted once
+/// more, if its request is still the latest; a webview's is reported to the
+/// editor, which asks for it ([`MEASURES_READY_EVENT`]).
 type Resubmit = Box<dyn FnOnce() + Send + 'static>;
 
 /// Reported to the editor when the tone proxy measures of the settled frame
@@ -4530,11 +4530,6 @@ fn process_preview_job(
         }
         let retry_app = app.clone();
         let load = display_identity.load_generation;
-        // Never an old edit over a newer edit or a new photo.
-        let latest = move |state: &AppState| {
-            state.source.load_image_generation.load(Ordering::SeqCst) == load
-                && state.preview.preview_generation.load(Ordering::SeqCst) == render_generation
-        };
         if later == MeasuresLater::Webview {
             let path = display_identity.path.clone();
             return Some(SettledRefresh::Again(
@@ -4544,7 +4539,12 @@ fn process_preview_job(
                     identity: FrameIdentity::Transform(new_transform_hash),
                     resubmit: Box::new(move || {
                         use tauri::Emitter as _;
-                        if latest(&retry_app.state::<AppState>()) {
+                        // Not the request generation, which an older drag
+                        // request that arrives late raises too: a newer
+                        // frame shown ends this wait itself, and the editor
+                        // asks with its newest edit.
+                        let state = retry_app.state::<AppState>();
+                        if state.source.load_image_generation.load(Ordering::SeqCst) == load {
                             let _ = retry_app
                                 .emit(MEASURES_READY_EVENT, serde_json::json!({ "path": path }));
                         }
@@ -4562,7 +4562,11 @@ fn process_preview_job(
                 identity: FrameIdentity::Generation(render_generation),
                 resubmit: Box::new(move || {
                     let state = retry_app.state::<AppState>();
-                    if !latest(&state) {
+                    // Never an old edit over a newer edit or a new photo.
+                    if state.source.load_image_generation.load(Ordering::SeqCst) != load
+                        || state.preview.preview_generation.load(Ordering::SeqCst)
+                            != render_generation
+                    {
                         return;
                     }
                     let (responder, _) = tokio::sync::oneshot::channel();

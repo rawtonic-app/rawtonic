@@ -984,13 +984,16 @@ export function useImageProcessing(
     () =>
       throttle(
         (adj: Adjustments) => {
-          if (!useEditorStore.getState().selectedImage?.isReady) return;
+          const { selectedImage: image } = useEditorStore.getState();
+          if (!image?.isReady) return;
           clearTimeout(uncroppedAtRestRef.current);
+          // A step to another photo clears the picture: never this one's again.
+          const isOpen = () => useEditorStore.getState().selectedImage?.path === image.path;
           const request = (ownMeasures: boolean) => {
             const jobId = ++uncroppedJobIdRef.current;
             invoke<UncroppedPreview>(Invokes.GenerateUncroppedPreview, { jsAdjustments: adj, ownMeasures })
               .then(({ url, borrowedMeasures }) => {
-                if (jobId < latestUncroppedJobIdRef.current) return;
+                if (jobId < latestUncroppedJobIdRef.current || !isOpen()) return;
                 latestUncroppedJobIdRef.current = jobId;
                 useEditorStore.getState().setEditor({ uncroppedAdjustedPreviewUrl: url });
                 if (borrowedMeasures && jobId === uncroppedJobIdRef.current) atRest(jobId);
@@ -1005,7 +1008,7 @@ export function useImageProcessing(
               if (jobId !== uncroppedJobIdRef.current || useUIStore.getState().activePanel !== Panel.Crop) return;
               const editor = useEditorStore.getState();
               if (editor.isSliderDragging) atRest(jobId);
-              else if (editor.adjustments === adj && editor.selectedImage?.isReady) request(true);
+              else if (isOpen() && editor.adjustments === adj && editor.selectedImage?.isReady) request(true);
             }, UNCROPPED_AT_REST_MS);
           };
           request(false);

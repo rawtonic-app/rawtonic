@@ -167,6 +167,23 @@ it("gives the crop panel's uncropped photo its own tone measures once a drag has
   expect(useEditorStore.getState().uncroppedAdjustedPreviewUrl).toBe('own');
   await rest(3000);
   expect(asked()).toHaveLength(3);
+
+  // The next photo is selected while this one is measured: its late picture
+  // never shows under the other's crop.
+  act(() => useEditorStore.setState({ adjustments: { ...structuredClone(INITIAL_ADJUSTMENTS), rotation: 3 } }));
+  await rest(50);
+  await answer('released', true);
+  await rest(1000);
+  expect(asked()[4][1]).toMatchObject({ ownMeasures: true, jsAdjustments: { rotation: 3 } });
+  const { selectedImage } = useEditorStore.getState();
+  act(() =>
+    useEditorStore.setState({
+      selectedImage: { ...selectedImage!, path: '/photos/next.nef', isReady: false },
+      uncroppedAdjustedPreviewUrl: null
+    })
+  );
+  await answer('left', false);
+  expect(useEditorStore.getState().uncroppedAdjustedPreviewUrl).toBeNull();
   useUIStore.setState({ activePanel: Panel.Adjustments });
 });
 
