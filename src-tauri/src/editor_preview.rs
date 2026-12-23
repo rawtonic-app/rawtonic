@@ -7225,7 +7225,7 @@ pub(crate) async fn generate_uncropped_preview(
                     lut,
                     roi: None,
                 },
-                "generate_uncropped_preview",
+                gpu_processing::UNCROPPED_PREVIEW_CALLER,
                 None,
             )
         {
