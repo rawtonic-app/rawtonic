@@ -1,0 +1,276 @@
+"""Tests of the speed gate's decisions with made-up numbers (standard library only; run by scripts/check.sh)."""
+import json
+import random
+import re
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent)]
+import changed_scope  # noqa: E402
+import gate  # noqa: E402
+import logic  # noqa: E402
+import probe  # noqa: E402
+import session  # noqa: E402
+
+
+def perf(**record):
+    return "[PERF] " + json.dumps(record)
+
+
+def drag_log(start=1000.0, moves=60, frame=20.0, gpu=15.0, settle=30.0, photo_after=None):
+    """The app log of one drag of a second: frames one after the other, then the settled frame."""
+    lines, t, end = [], start + 5, start + 1000
+    while t < end:
+        lines += [f"x [gpu-span] {t + 1}|{t + 1 + gpu}", f"x [gpu-span] {t + 2}|{t + gpu / 2}",
+                  perf(stage="display_present", epoch_ms=t + frame - 1),
+                  perf(stage="preview_job", start_epoch_ms=t, end_epoch_ms=t + frame, interactive=True, ok=True)]
+        t += frame
+    lines.append(perf(stage="pointer_session", mask_type="slider", start_epoch_ms=start, end_epoch_ms=end, moves=moves))
+    if photo_after is not None:
+        lines.append(perf(stage="photo_selected", at_epoch_ms=end + photo_after))
+    begin = max(t, end + (photo_after or 0))
+    lines += [perf(stage="preview_job", start_epoch_ms=begin, end_epoch_ms=begin + settle, interactive=False, ok=True),
+              perf(stage="display_frame_bound", epoch_ms=begin + settle),
+              perf(stage="display_present", epoch_ms=begin + settle)]
+    return lines
+
+
+DRAG = [{"kind": "drag", "cell": "c", "measured": True, "count": 1}]
+
+
+def turns(reference, candidate, name="gpu", spread=0.01, per_turn=3, blocks=2, cell="c"):
+    rnd = random.Random(7)
+    return [{"side": side, "samples": [(cell, name, value * rnd.gauss(1, spread)) for _ in range(per_turn)]}
+            for _ in range(blocks) for side, value in
+            zip(gate.BLOCK, (reference, candidate, candidate, reference), strict=True)]
+
+
+def outcome(rows, expected=(("c", "gpu"),)):
+    return logic.verdict(rows, list(expected))[0]
+
+
+class MeasureTests(unittest.TestCase):
+    def test_a_drag(self):
+        got = {m: v for _, m, v in logic.measure(DRAG, logic.Log(drag_log()))}
+        self.assertEqual(set(got), {"gpu", "pace", "first", "release", "thumbnail", "gap"})
+        self.assertAlmostEqual(got["gpu"], 15, delta=0.5)   # the second, overlapping buffer counts once
+        self.assertAlmostEqual(got["pace"], 20)
+        self.assertAlmostEqual(got["first"], 24)
+        self.assertAlmostEqual(got["gap"], 20)
+
+    def test_the_release_does_not_depend_on_the_moment_within_a_frame(self):
+        waits = []
+        for shift in range(0, 200, 20):
+            last = (900.0 - shift, 1100.0 - shift)   # a 200 ms frame, met at another point each time
+            shown = max(last[1], 1000) + 30
+            waits.append(logic.release_wait(1000.0, shown, last))
+        self.assertEqual({w for w in waits if w != 30}, {130.0})
+        self.assertEqual(logic.release_wait(1000.0, 1030.0, (900.0, 990.0)), 30)
+
+    def test_nothing_unusable_is_measured(self):
+        good = drag_log()
+        hidden = [*good, perf(stage="display_present_missed", epoch_ms=1500)]
+        stalled = [line for line in good if "display_present" not in line]
+        no_probe = [line for line in good if "gpu-span" not in line]
+        no_settle = [line for line in good if '"interactive": false' not in line]
+        for lines in (hidden, stalled, no_probe, no_settle, drag_log(moves=20), drag_log(frame=400.0), [], good + good):
+            with self.assertRaises(logic.Invalid):
+                logic.measure(DRAG, logic.Log(lines))
+
+    def test_next_slider_and_photo_switch(self):
+        second = drag_log(start=2010.0, frame=40.0)
+        events = [{"kind": "next", "cell": "a > b", "measured": True, "count": 2}]
+        self.assertEqual(logic.measure(events, logic.Log(drag_log() + second)), [("a > b", "next", 44.0)])
+        events = [{"kind": "switch", "cell": "p > q", "measured": True, "count": 1}]
+        (_, name, wait), = logic.measure(events, logic.Log(drag_log(photo_after=8, settle=50)))
+        self.assertEqual((name, wait), ("switch", 50.0))
+        with self.assertRaises(logic.Invalid):
+            logic.measure(events, logic.Log(drag_log()))   # no photo was selected
+        warm = [{**events[0], "measured": False}]
+        self.assertEqual(logic.measure(warm, logic.Log(drag_log(photo_after=8))), [])
+
+
+class VerdictTests(unittest.TestCase):
+    def test_same_build_passes(self):
+        self.assertEqual(outcome(logic.compare(turns(20, 20))), "pass")
+
+    def test_frame_limit_needs_ten_percent_and_three_ms(self):
+        for reference, candidate, want in ((20, 22.5, "pass"), (20, 23.6, "fail"),    # 12 % but 2.5 ms; 18 % and 3.6 ms
+                                           (100, 108, "pass"), (100, 114, "fail"), (20, 12, "pass")):
+            with self.subTest((reference, candidate)):
+                rows = logic.compare(turns(reference, candidate, spread=0.005))
+                self.assertEqual(outcome(rows), want)
+
+    def test_wait_limits(self):
+        for name in ("first", "release", "next", "switch"):
+            with self.subTest(name):
+                self.assertEqual(outcome(logic.compare(turns(13, 110, name)), [("c", name)]), "fail")
+                self.assertEqual(outcome(logic.compare(turns(13, 37, name)), [("c", name)]), "pass")
+                self.assertEqual(outcome(logic.compare(turns(13, 39, name)), [("c", name)]), "fail")
+
+    def test_a_change_within_the_control_scatter_is_not_over(self):
+        def row(reference, candidate):
+            sides = [("reference", reference[0]), ("candidate", candidate[0]), ("candidate", candidate[1]),
+                     ("reference", reference[1])]
+            return logic.compare([{"side": s, "samples": [("c", "first", v)]} for s, v in sides])[0]
+        self.assertEqual(row((100, 101), (140, 141))["state"], "over")
+        self.assertEqual(row((80, 120), (100, 160))["state"], "unclear")   # +30 ms, scatter far above it
+        self.assertEqual(row((100, 104), (102, 108))["state"], "ok")
+        # Noisy, but so much faster that no slowdown can hide in it.
+        self.assertEqual(row((480, 500), (170, 190))["state"], "ok")
+
+    def test_a_noisy_row_is_no_pass(self):
+        rows = logic.compare(turns(200, 200, spread=0.3))
+        self.assertEqual(rows[0]["state"], "unclear")
+        self.assertEqual(outcome(rows), "invalid")
+        self.assertEqual(logic.undecided(rows), {"c"})
+        self.assertEqual(logic.undecided(logic.compare(turns(20, 20))), set())
+
+    def test_missing_is_no_pass(self):
+        rows = logic.compare(turns(20, 20))
+        self.assertEqual(outcome(rows, [("c", "gpu"), ("d", "gpu")]), "invalid")
+        self.assertEqual(outcome([], []), "invalid")
+        self.assertEqual(outcome(logic.compare(turns(20, 20, blocks=1)[:3])), "invalid")
+        # A regression beside a missing cell is still no usable result.
+        self.assertEqual(outcome(logic.compare(turns(20, 30)), [("c", "gpu"), ("d", "gpu")]), "invalid")
+
+    def test_there_and_back_may_cost_differently(self):
+        both = turns(18, 18)
+        for turn in both:   # as Sharpening does: 18 ms there, 16.5 ms back
+            turn["samples"] = [(c, m, v * f) for (c, m, v), f in zip(turn["samples"], (1, 0.92, 1), strict=True)]
+        self.assertEqual(outcome(logic.compare(both)), "pass")
+        both[1]["samples"].pop()
+        with self.assertRaises(logic.Invalid):
+            logic.compare(both)
+
+    def test_the_longest_gap_has_no_limit(self):
+        rows = logic.compare(turns(20, 90, "gap"))
+        self.assertEqual(rows[0]["state"], "note")
+        self.assertIn("longest gap", logic.table(rows))
+
+    def test_the_limits(self):
+        self.assertEqual((logic.FRAME_SHARE, logic.FRAME_MS, logic.WAIT_MS), (0.10, 3.0, 25.0))   # Niels, 2026-12-22
+        self.assertEqual(gate.REFERENCE, "v0.1.0-beta.4")
+
+
+class GateTests(unittest.TestCase):
+    def test_matrix(self):
+        for name, matrix in gate.MATRIX.items():
+            steps = gate.cell_plan(matrix)
+            want = gate.expected(steps)
+            self.assertEqual(len(want), len(set(want)))
+            self.assertTrue({m for _, m in want} >= {"gpu", "first", "release", "next", "switch"}, name)
+            for window, _, _, sliders, _, _ in matrix:
+                self.assertIn(window, session.WINDOWS)
+                self.assertTrue(set(sliders) <= set(session.SLIDERS))
+            one = next(c for c, m in want if m == "switch")
+            again = gate.cell_plan(matrix, {one})
+            self.assertEqual([t[0] for s in again for t in s[3]], ["switch"])
+        full = {c for c, _ in gate.expected(gate.cell_plan(gate.FULL))}
+        self.assertTrue({c for c, _ in gate.expected(gate.cell_plan(gate.MERGE))} <= full)
+
+    def test_probe_fits_the_vendored_file_once(self):
+        source = (gate.ROOT / probe.DIAGNOSTICS).read_text()
+        done = probe.patched(source)
+        self.assertIn("speed_watch(raw);", done)
+        for bad in (done, "other"):
+            with self.assertRaises(ValueError):
+                probe.patched(bad)
+
+    def test_range_sequence_is_never_used(self):
+        for name in ("session.py", "gate.py"):
+            self.assertIsNone(re.search(r"call\(\s*[\"']ui\.range_sequence", (HERE / name).read_text()))
+
+    def test_a_yes_names_its_value_and_reason(self):
+        lines = (gate.HERE / "accepted.tsv").read_text().splitlines()
+        for tag, cell, measure, change, reason in (x.split("	") for x in lines if x and not x.startswith("#")):
+            self.assertTrue(tag.startswith("v") and measure in logic.LIMITS and float(change) and reason.strip(), cell)
+            self.assertIn((cell, measure), gate.expected(gate.cell_plan(gate.FULL)))
+
+    def test_the_switch_is_the_new_photo(self):
+        """Neither the old photo's refused frame nor a later render of the new one; its first may carry a sequence."""
+        for sequence in (None, 47):
+            lines = [perf(stage="photo_selected", at_epoch_ms=1000),
+                     perf(stage="preview_job", start_epoch_ms=1002, end_epoch_ms=1027, interactive=False, sequence=46),
+                     perf(stage="display_present", epoch_ms=1020),
+                     perf(stage="preview_job", start_epoch_ms=1027, end_epoch_ms=1188, interactive=False,
+                          sequence=sequence),
+                     perf(stage="display_frame_bound", epoch_ms=1186), perf(stage="display_present", epoch_ms=1187),
+                     perf(stage="preview_job", start_epoch_ms=1944, end_epoch_ms=2005, interactive=False, sequence=None),
+                     perf(stage="display_frame_bound", epoch_ms=2004), perf(stage="display_present", epoch_ms=2004)]
+            self.assertEqual(logic.switch_wait(logic.Log(lines), 990, 3000), 187)
+
+    def test_every_drag_is_taken_back(self):
+        """Also in the warm-up (no measured repeat): the edit of the photographs must stay what it was."""
+        class Page(session.Session):
+            def __init__(self):
+                self.value, self.events, self.shown = {"a": 0, "b": 0}, [], "a"
+            guard = lambda self: None
+            tab = lambda self, name: None
+            tile = lambda self, photo: photo
+            path = lambda self: self.shown
+            def plan(self, sid, back, turn):
+                return sid, 0, -1 if back else 1
+            def done(self, kind, cell, measured, count, pause=0):
+                self.events.append((cell, measured))
+            @property
+            def qa(self):
+                return self
+            def call(self, name, params):
+                if name == "ui.drag":
+                    self.value[self.shown] += params
+                else:
+                    self.shown = params["name"]
+
+        for repeats in (0, 1, 3):
+            page = Page()
+            with patch.object(session.time, "sleep"):
+                page.switch(("go", "return"), "a", "b", repeats)
+            self.assertEqual(page.value, {"a": 0, "b": 0})
+            self.assertEqual([c for c, measured in page.events if measured], ["go", "return"] * repeats)
+
+    def test_a_drag_as_the_thumbnail_is_saved(self):
+        log = logic.Log([])
+        log.thumbnails = [(100.0, 150.0), (1900.0, 1901.0), (1901.0, 2070.0)]
+        logic.begun_while_saving(log, 1000.0, 1912.0)
+        for press in (1500.0, 2100.0):
+            with self.assertRaises(logic.Invalid):
+                logic.begun_while_saving(log, 1000.0, press)
+
+
+class ScopeTests(unittest.TestCase):
+    def test_paths(self):
+        for path in ("crates/gpu/src/shaders/shader.wgsl", "crates/gpu/src/gpu_processing.rs",
+                     "src-tauri/src/editor_preview.rs"):
+            self.assertTrue((gate.ROOT / path).is_file(), path)
+            self.assertEqual(changed_scope.speed_files(["README.md", path]), [path])
+        self.assertEqual(changed_scope.speed_files(["crates/gpu/src/gpu_processing_tests.rs", "Cargo.lock"]), [])
+        self.assertTrue(changed_scope.speed_files(None))   # an unreadable change is measured
+
+
+class Accepted(unittest.TestCase):
+    """The user's yes counts for one value up to its size, never for another one."""
+
+    def row(self, change, cell="small NR", scatter=2.0):
+        row = {"cell": cell, "measure": "first", "reference": 50.0, "candidate": 50.0 + change, "change": change,
+               "scatter": scatter, "limit": 25.0, "launches": [2, 2]}
+        return {**row, "state": logic.state(row)}
+
+    def outcome(self, *rows):
+        return logic.verdict(rows, [(r["cell"], "first") for r in rows], {("small NR", "first"): 30.0})
+
+    def test_only_the_approved_value(self):
+        self.assertEqual(self.outcome(self.row(31))[0], "accepted")
+        self.assertIn("[approved]", self.outcome(self.row(31))[1][0])
+        self.assertEqual(self.outcome(self.row(20))[0], "pass")
+        self.assertEqual(self.outcome(self.row(40))[0], "fail")
+        self.assertEqual(self.outcome(self.row(31), self.row(31, "large NR"))[0], "fail")
+        self.assertEqual(self.outcome(self.row(28, scatter=30.0))[0], "invalid")
+
+
+if __name__ == "__main__":
+    unittest.main()

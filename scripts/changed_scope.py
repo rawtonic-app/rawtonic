@@ -61,12 +61,13 @@ DOC_FILES = {"LICENSE", "NOTICE", ".gitattributes", ".gitignore", ".git-blame-ig
 # script steps check.sh always runs. The gate's own scripts are not here:
 # check.sh, this file and anything unknown under scripts/ select everything.
 SCRIPT_PREFIXES = ("scripts/photo-gate/", "scripts/release/", "scripts/review/", "scripts/docs-shots/",
-                   "scripts/git-hooks/", "scripts/bench/", "scripts/qa/")
+                   "scripts/git-hooks/", "scripts/bench/", "scripts/qa/", "scripts/speed-gate/")
 SCRIPT_FILES = {
     "scripts/photo-gate.sh", "scripts/release.sh", "scripts/review.sh", "scripts/ship.sh", "scripts/ship_test.sh",
     "scripts/main_ci.py", "scripts/main_ci_test.py", "scripts/check_ship_reverts.py",
     "scripts/tests/test_ship_reverts.py", "scripts/changelog_gate.py", "scripts/changelog_gate_test.py",
     "scripts/changed_scope_test.py", "scripts/macos_file_types_test.py", "scripts/package_macos.py",
+    "scripts/speed-gate.sh",
     "scripts/package_macos_test.py",
 }
 # CI decides with these which jobs run, so a change to them runs all of them there.
@@ -231,6 +232,19 @@ def artefact_needed(files):
     changed = {name for directory, name in dirs.items()
                if any(p.startswith(directory + "/") for p in package_paths)}
     return bool(affected(changed, users, test_users) & ARTEFACT_PACKAGES)
+
+
+# A merge that touches the main shader, its passes or the preview's jobs needs a short
+# run of scripts/speed-gate.sh (speed limits of 2026-12-22). `scope()["pixels"]` is wider: exports too.
+SPEED_FILES = {
+    "crates/gpu/src/shaders/shader.wgsl", "crates/gpu/src/gpu_processing.rs", "src-tauri/src/gpu_processing.rs",
+    "src-tauri/src/editor_preview.rs",
+}
+
+
+def speed_files(files):
+    """The changed files that make the speed gate necessary; an unreadable change needs it."""
+    return ["?"] if files is None else sorted(SPEED_FILES & set(files))
 
 
 def renders(path):
