@@ -22,6 +22,10 @@ pub struct PreviewState {
     /// The recipe of the brush stroke being drawn (live_stroke.rs).
     pub live_stroke: Mutex<crate::live_stroke::LiveStrokeRecipe>,
     pub frame_completions: std::sync::OnceLock<crate::gpu_processing::FrameCompletions>,
+    /// The preview worker's last frame rendered from the base before it.
+    pub drag_keeps_base: std::sync::atomic::AtomicBool,
+    /// The size a Fit drag's frames render at (drag_size.rs).
+    pub drag_size: std::sync::Arc<crate::drag_size::DragSize>,
     pub analytics_worker_tx: Mutex<Option<LatestJobSender<AnalyticsJob>>>,
     /// The last generation of analytics requests
     /// (`scope_analytics::next_generation`), and the last one a frame

@@ -45,6 +45,7 @@ mod contribute;
 mod costyle;
 mod culling;
 mod develop_defaults;
+mod drag_size;
 mod duplicates;
 mod editor_preview;
 mod embedded_lens;

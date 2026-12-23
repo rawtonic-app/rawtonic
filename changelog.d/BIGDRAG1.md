@@ -1,0 +1,3 @@
+### Fixes
+
+- Dragging a slider in the fitted view of a large window follows the hand more closely. Rawtonic no longer queues pictures behind a slow one, so the newest slider value is always the next one shown. Where the graphics chip is too slow for smooth full pictures, the photo is slightly softer while you drag and sharp again right after you let go. In scripted drags on an M5 Pro (24- and 61-megapixel RAW, preview 2304 px), the first change showed after about 50 to 80 ms instead of 90 to 115 ms, with 54 to 59 pictures per second for tone and colour sliders and for noise reduction, which had 34 to 36. The Live Preview Quality setting "Full" keeps every pixel while dragging.

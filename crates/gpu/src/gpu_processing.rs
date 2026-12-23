@@ -289,8 +289,9 @@ pub struct GpuImageCache {
     tone_proxy: Option<Box<crate::tone_proxy::ToneProxyCache>>,
 }
 
-/// Sources up to this size (Rgba16Float) are kept as the spare.
-const SPARE_SOURCE_MAX_BYTES: u64 = 64 << 20;
+/// Sources up to this size (Rgba16Float) are kept as the spare: the largest
+/// preview, 3840 x 2560, whose drags render a smaller copy where it is slow.
+const SPARE_SOURCE_MAX_BYTES: u64 = 80 << 20;
 
 impl GpuImageCache {
     fn is_source(
@@ -6406,6 +6407,10 @@ struct BlurCache {
     field_bytes: usize,
     tiles: std::collections::VecDeque<BlurTile>,
     bytes: usize,
+    /// The pixels of `input`.
+    pixels: u64,
+    /// The cache of the input before, where both fit (`turn_to`).
+    other: Option<Box<BlurCache>>,
 }
 
 /// With the luminance noise reduction's three blur levels and the detail
@@ -6440,6 +6445,21 @@ fn blur_cache_budget(width: u32, height: u32, shared_memory: u64) -> usize {
     wanted.min(bound)
 }
 
+/// Whether a cache of `bytes` for `before` pixels and the one the same recipe
+/// needs for `now` pixels stay within `room` together.
+fn fit_together(bytes: usize, before: u64, now: u64, room: usize) -> bool {
+    let needed = bytes as f64 * (1.0 + now as f64 / before.max(1) as f64);
+    needed <= room as f64
+}
+
+/// The most the blur caches of a whole preview and its reduced drag frames
+/// may take together: what `blur_cache_budget` allows the largest preview.
+/// With 8 GB or a memory not known they take turns as before.
+fn blur_cache_room(shared_memory: u64) -> usize {
+    let edge = BLUR_CACHE_MAX_LONG_EDGE as u32;
+    blur_cache_budget(edge, edge, shared_memory)
+}
+
 /// The system memory the GPU works in, in bytes; 0 where it is not known or
 /// the GPU has its own (a discrete GPU, whose size wgpu does not report).
 /// Processors made afterwards bound their blur cache by it.
@@ -6450,6 +6470,32 @@ pub fn set_shared_memory(bytes: u64) {
 }
 
 impl BlurCache {
+    /// Makes this the cache of `input` (`pixels` large). A drag in a large
+    /// window renders a smaller copy of the preview (drag_size.rs in the
+    /// app): the cache of the preview stays beside it, and its own beside
+    /// the preview's, or the frame after each press and release would build
+    /// all of it again (up to four frames' time, SLIDEFAST2). Only while both
+    /// stay within `room` together.
+    fn turn_to(&mut self, input: &wgpu::TextureView, pixels: u64, room: usize) {
+        if self.input.as_ref() == Some(input) {
+            return;
+        }
+        let mut before = std::mem::take(self);
+        let other = before.other.take();
+        if let Some(kept) = other.filter(|kept| kept.input.as_ref() == Some(input)) {
+            *self = *kept;
+        }
+        self.input = Some(input.clone());
+        self.pixels = pixels;
+        if before.input.is_some() && fit_together(before.size(), before.pixels, pixels, room) {
+            self.other = Some(Box::new(before));
+        }
+    }
+
+    fn size(&self) -> usize {
+        self.field_bytes + self.bytes
+    }
+
     /// What the tiles may take of `budget` (`blur_cache_budget`) beside the
     /// fields the frame read. A field is made once per input and read by every
     /// tile, so it takes its room in the budget and the tiles only get what is
@@ -13734,6 +13780,13 @@ impl GpuProcessor {
         } else {
             BLUR_CACHE_BYTES
         };
+        let blur_pixels = u64::from(window.width) * u64::from(window.height);
+        // A region leaves the caches of whole previews behind.
+        let blur_room = if request.adjustments.photo_placement.is_none() {
+            blur_cache_room(self.shared_memory)
+        } else {
+            0
+        };
 
         #[cfg(test)]
         let force_full_preparation = self
@@ -14573,12 +14626,7 @@ impl GpuProcessor {
                 (40.0 * scale).ceil().max(1.0) as u32 * clarity_levels.map_or(1, |l| l.reach);
             let srgb_input = adjustments.global.is_raw_image != 1;
             let mut cache = blur_cache.lock().unwrap_or_else(|e| e.into_inner());
-            if cache.input.as_ref() != Some(input_texture_view) {
-                *cache = BlurCache {
-                    input: Some(input_texture_view.clone()),
-                    ..Default::default()
-                };
-            }
+            cache.turn_to(input_texture_view, blur_pixels, blur_room);
             let field = match &cache.clarity_field {
                 Some(field)
                     if !force_full_preparation
@@ -14632,12 +14680,7 @@ impl GpuProcessor {
                 let size = (window.width, window.height);
                 let reach = edge_gate::reach_blocks(width, height);
                 let mut cache = blur_cache.lock().unwrap_or_else(|e| e.into_inner());
-                if cache.input.as_ref() != Some(input_texture_view) {
-                    *cache = BlurCache {
-                        input: Some(input_texture_view.clone()),
-                        ..Default::default()
-                    };
-                }
+                cache.turn_to(input_texture_view, blur_pixels, blur_room);
                 let gate = match &cache.edge_gate {
                     Some(gate) if !force_full_preparation && gate.matches(size, reach) => {
                         gate.clone()
@@ -14669,12 +14712,7 @@ impl GpuProcessor {
                 let srgb_input = adjustments.global.is_raw_image != 1;
                 let shape = Some(clarity_base::SHADOWS_LEVEL_SHAPE);
                 let mut cache = blur_cache.lock().unwrap_or_else(|e| e.into_inner());
-                if cache.input.as_ref() != Some(input_texture_view) {
-                    *cache = BlurCache {
-                        input: Some(input_texture_view.clone()),
-                        ..Default::default()
-                    };
-                }
+                cache.turn_to(input_texture_view, blur_pixels, blur_room);
                 let field = match &cache.shadows_field {
                     Some(field)
                         if !force_full_preparation
@@ -14720,12 +14758,7 @@ impl GpuProcessor {
             let srgb_input = adjustments.global.is_raw_image != 1;
             let shape = Some(clarity_base::TEXTURE_LEVEL_SHAPE);
             let mut cache = blur_cache.lock().unwrap_or_else(|e| e.into_inner());
-            if cache.input.as_ref() != Some(input_texture_view) {
-                *cache = BlurCache {
-                    input: Some(input_texture_view.clone()),
-                    ..Default::default()
-                };
-            }
+            cache.turn_to(input_texture_view, blur_pixels, blur_room);
             let field = match &cache.texture_field {
                 Some(field)
                     if !force_full_preparation
@@ -14764,12 +14797,7 @@ impl GpuProcessor {
             let long = width.max(height);
             let srgb_input = adjustments.global.is_raw_image != 1;
             let mut cache = blur_cache.lock().unwrap_or_else(|e| e.into_inner());
-            if cache.input.as_ref() != Some(input_texture_view) {
-                *cache = BlurCache {
-                    input: Some(input_texture_view.clone()),
-                    ..Default::default()
-                };
-            }
+            cache.turn_to(input_texture_view, blur_pixels, blur_room);
             let field = match &cache.clarity_lower_field {
                 Some(field)
                     if !force_full_preparation && field.matches(window, long, srgb_input) =>
@@ -14954,12 +14982,7 @@ impl GpuProcessor {
                         | (u32::from(shadows_region.is_some() && shadows_v28(adjustments)) << 5),
                 ];
                 let mut cache = blur_cache.lock().unwrap_or_else(|e| e.into_inner());
-                if cache.input.as_ref() != Some(input_texture_view) {
-                    *cache = BlurCache {
-                        input: Some(input_texture_view.clone()),
-                        ..Default::default()
-                    };
-                }
+                cache.turn_to(input_texture_view, blur_pixels, blur_room);
                 let mut tile =
                     if let Some(index) = cache.tiles.iter().position(|t| t.geometry == geometry) {
                         let tile = cache.tiles.remove(index).unwrap();
