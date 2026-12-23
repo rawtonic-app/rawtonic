@@ -2,6 +2,62 @@
 
 ## Unreleased
 
+## 0.1.0-beta.6 — 2026-12-23
+
+Raising Shadows works again on Windows PCs with AMD graphics that use Vulkan. In beta.5 it could stop the preview and every export with a "too complex" message. Sliders, letting go of a slider, starting the next one and switching photos are also quicker than in beta.5 in most of the cases we measured on a Mac.
+
+### Highlights
+
+- Library thumbnails are now kept with the session or catalog. They stay when the system or a cleaning tool empties the app's cache, and they come along when you take a session to another computer. After this update, thumbnails of developed RAW photos are made once more.
+
+### Fixes
+
+- With the preview resolution set above 1920 px, Develop now keeps more of its intermediate results while you drag a slider, instead of working them out again for every frame. In the app on an M5 Pro with 24 GB, dragging Highlights on one strongly edited photo drew about 52 instead of 38 frames per second at 2560 px. This applies to Apple silicon Macs and computers with integrated graphics and more than 8 GB of memory. The preview can use more graphics memory: in separate measurements on the same Mac up to about 0.1 GB more at 2560 px and 0.6 GB more at 3840 px.
+
+- On RAW edits with lowered Highlights or raised Shadows, or with Whites or Blacks changed, dragging a geometry or lens slider no longer measures the photo's tones again for every frame once they have been measured. With Direct WGPU Render on (macOS and Windows), letting go in the fitted view no longer waits for that measurement either, once the photo's tone measurements for these sliders are in place: the final fine-tuning of the tones follows a moment later, as with the tone sliders. On Linux, with that option off, and zoomed in between the fitted view and 100 %, letting go still waits for it.
+
+- On Windows computers with AMD graphics that use Vulkan, measuring a photo for Shadows, Highlights, Whites and Blacks now reuses the shader its preview already has. Before, raising Shadows on a new raw edit asked for a shader over the app's size limit for these drivers and stopped the preview and every export with "This photo's edits are too complex for this graphics chip's driver".
+
+- Dragging a slider on a RAW photo in a large window redraws the picture faster. In scripted drags on one 24-megapixel RAW on a Mac mini M4 Pro, the graphics chip needed about a fifth less time per picture for Exposure, Highlights, Shadows and Clarity, and about a tenth less for noise reduction and sharpening, which had become slower since beta.4. The photos look the same. On NVIDIA graphics cards the numbers in an export can differ slightly, too little to see (on one RTX 3080 by at most 12 of 65,535 steps in a 16-bit TIFF); on the Mac exports stay identical.
+
+- On new RAW edits with lowered Highlights or raised Shadows, letting go of a tone slider in the fitted view again shows the photo about as quickly as in beta.4 once the photo's tone measurements are in place (measured on a Mac mini); beta.5 waited about a tenth of a second each time. The final fine-tuning of Highlights and Shadows follows a moment later. The first time you lower Highlights or raise Shadows on a photo, or first move Whites or Blacks after that, letting go still waits for the measurement: about a tenth of a second, longer in the first sessions after an update.
+- On a Mac, in the first sessions after installing beta.5, the photo could freeze for up to five seconds after letting go of a tone slider while the app prepared its tone measurement. That preparation no longer holds up the photo while you keep editing (measured on a Mac mini M4 Pro). On Linux with an NVIDIA card it still can, see Known gaps.
+
+- The photo waits less for tone measurements that a newer edit has overtaken: they now stop early. With Highlights changed in 30 small steps per second on a RAW edit with lowered Highlights and raised Shadows, the longest wait between two frames fell from 125 to 52 milliseconds (measured on one MacBook Pro).
+
+- Sony RAW files in the M and S sizes no longer show a slight colour cast when the camera's stored white balance differs from the one it used while writing the file (seen on the α9 III, α7CR and FX2).
+
+- Switching to another photo in Develop usually no longer waits for the tone measurement of its edit: Rawtonic keeps the measurements of photos shown before, also from an earlier session, and measures the neighbours in the filmstrip ahead. Since beta.5 every switch to a RAW with lowered Highlights, raised Shadows, raised Whites or lowered Blacks waited for it. Where no matching measurement is kept (a photo further away not shown in this version yet, another crop, or a cropped photo at another preview size) the switch still waits once.
+
+- On a Mac, a click zoom in Develop pauses much less shortly before it arrives. The photo now moves with the screen's own refresh, and developing the sharp view holds up those frames for a shorter time. On an M5 Pro with one strongly edited photo, the longest pause between two pictures of the zoom to 100 % fell from about 100 to 28 ms, and the sharp view is there as soon as before. On a 120 Hz screen single frames can still be missing.
+
+### Changes to existing edits
+
+Sony RAW files in the M and S sizes can look slightly different, because a colour cast is gone (seen on the α9 III, α7CR and FX2). If you corrected that cast by hand, check the white balance. Other edits keep their look. On NVIDIA graphics cards the numbers in an export can differ slightly, too little to see: on one RTX 3080 by at most 12 of 65,535 steps in a 16-bit TIFF.
+
+### Known gaps
+
+- On Linux with an NVIDIA card, the picture can stop for minutes the first time you use the tone sliders after an update, while the graphics driver prepares them. On one RTX 3080 it stood still for almost four minutes, and a first export took more than ten. Other slider combinations can need this once more. After that they respond normally.
+- On Windows with AMD graphics, the first slider change or export after an update can take over a minute and needs about 8 GB of memory (measured on one Radeon 680M laptop). After that it is quick.
+- On Linux, the photo takes longer to appear after you let go of a slider than in beta.4, most of all with the geometry and lens sliders.
+- Right after you let go of a slider, the next photo can take a moment to appear, most of all with files around 60 megapixels. The same can happen when you start the next slider while Rawtonic is still saving the photo's thumbnail.
+- In a large window, the geometry and lens sliders redraw the photo only a few times per second. At 100%, the sharp picture can follow about a second after you let go.
+- On an M1 Mac, changing Exposure on dark photos could turn the preview into black blocks. We have yet to confirm the fix on an M1.
+- After raising Exposure by two stops, lowering Highlights may still leave bright areas too light. Check for small shifts in brightness across a series.
+- Check bright edges and small spots where masks overlap. With strong Highlights and Shadows adjustments, the preview can be slower when the whole photo fits on screen.
+- Highlights at −100 can leave a milky veil. Ease the slider back if you see it.
+- Deep blue stage lights can look greenish. Strong adjustments can leave blue fringes around lights.
+- Raising Shadows all the way can leave a halo around bright lights.
+- Relight can leave a grey patch on a cheek. Turn Original light all the way up.
+- On one Windows laptop at 200% scaling, the second window could stay black. Compare photos in the main window.
+- On slower Windows laptops, selecting a subject can take time. Select objects before starting an export.
+- Batch edits from alpha.12 or earlier can keep older noise settings in deep blues. Reset noise reduction to update them.
+- Convert HE and HE\*, X3F, GPR, pixel-shift ARQ, some lossy DNGs and some action camera RAWs first.
+- Imported HDR settings are kept. You see and export photos in standard dynamic range.
+- For prints that need a printer or paper profile, export to your print software.
+- Some PCs with Intel graphics have trouble starting on Windows or Linux. Editing on older Intel graphics on Linux has had limited testing.
+- The Intel Mac version is experimental. It has only been tested under Rosetta.
+
 ## 0.1.0-beta.5 — 2026-12-21
 
 On a new RAW edit, lift Shadows to see into dark areas without brightening the midtones as much. Lower Highlights to bring back detail in bright areas. Raise Whites to turn pale snow or a light background white.
