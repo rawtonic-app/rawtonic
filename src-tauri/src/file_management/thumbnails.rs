@@ -2246,7 +2246,7 @@ fn develop_thumbnail_with_options(
                     lut: lut.clone(),
                     roi: None,
                 },
-                "generate_thumbnail_data",
+                gpu_processing::THUMBNAIL_CALLER,
                 check,
             )
         };

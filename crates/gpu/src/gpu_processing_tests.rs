@@ -11900,6 +11900,122 @@ fn blur_cache_budget_follows_the_preview_and_the_memory() {
     assert_eq!(budget(12_000, 128 * GIB), 1024);
 }
 
+/// BIGDRAG1: the caches of a preview and of its reduced drag frames stay
+/// together only within what the largest preview may take.
+#[test]
+fn two_blur_caches_stay_within_the_room_of_the_machine() {
+    const GIB: u64 = 1 << 30;
+    const MIB: usize = 1 << 20;
+    let whole = 2304 * 1533;
+    let reduced = 1645 * 1094;
+    let both =
+        |mib: usize, memory: u64| fit_together(mib * MIB, whole, reduced, blur_cache_room(memory));
+    // 8 GB, and a memory not known: a rescue edit's 240 MiB leave no room.
+    assert!(!both(240, 0) && !both(240, 8 * GIB));
+    assert!(both(240, 16 * GIB) && both(240, 24 * GIB));
+    assert!(!both(450, 16 * GIB) && both(450, 24 * GIB));
+    // Back at the whole size the smaller cache asks the same.
+    assert!(!fit_together(
+        122 * MIB,
+        reduced,
+        whole,
+        blur_cache_room(8 * GIB)
+    ));
+    assert!(fit_together(
+        122 * MIB,
+        reduced,
+        whole,
+        blur_cache_room(16 * GIB)
+    ));
+    // Together they may not grow beyond it either.
+    let cache = |bytes: usize| BlurCache {
+        bytes,
+        ..Default::default()
+    };
+    let mut now = cache(100);
+    now.other = Some(Box::new(cache(60)));
+    now.keep_within(160);
+    assert!(now.other.is_some());
+    now.bytes = 101;
+    now.keep_within(160);
+    assert!(now.other.is_none());
+    // A region (no room) never keeps a whole preview's.
+    assert!(!fit_together(MIB, whole, reduced, 0));
+}
+
+#[test]
+#[ignore = "requires a native GPU; blur caches across a reduced drag"]
+fn a_reduced_drag_leaves_the_whole_previews_blurs_in_place() {
+    let context = context();
+    let mut processor = GpuProcessor::new(context.clone(), 2304, 1536).unwrap();
+    let (whole, reduced) = ((2304, 1536), (1645, 1096));
+    let views = [whole, reduced].map(|(w, h)| input(&context, w, h, 21));
+    let recipe = |highlights: f32| {
+        get_all_adjustments_from_json(
+            &json!({"exposure":0.3,"highlights":highlights,"shadows":30,"clarity":10,
+                "sharpness":40,"lumaNoiseReduction":15}),
+            true,
+            Some(1),
+        )
+    };
+    prepare_preview_pipeline(&processor, preview_features(&recipe(-40.0)));
+    let draw = |processor: &GpuProcessor, view: &wgpu::TextureView, size: (u32, u32), hl| {
+        let (width, height) = size;
+        *processor.display_render_state.lock().unwrap() = None;
+        processor
+            .run(
+                view,
+                width,
+                height,
+                RenderRequest {
+                    adjustments: recipe(hl),
+                    mask_bitmaps: &[],
+                    lut: None,
+                    roi: None,
+                },
+                true,
+                RenderOutputPrecision::EightBit,
+            )
+            .unwrap();
+        read_texture_data_roi(
+            &context.device,
+            &context.queue,
+            &processor.test_working_texture(),
+            wgpu::Origin3d::ZERO,
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            8,
+        )
+        .unwrap()
+    };
+    let blurs = |processor: &GpuProcessor| {
+        let cache = processor.blur_cache.lock().unwrap();
+        cache
+            .tiles
+            .iter()
+            .flat_map(|tile| tile.views.iter().flatten().cloned())
+            .collect::<Vec<_>>()
+    };
+    for (memory, kept) in [(24_u64 << 30, true), (8 << 30, false)] {
+        processor.shared_memory = memory;
+        *processor.blur_cache.lock().unwrap() = BlurCache::default();
+        draw(&processor, &views[0], whole, -40.0);
+        let before = blurs(&processor);
+        assert!(!before.is_empty());
+        for step in 0..3 {
+            draw(&processor, &views[1], reduced, -40.0 - step as f32);
+        }
+        let released = draw(&processor, &views[0], whole, -42.0);
+        assert_eq!(blurs(&processor) == before, kept, "{memory} bytes");
+        // The same picture as without any drag before it.
+        *processor.blur_cache.lock().unwrap() = BlurCache::default();
+        assert!(released == draw(&processor, &views[0], whole, -42.0));
+    }
+}
+
 #[test]
 #[ignore = "requires a native GPU; cached detail stage against the inline one"]
 fn cached_detail_matches_inline_detail() {
@@ -16739,9 +16855,9 @@ fn tone_proxy_probe_variants_compiled_apart_are_the_renders_own() {
     let images = crate::tone_proxy::ProxyImages::of(&image, true);
     let version = rawtonic_engine::image_processing::RENDER_VERSION;
     for recipe in [
-        json!({ "renderVersion": version, "toneVersion": 30, "highlights": -60, "shadows": 40, "whites": 20, "blacks": -15 }),
+        json!({ "renderVersion": version, "toneVersion": 30, "exposure": 0.5, "highlights": -60, "shadows": 40, "whites": 20, "blacks": -15 }),
         json!({ "renderVersion": version, "toneVersion": 30, "whites": 30, "clarity": -20 }),
-        json!({ "renderVersion": version, "toneVersion": 30, "exposure": 1.0, "shadows": 50, "structure": 30 }),
+        json!({ "renderVersion": version, "toneVersion": 30, "exposure": 1.0, "highlights": -50, "shadows": 50, "structure": 30 }),
     ] {
         let adjustments = raw_look_adjustments(&recipe, (3, 2.0));
         let own = GpuProcessor::new(context.clone(), width, height).unwrap();
@@ -16787,6 +16903,73 @@ fn tone_proxy_probe_variants_compiled_apart_are_the_renders_own() {
                 }
             }
         }
+    }
+}
+
+/// SWITCH2: a thumbnail measures its tone proxy in turns of its own and
+/// searches the guard step with the processor free, and renders the same
+/// bytes as a render that measures while it holds the processor.
+#[test]
+#[ignore = "requires a native GPU; a background render's tone proxy measured in turns"]
+fn a_thumbnail_frees_the_processor_between_its_tone_measures() {
+    let context = context();
+    for (width, height) in [(1700u32, 1130u32), (900, 600)] {
+        let pixels: Vec<f32> = (0..width * height)
+            .flat_map(|i| {
+                let (x, y) = (i % width, i / width);
+                let level = (2.0f32).powf(-7.0 + 9.0 * (x as f32 / width as f32))
+                    * if (y / 80) % 2 == 0 { 1.0 } else { 0.5 };
+                [level, level * 0.9, level * 1.1]
+            })
+            .collect();
+        let image =
+            DynamicImage::ImageRgb32F(image::Rgb32FImage::from_raw(width, height, pixels).unwrap());
+        let version = rawtonic_engine::image_processing::RENDER_VERSION;
+        let mut guarded_recipes = 0;
+        for recipe in [
+            json!({ "renderVersion": version, "toneVersion": 30, "exposure": 0.5, "highlights": -90, "shadows": 70, "whites": 20, "blacks": -15, "clarity": 20, "colorNoiseReduction": 25, "sharpness": 30 }),
+            json!({ "renderVersion": version, "toneVersion": 30, "whites": 30 }),
+            json!({ "renderVersion": version, "toneVersion": 30, "exposure": 1.0, "shadows": 60 }),
+        ] {
+            let render = |caller: &str| {
+                GUARD_SEARCHES.take();
+                let rendered = process_and_get_dynamic_image_inner(
+                    &context,
+                    &GpuProcessorSlot::new(None),
+                    &Mutex::new(None),
+                    RenderSource::Image {
+                        image: &image,
+                        transform_hash: 1,
+                    },
+                    RenderRequest {
+                        adjustments: raw_look_adjustments(&recipe, (3, 2.0)),
+                        mask_bitmaps: &[],
+                        lut: None,
+                        roi: None,
+                    },
+                    caller,
+                    RenderOutputPrecision::EightBit,
+                    false,
+                    None,
+                    None,
+                    ReadbackShader::Export,
+                )
+                .unwrap();
+                (rendered, GUARD_SEARCHES.take())
+            };
+            let (in_turns, searches) = render(THUMBNAIL_CALLER);
+            // Only where the guard can act (GUARDSKIP1).
+            let guarded = raw_look_adjustments(&recipe, (3, 2.0))
+                .uniforms
+                .needs_highlights_shadows_guard();
+            guarded_recipes += usize::from(guarded);
+            assert_eq!(searches, vec![false; usize::from(guarded)], "{recipe}");
+            // A foreground turn's render measures while it holds it.
+            let (whole, searches) = render(MULTI_VIEW_LIVE_CALLER);
+            assert_eq!(searches, vec![true; usize::from(guarded)], "{recipe}");
+            assert!(in_turns == whole, "{recipe} at {width}x{height}");
+        }
+        assert!(guarded_recipes > 0, "no recipe measures the guard");
     }
 }
 

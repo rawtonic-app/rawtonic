@@ -49,7 +49,7 @@ REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SCRIPTS="$REPO_ROOT/scripts/release"
 
 STAGES=(preflight bump docs source prev
-  mac-arm64 dmg-arm64 ident mac-x86_64 dmg-x86_64 qa-app gui docs-shots relay
+  mac-arm64 dmg-arm64 ident mac-x86_64 dmg-x86_64 qa-app gui docs-shots relay speed
   linux linux-smoke
   windows
   updater creds sums notes site)
@@ -142,6 +142,7 @@ STATE=$WORK/state LOGS=$WORK/logs ASSETS=$WORK/assets
 WT=$WORK/wt WTQA=$WORK/wtqa PREVD=$WORK/prev
 TAG=v$VERSION
 BUILD_BRANCH=release-build/$VERSION
+CHECK_BRANCH=release-check/$VERSION
 WEBWT=$WORK/website WEB_BRANCH=release-$VERSION
 RAW_RE='\.(arw|raf|nef|nrw|cr2|cr3|rw2|orf|dng|pef|srw|3fr|iiq|x3f)$'
 
@@ -173,7 +174,7 @@ originals_unchanged() {
 # --- dry run ----------------------------------------------------------------
 describe() {
   case $1 in
-    preflight) echo "check tools (git gh node npm cargo hdiutil spctl xcrun python3), gh auth, $SIGNING_ENV (Apple credentials and TAURI_SIGNING_PRIVATE_KEY_PATH/_PASSWORD, key file mode 600), photos, recipes, the website branch $WEB_BRANCH in ${WEBSITE:-\$RAWTONIC_WEBSITE_DIR} (not checked out elsewhere, whatsNew of $VERSION), Linux host (ssh), free disk; find the previous release";;
+    preflight) echo "check tools (git gh node npm cargo hdiutil spctl xcrun python3), gh auth, green CI on main (scripts/main_ci.py), $SIGNING_ENV (Apple credentials and TAURI_SIGNING_PRIVATE_KEY_PATH/_PASSWORD, key file mode 600), photos, recipes, the website branch $WEB_BRANCH in ${WEBSITE:-\$RAWTONIC_WEBSITE_DIR} (not checked out elsewhere, whatsNew of $VERSION), Linux host (ssh), free disk; find the previous release";;
     bump) if [ "$BUMP" = 0 ]; then echo "skipped (--no-bump): SHA = ${SHA_ARG:-origin/main}; check package.json = $VERSION and '## $VERSION — ' in its CHANGELOG"; else
           echo "git worktree add -b release-$VERSION $WORK/bump origin/main; set $VERSION in package.json, package-lock.json (top entries), src-tauri/Cargo.toml, src-tauri/tauri.conf.json, Cargo.lock (cargo update -p rawtonic-app --offline), both THIRD_PARTY_NOTICES.md rows; ${INTRO:+include prepared intro; }collect and verify changelog.d fragments and turn CHANGELOG '## Unreleased' → '## $VERSION — $DATE'; commit; scripts/ship.sh --title 'chore(release): $VERSION' → merged SHA"; fi;;
     docs) echo "website clone: the docs branches to carry ($DOCS_DESC; local or origin, the newer commit) → $STATE/docs-branches (name, commit); scripts/release/docs_check.py: tools changed v<prev>..SHA (ToolGroup blocks in src/components/studio, docs_map.json paths and CHANGELOG terms) against the docs pages (front matter tool) the website changed since the previous release on $WEB_BRANCH + those branches + origin/main; fails when a changed tool's page (en or de) was not updated${DOCS_REVIEWED:+ — reviewed: $DOCS_REVIEWED}";;
@@ -188,6 +189,7 @@ describe() {
     docs-shots) if [ "$DOCS_SHOTS" = 0 ]; then echo "skipped (--no-docs-shots): the website keeps its screenshots"; else
           echo "the website's screenshot places ({{shot \"id\" …}} in pages/ of origin/main and the docs branches) → WORK/docs-shots/places.txt; python3 scripts/docs-shots/capture.py --app <QA app> --demo ${DOCS_DEMO:-\$RAWTONIC_DOCS_DEMO} --models '$DOCS_MODELS' --places … --out $WORK/docs-shots --port $QA_PORT (fresh HOME, a clone of the demo session, en and de interface; each shot of scripts/docs-shots/shots.json at Retina 2x) → WORK/docs-shots/png/shot-ID[-de].png for site; a failed shot or a place without a shot is listed, never fails the stage; no demo library: skipped with a note"; fi;;
     relay) echo "cargo run --release of a scratch crate on $WT/crates/contribute: send one report to the build's relay and delete it";;
+    speed) echo "scripts/speed-gate.sh --full --candidate SHA: a speed build of SHA against beta.4's, in turns, once the export checks are done (nothing else runs on this Mac); slower than a limit or not clearly measured fails";;
     linux) echo "git archive SHA | ${SSH[*]:-ssh HOST} tar -x -C $LINUX_DIR/$VERSION/src; ${SSH[*]:-ssh HOST} 'flock ${LINUX_LOCK:-LOCK} chrt --other 0 packaging/linux/build-appimage.sh $LINUX_CACHE' (scripts/release/linux.sh build); copy AppImage + .zsync back";;
     linux-smoke) echo "scripts/release/linux.sh smoke on the host: relay string, zsync info, xvfb-run host exports vs the previous AppImage, ubuntu:22.04 ubuntu:24.04 debian:12 fedora:42 container exports";;
     windows) echo "git push origin SHA:refs/heads/$BUILD_BRANCH; gh workflow run windows-installer.yml --ref $BUILD_BRANCH; wait; gh run download -n windows-installer, windows-defender; sha256 -c; log has '<kind> WARP refused cleanly'/'<kind> uninstaller exit 0' per nsis/msi/portable; Defender verdicts (MSI must be clean); relay string (7z on the Linux host); copy setup.exe, .msi, -portable.zip, SHA256SUMS-windows.txt; gh run download -n windows-symbols → release symbols-$TAG in \$RAWTONIC_SYMBOLS_REPO (private); delete $BUILD_BRANCH";;
@@ -226,6 +228,48 @@ website_branch_ready() {
 }
 
 # --- stages -----------------------------------------------------------------
+# No release is built, drafted or published while main's CI is not green (a cancelled run
+# is not), or while GitHub cannot be asked. There is no option around it: ship
+# the repair of main first (scripts/ship.sh --main-red REASON).
+require_green_main() {
+  local line rc=0
+  line=$(python3 "$REPO_ROOT/scripts/main_ci.py") || rc=$?
+  case $rc in
+    0) echo "$line" ;;
+    1) fail "main's CI is not green: $line. Repair main first (scripts/ship.sh --main-red REASON), then release" ;;
+    *) fail "$line" ;;
+  esac
+}
+# The complete run (nightly.yml: every job, not the selection a push runs) of
+# exactly the release commit. The stage bump starts it, the draft needs it green.
+start_complete_run() {  # SHA
+  local line rc=0
+  line=$(python3 "$REPO_ROOT/scripts/main_ci.py" --complete "$1") || rc=$?
+  echo "$line"
+  case $rc in 0|2) return ;; 1) ;; *) fail "no complete run started" ;; esac
+  git -C "$REPO_ROOT" push -q origin "$1:refs/heads/$CHECK_BRANCH" || fail "push $CHECK_BRANCH"
+  gh workflow run nightly.yml -R "$GH_REPO" --ref "$CHECK_BRANCH" || fail "start the complete run"
+  echo "started nightly.yml on $CHECK_BRANCH ($1)"
+}
+# The ignored GPU tests on this Mac's GPU, once per release commit (about 10 min
+# beside the build); CI has only software Vulkan, where many of them fail.
+require_gpu_tests() {  # SHA
+  [ "$(cat "$STATE/gpu-tests" 2>/dev/null)" != "$1" ] || { echo "GPU tests passed on $1"; return; }
+  (cd "$WT" && ${LOCK[@]+"${LOCK[@]}"} scripts/gpu_tests.sh --all) || fail "GPU tests of $1 (scripts/gpu_tests.sh --all in $WT)"
+  echo "$1" >"$STATE/gpu-tests"
+}
+require_complete_run() {  # SHA
+  local line rc i
+  for i in $(seq 180); do
+    rc=0; line=$(python3 "$REPO_ROOT/scripts/main_ci.py" --complete "$1") || rc=$?
+    [ "$rc" = 2 ] || break
+    [ $((i % 10)) != 1 ] || echo "$line"
+    sleep 60
+  done
+  [ "$rc" = 0 ] || fail "$line. The release needs it green: gh workflow run nightly.yml -R $GH_REPO --ref $CHECK_BRANCH, then rerun"
+  echo "$line"
+  git -C "$REPO_ROOT" push -q origin --delete "$CHECK_BRANCH" 2>/dev/null || true
+}
 resolve_previous() {
   if [ -z "$PREV" ]; then
     PREV=$(gh release list -R "$GH_REPO" --exclude-drafts --limit 30 --json tagName -q '.[].tagName' \
@@ -239,6 +283,7 @@ st_preflight() {
     command -v "$t" >/dev/null || fail "$t not found"
   done
   gh auth status >/dev/null 2>&1 || fail "gh is not logged in"
+  require_green_main
   [ "$(uname -s)" = Darwin ] || fail "the signed DMGs are built on macOS"
   [ -f "$SIGNING_ENV" ] || fail "no signing credentials file $SIGNING_ENV"
   grep -q APPLE_SIGNING_IDENTITY "$SIGNING_ENV" || fail "$SIGNING_ENV sets no APPLE_SIGNING_IDENTITY"
@@ -247,6 +292,7 @@ st_preflight() {
   key=$(set -a; . "$SIGNING_ENV"; [ -n "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" ] && printf '%s' "${TAURI_SIGNING_PRIVATE_KEY_PATH:-}")
   [ -n "$key" ] && [ -f "$key" ] || fail "$SIGNING_ENV sets no updater key (TAURI_SIGNING_PRIVATE_KEY_PATH and _PASSWORD; docs/RELEASING.md)"
   [ "$(stat -f %Lp "$key")" = 600 ] || fail "the updater key $key is not mode 600"
+  "$REPO_ROOT/scripts/speed-gate.sh" --can-run || fail "the speed gate cannot run here (stage speed)"
   [ -d "$PHOTOS" ] || fail "RAWTONIC_RELEASE_PHOTOS is not a folder"
   load_photos; [ ${#PHOTO_LIST[@]} -gt 0 ] || fail "no RAW photographs in $PHOTOS"
   echo "photographs: ${#PHOTO_LIST[@]} in $PHOTOS"
@@ -276,7 +322,7 @@ st_preflight() {
 st_bump() {
   if [ "$BUMP" = 0 ]; then
     local s; s=$(git -C "$REPO_ROOT" rev-parse --verify "${SHA_ARG:-origin/main}^{commit}") || fail "no commit ${SHA_ARG:-origin/main}"
-    check_release_commit "$s"; keep_sha "$s"; echo "building $s without a bump"; return
+    check_release_commit "$s"; keep_sha "$s"; start_complete_run "$s"; echo "building $s without a bump"; return
   fi
   local b=$WORK/bump branch=release-$VERSION
   if [ ! -d "$b" ]; then
@@ -306,7 +352,7 @@ EOF
   [ -n "$merged" ] || fail "ship.sh did not merge (see above)"
   git -C "$REPO_ROOT" fetch -q origin
   merged=$(git -C "$REPO_ROOT" rev-parse "$merged")
-  check_release_commit "$merged"; keep_sha "$merged"; echo "merged as $merged"
+  check_release_commit "$merged"; keep_sha "$merged"; start_complete_run "$merged"; echo "merged as $merged"
 }
 # Every built stage belongs to one commit: a different one needs a new work folder.
 keep_sha() {
@@ -508,6 +554,14 @@ st_gui() {
   python3 "$SCRIPTS/gui_smoke.py" --app "$WORK/gui-app/Rawtonic QA release.app" --cli "$WORK/gui-app/rawtonic" \
     --raw "$raw" --port "$QA_PORT" --version "$VERSION" --work "$WORK/gui" || fail "GUI smoke"
   originals_unchanged
+}
+
+# Drags, releases, next slider and photo switch against beta.4 (user decision
+# 2026-12-22).
+st_speed() {
+  need qa-app
+  "$REPO_ROOT/scripts/speed-gate.sh" --full --candidate "$(sha)" \
+    || fail "the speed gate did not pass (above); over a limit only on the user's word, value by value: scripts/speed-gate/accepted.tsv"
 }
 
 # Documentation screenshots made by this release's QA build (scripts/docs-shots/):
@@ -915,8 +969,12 @@ st_site() {
 st_draft() {
   [ "$DRAFT" = 1 ] || fail "draft disabled"
   need sums notes creds site
-  local s; for s in dmg-arm64 dmg-x86_64 ident gui relay linux-smoke windows updater; do need "$s"; done
+  local s; for s in dmg-arm64 dmg-x86_64 ident gui relay speed linux-smoke windows updater; do need "$s"; done
   gh release view "$TAG" -R "$GH_REPO" >/dev/null 2>&1 && fail "$TAG exists already"
+  require_gpu_tests "$(sha)"
+  require_complete_run "$(sha)"
+  # After that wait of up to three hours: main can have turned red meanwhile.
+  require_green_main
   gh release create "$TAG" -R "$GH_REPO" --draft --prerelease --target "$(sha)" \
     --title "Rawtonic $VERSION" --notes-file "$WORK/notes.md" "$ASSETS"/* || fail "gh release create"
   gh release view "$TAG" -R "$GH_REPO" --json url,isDraft,assets -q '.url, .isDraft, (.assets[] | .name + " " + (.size|tostring))'
@@ -953,6 +1011,9 @@ st_publish() {
   python3 "$SCRIPTS/website.py" verify-assets --assets "$ASSETS" "$WORK/publish-assets.jsonl" || fail "the release's files are not the tested ones"
   if [ "$draft" = true ]; then
     [ "$target" = "$s" ] || fail "the draft targets $target, not the built commit $s"
+    require_green_main
+    # Asked again here: a draft made before the speed gate, or by other means, has no pass.
+    "$REPO_ROOT/scripts/speed-gate.sh" --full --passed "$s" || fail "no full speed gate pass for $s (scripts/speed-gate.sh --full --candidate $s)"
     gh api -X PATCH "repos/$GH_REPO/releases/$id" -f tag_name="$TAG" -f target_commitish="$s" \
       -F draft=false -F prerelease=true -q '.html_url' || fail "publish"
   fi
@@ -1031,7 +1092,9 @@ chain_mac() {
   run_stage mac-x86_64 && run_stage dmg-x86_64
   if run_stage qa-app; then run_stage gui; run_stage docs-shots; fi
   run_stage relay
+  # Alone on this Mac: the export checks would share the GPU with it.
   wait $smokes
+  if [ -f "$STATE/qa-app.ok" ]; then run_stage speed; fi
 }
 chain_linux() { run_stage linux && run_stage linux-smoke; }
 summary() {
@@ -1113,7 +1176,7 @@ main() {
       if [ "$DRAFT" = 0 ]; then tail_steps="updater → sums → notes → site → creds → local verification record"; fi
     fi
     if [ "$PUBLISH" = 1 ]; then echo "publish (only on the user's word): ${PUB_STAGES[*]}"
-    else echo "parallel after 'prev': [mac-arm64 → (dmg-arm64, ident) · mac-x86_64 → dmg-x86_64 · qa-app → gui → docs-shots · relay] ∥ [linux → linux-smoke] ∥ [windows]; then $tail_steps; publish later with --publish"; fi
+    else echo "parallel after 'prev': [mac-arm64 → (dmg-arm64, ident) · mac-x86_64 → dmg-x86_64 · qa-app → gui → docs-shots · relay → speed] ∥ [linux → linux-smoke] ∥ [windows]; then $tail_steps; publish later with --publish"; fi
     for s in "${RUN_STAGES[@]}"; do printf '\n[%s]\n  %s\n' "$s" "$(describe "$s")"; done
     exit 0
   fi

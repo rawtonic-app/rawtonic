@@ -5,7 +5,7 @@
 # Usage (from the branch's worktree, clean tree):
 #   scripts/ship.sh [--title "type(scope): summary"] [--body-file FILE]
 #                   [--no-merge] [--keep-worktree] [--dry-run]
-#                   [--no-review REASON]
+#                   [--no-review REASON] [--main-red REASON] [--selected]
 #                   [--allow-revert FILE] (repeatable; recorded in PR body)
 #   --title          PR title (default: the branch's first commit subject)
 #   --body-file      PR description (default: the branch's commit subjects)
@@ -15,6 +15,14 @@
 #                    opens, merges and deletes nothing
 #   --no-review      merge without the second-model review; REASON goes into
 #                    the pull request (e.g. reviewer unavailable, docs only)
+#   --main-red       merge although main's CI is not green, for a change that
+#                    repairs it; REASON goes into the pull request
+#   --selected       check with `check.sh --selected` instead of the full check.
+#                    Being tried out (docs/DEVELOPMENT.md "Selected checks"); a
+#                    note goes into the pull request
+# Nothing is merged while the newest finished run on main, of ci.yml or of the
+# night (nightly.yml), is not green (scripts/main_ci.py; cancelled is not green) or GitHub cannot be asked. The
+# question is asked before the check and again right before every push of main.
 # The worktree is never removed while the caller's working directory is inside
 # it or the caller runs in an agent worktree (ORCA_WORKTREE_ID, set by Orca): an agent would
 # lose its working directory and could not send its final report. It is then
@@ -23,7 +31,11 @@
 # The full `scripts/check.sh --brief` runs unless it already passed on this
 # exact HEAD with a clean tree (stamp written by check.sh). Then
 # scripts/review.sh must approve this exact HEAD (its stored verdict is reused);
-# its summary and findings go into the pull request. If main moved since the
+# its summary and findings go into the pull request. A change to
+# shader.wgsl, gpu_processing.rs or editor_preview.rs also needs a pass of
+# scripts/speed-gate.sh for this exact HEAD against v0.1.0-beta.4: it runs here on a host set up for it,
+# elsewhere the merge is refused (--no-merge still opens the pull request, and
+# the gate and the merge run on the measuring Mac). If main moved since the
 # branch was checked, `check.sh --brief --quick` runs on the merge before it is
 # pushed (separately green changes can break each other). If origin/main
 # moves before the push, retry the merge and check, up to three attempts.
@@ -54,7 +66,7 @@ finish() {
 trap finish EXIT
 cd "$RAWTONIC_SHIP_REPO"
 
-TITLE=''; BODY_FILE=''; MERGE=1; KEEP=0; DRY=0; NO_REVIEW=''; ALLOW_REVERTS=''
+TITLE=''; BODY_FILE=''; MERGE=1; KEEP=0; DRY=0; NO_REVIEW=''; ALLOW_REVERTS=''; MAIN_RED=''; SELECTED=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --title) TITLE=$2; shift 2 ;;
@@ -62,7 +74,12 @@ while [ $# -gt 0 ]; do
     --no-merge) MERGE=0; shift ;;
     --keep-worktree) KEEP=1; shift ;;
     --dry-run) DRY=1; shift ;;
+    --selected) SELECTED=1; shift ;;
     --no-review) NO_REVIEW=$2; shift 2 ;;
+    --main-red)
+      # A forgotten reason must not swallow the next option (--dry-run).
+      case "${2:-}" in ''|--*) echo 'ship: --main-red needs the reason' >&2; exit 2 ;; esac
+      MAIN_RED=$2; shift 2 ;;
     --allow-revert)
       case "$2" in
         *'
@@ -90,6 +107,22 @@ EOF
   python3 scripts/check_ship_reverts.py "$@"
 }
 
+# Fails, saying why, unless main's CI is green or the change is said to repair it.
+check_main_ci() {
+  ci_status=0
+  ci_line=$(python3 scripts/main_ci.py) || ci_status=$?
+  case "$ci_status" in
+    0) say "$ci_line" ;;
+    1)
+      if [ -z "$MAIN_RED" ]; then
+        warn "main's CI is not green: $ci_line. Wait for a green run, or repair main first; only the repair ships with --main-red REASON"
+        return 1
+      fi
+      warn "main's CI is not green: $ci_line; merging as its repair: $MAIN_RED" ;;
+    *) warn "$ci_line; nothing is merged without it"; return 1 ;;
+  esac
+}
+
 STEP=preconditions
 BRANCH=$(git symbolic-ref --short HEAD) || die "detached HEAD"
 [ "$BRANCH" != main ] || die "on main; ship a feature branch"
@@ -101,6 +134,8 @@ check_reverts
 WORKTREE=$(pwd -P)
 MAIN_DIR=$(git worktree list --porcelain | awk '/^worktree /{w=substr($0,10)} /^branch refs\/heads\/main$/{print w; exit}')
 [ -n "$MAIN_DIR" ] || die "no worktree has main checked out"
+# A pull request alone (--no-merge) may be opened while main is red.
+[ "$MERGE" = 0 ] || check_main_ci || die "not merging into main"
 
 # Why the worktree stays after the merge (empty: it is removed).
 KEEP_WHY=''
@@ -111,16 +146,39 @@ esac
 [ "$KEEP" = 0 ] || KEEP_WHY="--keep-worktree"
 REMOVE_CMD="git -C '$MAIN_DIR' worktree remove '$WORKTREE' && git -C '$MAIN_DIR' branch -d '$BRANCH'"
 
-STEP=check
+# The speed gate (user decision 2026-12-22): asked before the long steps, so a
+# host that cannot measure says so at once.
+STEP="speed gate"
 HEAD_SHA=$(git rev-parse HEAD)
-STAMP="$(git rev-parse --git-dir)/rawtonic-check-passed"
-if [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$HEAD_SHA" ]; then
+SPEED=needed; SPEED_NOTE=''
+if SPEED_WHY=$(scripts/speed-gate.sh --needed); then :; elif [ $? = 3 ]; then SPEED=''; fi
+say "$SPEED_WHY"
+if [ -n "$SPEED" ] && SPEED_NOTE=$(scripts/speed-gate.sh --passed "$HEAD_SHA"); then
+  SPEED=passed
+  say "speed gate: $SPEED_NOTE"
+elif [ -n "$SPEED" ] && [ "$MERGE" = 1 ]; then
+  say "speed gate: $SPEED_NOTE"
+  SPEED_WHY=$(scripts/speed-gate.sh --can-run) ||
+    die "not merged: $SPEED_WHY; ship with --no-merge here, then run scripts/speed-gate.sh and ship.sh on the measuring Mac"
+fi
+
+STEP=check
+passed() { # stamp name (check-passed: the full check, check-selected)
+  stamp="$(git rev-parse --git-dir)/rawtonic-$1"
+  [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$HEAD_SHA" ]
+}
+CHECK='scripts/check.sh --brief'
+[ "$SELECTED" = 0 ] || CHECK="$CHECK --selected"
+if passed check-passed; then
+  SELECTED=0
   say "check: already passed on $HEAD_SHA"
+elif [ "$SELECTED" = 1 ] && passed check-selected; then
+  say "check: selected checks already passed on $HEAD_SHA"
 elif [ "$DRY" = 1 ]; then
-  say "check: would run scripts/check.sh --brief (no pass recorded for $HEAD_SHA)"
+  say "check: would run $CHECK (no pass recorded for $HEAD_SHA)"
 else
   say "check"
-  scripts/check.sh --brief
+  $CHECK
 fi
 
 STEP=review
@@ -135,6 +193,19 @@ elif [ "$DRY" = 1 ]; then
 else
   say "review"
   scripts/review.sh || die "review did not approve $HEAD_SHA; fix the findings, commit and ship again (verdict: $VERDICT_FILE)"
+fi
+
+if [ "$SPEED" = needed ] && [ "$MERGE" = 1 ]; then
+  STEP="speed gate"
+  if [ "$DRY" = 1 ]; then
+    say "speed gate: would run scripts/speed-gate.sh"
+  else
+    say "speed gate"
+    scripts/speed-gate.sh --candidate "$HEAD_SHA" ||
+      die "the speed gate did not pass; over a limit only with the user's yes, value by value (scripts/speed-gate/accepted.tsv)"
+    SPEED_NOTE=$(scripts/speed-gate.sh --passed "$HEAD_SHA") || die "no speed gate pass was recorded"
+    SPEED=passed
+  fi
 fi
 
 [ -n "$TITLE" ] || TITLE=$(git log --reverse --format=%s origin/main..HEAD | head -n 1)
@@ -173,9 +244,19 @@ for f in v["findings"]:
     print("- [%s] `%s:%s` %s" % (f["severity"], f["file"], f["line"], f["issue"]))
 ' "$VERDICT_FILE" "$HEAD_SHA" >"$NOTE"
 fi
+case "$SPEED" in
+  passed) printf '\n## Speed gate\n\nOn %s: %s\n' "$HEAD_SHA" "$SPEED_NOTE" >>"$NOTE" ;;
+  needed) printf '\n## Speed gate\n\nNot measured on %s; needed before the merge.\n' "$HEAD_SHA" >>"$NOTE" ;;
+esac
 # Keep intentional revert exceptions in the PR body, including reused PRs.
 if [ -n "$ALLOW_REVERTS" ]; then
   printf '\n## Intentional reverts\n\nExplicit --allow-revert exceptions:\n%s' "$ALLOW_REVERTS" >>"$NOTE"
+fi
+if [ "$SELECTED" = 1 ]; then
+  printf '\n## Checks\n\nSelected checks only (check.sh --selected), not the full check.\n' >>"$NOTE"
+fi
+if [ -n "$MAIN_RED" ]; then
+  printf '\n## Merged on a red main\n\nRepair of main (--main-red): %s\n' "$MAIN_RED" >>"$NOTE"
 fi
 # Only an open pull request counts: `gh pr view BRANCH` also returns a merged
 # or closed one, and a branch name shipped again would then get its review note
@@ -239,6 +320,12 @@ while :; do
       git -C "$MAIN_DIR" reset -q --keep "$MAIN_BEFORE" || warn "local merge not undone: git -C '$MAIN_DIR' reset --keep $MAIN_BEFORE"
       die "the merge with current main fails the check; rebase $BRANCH onto origin/main, fix and ship again"
     fi
+  fi
+  # The check, the review and a retry take long: main can have turned red.
+  STEP="CI state of main"
+  if ! check_main_ci; then
+    git -C "$MAIN_DIR" reset -q --keep "$MAIN_BEFORE" || warn "local merge not undone: git -C '$MAIN_DIR' reset --keep $MAIN_BEFORE"
+    die "not merging into main; the local merge was undone"
   fi
   STEP="push main"
   if PUSH_STATUS=$(LC_ALL=C git -C "$MAIN_DIR" push --porcelain origin main); then

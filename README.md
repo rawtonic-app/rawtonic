@@ -52,23 +52,23 @@ Rawtonic is vibe-coded: almost all of its code is written by AI coding agents (C
 
 ## Download
 
-Download [**Rawtonic 0.1.0-beta.5**](https://github.com/rawtonic-app/rawtonic/releases/tag/v0.1.0-beta.5) or browse [all releases](https://github.com/rawtonic-app/rawtonic/releases).
+Download [**Rawtonic 0.1.0-beta.6**](https://github.com/rawtonic-app/rawtonic/releases/tag/v0.1.0-beta.6) or browse [all releases](https://github.com/rawtonic-app/rawtonic/releases).
 
 Rawtonic runs on **macOS** (Apple Silicon; Intel experimental), **Linux** (x86-64) and **Windows** (x64, unsigned).
 
 ### macOS
 
-Download `Rawtonic_0.1.0-beta.5_aarch64.dmg` for Apple Silicon (M1 and later), macOS 14 Sonoma or later. Open it and drag **Rawtonic** to **Applications**. The app is signed with an Apple Developer ID and notarized by Apple, so it opens with a double-click.
+Download `Rawtonic_0.1.0-beta.6_aarch64.dmg` for Apple Silicon (M1 and later), macOS 14 Sonoma or later. Open it and drag **Rawtonic** to **Applications**. The app is signed with an Apple Developer ID and notarized by Apple, so it opens with a double-click.
 
-For Intel Macs there is an experimental `Rawtonic_0.1.0-beta.5_x86_64.dmg`. So far it has run only under Rosetta 2 on Apple Silicon, not on an Intel Mac; please [report](https://github.com/rawtonic-app/rawtonic/issues) how it runs on yours.
+For Intel Macs there is an experimental `Rawtonic_0.1.0-beta.6_x86_64.dmg`. So far it has run only under Rosetta 2 on Apple Silicon, not on an Intel Mac; please [report](https://github.com/rawtonic-app/rawtonic/issues) how it runs on yours.
 
 ### Linux
 
-Download `Rawtonic_0.1.0-beta.5_amd64.AppImage` for x86-64, make it executable and start it:
+Download `Rawtonic_0.1.0-beta.6_amd64.AppImage` for x86-64, make it executable and start it:
 
 ```sh
-chmod +x Rawtonic_0.1.0-beta.5_amd64.AppImage
-./Rawtonic_0.1.0-beta.5_amd64.AppImage
+chmod +x Rawtonic_0.1.0-beta.6_amd64.AppImage
+./Rawtonic_0.1.0-beta.6_amd64.AppImage
 ```
 
 It runs on current distributions (Ubuntu 22.04 or later, Debian 12, Fedora and others with glibc 2.35 or later). If it does not start, install FUSE 2 (`sudo apt install libfuse2t64` on Ubuntu 24.04, `libfuse2` on older Ubuntu and Debian) or start it with `--appimage-extract-and-run`. The very first start can take a minute or two before the first photo appears while the graphics driver prepares Rawtonic's shaders; later starts are quick.
@@ -79,13 +79,13 @@ To update, use [AppImageUpdate](https://github.com/AppImageCommunity/AppImageUpd
 
 Choose one of these downloads for Windows 10 or 11 (x64, tested on Windows 11).
 
-- `Rawtonic_0.1.0-beta.5_x64.msi` — **the recommended download.** It installs for all users into Program Files, so Windows asks for administrator permission. If you installed Rawtonic earlier with the `-setup.exe`, uninstall that copy first in Settings → Apps and leave **Delete the application data** unticked, so your libraries, edits and settings stay; the MSI says so and stops otherwise.
-- `Rawtonic_0.1.0-beta.5_x64-setup.exe` — installs for your user only, without administrator rights.
-- `Rawtonic_0.1.0-beta.5_x64-portable.zip` — portable, no installation: unpack it anywhere (a USB drive works) and start `Rawtonic\rawtonic-app.exe`. It needs the Microsoft Edge WebView2 Runtime, which Windows 11 includes and Edge installs on Windows 10. Settings and libraries are kept in your user profile, not beside the app.
+- `Rawtonic_0.1.0-beta.6_x64.msi` — **the recommended download.** It installs for all users into Program Files, so Windows asks for administrator permission. If you installed Rawtonic earlier with the `-setup.exe`, uninstall that copy first in Settings → Apps and leave **Delete the application data** unticked, so your libraries, edits and settings stay; the MSI says so and stops otherwise.
+- `Rawtonic_0.1.0-beta.6_x64-setup.exe` — installs for your user only, without administrator rights.
+- `Rawtonic_0.1.0-beta.6_x64-portable.zip` — portable, no installation: unpack it anywhere (a USB drive works) and start `Rawtonic\rawtonic-app.exe`. It needs the Microsoft Edge WebView2 Runtime, which Windows 11 includes and Edge installs on Windows 10. Settings and libraries are kept in your user profile, not beside the app.
 
-The downloads are **unsigned**. To check a download before running it: in PowerShell, `Get-FileHash .\Rawtonic_0.1.0-beta.5_x64.msi` (or the file you chose) must print the same SHA-256 as `SHA256SUMS-windows.txt` (upper- or lower-case does not matter). This catches download corruption; it does not verify the publisher. Uninstall an installed Rawtonic in Settings → Apps.
+The downloads are **unsigned**. To check a download before running it: in PowerShell, `Get-FileHash .\Rawtonic_0.1.0-beta.6_x64.msi` (or the file you chose) must print the same SHA-256 as `SHA256SUMS-windows.txt` (upper- or lower-case does not matter). This catches download corruption; it does not verify the publisher. Uninstall an installed Rawtonic in Settings → Apps.
 
-Rawtonic needs a GPU with a Vulkan or DirectX 12 driver; PCs with only Microsoft's software renderer are not supported yet. On a laptop with a Radeon 680M integrated GPU, the first use of some slider combinations took up to about a minute to compile graphics pipelines with AMD’s Windows driver, and exporting two photos at a time used more memory than exporting one at a time.
+Rawtonic needs a GPU with a Vulkan or DirectX 12 driver; PCs with only Microsoft's software renderer are not supported yet. On a laptop with a Radeon 680M integrated GPU, the first use of some slider combinations took a little over a minute to compile graphics pipelines with AMD’s Windows driver, and exporting two photos at a time used more memory than exporting one at a time.
 
 #### If Windows blocks the download
 
@@ -106,13 +106,13 @@ On macOS, Linux and Windows with the per-user installer, choose **Install update
 
 Other systems are not supported yet; you can try to [build from source](docs/DEVELOPMENT.md).
 
-## New in beta.5
+## New in beta.6
 
-On a new RAW edit, raise Shadows to see detail in a backlit face: the midtones brighten less than before. Lower Highlights to bring out texture in bright clouds, also after raising Exposure.
+On Windows PCs with AMD graphics, raising Shadows shows and exports your photo again. If you switched **Processing Backend** to DirectX 12 for beta.5, you can set it back to Auto and restart.
 
-Whites and Blacks adapt to each photo. Raise Whites to turn a pale studio background, sky or snow white.
+In a large window the photo follows Exposure and Shadows more closely, and the next slider and the next photo respond sooner (measured on a Mac mini).
 
-If a preview or thumbnail turns black after you raise Exposure, Rawtonic tries to draw it again.
+Thumbnails are kept with your session: they survive a cleaned-up cache and move along to another computer. Sony RAW files in the M and S sizes lose a slight colour cast on some cameras.
 
 ## From card to client
 
@@ -258,7 +258,7 @@ On Windows and Linux, **Ctrl** takes the place of **⌘** (Ctrl+Z, Ctrl+Return �
 
 ## Status and known limitations
 
-Rawtonic's goal is simple to state and hard to reach: every tool should be at least as good as the better of the leading professional editors, measured on real photographs. Some tools are there, others are not yet. In this beta:
+Rawtonic's goal: culling a large shoot, developing a series and exporting it should each work at least as well as in the better of the leading professional editors, shown by measurement or side-by-side use. Everything else should be clean and free of picture errors, with known gaps listed here. In this beta:
 
 - **macOS on Apple Silicon and Linux (x86-64 AppImage); Windows x64 (unsigned).** The Intel Mac build is experimental (not yet run on Intel hardware). Windows GUI testing has covered one NVIDIA graphics card and one AMD Radeon 680M laptop; on that laptop (display scaling 200 %) the second window of the multi view stayed black, while the multi view in the main window worked. On Linux, Develop shows its preview through the web view rather than directly on the GPU, so it is not quite as immediate as on a Mac, and it has been tested on fewer systems (NVIDIA on KDE Wayland; exports also on Ubuntu, Debian and Fedora); some Intel graphics users report startup failures on Linux and Windows. Editing on older Intel graphics on Linux has had limited testing.
 - **Cameras.** The focus is on professional and popular cameras and phones of the last ten years (Canon, Nikon, Sony, Fujifilm, Panasonic, OM System/Olympus, Leica, DJI, iPhone ProRAW and other DNGs). Older or rarer cameras may open with less accurate colour, or not at all. Nikon _High Efficiency_ and _High Efficiency★_ NEFs use the patent-protected TicoRAW codec. Rawtonic’s built-in decoder shows the embedded camera preview for these files. To develop or export the photo, convert it to DNG with Adobe DNG Converter. On macOS 27 or later, you can also try enabling **Apple RAW 9 Engine** in Preferences to use Apple’s decoder. For new photos, set the camera to Lossless compressed RAW. The built-in decoder also cannot read Sigma X3F, GoPro GPR and Sony pixel-shift ARQ files, the lossy DNG files of some Blackmagic cinema cameras, or the RAW files of some small action and hobby cameras (for example SJCAM and GITUP): they show an error or only the camera's own preview, and cannot be exported.
@@ -268,7 +268,7 @@ Rawtonic's goal is simple to state and hard to reach: every tool should be at le
 - **Eyes and Teeth.** Eye adjustments can leave a glow around the lids. The masks can miss narrowed or hair-covered eyes and deeply shadowed teeth.
 - **Colour targets.** Some colours far outside sRGB can only move part of the way to the target. The readout shows how close the edit got.
 - **Saturated blues.** Strongly saturated blue light, such as LED walls or stage lights, can come out greener and darker than it should be. There is no general fix in the Color Mixer yet; pushing Vibrance or Exposure to the maximum on such light can also leave blue fringes around the bright areas.
-- **Existing edits.** Until 1.0, saved edits can look slightly different after an update. Edits saved in beta.4 keep their look in beta.5; the new Highlights, Shadows, Whites and Blacks behaviour applies to new RAW edits. See [Changes to existing edits](CHANGELOG.md#changes-to-existing-edits).
+- **Existing edits.** Until 1.0, saved edits can look slightly different after an update. Edits saved in beta.5 keep their look in beta.6, except Sony RAW files in the M and S sizes, which can lose a slight colour cast. The Highlights, Shadows, Whites and Blacks behaviour introduced in beta.5 applies to RAW edits started in beta.5 or later. See [Changes to existing edits](CHANGELOG.md#changes-to-existing-edits).
 - **Highlights.** At −100, some photos can show a milky veil. Ease the slider back if bright areas lose detail.
 - **Older batch edits.** Edits from alpha.12 or earlier can retain the older colour noise treatment in saturated blue light. Reset noise reduction to use the current treatment.
 - **Raised Shadows.** At Shadows +100, a light halo can appear next to blown-out highlights. Use less Shadows (around +50) or a mask. On new RAW edits since beta.5, raised Shadows lift the midtones less, closer to Camera Raw.
@@ -279,6 +279,8 @@ Rawtonic's goal is simple to state and hard to reach: every tool should be at le
 - **AI masks on computers with 16 GB of memory or less.** Subject and Sky selections wait for memory or use a slower low-memory mode, and Rawtonic stayed above its memory floor in 11 runs of a 50 MP RAW workflow on one 14 GB Windows laptop. The memory guard does not cover model loading or Apple’s Core ML. The first Subject selection on a Mac after installing or updating can take about 40 seconds while macOS prepares the model. On a Windows laptop that computes the AI on the processor, the first Select Subject click on a photo whose mask is not computed yet can take 15 to 20 seconds (a mask made before answers at once), and an AI object click beside an export took about 9 to 17 seconds instead of about 6, while that export took about 5 to 10 seconds longer.
 - **Monitor profiles on Windows.** Develop and the Library thumbnails follow the selected monitor profile, but saturated primaries were off in a test on one Windows laptop.
 - **Raised Dehaze** adds less local contrast than Camera Raw at the same value, and on warm-lit surfaces its hue still turns a little more towards yellow.
+- **First use of the tone sliders on Linux with an NVIDIA card.** After an update, the picture can stand still for minutes while the graphics driver prepares the sliders. On one RTX 3080 it stood still for about two and a half minutes after the first Shadows change, and a first export took about eight. Other slider combinations can need this once more; after that they respond normally.
+- **Geometry and lens sliders, and 100 %.** In a large window these sliders redraw the photo only a few times per second. At 100 %, the sharp picture can follow about a second after you let go of a slider.
 - **Integrated graphics.** Glow, Halation and film grain together exceeded the drag-time goal in a render test on a Radeon 680M. Their cost while dragging in the app has yet to be measured.
 - **Relight is experimental.** The original light's own cast shadows stay in the photo, and the subject's shadow on the background does not touch the ground. A new light from the side opposite the light already in the photo can leave a flat grey patch with a hard edge on the cheek that is already lit; setting Original light to 100 % instead makes the new light act more gently. Lower Strength if you see a peach rim along hair or the jaw.
 - **Tethering is experimental.** The Tether tool (session bar) connects a camera on USB through libgphoto2 in a separate helper process, fires it, shows its settings and live view and copies each photo into Capture. It has been tested on a Mac with a Sony a7 III and a7 IV and a Fujifilm X-H2S and GFX 50R (capture, settings, focus, cable pulled and plugged in again, long series); Fujifilm live view does not work yet, Canon cameras are not supported yet, and other cameras and Linux have not been tried with a body. The tether panel's **Camera test** checks a camera step by step and makes an anonymous report you can send in one click (after seeing exactly what is sent) or paste into a camera report; tested and reported cameras are listed in [docs/TETHER_CAMERAS.md](docs/TETHER_CAMERAS.md). The hot folder works with your camera maker's tethering app.

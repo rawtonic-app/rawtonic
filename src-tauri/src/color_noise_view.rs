@@ -13,8 +13,9 @@
 //! (`rawtonic_gpu::gpu_processing::color_noise_view::reduced_render_input`),
 //! and kept at the fit view's pre-crop resolution: the fit view's final
 //! frames render from it at Color 0 instead of their own reduced, warped and
-//! fringe-treated copy. A drag and the frames before it is in show the
-//! reduced copy as before; the input's frame follows on its own
+//! fringe-treated copy, and so do a drag's at the whole size
+//! ([`kept_corrected_base`]). A reduced drag, a colour noise slider's and the
+//! frames before it is in show the reduced copy; the input's frame follows on its own
 //! (`Wanted::refresh`; webview previews, as on Linux, ask for it on
 //! [`READY_EVENT`]). Kept for the open photograph only and dropped with its
 //! source (`DevelopSession::invalidate`, `release_rebuildable`).
@@ -663,6 +664,33 @@ pub(crate) fn corrected_base(
             None
         }
     }
+}
+
+/// The corrected base the last settled Fit frame made for `base`, if it
+/// holds for `recipe` too (its colour noise setting and geometry): a drag's
+/// frames render from it like that frame. Nothing is built or wanted here.
+pub(crate) fn kept_corrected_base(
+    view: &ColorNoiseView,
+    global: &GlobalAdjustments,
+    recipe: &serde_json::Value,
+    is_raw: bool,
+    source: &Arc<DynamicImage>,
+    base: &Arc<DynamicImage>,
+) -> Option<Arc<DynamicImage>> {
+    let key = Key::of(global, recipe, is_raw);
+    let (source, base) = (Arc::downgrade(source), Arc::downgrade(base));
+    let inputs = lock_recover(&view.inputs);
+    let holds = |input: &Weak<Rgb32FImage>| {
+        inputs.iter().any(|i| {
+            i.key == key
+                && Weak::ptr_eq(&i.source, &source)
+                && Weak::ptr_eq(input, &Arc::downgrade(&i.input))
+        })
+    };
+    lock_recover(&view.corrected)
+        .iter()
+        .find(|c| Weak::ptr_eq(&c.base, &base) && holds(&c.input))
+        .map(|c| Arc::clone(&c.image))
 }
 
 /// The recipe a build takes: Face Retouch runs on the reduced input later.

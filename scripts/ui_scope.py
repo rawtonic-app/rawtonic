@@ -14,6 +14,7 @@ Always `run` when: RAWTONIC_UI_SHOTS=1 (override), CI is set, or the changed
 files cannot be determined (no base): the skip must be honest, so doubt runs.
 """
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -26,11 +27,15 @@ UI_FILES = {
     "scripts/ui_scope.py",
 }
 UI_PATTERNS = (".css", ".scss", ".less")
+# Vitest sources: nothing the page loads imports them (tests/test_ui_scope.py).
+TEST_FILE = re.compile(r"\.(test|testSupport)\.tsx?$")
 UI_NAMES = ("vite.config.", "tailwind.config.", "postcss.config.", "tsconfig")
 
 
 def is_ui_file(path):
     name = path.rsplit("/", 1)[-1]
+    if TEST_FILE.search(name):
+        return False
     return (
         path.startswith(UI_PREFIXES)
         or path in UI_FILES
