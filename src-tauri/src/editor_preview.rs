@@ -7782,7 +7782,7 @@ mod tone_proxy_drag_tests {
         )
         .uniforms;
         assert!(uniforms.skips_highlights_shadows_guard());
-        uniforms
+        *uniforms
     }
 
     /// LINREL1 with GUARDSKIP1 and SWITCH3, a webview's releases one after
