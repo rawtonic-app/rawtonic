@@ -4070,6 +4070,33 @@ fn process_preview_job(
             || Some(c.preview_dim) == draft_dim
             || reduced_drag_divisor(is_interactive, c.preview_dim, preview_dim).is_some())
     });
+    // Fit on the native display: where whole frames are too slow for the
+    // screen, a drag renders fewer pixels (drag_size.rs). Not a control that
+    // makes a new base for every frame (geometry, retouching): its time is
+    // the base's.
+    let whole_base = base_valid
+        && cached_preview_lock
+            .as_ref()
+            .is_some_and(|c| c.preview_dim >= preview_dim);
+    let sizes_drag = use_wgpu_renderer
+        && live_quality == "high"
+        && pass == FramePass::Requested
+        && !has_roi
+        && !crop_edit
+        && !browser_full_zoom
+        && (!is_interactive
+            || whole_base && crate::drag_size::may_reduce(grain_drag, &adjustments_clone));
+    let interactive_divisor = if sizes_drag {
+        state.preview.drag_size.begin(is_interactive, preview_dim)
+    } else {
+        interactive_divisor
+    };
+    // Before the reduction of a base larger than the requested size below.
+    let reduced_drag = sizes_drag && is_interactive && interactive_divisor > 1.0;
+    state
+        .preview
+        .drag_keeps_base
+        .store(base_valid, Ordering::Relaxed);
     // The live quality's divisor applies to the requested size, the
     // reduction on top of it to the larger base.
     let interactive_divisor = match cached_preview_lock.as_ref() {
@@ -4488,6 +4515,35 @@ fn process_preview_job(
             native: use_wgpu_renderer,
         },
     );
+    // A drag at the whole size renders from the settled frame's input while
+    // that holds for its recipe: a change of input at the press and at the
+    // release would build every blur field and the detail stage again.
+    let corrected_base = corrected_base.or_else(|| {
+        (is_interactive
+            && roi.is_none()
+            && !crop_edit
+            && source_scale >= 1.0
+            && !interim
+            && draft_dim.is_none()
+            && !base_draft
+            && Arc::ptr_eq(&processing_image, &final_preview_base)
+            && crate::color_noise_view::applies(
+                &final_adjustments,
+                &adjustments_clone,
+                loaded_image.is_raw,
+            ))
+        .then(|| {
+            crate::color_noise_view::kept_corrected_base(
+                &develop.color_noise_view,
+                &final_adjustments.global,
+                &adjustments_clone,
+                loaded_image.is_raw,
+                &loaded_image.image,
+                &final_preview_base,
+            )
+        })
+        .flatten()
+    });
     // The Levels pickers sample what this frame renders from.
     develop.color_noise_view.note_shown(corrected_base.as_ref());
     let (processing_image, render_transform_hash) = match corrected_base {
@@ -4707,11 +4763,22 @@ fn process_preview_job(
         }
         let app = app.clone();
         let path = loaded_image.path.clone();
+        let measured = (sizes_drag && whole_base).then(|| {
+            let frame = crate::drag_size::Frame {
+                interactive: is_interactive,
+                reduced: reduced_drag,
+                preview_dim,
+            };
+            (Arc::clone(&state.preview.drag_size), frame)
+        });
         state
             .preview
             .frame_completions
             .get_or_init(Default::default)
             .after_submission(context, move || {
+                if let Some((size, frame)) = measured {
+                    size.finished(frame, fn_start.elapsed());
+                }
                 let _ = app.emit("wgpu-frame-ready", serde_json::json!({ "path": path }));
             });
         #[cfg(feature = "performance-profiling")]
@@ -5395,6 +5462,18 @@ pub(crate) fn start_preview_worker(app_handle: tauri::AppHandle) {
                 .as_ref()
                 .is_ok_and(|bytes| bytes.starts_with(BROWSER_REGION_MAGIC));
             let _ = responder.send(result);
+            // A drag keeps one frame on the GPU: the request taken next is
+            // the newest once that frame is done, never one queued behind it.
+            // Not a control that makes a new base for every frame (geometry,
+            // retouching): the CPU works on the next one meanwhile, and the
+            // wait cost a sixth of its frames (BIGDRAG1).
+            let preview = &app_handle.state::<AppState>().inner().preview;
+            if interactive
+                && preview.drag_keeps_base.load(Ordering::Relaxed)
+                && let Some(frames) = preview.frame_completions.get()
+            {
+                frames.wait_until_finished();
+            }
             drop(frame);
             if let Some(pass) = analytics_pass.filter(|_| region_sent) {
                 // Once the worker stays idle a moment: a change following
