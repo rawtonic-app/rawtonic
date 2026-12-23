@@ -3344,7 +3344,12 @@ fn cached_tone_proxy(
         return CachedToneProxy::Take(measures);
     }
     if is_interactive {
-        if let Some(measures) = cache.latest() {
+        // Only a guard step so far: the drag measures the anchors once, as on
+        // a photo without measures, rather than jump to them at its release.
+        if let Some(measures) = cache
+            .latest()
+            .filter(|m| !state.wants_anchors || m.anchors.is_some())
+        {
             return CachedToneProxy::Take(measures);
         }
     } else if let Some(frame) = refresh()
@@ -3837,13 +3842,21 @@ fn ensure_preview_tone_proxy(
         }
         CachedToneProxy::Measure(images) => images,
     };
-    // A drag frame with no guard step measured yet (the first drag on the
-    // photo) takes the whole correction for now and leaves the guard search
+    // A drag frame here takes the latest guard step (none yet, the first drag
+    // on the photo: the whole correction) and leaves the guard search
     // (a larger proxy, two probe renders and the CPU guards) to the settled
     // frame, so the drag starts at once.
     let defer_guard = is_interactive && wants_guard;
     let (key, wants_guard) = if defer_guard {
-        adjustments.uniforms.highlights_shadows = [1.0, 1.0, 0.0, 0.0];
+        let step = develop
+            .tone_proxy_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .filter(|cache| cache.photo.is(&photo))
+            .and_then(|cache| cache.latest()?.guard_step)
+            .unwrap_or(1.0);
+        adjustments.uniforms.highlights_shadows = [1.0, step, 0.0, 0.0];
         (rawtonic_gpu::tone_proxy::measures_key(adjustments), false)
     } else {
         (key, wants_guard)
@@ -7318,6 +7331,12 @@ mod tone_proxy_drag_tests {
             found,
             CachedToneProxy::StandIn(ToneProxyMeasures { guard_step: Some(step), .. }, Some(_)) if step == 1.0
         ));
+        // Whites dragged now: no anchors to take, so the drag measures them.
+        let whites = state(&photo, &base, 0);
+        let found = cached_tone_proxy(cache.as_mut(), &whites, true, || None);
+        assert!(matches!(found, CachedToneProxy::Measure(_)));
+        let found = cached_tone_proxy(cache.as_mut(), &own, true, || None);
+        assert!(matches!(found, CachedToneProxy::Take(_)));
     }
 
     /// GEOM1: a geometry or lens control makes a new base on every frame.
