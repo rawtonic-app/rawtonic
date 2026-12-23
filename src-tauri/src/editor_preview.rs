@@ -4073,7 +4073,7 @@ fn process_preview_job(
     // Fit on the native display: where whole frames are too slow for the
     // screen, a drag renders fewer pixels (drag_size.rs). Not a control that
     // makes a new base for every frame (geometry, retouching): its time is
-    // the base's. A grain control shows its grain at the size it settles.
+    // the base's.
     let whole_base = base_valid
         && cached_preview_lock
             .as_ref()
@@ -4084,13 +4084,15 @@ fn process_preview_job(
         && !has_roi
         && !crop_edit
         && !browser_full_zoom
-        && !grain_drag
-        && (whole_base || !is_interactive);
+        && (!is_interactive
+            || whole_base && crate::drag_size::may_reduce(grain_drag, &adjustments_clone));
     let interactive_divisor = if sizes_drag {
         state.preview.drag_size.begin(is_interactive, preview_dim)
     } else {
         interactive_divisor
     };
+    // Before the reduction of a base larger than the requested size below.
+    let reduced_drag = sizes_drag && is_interactive && interactive_divisor > 1.0;
     state
         .preview
         .drag_keeps_base
@@ -4764,7 +4766,7 @@ fn process_preview_job(
         let measured = (sizes_drag && whole_base).then(|| {
             let frame = crate::drag_size::Frame {
                 interactive: is_interactive,
-                reduced: is_interactive && interactive_divisor > 1.0,
+                reduced: reduced_drag,
                 preview_dim,
             };
             (Arc::clone(&state.preview.drag_size), frame)

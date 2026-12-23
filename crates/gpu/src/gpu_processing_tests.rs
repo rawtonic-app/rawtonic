@@ -11927,6 +11927,18 @@ fn two_blur_caches_stay_within_the_room_of_the_machine() {
         whole,
         blur_cache_room(16 * GIB)
     ));
+    // Together they may not grow beyond it either.
+    let cache = |bytes: usize| BlurCache {
+        bytes,
+        ..Default::default()
+    };
+    let mut now = cache(100);
+    now.other = Some(Box::new(cache(60)));
+    now.keep_within(160);
+    assert!(now.other.is_some());
+    now.bytes = 101;
+    now.keep_within(160);
+    assert!(now.other.is_none());
     // A region (no room) never keeps a whole preview's.
     assert!(!fit_together(MIB, whole, reduced, 0));
 }

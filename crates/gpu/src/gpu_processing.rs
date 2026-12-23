@@ -6492,8 +6492,29 @@ impl BlurCache {
         }
     }
 
+    /// All it holds, with the fields the last frame did not read.
     fn size(&self) -> usize {
-        self.field_bytes + self.bytes
+        let block =
+            |field: &Option<clarity_base::Field>| field.as_ref().map_or(0, |field| field.bytes());
+        block(&self.clarity_field)
+            + block(&self.shadows_field)
+            + block(&self.texture_field)
+            + self.edge_gate.as_ref().map_or(0, |field| field.bytes())
+            + self
+                .clarity_lower_field
+                .as_ref()
+                .map_or(0, |field| field.bytes())
+            + self.bytes
+    }
+
+    /// Lets the other input's cache go once both take more than `room`: this
+    /// one grows with the effects of the frames drawn since `turn_to`.
+    fn keep_within(&mut self, room: usize) {
+        if let Some(other) = &self.other
+            && self.size() + other.size() > room
+        {
+            self.other = None;
+        }
     }
 
     /// What the tiles may take of `budget` (`blur_cache_budget`) beside the
@@ -15358,6 +15379,7 @@ impl GpuProcessor {
                     cache.bytes += tile.bytes;
                     cache.tiles.push_front(tile);
                 }
+                cache.keep_within(blur_room);
                 drop(cache);
 
                 let mut bind_group_entries = vec![

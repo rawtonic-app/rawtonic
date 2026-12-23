@@ -31,6 +31,14 @@ const FAST_AGAIN_MS: f32 = 18.0;
 /// what the others keep.
 const SLOW_IN_A_ROW: u32 = 3;
 
+/// Whether a drag of `recipe` may render smaller. A grain control shows its
+/// grain at the size it settles, and a view of single pixels (clipping marks
+/// and view, sharpening view, a colour range) must not lose a small highlight
+/// to the averaging until the release.
+pub fn may_reduce(grain_drag: bool, recipe: &serde_json::Value) -> bool {
+    !grain_drag && rawtonic_engine::image_processing::view_value(recipe) == 0
+}
+
 /// A frame the display takes, as [`DragSize::finished`] gets it.
 #[derive(Clone, Copy, Debug)]
 pub struct Frame {
@@ -131,6 +139,21 @@ mod tests {
         let divisors = (0..frames).map(|_| run(true)).collect();
         run(false);
         divisors
+    }
+
+    #[test]
+    fn views_of_single_pixels_and_grain_keep_their_size() {
+        use serde_json::json;
+        assert!(may_reduce(false, &json!({"exposure": 1.0})));
+        assert!(!may_reduce(true, &json!({})));
+        for view in [
+            json!({"showClipping": true}),
+            json!({"clippingView": "highlights"}),
+            json!({"clippingView": "shadows"}),
+            json!({"sharpenView": "mask"}),
+        ] {
+            assert!(!may_reduce(false, &view), "{view}");
+        }
     }
 
     #[test]
