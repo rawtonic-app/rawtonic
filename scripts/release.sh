@@ -173,7 +173,7 @@ originals_unchanged() {
 # --- dry run ----------------------------------------------------------------
 describe() {
   case $1 in
-    preflight) echo "check tools (git gh node npm cargo hdiutil spctl xcrun python3), gh auth, $SIGNING_ENV (Apple credentials and TAURI_SIGNING_PRIVATE_KEY_PATH/_PASSWORD, key file mode 600), photos, recipes, the website branch $WEB_BRANCH in ${WEBSITE:-\$RAWTONIC_WEBSITE_DIR} (not checked out elsewhere, whatsNew of $VERSION), Linux host (ssh), free disk; find the previous release";;
+    preflight) echo "check tools (git gh node npm cargo hdiutil spctl xcrun python3), gh auth, green CI on main (scripts/main_ci.py), $SIGNING_ENV (Apple credentials and TAURI_SIGNING_PRIVATE_KEY_PATH/_PASSWORD, key file mode 600), photos, recipes, the website branch $WEB_BRANCH in ${WEBSITE:-\$RAWTONIC_WEBSITE_DIR} (not checked out elsewhere, whatsNew of $VERSION), Linux host (ssh), free disk; find the previous release";;
     bump) if [ "$BUMP" = 0 ]; then echo "skipped (--no-bump): SHA = ${SHA_ARG:-origin/main}; check package.json = $VERSION and '## $VERSION — ' in its CHANGELOG"; else
           echo "git worktree add -b release-$VERSION $WORK/bump origin/main; set $VERSION in package.json, package-lock.json (top entries), src-tauri/Cargo.toml, src-tauri/tauri.conf.json, Cargo.lock (cargo update -p rawtonic-app --offline), both THIRD_PARTY_NOTICES.md rows; ${INTRO:+include prepared intro; }collect and verify changelog.d fragments and turn CHANGELOG '## Unreleased' → '## $VERSION — $DATE'; commit; scripts/ship.sh --title 'chore(release): $VERSION' → merged SHA"; fi;;
     docs) echo "website clone: the docs branches to carry ($DOCS_DESC; local or origin, the newer commit) → $STATE/docs-branches (name, commit); scripts/release/docs_check.py: tools changed v<prev>..SHA (ToolGroup blocks in src/components/studio, docs_map.json paths and CHANGELOG terms) against the docs pages (front matter tool) the website changed since the previous release on $WEB_BRANCH + those branches + origin/main; fails when a changed tool's page (en or de) was not updated${DOCS_REVIEWED:+ — reviewed: $DOCS_REVIEWED}";;
@@ -226,6 +226,18 @@ website_branch_ready() {
 }
 
 # --- stages -----------------------------------------------------------------
+# No release is built or drafted while main's CI is not green (a cancelled run
+# is not), or while GitHub cannot be asked. There is no option around it: ship
+# the repair of main first (scripts/ship.sh --main-red REASON).
+require_green_main() {
+  local line rc=0
+  line=$(python3 "$REPO_ROOT/scripts/main_ci.py") || rc=$?
+  case $rc in
+    0) echo "$line" ;;
+    1) fail "main's CI is not green: $line. Repair main first (scripts/ship.sh --main-red REASON), then release" ;;
+    *) fail "$line" ;;
+  esac
+}
 resolve_previous() {
   if [ -z "$PREV" ]; then
     PREV=$(gh release list -R "$GH_REPO" --exclude-drafts --limit 30 --json tagName -q '.[].tagName' \
@@ -239,6 +251,7 @@ st_preflight() {
     command -v "$t" >/dev/null || fail "$t not found"
   done
   gh auth status >/dev/null 2>&1 || fail "gh is not logged in"
+  require_green_main
   [ "$(uname -s)" = Darwin ] || fail "the signed DMGs are built on macOS"
   [ -f "$SIGNING_ENV" ] || fail "no signing credentials file $SIGNING_ENV"
   grep -q APPLE_SIGNING_IDENTITY "$SIGNING_ENV" || fail "$SIGNING_ENV sets no APPLE_SIGNING_IDENTITY"
@@ -917,6 +930,7 @@ st_draft() {
   need sums notes creds site
   local s; for s in dmg-arm64 dmg-x86_64 ident gui relay linux-smoke windows updater; do need "$s"; done
   gh release view "$TAG" -R "$GH_REPO" >/dev/null 2>&1 && fail "$TAG exists already"
+  require_green_main
   gh release create "$TAG" -R "$GH_REPO" --draft --prerelease --target "$(sha)" \
     --title "Rawtonic $VERSION" --notes-file "$WORK/notes.md" "$ASSETS"/* || fail "gh release create"
   gh release view "$TAG" -R "$GH_REPO" --json url,isDraft,assets -q '.url, .isDraft, (.assets[] | .name + " " + (.size|tostring))'
