@@ -16,8 +16,8 @@ branch for stacked work) and prints shell assignments:
   DEPS=0|1        cargo deny (manifests, lockfile, deny.toml, vendor/)
   RELAY=0|1       the contribution relay's typecheck and tests (services/relay/)
   PIXELS=0|1      the change can reach a rendered picture, in the app or in an
-                  export: renders under the compile limit
-  EXPORTS=0|1     it can reach the CLI's exports: byte comparison of exports
+                  export: renders under the compile limit, byte comparison
+                  of exports
   GPU_TESTS=...   names of the ignored GPU tests of the touched modules
   (the artefact gate has its own answer, --artefact-skip-reason)
 
@@ -33,6 +33,7 @@ Other forms:
   --ci BASE|full           `name=value` lines for ci.yml's job conditions
   --files F...             judge these paths instead of the change (tests, replay)
   --all-gpu-tests          the names of every selectable ignored GPU test
+  --own-limit-gpu-tests    those of them that set the compile limit themselves
 """
 import functools
 import json
@@ -245,12 +246,19 @@ def renders(path):
 
 
 IGNORED = re.compile(r'#\[ignore\s*=\s*"((?:[^"\\]|\\.)*)"\s*\]\s*(?:#\[[^\]]*\]\s*)*(?:async )?fn (\w+)')
-# Not part of a selection: timing and memory probes, helpers, and tests that
-# need inputs or programs only some hosts have.
-MANUAL_REASON = re.compile(r"timing|probe|private|RAW\b|RAWS|[A-Z0-9]+_[A-Z0-9_]+|model|helper process|currently fails|"
-                           r"may reset|isolated|tool:|executable|run explicitly")
-MANUAL_NAME = re.compile(r"(_probe|_probe_.*|_render_time|_render_cost|_cost|_timing|_compile_times|_memory)$")
-# Red on main on Metal when the selection was introduced (2026-12-23), so not a
+# Not part of a selection: tests that measure or print instead of judging, and
+# those that need private photos, models, a special build or a sacrificed
+# driver. Kept narrow: a regression test left out here is missing silently.
+MANUAL_REASON = re.compile(
+    r"timing probe|\bmanual timing|paired timings|^tool:|^native GPU probe;|\bneeds .*(RAWTONIC_|RAW files|_RAWS|models)|"
+    r"\bset RAWTONIC_|private RAW|portrait RAW|model pack|isolated (cc\.|desktop)|currently fails|may reset|ORT_DYLIB_PATH|"
+    r"\bprints (what|whole-render)")
+MANUAL_NAME = re.compile(r"(_timing_probe|_render_time|_render_cost|_compile_times|_timings)$")
+# They set the compile limit themselves, so none may be set for them.
+OWN_LIMIT = "sets the process-wide compile limit"
+
+
+# Red or unstable on main on Metal when the selection was introduced (2026-12-23), so not a
 # finding about a change. They still run in the night on Linux. Only shorten
 # this list: a repaired test leaves it, a newly red one is a defect.
 KNOWN_RED_ON_METAL = {
@@ -261,13 +269,13 @@ KNOWN_RED_ON_METAL = {
 }
 
 
-def gpu_tests_of(source):
+def gpu_tests_of(source, only=""):
     try:
         text = (ROOT / source).read_text(encoding="utf-8")
     except OSError:
         return set()
     return {name for reason, name in IGNORED.findall(text)
-            if "GPU" in reason and not MANUAL_REASON.search(reason) and not MANUAL_NAME.search(name)}
+            if only in reason and ("GPU" in reason or OWN_LIMIT in reason) and not MANUAL_REASON.search(reason) and not MANUAL_NAME.search(name)}
 
 
 def gpu_tests(files, pixels):
@@ -280,7 +288,8 @@ def gpu_tests(files, pixels):
     if pixels and any(not own_tests.match(f) and artefact_needed([f]) for f in files):
         sources.update(git("ls-files", "crates/gpu/src/*.rs", "crates/gpu/tests/*.rs").split())
     if pixels:
-        sources.update(git("ls-files", "crates/export/*.rs", "crates/cli/*.rs", "src-tauri/*.rs").split())
+        sources.update(f for f in git("ls-files", "crates/*.rs", "src-tauri/*.rs").split()
+                       if not f.startswith("crates/gpu/"))
     names = set()
     for source in sources:
         names |= gpu_tests_of(source)
@@ -291,7 +300,7 @@ def gpu_tests(files, pixels):
 
 
 EVERYTHING = {"frontend": True, "rust": True, "packages": set(), "deps": True, "relay": True, "artefacts": True,
-              "pixels": True, "exports": True}
+              "pixels": True}
 
 
 def scope(files):
@@ -346,10 +355,10 @@ def scope(files):
         pkgs = built | readers | (SAFETY if safety else set())
     artefacts = artefact_needed(files)
     # The CLI also holds commands of crates that no export goes through.
-    exports = artefacts or "rawtonic-export" in built or any(f.startswith("crates/cli/") for f in files)
-    pixels = exports or any(renders(f) for f in files)
+    pixels = artefacts or "rawtonic-export" in built or any(f.startswith("crates/cli/") for f in files)
+    pixels = pixels or any(renders(f) for f in files)
     return {"frontend": frontend, "rust": rust, "packages": set() if rust_all else pkgs, "deps": deps,
-            "relay": relay, "artefacts": artefacts, "pixels": pixels, "exports": exports,
+            "relay": relay, "artefacts": artefacts, "pixels": pixels,
             "gpu_tests": gpu_tests(files, pixels)}
 
 
@@ -360,7 +369,6 @@ def shell(s):
     yield f"DEPS={int(s['deps'])}"
     yield f"RELAY={int(s['relay'])}"
     yield f"PIXELS={int(s['pixels'])}"
-    yield f"EXPORTS={int(s['exports'])}"
     yield "GPU_TESTS='" + " ".join(sorted(s["gpu_tests"])) + "'"
 
 
@@ -399,6 +407,9 @@ def main(args):
         print("\n".join(ci(None if full else changed_files(base), full)))
     elif args == ["--all-gpu-tests"]:
         print("\n".join(sorted(scope(None)["gpu_tests"])))
+    elif args == ["--own-limit-gpu-tests"]:
+        print("\n".join(sorted({name for f in git("ls-files", "crates/*.rs", "src-tauri/*.rs").split()
+                               for name in gpu_tests_of(f, OWN_LIMIT)} & scope(None)["gpu_tests"])))
     elif args[:1] == ["--files"]:
         print("\n".join(shell(scope(args[1:]))))
     elif args:

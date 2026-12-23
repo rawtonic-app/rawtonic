@@ -42,7 +42,7 @@ if [ "$SELECTED" = 1 ]; then
   export CHECK_BASE=origin/main
 fi
 
-FRONTEND=1; RUST=1; RUST_PKGS=''; DEPS=1; RELAY=1; PIXELS=1; EXPORTS=1; GPU_TESTS=''
+FRONTEND=1; RUST=1; RUST_PKGS=''; DEPS=1; RELAY=1; PIXELS=1; GPU_TESTS=''
 # The pass stamp written at the end names the commit the gates ran on, so the
 # run must start and end on that commit with a clean tree.
 START_HEAD=$(git rev-parse HEAD)
@@ -54,8 +54,8 @@ if [ "$CHANGED" = 1 ]; then
   SCOPE=$(python3 scripts/changed_scope.py) || { echo "changed_scope.py failed" >&2; exit 1; }
   eval "$SCOPE"
   # shellcheck disable=SC2086  # one name per word
-  printf 'changed scope: frontend=%s rust=%s deps=%s relay=%s pixels=%s exports=%s gpu_tests=%s packages=%s\n' \
-    "$FRONTEND" "$RUST" "$DEPS" "$RELAY" "$PIXELS" "$EXPORTS" "$(set -- $GPU_TESTS; echo $#)" \
+  printf 'changed scope: frontend=%s rust=%s deps=%s relay=%s pixels=%s gpu_tests=%s packages=%s\n' \
+    "$FRONTEND" "$RUST" "$DEPS" "$RELAY" "$PIXELS" "$(set -- $GPU_TESTS; echo $#)" \
     "$([ "$RUST" = 1 ] && echo "${RUST_PKGS:-all}" || echo none)"
 fi
 
@@ -229,8 +229,6 @@ rust_gates() {
     fi
     if [ "$PIXELS" = 1 ]; then
       run "gpu: renders under the compile limit" scripts/gpu_tests.sh --limit
-    fi
-    if [ "$EXPORTS" = 1 ]; then
       run "exports: byte comparison with main" python3 scripts/export_bytes.py --base "$CHECK_BASE"
     fi
     # shellcheck disable=SC2086  # one name per word

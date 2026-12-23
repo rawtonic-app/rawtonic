@@ -18,9 +18,25 @@ fi
 part=''
 if [ "${1:-}" = --all ]; then
   part=${2:-}
+  # Some set the compile limit themselves and need none around them: a run of
+  # their own, with the first part.
+  if [ -n "${RAWTONIC_GPU_COMPILE_CONCURRENCY:-}" ]; then
+    own=$(python3 scripts/changed_scope.py --own-limit-gpu-tests)
+    rest=$(python3 scripts/changed_scope.py --all-gpu-tests | grep -vxF "$own")
+    failed=0
+    case "$part" in
+      '' | 1/*)
+        # shellcheck disable=SC2086  # one name per word
+        env -u RAWTONIC_GPU_COMPILE_CONCURRENCY scripts/gpu_tests.sh $own || failed=1 ;;
+    esac
+    # shellcheck disable=SC2086
+    GPU_TESTS_PART=$part scripts/gpu_tests.sh $rest || failed=1
+    exit "$failed"
+  fi
   # shellcheck disable=SC2046  # one name per word
   set -- $(python3 scripts/changed_scope.py --all-gpu-tests)
 fi
+part=${GPU_TESTS_PART:-$part}
 [ $# -gt 0 ] || { echo "usage: scripts/gpu_tests.sh NAME...|--limit|--all [I/N]" >&2; exit 2; }
 names=$(printf '%s|' "$@")
 exec cargo nextest run --workspace --locked --no-fail-fast --run-ignored only \

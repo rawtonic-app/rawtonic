@@ -131,7 +131,7 @@ class ScopeTest(unittest.TestCase):
         shader = scope("crates/gpu/src/shaders/shader.wgsl")["gpu_tests"]
         self.assertIn("tone_sliders_render_under_a_compile_limit", shader)
         self.assertGreater(len(shader), 200)
-        self.assertFalse({n for n in shader if n.endswith(("_probe", "_render_time"))})
+        self.assertFalse({n for n in shader if n.endswith(("_timing_probe", "_render_time"))})
         self.assertNotIn("artefact_gate", shader)
         own = scope("crates/gpu/src/probe_variant_tests.rs")["gpu_tests"]
         self.assertIn("tone_sliders_render_under_a_compile_limit", own)
@@ -144,6 +144,17 @@ class ScopeTest(unittest.TestCase):
         with patch.object(changed_scope.sys, "platform", "darwin"):
             self.assertFalse(changed_scope.KNOWN_RED_ON_METAL & changed_scope.scope(None)["gpu_tests"])
 
+    def test_regression_tests_are_not_taken_for_manual_ones(self):
+        every = changed_scope.scope(None)["gpu_tests"]
+        for name in ("hlsh_v30_render_the_engine_model", "gpu_matches_the_cpu_kernel",
+                     "a_zoomed_drags_clipping_marks_are_the_release_frames", "a_refused_guard_probe_leaves_the_full_correction",
+                     "levels_input_probe_stores_the_clipped_base_not_the_hue_restored_output",
+                     "lifted_midtone_survives_highlight_recovery", "reduced_base_probe_is_the_exports_colour_beyond_srgb"):
+            self.assertIn(name, every)
+        for name in ("hlsh_v30_render_cost", "whole_render_hash_probe", "the_reference_render_is_the_cli_export",
+                     "replace_if_changed_through_the_desktop_worker", "pipeline_compilation_probe"):
+            self.assertNotIn(name, every)
+
     def test_every_render_path_selects_renders(self):
         for path in ("src-tauri/src/editor_preview.rs", "crates/export/src/export_processing.rs",
                      "crates/cli/src/main.rs", "crates/gpu/src/lib.rs", "crates/engine/src/lib.rs"):
@@ -151,9 +162,7 @@ class ScopeTest(unittest.TestCase):
                 s = scope(path)
                 self.assertTrue(s["pixels"])
                 self.assertTrue(s["gpu_tests"])
-                # The CLI holds no code of the app.
-                self.assertEqual(s["exports"], not path.startswith("src-tauri/"))
-        self.assertTrue(scope("crates/metadata/src/lib.rs")["exports"])
+        self.assertTrue(scope("crates/metadata/src/lib.rs")["pixels"])
         for path in ("src/components/studio/StudioDevelop.tsx", "crates/catalog/src/lib.rs", "src-tauri/src/file_operations.rs"):
             self.assertFalse(scope(path)["pixels"], path)
 
