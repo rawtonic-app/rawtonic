@@ -33,6 +33,11 @@ case "$1 $2" in
     echo https://github.com/rawtonic-app/rawtonic/pull/7 | tee "$GH_STATE" ;;
   "api "*)
     [ ! -f "$GH_STATE.offline" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
+    if [ "$2" = graphql ]; then  # the macOS check's status (scripts/macos_ci.sh)
+      printf '{"data": {"repository": {"object": {"history": {"pageInfo": {"hasNextPage": false}, "nodes": [{"oid": "abc", "status": {"context": {"state": "%s", "createdAt": "%s", "creator": {"login": "nielsfranke"}}}}]}}}}}\n' \
+        "$(cat "$GH_STATE.mac" 2>/dev/null || echo SUCCESS)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+      exit 0
+    fi
     case "$2" in */nightly.yml/*) state=night ;; *) state=ci ;; esac
     printf '{"workflow_runs": [{"run_number": 1, "status": "completed", "conclusion": "%s", "head_sha": "abc", "html_url": "run-url", "created_at": "%s"}]}\n' \
       "$(cat "$GH_STATE.$state" 2>/dev/null || echo success)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ;;
