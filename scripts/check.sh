@@ -276,6 +276,7 @@ other_gates() {
   run "scripts: selection of checks" python3 scripts/changed_scope_test.py
   run "scripts: changelog gate test" python3 scripts/changelog_gate_test.py
   run "scripts: main CI verdict" python3 scripts/main_ci_test.py
+  run "scripts: macOS check of main" bash scripts/macos_ci_test.sh
   run "scripts: ship.sh test" sh scripts/ship_test.sh
   run "scripts: compiler cache helper" sh scripts/sccache_env_test.sh
   run "scripts: UI shots path filter" python3 scripts/tests/test_ui_scope.py

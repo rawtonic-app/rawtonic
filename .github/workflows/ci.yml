@@ -5,7 +5,8 @@
 # does a run started by hand. Pull requests run the Linux
 # format and clippy job and the Windows desktop compile check. Before a merge
 # the Linux gates run locally: scripts/check.sh (which also runs shellcheck when
-# installed). macOS is checked there.
+# installed). macOS is checked there and, for main, by scripts/macos_ci.sh on a
+# maintainer's Mac.
 #
 # The Linux gates are parallel jobs; `verify` is green only when all of them
 # succeeded. A new Linux job belongs in its `needs` and its count.
@@ -75,7 +76,6 @@ jobs:
       artefacts: ${{ steps.scope.outputs.artefacts }}
       windows_core: ${{ steps.scope.outputs.windows_core }}
       windows_app: ${{ steps.scope.outputs.windows_app }}
-      full: ${{ steps.scope.outputs.full }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -311,35 +311,6 @@ jobs:
       - if: always()
         name: Final disk usage
         run: df -h /
-
-  # The workspace tests on macOS (before a merge they run on the developer's
-  # Mac), in complete runs only.
-  macos:
-    needs: scope
-    if: ${{ github.event_name != 'pull_request' && !inputs.windows_only && !inputs.windows_app_only && needs.scope.outputs.full == 'true' }}
-    runs-on: macos-15
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.98.1
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: macos
-          # The repository's caches sit near GitHub's 10 GB limit.
-          save-if: false
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest@0.9.104
-      - run: brew install nasm
-      - run: npm ci
-      - run: npm run build
-      - run: cargo nextest run --workspace --locked --no-fail-fast
 
   # Green only when every Linux part succeeded: a failed or cancelled part makes
   # it red, and so does a skipped one unless `scope` said it is not needed.

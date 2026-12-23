@@ -67,7 +67,7 @@ SCRIPT_FILES = {
     "scripts/main_ci.py", "scripts/main_ci_test.py", "scripts/check_ship_reverts.py",
     "scripts/tests/test_ship_reverts.py", "scripts/changelog_gate.py", "scripts/changelog_gate_test.py",
     "scripts/changed_scope_test.py", "scripts/macos_file_types_test.py", "scripts/package_macos.py",
-    "scripts/package_macos_test.py",
+    "scripts/package_macos_test.py", "scripts/macos_ci.sh", "scripts/macos_ci_test.sh",
 }
 # CI decides with these which jobs run, so a change to them runs all of them there.
 CI_FILES = {".github/workflows/ci.yml", ".github/workflows/nightly.yml", "scripts/changed_scope.py",
@@ -386,7 +386,6 @@ def ci(files, full):
     }
     for name, wanted in jobs.items():
         yield f"{name}={str(bool(wanted)).lower()}"
-    yield f"full={str(full).lower()}"
 
 
 def is_ancestor(commit):
