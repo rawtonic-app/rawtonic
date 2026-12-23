@@ -345,6 +345,17 @@ scripts/photo-gate.sh --prune-dry-run       # list which old render sets the nex
 scripts/photo-gate.sh --check-set           # set integrity only (also in check.sh)
 ```
 
+#### Speed gate (the real app against beta.4)
+
+`scripts/speed-gate.sh` starts the real app of two commits in turns, drags sliders through the QA channel (`ui.drag`: page events, no real mouse) and compares them. `ship.sh` merges a change to `shader.wgsl`, `gpu_processing.rs` or `editor_preview.rs` (`changed_scope.py`, `speed_files`) only with a pass of the short run for that exact commit, `release.sh` (stage `speed`) publishes only with a pass of `--full`. A missing, skipped or unclear measurement is not a pass.
+
+- **Limits (user decision 2026-12-22):** a drag frame (GPU time, and the time between two frames) more than 10 % and more than 3 ms slower; first frame, release to settled, next slider and photo switch more than 25 ms slower. Both only beyond the control scatter of the same run: how far two sides fall apart by chance (95 %), from what the launches of one build differ by. The longest gap in a drag and the time the saved thumbnail works after a release are reported without a limit.
+- **Reference:** always v0.1.0-beta.4 (`REFERENCE` in `gate.py`), so that small losses do not add up. Known gaps against it fail and are listed in every run. Over a limit only with the user's yes, value by value with its reason in `scripts/speed-gate/accepted.tsv`; such a run ends `ACCEPTED`, not `PASS`.
+- **Launches:** reference, candidate, candidate, reference is one block. Cells whose scatter is larger than the limit and could hide a change over it get up to three (short) or four (`--full`) more blocks; what is still unclear then is `NO RESULT`, like a hidden window, a missed present, too few frames, a wrong window size, a lost edit or someone using the Mac.
+- **Short run:** 24 MP in a 1440 x 900 window at 2x: Exposure, Shadows, Sharpening and Rotation (drag, first frame, release), the next slider, the photo switch. **`--full`:** more sliders there, the next slider while the last release's thumbnail is saved, 24 and 61 MP in a 2126 x 1560 window and 24 MP at 100 %. Not covered: Shadows and Rotation at 61 MP and Offset X/Y in the large window (their waits scatter by more than the limit), other Macs, Linux, Windows, a cold shader cache, layers and masks, a real mouse, the time from pointer to photon.
+- **Builds:** both get the same GPU time stamps patched in (`probe.py`, never in the product) and are kept by commit in the work folder.
+- **Host:** Apple Silicon Mac with a 2x display of at least 2206 x 1640 points, `~/.config/rawtonic/speed-gate.env` (settings in the header of `scripts/speed-gate/gate.py`). The host's locks are held per build and per block, so other GPU work gets its turn in between. The app takes the focus; the run stops when someone uses the Mac. Exit 0 pass, 1 slower, 2 no result.
+
 ### Benchmarks (hot CPU paths)
 
 Criterion benchmarks guard the CPU paths whose speed users feel; run them A/B against the base before shipping a change that could make any of them slower:
