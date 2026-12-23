@@ -12800,36 +12800,55 @@ impl GpuProcessor {
                     .is_some_and(|passes| passes.terms_compiled(photo)))
     }
 
-    /// Asks once for the display variant a preview's probes of
-    /// `adjustments` render with, as its frame would, without waiting:
-    /// whether `probe_variant` answers at once now, with a variant or
-    /// because it failed to compile.
+    /// Asks once for the display variant the probes of `adjustments` render
+    /// with, a preview's as its frame would, and with Glow or Halation for
+    /// the terms pass, without waiting: whether the probes compile nothing
+    /// now (a variant that failed to compile is not made again).
     fn ask_probe_variant(
         &self,
         adjustments: &crate::image_processing::PreparedAdjustments,
+        for_export: bool,
     ) -> Result<bool, String> {
-        if !self.display_shader.probe_output() || self.effect_passes.is_none() {
+        let Some(passes) = self
+            .effect_passes
+            .as_ref()
+            .filter(|_| self.display_shader.probe_output())
+        else {
             return Ok(true);
+        };
+        // Superseded at once: a compile is started or joined and not waited
+        // for. `None` while it runs.
+        fn ask<T>(compile: impl FnOnce() -> Result<T, String>) -> Result<Option<T>, String> {
+            match frame_supersession::supersedable(|| true, compile) {
+                Ok(compiled) => Ok(Some(compiled)),
+                Err(error) if is_superseded(&error) => Ok(None),
+                Err(error) => Err(error),
+            }
         }
-        let mut photo = boxed_uniforms(adjustments);
-        photo.global.show_clipping = 0;
-        // Superseded at once: `preview_pipeline` starts or joins the
-        // compile and ends instead of waiting for it.
-        match frame_supersession::supersedable(|| true, || self.preview_pipeline(&photo, false)) {
-            Ok((_, true)) => return Ok(true),
-            Ok((_, false)) => {}
-            Err(error) if is_superseded(&error) => return Ok(false),
-            Err(error) => return Err(error),
-        }
-        // The general pipeline shows the photo; the probes need the variant.
         let features = export_display_features(adjustments);
-        if self.preview_pipelines[features].get().is_some()
-            || self.preview_failed[features].load(std::sync::atomic::Ordering::Acquire)
-        {
+        let mut compiled = false;
+        if !for_export {
+            let mut photo = boxed_uniforms(adjustments);
+            photo.global.show_clipping = 0;
+            match ask(|| self.preview_pipeline(&photo, false))? {
+                // The general pipeline shows the photo; the probes need the
+                // variant.
+                Some((_, variant)) => compiled = variant,
+                None => return Ok(false),
+            }
+        }
+        if !compiled && self.preview_pipelines[features].get().is_none() {
+            if self.preview_failed[features].load(std::sync::atomic::Ordering::Acquire) {
+                return Ok(true);
+            }
+            self.compile_preview_variant(features);
+            return Ok(false);
+        }
+        if !effect_passes::EffectPasses::terms_wanted(preview_features(adjustments)) {
             return Ok(true);
         }
-        self.compile_preview_variant(features);
-        Ok(false)
+        ask(|| passes.terms_pipeline(&self.context.device, features, false))
+            .map(|terms| terms.is_some())
     }
 
     /// Export variant `features` folded (`display_variant_ir`: without the
@@ -13357,80 +13376,54 @@ impl GpuProcessor {
         for_export: bool,
         wanted: &dyn Fn() -> bool,
     ) -> Result<ToneProxyProbes, String> {
-        let u = &adjustments.uniforms;
-        let variant = if u.needs_tone_proxy() {
+        let variant = if adjustments.uniforms.needs_tone_proxy() {
             self.probe_variant(adjustments, for_export)?
         } else {
             None
         };
         let variant = variant.as_ref();
-        let mut measures = crate::image_processing::ToneProxyMeasures::default();
-        if u.needs_whites_blacks_anchors() {
-            let (view, width, height) =
-                tone.ok_or_else(|| "The Whites/Blacks anchors need a proxy.".to_string())?;
-            let proxy = crate::tone_proxy::build_proxy_adjustments(adjustments);
-            let pixels = self.render_tone_probe(view, width, height, proxy, variant)?;
-            measures.anchors = Some(
-                crate::tone_proxy::anchors_from_u16_rgba(&pixels).ok_or_else(|| {
-                    "The Whites/Blacks anchor render has no finite pixel.".to_string()
-                })?,
-            );
-        }
-        if u.needs_highlights_shadows_guard() {
-            let (view, width, height) =
-                guard.ok_or_else(|| "The Highlights/Shadows guard needs a proxy.".to_string())?;
-            let mut with_anchors = adjustments.clone();
-            with_anchors
-                .uniforms
-                .set_tone_proxy(crate::image_processing::ToneProxyMeasures {
-                    anchors: measures.anchors,
-                    guard_step: None,
-                });
-            still_wanted(wanted)?;
-            let pass0 = match self.render_tone_probe(
-                view,
-                width,
-                height,
-                crate::tone_proxy::build_guard_adjustments(&with_anchors, 0),
-                variant,
-            ) {
-                // Only where the picture's display variant failed to compile
-                // (`probe_variant`): the correction at its full strength, as
-                // a region without the whole photo renders it, rather than
-                // no picture. The anchors have no such stand-in: without
-                // them Whites and Blacks would do nothing.
-                Err(error) if error == rawtonic_runtime::gpu_memory::GPU_EXPORT_TOO_COMPLEX => {
-                    log::error!(
-                        "Highlights/Shadows guard probe refused; rendering the correction at full strength"
-                    );
-                    measures.guard_step = Some(1.0);
-                    return Ok(ToneProxyProbes {
-                        measures,
-                        guard: None,
-                    });
-                }
-                pixels => pixels?,
-            };
-            still_wanted(wanted)?;
-            let pass1 = self.render_tone_probe(
-                view,
-                width,
-                height,
-                crate::tone_proxy::build_guard_adjustments(&with_anchors, 1),
-                variant,
-            )?;
-            let proxy = crate::tone_proxy::guard_proxy_from_u16(&pass0, &pass1, width, height)
-                .ok_or_else(|| {
-                    "The Highlights/Shadows guard render has the wrong size.".to_string()
-                })?;
-            return Ok(ToneProxyProbes {
-                measures,
-                guard: Some(proxy),
-            });
-        }
-        Ok(ToneProxyProbes {
-            measures,
-            guard: None,
+        probe_tone_proxy(
+            adjustments,
+            &mut || self.probe_anchors(adjustments, tone, variant),
+            &mut |with_anchors, pass| {
+                still_wanted(wanted)?;
+                self.probe_guard(with_anchors, guard, pass, variant)
+            },
+        )
+    }
+
+    /// Tone version 29's anchors, one probe render on `tone` with
+    /// `variant` (`probe_variant`).
+    fn probe_anchors(
+        &self,
+        adjustments: &crate::image_processing::PreparedAdjustments,
+        tone: Option<(&wgpu::TextureView, u32, u32)>,
+        variant: Option<&ProbeVariant>,
+    ) -> Result<(f64, f64), String> {
+        let (view, width, height) =
+            tone.ok_or_else(|| "The Whites/Blacks anchors need a proxy.".to_string())?;
+        let proxy = crate::tone_proxy::build_proxy_adjustments(adjustments);
+        let pixels = self.render_tone_probe(view, width, height, proxy, variant)?;
+        crate::tone_proxy::anchors_from_u16_rgba(&pixels)
+            .ok_or_else(|| "The Whites/Blacks anchor render has no finite pixel.".to_string())
+    }
+
+    /// Pass `pass` (0 or 1) of tone version 30's guard probe on `guard`
+    /// with `variant` (`probe_variant`).
+    fn probe_guard(
+        &self,
+        with_anchors: &crate::image_processing::PreparedAdjustments,
+        guard: Option<(&wgpu::TextureView, u32, u32)>,
+        pass: u32,
+        variant: Option<&ProbeVariant>,
+    ) -> Result<GuardPass, String> {
+        let (view, width, height) =
+            guard.ok_or_else(|| "The Highlights/Shadows guard needs a proxy.".to_string())?;
+        let probe = crate::tone_proxy::build_guard_adjustments(with_anchors, pass);
+        Ok(GuardPass {
+            pixels: self.render_tone_probe(view, width, height, probe, variant)?,
+            width,
+            height,
         })
     }
 
@@ -17242,7 +17235,14 @@ pub fn measure_tone_proxy_while(
         return Err("The Whites/Blacks anchors need a downsampled proxy.".to_string());
     }
     let compiled = compile_probe_variants_apart(context, processor_slot, adjustments, caller_id)?;
-    wait_for_probe_variant(context, processor_slot, adjustments, caller_id, wanted)?;
+    wait_for_probe_variant(
+        context,
+        processor_slot,
+        adjustments,
+        caller_id,
+        false,
+        wanted,
+    )?;
     // Not with compiled variants in hand: the processor keeps them first.
     if compiled.is_empty() {
         still_wanted(wanted)?;
@@ -17345,6 +17345,7 @@ fn wait_for_probe_variant(
     processor_slot: &GpuProcessorSlot,
     adjustments: &crate::image_processing::PreparedAdjustments,
     caller_id: &str,
+    for_export: bool,
     wanted: &dyn Fn() -> bool,
 ) -> Result<(), String> {
     if !compile_limited() || !adjustments.uniforms.needs_tone_proxy() {
@@ -17365,7 +17366,7 @@ fn wait_for_probe_variant(
                 .as_ref()
                 .unwrap()
                 .processor
-                .ask_probe_variant(adjustments)
+                .ask_probe_variant(adjustments, for_export)
             })
             .and_then(|ready| ready)
         })?;
@@ -17475,6 +17476,197 @@ impl ProbeVariantCompile {
     }
 }
 
+/// One pass of the guard probe as read back.
+struct GuardPass {
+    pixels: Vec<u16>,
+    width: u32,
+    height: u32,
+}
+
+/// The probe renders the tone proxy measures of `adjustments` need, in
+/// their order: `anchors`, then `guard` with those anchors for its two
+/// passes.
+fn probe_tone_proxy(
+    adjustments: &crate::image_processing::PreparedAdjustments,
+    anchors: &mut dyn FnMut() -> Result<(f64, f64), String>,
+    guard: &mut dyn FnMut(
+        &crate::image_processing::PreparedAdjustments,
+        u32,
+    ) -> Result<GuardPass, String>,
+) -> Result<ToneProxyProbes, String> {
+    let u = &adjustments.uniforms;
+    let mut measures = crate::image_processing::ToneProxyMeasures::default();
+    if u.needs_whites_blacks_anchors() {
+        measures.anchors = Some(anchors()?);
+    }
+    if !u.needs_highlights_shadows_guard() {
+        return Ok(ToneProxyProbes {
+            measures,
+            guard: None,
+        });
+    }
+    let mut with_anchors = adjustments.clone();
+    with_anchors.uniforms.set_tone_proxy(measures);
+    let first = match guard(&with_anchors, 0) {
+        // Only where the picture's display variant failed to compile
+        // (`GpuProcessor::probe_variant`): the correction at its full
+        // strength, as a region without the whole photo renders it, rather
+        // than no picture. The anchors have no such stand-in: without them
+        // Whites and Blacks would do nothing.
+        Err(error) if error == rawtonic_runtime::gpu_memory::GPU_EXPORT_TOO_COMPLEX => {
+            log::error!(
+                "Highlights/Shadows guard probe refused; rendering the correction at full strength"
+            );
+            measures.guard_step = Some(1.0);
+            return Ok(ToneProxyProbes {
+                measures,
+                guard: None,
+            });
+        }
+        first => first?,
+    };
+    let second = guard(&with_anchors, 1)?;
+    let proxy = crate::tone_proxy::guard_proxy_from_u16(
+        &first.pixels,
+        &second.pixels,
+        first.width,
+        first.height,
+    )
+    .ok_or_else(|| "The Highlights/Shadows guard render has the wrong size.".to_string())?;
+    Ok(ToneProxyProbes {
+        measures,
+        guard: Some(proxy),
+    })
+}
+
+/// The tone proxy measures a background render of the whole photo `image`
+/// would take while it holds the processor (`ensure_tone_proxy_cached`:
+/// the same upload, GPU downsample and probe renders, so the same numbers),
+/// each probe render in a turn of its own and the guard search with the
+/// processor free. A thumbnail held it for about 200 ms after an edit, and
+/// the first frame of the photo opened meanwhile waited (notes:
+/// benchmark-results/switch2-2026-12-22). `for_export`:
+/// `GpuProcessor::probe_variant`; under a compile limit that variant
+/// compiles with the processor free too.
+fn measure_tone_proxy_in_turns(
+    context: &GpuContext,
+    processor_slot: &GpuProcessorSlot,
+    image: &DynamicImage,
+    adjustments: &crate::image_processing::PreparedAdjustments,
+    caller_id: &str,
+    for_export: bool,
+) -> Result<crate::image_processing::ToneProxyMeasures, String> {
+    use crate::tone_proxy::{GUARD_LONG_EDGE, LONG_EDGE, ToneProxyInput};
+    let (width, height) = image.dimensions();
+    let u = &adjustments.uniforms;
+    let turn = |work: &mut dyn FnMut(&GpuProcessor) -> Result<(), String>| {
+        processor_slot.scoped(|| {
+            gpu_scoped(&context.device, || {
+                let lock = lock_processor(
+                    context,
+                    processor_slot,
+                    width.min(GUARD_LONG_EDGE),
+                    height.min(GUARD_LONG_EDGE),
+                    foreground_turn(caller_id, false),
+                )?;
+                work(&lock.as_ref().unwrap().processor)
+            })
+            .and_then(|done| done)
+        })
+    };
+    wait_for_probe_variant(
+        context,
+        processor_slot,
+        adjustments,
+        caller_id,
+        for_export,
+        &|| true,
+    )?;
+    let source = gpu_scoped(&context.device, || {
+        create_input_texture(
+            &context.device,
+            &context.queue,
+            image,
+            INPUT_UPLOAD_BAND_ROWS,
+        )
+    })??;
+    let source = source.create_view(&Default::default());
+    let (mut tone, mut guard): (Option<ToneProxyInput>, Option<ToneProxyInput>) = (None, None);
+    turn(&mut |processor| {
+        if u.needs_whites_blacks_anchors() {
+            processor.tone_proxy_view(&mut tone, &source, width, height, LONG_EDGE)?;
+        }
+        if u.needs_highlights_shadows_guard() {
+            processor.tone_proxy_view(&mut guard, &source, width, height, GUARD_LONG_EDGE)?;
+        }
+        Ok(())
+    })?;
+    // A photo no larger than a proxy is its own.
+    let view = |proxy: &'_ Option<ToneProxyInput>| match proxy {
+        Some(input) => (input.view.clone(), input.width, input.height),
+        None => (source.clone(), width, height),
+    };
+    let (tone, guard) = (view(&tone), view(&guard));
+    let probes = probe_tone_proxy(
+        adjustments,
+        &mut || {
+            let mut anchors = None;
+            turn(&mut |processor| {
+                // Asked in each turn: the processor may be another by then.
+                let variant = processor.probe_variant(adjustments, for_export)?;
+                anchors = Some(processor.probe_anchors(
+                    adjustments,
+                    Some((&tone.0, tone.1, tone.2)),
+                    variant.as_ref(),
+                )?);
+                Ok(())
+            })?;
+            anchors.ok_or_else(|| "The Whites/Blacks anchors were not measured.".to_string())
+        },
+        &mut |with_anchors, pass| {
+            let mut read = None;
+            turn(&mut |processor| {
+                let variant = processor.probe_variant(adjustments, for_export)?;
+                read = Some(processor.probe_guard(
+                    with_anchors,
+                    Some((&guard.0, guard.1, guard.2)),
+                    pass,
+                    variant.as_ref(),
+                )?);
+                Ok(())
+            })?;
+            read.ok_or_else(|| "The Highlights/Shadows guard was not measured.".to_string())
+        },
+    )?;
+    Ok(probes.measures())
+}
+
+/// The grid tiles' and Develop placeholders' renders.
+pub const THUMBNAIL_CALLER: &str = "generate_thumbnail_data";
+
+/// The photo whose render measures its tone proxy in turns of its own first
+/// ([`measure_tone_proxy_in_turns`]): a thumbnail's, on the processor the
+/// Develop view's frames wait for. Layer images exported on that processor
+/// measure as they did: their full source would be uploaded twice.
+fn measures_in_turns<'a>(
+    context: &GpuContext,
+    processor_slot: &GpuProcessorSlot,
+    source: &RenderSource<'a>,
+    adjustments: &crate::image_processing::PreparedAdjustments,
+    caller_id: &str,
+) -> Option<&'a DynamicImage> {
+    let RenderSource::Image { image, .. } = source else {
+        return None;
+    };
+    let max_dim = context.limits.max_texture_dimension_2d;
+    (!processor_slot.background_only()
+        && caller_id == THUMBNAIL_CALLER
+        && adjustments.photo_placement.is_none()
+        && image.width().max(image.height()) <= max_dim
+        && crate::tone_proxy::needs_proxy(&adjustments.uniforms))
+    .then_some(*image)
+}
+
 /// The tone proxy measures as their GPU renders leave them: tone version
 /// 29's anchors and, where tone version 30's guard acts, its probe, whose
 /// guard step [`Self::measures`] searches on the CPU.
@@ -17483,10 +17675,20 @@ struct ToneProxyProbes {
     guard: Option<rawtonic_engine::highlights_shadows_guard::GuardProxy>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// This thread's guard searches: whether it held the processor's turn.
+    static GUARD_SEARCHES: std::cell::RefCell<Vec<bool>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 impl ToneProxyProbes {
     fn measures(self) -> crate::image_processing::ToneProxyMeasures {
         let mut measures = self.measures;
         if let Some(proxy) = &self.guard {
+            #[cfg(test)]
+            GUARD_SEARCHES.with_borrow_mut(|searches| {
+                searches.push(processor_turns::HELD.with(std::cell::Cell::get) > 0)
+            });
             measures.guard_step =
                 Some(rawtonic_engine::highlights_shadows_guard::guard_step(proxy));
         }
@@ -17567,7 +17769,7 @@ pub fn process_and_get_dynamic_image_inner(
     processor_slot: &GpuProcessorSlot,
     image_cache: &Mutex<Option<GpuImageCache>>,
     source: RenderSource,
-    request: RenderRequest,
+    mut request: RenderRequest,
     caller_id: &str,
     output_precision: RenderOutputPrecision,
     output_to_display: bool,
@@ -17622,6 +17824,23 @@ pub fn process_and_get_dynamic_image_inner(
     // variants compiled.
     if !output_to_display {
         prepare_probe_variants(context, processor_slot, &request.adjustments, caller_id)?;
+        if let Some(image) = measures_in_turns(
+            context,
+            processor_slot,
+            &source,
+            &request.adjustments,
+            caller_id,
+        ) {
+            let measures = measure_tone_proxy_in_turns(
+                context,
+                processor_slot,
+                image,
+                &request.adjustments,
+                caller_id,
+                readback_shader == ReadbackShader::Export,
+            )?;
+            request.adjustments.uniforms.set_tone_proxy(measures);
+        }
     }
     let render = || {
         render_dynamic_image(

@@ -3386,7 +3386,8 @@ fn settled_stand_in(
 /// processor. Its thread stores the measures and shows the settled frames
 /// waiting for them again (`ToneProxySessionCache::pending`). It ends early
 /// once none does: a drag began, a later settled state took its place or
-/// another photo loads.
+/// another photo loads. The photo left has it finished later
+/// (`tone_measures::finish_later`).
 pub(crate) struct SettledMeasure(Option<SettledMeasureJob>);
 
 struct SettledMeasureJob {
@@ -3395,6 +3396,8 @@ struct SettledMeasureJob {
     base: Arc<DynamicImage>,
     preparation_key: u64,
     key: u64,
+    /// The photo's path (a virtual copy's own) and load.
+    path: String,
     load: usize,
     token: Arc<()>,
     /// The base downsampled, None for a new base: its thread does it.
@@ -3509,6 +3512,7 @@ impl SettledMeasureJob {
             base,
             preparation_key,
             key,
+            path,
             load,
             token,
             images,
@@ -3528,9 +3532,8 @@ impl SettledMeasureJob {
                     cache.waits_for(&token)
                 }) == Some(true)
         };
-        if !wanted() {
-            return;
-        }
+        // The copies come first, wanted or not: a photo left at once has its
+        // measurement finished from them.
         let wants_guard = rawtonic_gpu::tone_proxy::needs_guard(&adjustments.uniforms);
         let images = proxy_images(images, &source, wants_guard);
         let remember = remember.map(|by| (by.image(&source, preparation_key), by.photo));
@@ -3551,8 +3554,23 @@ impl SettledMeasureJob {
         let measures = match measured {
             Ok(measures) => Some(measures),
             // Nobody waits for it: the later state's own measurement shows
-            // its frames, a photo opened again starts a new one.
-            Err(e) if gpu_processing::is_superseded(&e) => return,
+            // its frames. The next photo's first frame can end it before
+            // that photo counts as loading: the worker tells, once the app
+            // is quiet, whether this one was left.
+            Err(e) if gpu_processing::is_superseded(&e) => {
+                if let Some((image, photo)) = remember {
+                    let left = crate::tone_measures::LeftMeasure {
+                        path,
+                        photo,
+                        image,
+                        state: key,
+                        images,
+                        adjustments,
+                    };
+                    crate::tone_measures::finish_later(&app, left);
+                }
+                return;
+            }
             Err(e) => {
                 log::warn!("Tone proxy measures of a settled frame failed: {e}");
                 None
@@ -3830,6 +3848,7 @@ fn ensure_preview_tone_proxy(
                     base: Arc::clone(base_image),
                     preparation_key,
                     key,
+                    path: photo.path.clone(),
                     load: photo.load,
                     token,
                     images,
