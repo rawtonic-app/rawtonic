@@ -269,6 +269,12 @@ def cell_plan(matrix, only=None, text=""):
     return steps
 
 
+def prepare_window(matrix):
+    """The window the session folders are made in: the large one only if the matrix measures in it, so that the short
+    run needs no larger display than its own window."""
+    return "large" if any(step[0] == "large" for step in matrix) else "small"
+
+
 def expected(steps):
     """Every (cell, measure) the steps must deliver."""
     out = []
@@ -308,7 +314,7 @@ class Run:
         used = sorted({s[2] for s in steps} | {t[2][2] for s in steps for t in s[3] if t[0] == "switch"})
         run = self.session(side, template)
         try:
-            run.start("large")
+            run.start(prepare_window(MATRIX[self.args.matrix]))
             for photo in used:
                 run.open(photo)
                 run.edit()
