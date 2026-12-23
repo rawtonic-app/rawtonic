@@ -34,7 +34,8 @@
 //! rolls off towards white ([`limit_q`], [`apply`]).
 //!
 //! Two per-photo guards, measured once per edit on a downsampled proxy
-//! (`highlights_shadows_guard`), scale `q` down where the correction would
+//! (`highlights_shadows_guard`) where lowered Highlights meet a raised
+//! Exposure or another white balance (nothing else searched made them act), scale `q` down where the correction would
 //! draw bands beside edges or leave spots: the renderer passes the chosen
 //! step as one number.
 //!

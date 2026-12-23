@@ -7,10 +7,11 @@ use crate::display_variant_ir::{DisplayShader, inlined_size};
 
 /// New RAW edits whose tone sliders take the probes: tone version 29's
 /// anchors (raised Whites, lowered Blacks), tone version 30's guard (lowered
-/// Highlights, raised Shadows), alone, together and with every other group
+/// Highlights with a raised Exposure), alone, together and with every other group
 /// of tools the guard probe keeps.
 fn probed_edits() -> Vec<(&'static str, serde_json::Value)> {
-    let tones = json!({"highlights": -40, "shadows": 30, "whites": 30, "blacks": -20});
+    let tones =
+        json!({"exposure": 0.5, "highlights": -40, "shadows": 30, "whites": 30, "blacks": -20});
     let with = |extra: serde_json::Value| {
         let mut edit = tones.clone();
         edit.as_object_mut()
@@ -19,13 +20,12 @@ fn probed_edits() -> Vec<(&'static str, serde_json::Value)> {
         edit
     };
     vec![
-        ("highlights", json!({"highlights": -40})),
-        ("shadows", json!({"shadows": 30})),
+        ("highlights", json!({"exposure": 0.5, "highlights": -40})),
         ("whites", json!({"whites": 30})),
         ("blacks", json!({"blacks": -20})),
         (
             "highlights, shadows",
-            json!({"highlights": -40, "shadows": 30}),
+            json!({"exposure": 0.5, "highlights": -40, "shadows": 30}),
         ),
         ("whites, blacks", json!({"whites": 30, "blacks": -20})),
         ("all four", tones.clone()),
@@ -58,7 +58,7 @@ fn probed_edits() -> Vec<(&'static str, serde_json::Value)> {
         ),
         (
             "mask",
-            local_profile(json!({"shadows": 40, "highlights": -30, "whites": 20})),
+            local_profile(json!({"exposure": 0.5, "shadows": 40, "highlights": -30, "whites": 20})),
         ),
     ]
 }
@@ -151,7 +151,11 @@ fn probes_need_no_variant_over_the_ceiling() {
 fn tone_sliders_take_the_variant_the_editor_compiles() {
     let opened = adjustments_of(&json!({}));
     let (jobs, _) = idle_compiles::planned_jobs(preview_features(&opened), &opened);
-    for (name, edit) in &probed_edits()[..8] {
+    let mut edits = probed_edits()[..7].to_vec();
+    // These two measure nothing without a raised Exposure.
+    edits.push(("highlights alone", json!({"highlights": -40})));
+    edits.push(("shadows alone", json!({"shadows": 30})));
+    for (name, edit) in &edits {
         let features = export_display_features(&adjustments_of(edit));
         assert!(jobs.contains(&features), "{name}: {features} not planned");
     }
@@ -375,7 +379,7 @@ fn a_refused_guard_probe_leaves_the_full_correction() {
     set_compile_limit(Some(1));
     let image = scene_image(scenes()[2].1);
     let processor = GpuProcessor::for_exports(context, SIZE.0, SIZE.1).unwrap();
-    let adjustments = adjustments_of(&json!({"shadows": 30}));
+    let adjustments = adjustments_of(&json!({"exposure": 0.5, "highlights": -40}));
     let features = export_display_features(&adjustments);
     processor.preview_failed[features].store(true, std::sync::atomic::Ordering::Release);
     let measures = processor
@@ -398,33 +402,33 @@ fn a_background_measurement_leaves_the_processor_free() {
     }
     let context = context();
     let slot = GpuProcessorSlot::new(None);
-    let shadows = adjustments_of(&json!({"shadows": 30}));
-    assert!(tone_measures_need_no_compile(&slot, &shadows));
+    let guarded = adjustments_of(&json!({"exposure": 0.5, "highlights": -40}));
+    assert!(tone_measures_need_no_compile(&slot, &guarded));
     set_compile_limit(Some(1));
-    let glow = adjustments_of(&json!({"shadows": 30, "glowAmount": 30}));
+    let glow = adjustments_of(&json!({"exposure": 0.5, "highlights": -40, "glowAmount": 30}));
     let neutral = adjustments_of(&json!({}));
     let ahead = |adjustments| tone_measures_need_no_compile(&slot, adjustments);
-    assert!(!ahead(&shadows) && ahead(&neutral));
+    assert!(!ahead(&guarded) && ahead(&neutral));
     let images = crate::tone_proxy::ProxyImages::of(&scene_image(scenes()[2].1), true);
     let measure = |adjustments, wanted: &dyn Fn() -> bool| {
         measure_tone_proxy_while(&context, &slot, &images, adjustments, "test", wanted)
     };
     // Wanted until it waits for its compile, seen with the processor free.
     let waits = std::cell::Cell::new(0);
-    let superseded = measure(&shadows, &|| {
+    let superseded = measure(&guarded, &|| {
         assert!(slot.try_lock().is_ok(), "the processor is held");
         waits.set(waits.get() + 1);
         waits.get() < 4
     });
     assert!(superseded.is_err_and(|error| is_superseded(&error)));
     // A frame that measures itself (always wanted) gives way to a newer one.
-    let frame = supersedable(|| true, || measure(&shadows, &|| true));
+    let frame = supersedable(|| true, || measure(&guarded, &|| true));
     assert!(frame.is_err_and(|error| is_superseded(&error)));
-    assert!(!ahead(&shadows), "compiled before it was asked for");
-    let measures = measure(&shadows, &|| true).unwrap();
+    assert!(!ahead(&guarded), "compiled before it was asked for");
+    let measures = measure(&guarded, &|| true).unwrap();
     assert!(measures.guard_step.is_some());
     // The one variant serves Glow too, whose terms pass is still missing.
-    assert!(ahead(&shadows) && !ahead(&glow));
+    assert!(ahead(&guarded) && !ahead(&glow));
     assert_eq!(compiled(&slot).1, 0);
     measure(&glow, &|| true).unwrap();
     assert!(ahead(&glow));
