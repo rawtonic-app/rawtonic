@@ -81,6 +81,18 @@ def fetch(workflow, query):
         raise Unreachable(f"unexpected answer from GitHub ({error!r})") from error
 
 
+def trusted_status(sha):
+    """The maintainer's newest status of a commit whose newest is someone
+    else's: GraphQL names only the newest per context, so it could hide a
+    failure. None when there is none."""
+    out = gh_api(f"repos/{REPO}/commits/{sha}/statuses?per_page=100")
+    if out.returncode != 0:
+        raise Unreachable((out.stderr or out.stdout).strip() or f"gh exited {out.returncode}")
+    return next(({"state": s["state"], "createdAt": s["created_at"], "creator": s["creator"]}
+                 for s in json.loads(out.stdout)  # newest first
+                 if s["context"] == MACOS_CONTEXT and (s["creator"] or {}).get("login") == MACOS_CREATOR), None)
+
+
 def fetch_macos(sha=None):
     """The macOS check's statuses, on the newest commits of main or on `sha`
     alone (the first commit of its own history)."""
@@ -96,6 +108,8 @@ def fetch_macos(sha=None):
             history = json.loads(out.stdout)["data"]["repository"]["object"]["history"]
             for node in history["nodes"]:
                 status = (node["status"] or {}).get("context")
+                if status and (status["creator"] or {}).get("login") != MACOS_CREATOR:
+                    status = trusted_status(node["oid"])
                 if status:
                     found.append({"sha": node["oid"], "state": status["state"].lower(),
                                   "created_at": status["createdAt"],

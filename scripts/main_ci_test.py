@@ -169,6 +169,20 @@ class MacosTest(unittest.TestCase):
             self.assertEqual(len(main_ci.fetch_macos(sha)), 1)
         self.assertIn(f"rev={sha}", gh.call_args.args[0])
 
+    def test_another_publisher_does_not_hide_the_maintainers_failure(self):
+        foreign = {**STATUS, "creator": {"login": "github-actions[bot]"}}
+        rest = [{"context": main_ci.MACOS_CONTEXT, "state": state, "created_at": at, "creator": {"login": login}}
+                for state, at, login in (("success", "2026-12-23T11:00:00Z", "github-actions[bot]"),
+                                         ("failure", "2026-12-23T10:00:00Z", main_ci.MACOS_CREATOR))]
+        rest.insert(1, {**rest[1], "context": "other", "state": "success"})
+        older = {**STATUS, "createdAt": "2026-12-23T09:00:00Z"}
+        answers = [page((2, foreign), (1, older)), subprocess.CompletedProcess([], 0, main_ci.json.dumps(rest), "")]
+        with patch.object(main_ci.subprocess, "run", side_effect=answers):
+            self.assertFalse(main_ci.macos_verdict(main_ci.fetch_macos(), NOW)[0])
+        answers = [page((2, foreign)), subprocess.CompletedProcess([], 0, "[]", "")]
+        with patch.object(main_ci.subprocess, "run", side_effect=answers):
+            self.assertEqual(main_ci.fetch_macos(), [])
+
     def test_unreachable_github_is_no_answer(self):
         for answer in (subprocess.CompletedProcess([], 1, "", "error connecting"),
                        subprocess.CompletedProcess([], 0, '{"data": {"repository": {"object": null}}}', "")):
