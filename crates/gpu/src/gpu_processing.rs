@@ -16922,6 +16922,13 @@ pub fn foreground_rendered_within(window: std::time::Duration) -> bool {
     processor_turns::TURNS.foreground_within(window)
 }
 
+/// Announces a Develop frame whose new base is about to be warped on the GPU,
+/// ahead of its render's turn: the next step of a thumbnail waits until this
+/// drops, a limited time.
+pub fn prepare_foreground_frame() -> processor_turns::Preparation<'static> {
+    processor_turns::TURNS.prepare()
+}
+
 /// Renders the user watches as they happen: the Develop view's frames, its
 /// JPEG fallback (e.g. on Linux), tone targets' and the Levels pickers'
 /// samples of them and the scopes beside a zoomed drag's frames

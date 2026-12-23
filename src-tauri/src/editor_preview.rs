@@ -4187,6 +4187,9 @@ fn process_preview_job(
         } else {
             &adjustments_clone
         };
+        // A thumbnail saved just before measures between this base's steps
+        // otherwise, on the same GPU.
+        let _preparation = gpu_processing::prepare_foreground_frame();
         let preview = preview_base(
             state,
             develop,
