@@ -138,6 +138,12 @@ class ScopeTest(unittest.TestCase):
         self.assertLess(len(own), 20)
         self.assertFalse(scope("src-tauri/src/file_operations.rs")["gpu_tests"] - shader)
 
+    def test_known_red_tests_exist_and_run_elsewhere(self):
+        with patch.object(changed_scope.sys, "platform", "linux"):
+            self.assertLessEqual(changed_scope.KNOWN_RED_ON_METAL, changed_scope.scope(None)["gpu_tests"])
+        with patch.object(changed_scope.sys, "platform", "darwin"):
+            self.assertFalse(changed_scope.KNOWN_RED_ON_METAL & changed_scope.scope(None)["gpu_tests"])
+
     def test_every_render_path_selects_renders(self):
         for path in ("src-tauri/src/editor_preview.rs", "crates/export/src/export_processing.rs",
                      "crates/cli/src/main.rs", "crates/gpu/src/lib.rs", "crates/engine/src/lib.rs"):

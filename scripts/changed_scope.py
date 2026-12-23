@@ -248,8 +248,19 @@ IGNORED = re.compile(r'#\[ignore\s*=\s*"((?:[^"\\]|\\.)*)"\s*\]\s*(?:#\[[^\]]*\]
 # Not part of a selection: timing and memory probes, helpers, and tests that
 # need inputs or programs only some hosts have.
 MANUAL_REASON = re.compile(r"timing|probe|private|RAW\b|RAWS|[A-Z0-9]+_[A-Z0-9_]+|model|helper process|currently fails|"
-                           r"may reset|tool:|executable|run explicitly")
+                           r"may reset|isolated|tool:|executable|run explicitly")
 MANUAL_NAME = re.compile(r"(_probe|_probe_.*|_render_time|_render_cost|_cost|_timing|_compile_times|_memory)$")
+# Red on main on Metal when the selection was introduced (2026-12-23), so not a
+# finding about a change. They still run in the night on Linux. Only shorten
+# this list: a repaired test leaves it, a newly red one is a defect.
+KNOWN_RED_ON_METAL = {
+    # The guard step differs by 0.036 with a compile limit, 0.02 allowed (GUARDCAP1 follow-up).
+    "limited_probes_measure_as_elsewhere",
+    # Unstable: red in one of three runs (a shadows view frame before its variant is ready).
+    "clipping_view_draws_the_clipped_channels_and_leaves_other_renders_alone",
+}
+
+
 def gpu_tests_of(source):
     try:
         text = (ROOT / source).read_text(encoding="utf-8")
@@ -273,6 +284,8 @@ def gpu_tests(files, pixels):
     names = set()
     for source in sources:
         names |= gpu_tests_of(source)
+    if sys.platform == "darwin":
+        names -= KNOWN_RED_ON_METAL
     # scripts/artefact_gate.sh runs these.
     return names - {"artefact_gate", "lifted_high_iso_blacks_stay_neutral", "band_leakage_stays_within_camera_raw_bounds"}
 

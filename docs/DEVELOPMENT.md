@@ -197,7 +197,7 @@ Other outcomes: `ship: opened PR #N (…); not merged (--no-merge)`, `ship: dry 
 | artefact gate | the change can reach the renderer: `engine`, `gpu`, `rawdecode`, what they are built on, a shader, `vendor/`, `Cargo.lock` |
 | byte comparison of exports | as for the artefact gate, or `export` or `cli` changed |
 | renders under the compile limit | as for the exports, or a source of the desktop crate that names a rendering crate changed (the comparison above uses the CLI, which holds no code of the app) |
-| ignored GPU tests | those of `export`, `cli` and the app when a picture can change, all of `crates/gpu` when the renderer can; without timing probes and tests that need private inputs. Else those in the changed files |
+| ignored GPU tests | those of `export`, `cli` and the app when a picture can change, all of `crates/gpu` when the renderer can; without timing probes, tests that need private inputs and, on macOS, the known red ones (`KNOWN_RED_ON_METAL`). Else those in the changed files |
 | everything | a file with no place in these rules, `check.sh` and `changed_scope.py` themselves, an unknown base |
 
 The legal, changelog and script steps always run. `scripts/export_bytes.py` exports photos of the photo gate (`RAWTONIC_PHOTO_GATE_REFS`) with the base commit's CLI and with this one and compares the files; a branch that blesses an intended pixel change (`scripts/photo-gate/baseline*.json`) skips it, since the photo gate judges that. A step this host cannot run (no GPU, no photos) fails the check. Not selected, so found at night or in the full check: doc tests, other platforms, the artefact gate on software Vulkan for changes that do not reach the renderer. Speed is not part of any of these checks.
