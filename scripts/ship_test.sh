@@ -31,6 +31,10 @@ case "$1 $2" in
   "pr create")
     while [ $# -gt 0 ]; do [ "$1" = --body-file ] && cp "$2" "$GH_STATE.body"; shift; done
     echo https://github.com/rawtonic-app/rawtonic/pull/7 | tee "$GH_STATE" ;;
+  "api "*)
+    [ ! -f "$GH_STATE.offline" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
+    printf '{"workflow_runs": [{"run_number": 1, "status": "completed", "conclusion": "%s", "head_sha": "abc", "html_url": "run-url"}]}\n' \
+      "$(cat "$GH_STATE.ci" 2>/dev/null || echo success)" ;;
   *) echo "gh stub: unexpected: $*" >&2; exit 1 ;;
 esac
 EOF
@@ -53,6 +57,7 @@ git clone -q "$T/origin.git" "$T/main" 2>/dev/null
 mkdir "$T/main/scripts"
 cp "$SHIP" "$T/main/scripts/ship.sh"
 cp "$(dirname "$SHIP")/check_ship_reverts.py" "$T/main/scripts/check_ship_reverts.py"
+cp "$(dirname "$SHIP")/main_ci.py" "$T/main/scripts/main_ci.py"
 cp "$(dirname "$SHIP")/review.sh" "$T/main/scripts/review.sh"
 cp -R "$(dirname "$SHIP")/review" "$T/main/scripts/review"
 git -C "$T/main" add scripts
@@ -285,6 +290,43 @@ ship guard-revert "$T/wt-guard-revert" --dry-run --allow-revert other.txt && fai
 ship guard-revert "$T/wt-guard-revert" --no-merge --no-review 'test fixture' --allow-revert guard-source.txt || fail "intended revert rejected"
 grep -q 'guard-source.txt' "$T/gh-guard-revert.body" || fail "revert override missing from body"
 
+# main's CI is not green (a cancelled run counts as such): nothing is merged,
+# except a named repair, whose reason goes into the pull request. Opening a
+# pull request alone is allowed.
+new_branch red
+before=$(git -C "$T/origin.git" rev-parse main)
+for conclusion in failure cancelled; do
+  echo "$conclusion" >"$T/gh-red.ci"
+  ship red "$T/wt-red" && fail "shipped on a main whose CI is $conclusion"
+  expect_last "$T/out" "ship: FAILED during preconditions (exit 1); merge attempts: 0"
+  grep -q "main's CI is not green: .*: $conclusion (run-url)" "$T/out" || fail "no reason given for a $conclusion main"
+done
+ship red "$T/wt-red" --main-red "" && fail "--main-red without a reason accepted"
+ship red "$T/wt-red" --main-red --dry-run && fail "--main-red took --dry-run as its reason"
+grep -q -- "--main-red needs the reason" "$T/out" || fail "--main-red --dry-run: no reason given"
+ship red "$T/wt-red" --no-merge || fail "--no-merge on a red main exited $?"
+rm "$T/gh-red.ci"
+touch "$T/gh-red.offline"
+ship red "$T/wt-red" --main-red "repairs CI" && fail "shipped although GitHub could not be asked"
+grep -q "could not ask GitHub" "$T/out" || fail "unreachable GitHub: no reason given"
+rm "$T/gh-red.offline"
+[ "$(git -C "$T/origin.git" rev-parse main)" = "$before" ] || fail "main moved although its CI was not green"
+echo failure >"$T/gh-red.ci"
+ship red "$T/main" --main-red "repairs CI" || fail "--main-red exited $?"
+expect_last "$T/out" "ship: merged PR #7 as *"
+grep -q "Repair of main (--main-red): repairs CI" "$T/gh-red.comment" || fail "--main-red reason missing from the pull request"
+
+# main turns red while the branch is reviewed: asked again before the push, and
+# the local merge is undone.
+new_branch unreviewed-turns-red
+# shellcheck disable=SC2016  # the stub's own $1 and $GH_STATE
+printf '#!/bin/sh\necho failure >"$GH_STATE.ci"\nexec review-approve "$1"\n' >"$T/bin/review-turns-red"
+chmod +x "$T/bin/review-turns-red"
+RAWTONIC_REVIEWER=review-turns-red ship unreviewed-turns-red "$T/main" && fail "shipped although main turned red"
+expect_last "$T/out" "ship: FAILED during CI state of main (exit 1); merge attempts: 1"
+[ "$(git -C "$T/main" rev-parse HEAD)" = "$(git -C "$T/origin.git" rev-parse main)" ] ||
+  fail "a refused merge was left on local main"
+
 # A second clone advances origin/main during the post-merge check. Use real
 # Git pushes so the tests exercise the porcelain rejection status and rollback.
 git clone -q "$T/origin.git" "$T/racer"
@@ -327,6 +369,18 @@ grep -Fq '[rejected] (non-fast-forward)' "$T/out" || fail "retry did not exercis
 [ "$(tail -n 1 "$T/racer/checks")" = "$(git -C "$T/origin.git" rev-parse main^1)" ] ||
   fail "pushed merge does not use the main tip checked after the retry"
 [ ! -d "$LOCK" ] || fail "successful retry left the lock behind"
+
+# main turns red after the check of the merged tree began: still nothing is pushed.
+start_race retry-turns-red
+# shellcheck disable=SC2016  # the hook's own variables
+printf '#!/bin/sh\necho failure >"$RACE_CI"\n' >"$T/main/.git/hooks/post-merge"
+chmod +x "$T/main/.git/hooks/post-merge"
+(RACE_CI="$T/gh-retry-turns-red.ci" RACE_DIR="$T/racer" RACE_PUSHES=0 ship retry-turns-red "$T/main") &&
+  fail "shipped although main turned red after the merge"
+rm "$T/main/.git/hooks/post-merge"
+expect_last "$T/out" "ship: FAILED during CI state of main (exit 1); merge attempts: 1"
+[ "$(git -C "$T/main" rev-parse HEAD)" = "$(git -C "$T/origin.git" rev-parse main)" ] ||
+  fail "a refused merge was left on local main after the check"
 
 start_race retry-check-fails
 (RACE_DIR="$T/racer" RACE_PUSHES=1 RACE_FAIL_CHECK=2 ship retry-check-fails "$T/main") &&
