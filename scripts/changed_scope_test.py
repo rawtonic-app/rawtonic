@@ -135,7 +135,7 @@ class ScopeTest(unittest.TestCase):
         self.assertNotIn("artefact_gate", shader)
         own = scope("crates/gpu/src/probe_variant_tests.rs")["gpu_tests"]
         self.assertIn("tone_sliders_render_under_a_compile_limit", own)
-        self.assertLess(len(own), 20)
+        self.assertLess(len(own), 40)  # its own, not every test the shader needs
         self.assertFalse(scope("src-tauri/src/file_operations.rs")["gpu_tests"] - shader)
 
     def test_known_red_tests_exist_and_run_elsewhere(self):

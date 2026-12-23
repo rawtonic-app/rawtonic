@@ -545,3 +545,198 @@ fn limited_probes_measure_as_elsewhere() {
     assert!(worst_step <= 0.02, "{worst_step}");
     assert!(worst <= 257, "{worst} of 65535");
 }
+
+/// Under a compile limit a thumbnail's measures in turns (SWITCH2) take the
+/// display variant its picture needs: the thumbnail compiles what a render
+/// that measures while it holds the processor compiles, no export variant,
+/// and finds the same measures and bytes.
+#[test]
+#[ignore = "GPU; sets the process-wide compile limit, so it runs in a process of its own (`alone`)"]
+fn a_thumbnail_measures_in_turns_with_its_pictures_variant() {
+    if !alone("a_thumbnail_measures_in_turns_with_its_pictures_variant") {
+        return;
+    }
+    let context = context();
+    set_compile_limit(Some(1));
+    // All four tone sliders, strong enough for the guard to act.
+    let edit =
+        json!({"exposure": 2.0, "highlights": -100, "shadows": 100, "whites": 30, "blacks": -20});
+    let adjustments = adjustments_of(&edit);
+    let features = export_display_features(&adjustments);
+    let mut guarded = 0;
+    for shader in [ReadbackShader::Display, ReadbackShader::Export] {
+        let for_export = shader == ReadbackShader::Export;
+        let (turns, held) = (GpuProcessorSlot::new(None), GpuProcessorSlot::new(None));
+        for (scene, colour) in scenes() {
+            let image = scene_image(colour);
+            let render = |slot: &GpuProcessorSlot, caller: &str| {
+                GUARD_SEARCHES.take();
+                let rendered = process_and_get_dynamic_image_inner(
+                    &context,
+                    slot,
+                    &Mutex::new(None),
+                    RenderSource::Image {
+                        image: &image,
+                        transform_hash: 1,
+                    },
+                    RenderRequest {
+                        adjustments: adjustments.clone(),
+                        mask_bitmaps: &[],
+                        lut: None,
+                        roi: None,
+                    },
+                    caller,
+                    RenderOutputPrecision::EightBit,
+                    false,
+                    None,
+                    None,
+                    shader,
+                )
+                .unwrap();
+                (rendered, GUARD_SEARCHES.take())
+            };
+            // On the first scene nothing is compiled yet.
+            let (in_turns, searches) = render(&turns, THUMBNAIL_CALLER);
+            assert_eq!(searches, [false], "{shader:?}, {scene}: not in turns");
+            let (whole, searches) = render(&held, MULTI_VIEW_LIVE_CALLER);
+            assert_eq!(searches, [true], "{shader:?}, {scene}");
+            assert!(in_turns == whole, "{shader:?}, {scene}: other bytes");
+
+            let measures = measure_tone_proxy_in_turns(
+                &context,
+                &turns,
+                &image,
+                &adjustments,
+                THUMBNAIL_CALLER,
+                for_export,
+            )
+            .unwrap();
+            let source = create_input_texture(
+                &context.device,
+                &context.queue,
+                &image,
+                INPUT_UPLOAD_BAND_ROWS,
+            )
+            .unwrap();
+            let lock = held.lock().unwrap();
+            let whole = lock
+                .as_ref()
+                .unwrap()
+                .processor
+                .measure_tone_proxy_from_view(
+                    &source.create_view(&Default::default()),
+                    SIZE.0,
+                    SIZE.1,
+                    &adjustments,
+                    None,
+                    for_export,
+                )
+                .unwrap();
+            drop(lock);
+            println!("{shader:?}, {scene}: {measures:?}");
+            assert_eq!(measures, whole, "{shader:?}, {scene}");
+            guarded += usize::from(whole.guard_step.is_some_and(|step| step < 1.0));
+
+            for slot in [&turns, &held] {
+                let lock = slot.lock().unwrap();
+                let processor = &lock.as_ref().unwrap().processor;
+                assert!(processor.preview_pipelines[features].get().is_some());
+            }
+            let variants = compiled(&turns);
+            assert_eq!(variants, compiled(&held), "{shader:?}, {scene}: variants");
+            assert_eq!(variants.1, 0, "{shader:?}, {scene}: an export variant");
+        }
+    }
+    super::super::wait_for_device_threads();
+    set_compile_limit(None);
+    assert!(guarded > 0, "the guard acts nowhere");
+}
+
+/// Under a compile limit the wait before a measurement brings everything its
+/// probes compile, Glow's and Halation's terms pass too, so none of it
+/// compiles while they hold the processor.
+#[test]
+#[ignore = "GPU; sets the process-wide compile limit, so it runs in a process of its own (`alone`)"]
+fn the_wait_for_a_probe_variant_brings_its_terms_pass() {
+    if !alone("the_wait_for_a_probe_variant_brings_its_terms_pass") {
+        return;
+    }
+    let context = context();
+    set_compile_limit(Some(1));
+    for effect in ["glowAmount", "halationAmount"] {
+        for for_export in [false, true] {
+            let edit = json!({"exposure": 2.0, "highlights": -100, effect: 30});
+            let adjustments = adjustments_of(&edit);
+            assert!(
+                adjustments.uniforms.needs_highlights_shadows_guard(),
+                "nothing to probe"
+            );
+            let slot = GpuProcessorSlot::new(None);
+            // Asked between the turns: the processor is free.
+            let free = || {
+                assert!(slot.try_lock().is_ok(), "the processor is held");
+                true
+            };
+            wait_for_probe_variant(&context, &slot, &adjustments, "test", for_export, &free)
+                .unwrap();
+            let lock = slot.lock().unwrap();
+            let processor = &lock.as_ref().expect("a processor").processor;
+            assert!(
+                processor.probes_compiled(&adjustments),
+                "{effect}, export {for_export}"
+            );
+        }
+    }
+    super::super::wait_for_device_threads();
+    set_compile_limit(None);
+}
+
+/// SWITCH3: a processor rebuilt between a thumbnail's turns (out of graphics
+/// memory, a lost device) has none of the variants its probes need. They are
+/// made with the processor free, and the measures stay the same.
+#[test]
+#[ignore = "GPU; sets the process-wide compile limit, so it runs in a process of its own (`alone`)"]
+fn a_processor_rebuilt_between_turns_never_waits_cold() {
+    if !alone("a_processor_rebuilt_between_turns_never_waits_cold") {
+        return;
+    }
+    let context = context();
+    set_compile_limit(Some(1));
+    let adjustments = adjustments_of(
+        &json!({"exposure": 2.0, "highlights": -100, "shadows": 100, "whites": 30, "blacks": -20}),
+    );
+    let image = scene_image(scenes()[0].1);
+    for for_export in [false, true] {
+        let slot = Arc::new(GpuProcessorSlot::new(None));
+        let measure = || {
+            measure_tone_proxy_in_turns(
+                &context,
+                &slot,
+                &image,
+                &adjustments,
+                THUMBNAIL_CALLER,
+                for_export,
+            )
+            .unwrap()
+        };
+        let undisturbed = measure();
+        // Before the second and the third turn, the anchors' and the
+        // guard's first pass.
+        for rebuilt in [2, 3] {
+            COLD_PROBES.set(0);
+            let (of, mut turn) = (Arc::clone(&slot), 0);
+            BEFORE_TURN.set(Some(Box::new(move || {
+                turn += 1;
+                if turn == rebuilt {
+                    assert!(of.take_if_idle().is_some(), "no processor to rebuild");
+                }
+            })));
+            let measures = measure();
+            BEFORE_TURN.set(None);
+            assert_eq!(COLD_PROBES.get(), 0, "export {for_export}, turn {rebuilt}");
+            assert_eq!(measures, undisturbed, "export {for_export}, turn {rebuilt}");
+        }
+    }
+    super::super::wait_for_device_threads();
+    set_compile_limit(None);
+}

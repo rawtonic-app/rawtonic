@@ -28,11 +28,23 @@ use std::time::{Duration, Instant};
 /// starts between them.
 pub(super) const FOREGROUND_PAUSE: Duration = Duration::from_millis(250);
 
+/// How long background renders wait at most for a foreground frame being
+/// prepared ([`ProcessorTurns::prepare`]). The preparation may itself wait
+/// for something a background render holds (memory), so the wait must end.
+const PREPARATION_LIMIT: Duration = Duration::from_secs(1);
+
 thread_local! {
     /// The slot with turns (address) whose `scoped` render this thread runs,
     /// and how many of its turns that render has ended without the result
     /// being known yet.
     static SHARED_SCOPE: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many turns this thread holds; lets tests tell what a render does
+    /// while others wait for the processor.
+    pub(super) static HELD: Cell<usize> = const { Cell::new(0) };
 }
 
 #[derive(Default)]
@@ -43,12 +55,27 @@ struct State {
     foreground_runs: bool,
     /// Foreground renders waiting for a turn.
     waiting: usize,
+    /// Foreground frames being prepared, and when the latest began.
+    preparing: usize,
+    prepares_since: Option<Instant>,
     /// When the last foreground render ended.
     ended: Option<Instant>,
     /// Background renders blocked in `wait_for_foreground`; lets tests
     /// release a foreground render only once a waiter is really waiting.
     #[cfg(test)]
     background_waiting: usize,
+}
+
+impl State {
+    /// How long a foreground frame's preparation still holds background
+    /// renders back.
+    fn preparation_left(&self) -> Duration {
+        self.prepares_since
+            .filter(|_| self.preparing > 0)
+            .map_or(Duration::ZERO, |since| {
+                PREPARATION_LIMIT.saturating_sub(since.elapsed())
+            })
+    }
 }
 
 /// A GPU processor slot and whether foreground renders use it.
@@ -247,6 +274,8 @@ impl ProcessorTurns {
                 taken: false,
                 foreground_runs: false,
                 waiting: 0,
+                preparing: 0,
+                prepares_since: None,
                 ended: None,
                 #[cfg(test)]
                 background_waiting: 0,
@@ -260,11 +289,11 @@ impl ProcessorTurns {
     }
 
     /// Locks `slot` in turn: a foreground render once no render holds a
-    /// turn, a background render once, besides, no foreground render waits
-    /// or has ended within [`FOREGROUND_PAUSE`]. Every waiter checks again
-    /// when a turn ends, so one queued earlier gets no precedence. A render
-    /// on a background-only slot takes no turn: it waits only for the
-    /// foreground renders, and for the slot.
+    /// turn, a background render once, besides, no foreground render waits,
+    /// is prepared or has ended within [`FOREGROUND_PAUSE`]. Every waiter
+    /// checks again when a turn ends, so one queued earlier gets no
+    /// precedence. A render on a background-only slot takes no turn: it
+    /// waits only for the foreground renders, and for the slot.
     pub(super) fn lock<'a, T>(
         &'a self,
         slot: &'a ProcessorSlot<T>,
@@ -303,6 +332,10 @@ impl ProcessorTurns {
             }
         }
         let takes_turn = !slot.background_only;
+        #[cfg(test)]
+        if takes_turn {
+            HELD.with(|held| held.set(held.get() + 1));
+        }
         state.taken |= takes_turn;
         state.foreground_runs |= foreground;
         drop(state);
@@ -326,7 +359,8 @@ impl ProcessorTurns {
         }
     }
 
-    /// Waits until no foreground render runs, waits or has ended within
+    /// Waits until no foreground render runs, waits, is prepared
+    /// ([`Self::prepare`]) or has ended within
     /// [`FOREGROUND_PAUSE`] (and, with `for_turn`, no render holds a turn);
     /// true if it had to.
     fn wait_for_foreground<'a>(
@@ -337,9 +371,12 @@ impl ProcessorTurns {
     ) -> (MutexGuard<'a, State>, bool) {
         let mut waited = false;
         loop {
-            let pause = state.ended.map_or(Duration::ZERO, |ended| {
-                FOREGROUND_PAUSE.saturating_sub(ended.elapsed())
-            });
+            let pause = state
+                .ended
+                .map_or(Duration::ZERO, |ended| {
+                    FOREGROUND_PAUSE.saturating_sub(ended.elapsed())
+                })
+                .max(state.preparation_left());
             if unresolved.is_some_and(|count| count.load(Ordering::SeqCst) > 0) {
                 return (state, true);
             }
@@ -400,6 +437,31 @@ impl ProcessorTurns {
 }
 
 impl ProcessorTurns {
+    /// A foreground frame's GPU work before it asks for its turn begins (the
+    /// warp of a new preview base): background renders start nothing beside
+    /// it, for [`PREPARATION_LIMIT`] at most, nor between it and the frame.
+    pub(super) fn prepare(&self) -> Preparation<'_> {
+        let mut state = self.state();
+        state.preparing += 1;
+        state.prepares_since = Some(Instant::now());
+        Preparation(self)
+    }
+}
+
+/// A foreground frame is being prepared until this drops.
+pub struct Preparation<'a>(&'a ProcessorTurns);
+
+impl Drop for Preparation<'_> {
+    fn drop(&mut self) {
+        let mut state = self.0.state();
+        state.preparing -= 1;
+        state.ended = Some(Instant::now());
+        drop(state);
+        self.0.changed.notify_all();
+    }
+}
+
+impl ProcessorTurns {
     /// Whether a foreground render runs or waits, or ended within `window`.
     pub(super) fn foreground_within(&self, window: Duration) -> bool {
         let state = self.state();
@@ -428,6 +490,8 @@ impl<T> Drop for TurnGuard<'_, T> {
         if !self.takes_turn {
             return;
         }
+        #[cfg(test)]
+        HELD.with(|held| held.set(held.get() - 1));
         let mut state = self.turns.state();
         if let Some(unresolved) = self.pending {
             // Under the turns' lock: no background render sees the turn
@@ -573,6 +637,43 @@ mod tests {
         let start = Instant::now();
         drop(turns.lock(&slot, false).unwrap());
         assert!(start.elapsed() < FOREGROUND_PAUSE);
+    }
+
+    /// The warp of a new preview base runs before its frame asks for a turn:
+    /// a thumbnail measuring beside it made it 11 to 29 ms (notes:
+    /// benchmark-results/switch3-2026-12-23).
+    #[test]
+    fn a_background_render_starts_nothing_beside_a_frames_preparation() {
+        let turns = turns();
+        let slot: &'static ProcessorSlot<()> = Box::leak(Box::new(ProcessorSlot::new(())));
+        let preparation = turns.prepare();
+        let (sent, done) = channel();
+        let thumbnail = std::thread::spawn(move || {
+            drop(turns.lock(slot, false).unwrap());
+            sent.send(()).unwrap();
+        });
+        assert!(done.recv_timeout(Duration::from_millis(100)).is_err());
+        // Nor does the thumbnail slip in between the preparation and its
+        // frame, which itself never waits.
+        drop(preparation);
+        assert!(done.recv_timeout(FOREGROUND_PAUSE / 2).is_err());
+        drop(turns.lock(slot, true).unwrap());
+        assert!(done.recv_timeout(FOREGROUND_PAUSE / 2).is_err());
+        done.recv_timeout(Duration::from_secs(5)).unwrap();
+        thumbnail.join().unwrap();
+    }
+
+    /// A preparation waiting for memory a thumbnail holds must not keep that
+    /// thumbnail waiting for it.
+    #[test]
+    fn a_background_render_waits_for_a_preparation_only_so_long() {
+        let turns = turns();
+        let slot = ProcessorSlot::new(());
+        let started = Instant::now();
+        let _preparation = turns.prepare();
+        drop(turns.lock(&slot, false).unwrap());
+        assert!(started.elapsed() >= PREPARATION_LIMIT);
+        assert!(started.elapsed() < PREPARATION_LIMIT * 5);
     }
 
     /// The export's CPU share follows the Develop view's frames: while one

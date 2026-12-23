@@ -16906,6 +16906,73 @@ fn tone_proxy_probe_variants_compiled_apart_are_the_renders_own() {
     }
 }
 
+/// SWITCH2: a thumbnail measures its tone proxy in turns of its own and
+/// searches the guard step with the processor free, and renders the same
+/// bytes as a render that measures while it holds the processor.
+#[test]
+#[ignore = "requires a native GPU; a background render's tone proxy measured in turns"]
+fn a_thumbnail_frees_the_processor_between_its_tone_measures() {
+    let context = context();
+    for (width, height) in [(1700u32, 1130u32), (900, 600)] {
+        let pixels: Vec<f32> = (0..width * height)
+            .flat_map(|i| {
+                let (x, y) = (i % width, i / width);
+                let level = (2.0f32).powf(-7.0 + 9.0 * (x as f32 / width as f32))
+                    * if (y / 80) % 2 == 0 { 1.0 } else { 0.5 };
+                [level, level * 0.9, level * 1.1]
+            })
+            .collect();
+        let image =
+            DynamicImage::ImageRgb32F(image::Rgb32FImage::from_raw(width, height, pixels).unwrap());
+        let version = rawtonic_engine::image_processing::RENDER_VERSION;
+        let mut guarded_recipes = 0;
+        for recipe in [
+            json!({ "renderVersion": version, "toneVersion": 30, "exposure": 0.5, "highlights": -90, "shadows": 70, "whites": 20, "blacks": -15, "clarity": 20, "colorNoiseReduction": 25, "sharpness": 30 }),
+            json!({ "renderVersion": version, "toneVersion": 30, "whites": 30 }),
+            json!({ "renderVersion": version, "toneVersion": 30, "exposure": 1.0, "shadows": 60 }),
+        ] {
+            let render = |caller: &str| {
+                GUARD_SEARCHES.take();
+                let rendered = process_and_get_dynamic_image_inner(
+                    &context,
+                    &GpuProcessorSlot::new(None),
+                    &Mutex::new(None),
+                    RenderSource::Image {
+                        image: &image,
+                        transform_hash: 1,
+                    },
+                    RenderRequest {
+                        adjustments: raw_look_adjustments(&recipe, (3, 2.0)),
+                        mask_bitmaps: &[],
+                        lut: None,
+                        roi: None,
+                    },
+                    caller,
+                    RenderOutputPrecision::EightBit,
+                    false,
+                    None,
+                    None,
+                    ReadbackShader::Export,
+                )
+                .unwrap();
+                (rendered, GUARD_SEARCHES.take())
+            };
+            let (in_turns, searches) = render(THUMBNAIL_CALLER);
+            // Only where the guard can act (GUARDSKIP1).
+            let guarded = raw_look_adjustments(&recipe, (3, 2.0))
+                .uniforms
+                .needs_highlights_shadows_guard();
+            guarded_recipes += usize::from(guarded);
+            assert_eq!(searches, vec![false; usize::from(guarded)], "{recipe}");
+            // A foreground turn's render measures while it holds it.
+            let (whole, searches) = render(MULTI_VIEW_LIVE_CALLER);
+            assert_eq!(searches, vec![true; usize::from(guarded)], "{recipe}");
+            assert!(in_turns == whole, "{recipe} at {width}x{height}");
+        }
+        assert!(guarded_recipes > 0, "no recipe measures the guard");
+    }
+}
+
 /// Tone version 30's guard probe reads the edit before the correction: its
 /// first pass is version 29's render of the edit with the default L* as
 /// alpha, its second the correction the render takes; a guard step of 0
