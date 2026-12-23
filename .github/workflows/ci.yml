@@ -1,5 +1,8 @@
 # Quality gates on Linux after every merge into main (and on demand), and the
-# core tests and desktop compile check on Windows. Pull requests run the Linux
+# core tests and desktop compile check on Windows. A push to main runs the jobs
+# its changes since the last green run need (job `scope`,
+# scripts/changed_scope.py); every night nightly.yml runs all of them, and so
+# does a run started by hand. Pull requests run the Linux
 # format and clippy job and the Windows desktop compile check. Before a merge
 # the Linux gates run locally: scripts/check.sh (which also runs shellcheck when
 # installed). macOS is checked there.
@@ -32,6 +35,16 @@ on:
         description: Run only the Windows desktop compile check
         type: boolean
         default: false
+      selected:
+        description: Run only what the branch's changes against main need, as after its merge
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      full:
+        description: Run every job
+        type: boolean
+        required: true
 # A newer push to a pull request or branch makes the older run redundant. On
 # main a running run always finishes: merges come in bursts and would otherwise
 # cancel every full run. A newer push only replaces the run still waiting.
@@ -44,10 +57,50 @@ env:
   # The workspace test binaries (wgpu, ONNX Runtime, Tauri) with debug info
   # filled the runner's disk while linking; CI needs no debugger symbols.
   CARGO_PROFILE_DEV_DEBUG: "0"
+permissions:
+  contents: read
+  # Job `scope` reads the earlier runs of main.
+  actions: read
 jobs:
+  # Which jobs this run needs. A push to main is compared with the newest
+  # commit that has a green run, not with the push before it: a red, cancelled
+  # or replaced run in between must not leave its changes untested.
+  scope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      lint: ${{ steps.scope.outputs.lint }}
+      frontend: ${{ steps.scope.outputs.frontend }}
+      test: ${{ steps.scope.outputs.test }}
+      artefacts: ${{ steps.scope.outputs.artefacts }}
+      windows_core: ${{ steps.scope.outputs.windows_core }}
+      windows_app: ${{ steps.scope.outputs.windows_app }}
+      full: ${{ steps.scope.outputs.full }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SELECTED: ${{ inputs.selected }}
+        run: |
+          base=full
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            base=$(python3 scripts/main_ci.py --last-green) || base=full
+          elif [ "$SELECTED" = true ]; then
+            base=$(git merge-base origin/main HEAD)
+          fi
+          echo "compared with: $base"
+          python3 scripts/changed_scope.py --ci "$base" >scope.txt
+          cat scope.txt
+          cat scope.txt >>"$GITHUB_OUTPUT"
+
   # Also on pull requests: code that only Linux compiles (or does not use).
   lint:
-    if: ${{ !inputs.windows_only && !inputs.windows_app_only }}
+    needs: scope
+    if: ${{ !inputs.windows_only && !inputs.windows_app_only && needs.scope.outputs.lint == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -104,7 +157,8 @@ jobs:
       - run: sh scripts/ship_test.sh
 
   frontend:
-    if: ${{ github.event_name != 'pull_request' && !inputs.windows_only && !inputs.windows_app_only }}
+    needs: scope
+    if: ${{ github.event_name != 'pull_request' && !inputs.windows_only && !inputs.windows_app_only && needs.scope.outputs.frontend == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -130,7 +184,8 @@ jobs:
       - run: npm --prefix services/relay test
 
   test:
-    if: ${{ github.event_name != 'pull_request' && !inputs.windows_only && !inputs.windows_app_only }}
+    needs: scope
+    if: ${{ github.event_name != 'pull_request' && !inputs.windows_only && !inputs.windows_app_only && needs.scope.outputs.test == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -184,6 +239,8 @@ jobs:
           # Serialize heavy software-GPU tests. A flag keeps the limit out of
           # child test processes, where it can change the libtest output format.
           # --no-fail-fast: one run names every failing test binary.
+          # The whole workspace, whatever changed: of this job's 30 min the
+          # build takes 20 and all tests together 10 (run 51186268221).
           cargo test --workspace --locked --no-fail-fast -- --test-threads 1
       - if: always()
         name: Final disk usage
@@ -196,7 +253,8 @@ jobs:
   # each job measures a share of the grid's 30 charts
   # (scripts/artefact_gate.sh I/N, N = the matrix's size).
   artefacts:
-    if: ${{ github.event_name != 'pull_request' && !inputs.windows_only && !inputs.windows_app_only }}
+    needs: scope
+    if: ${{ github.event_name != 'pull_request' && !inputs.windows_only && !inputs.windows_app_only && needs.scope.outputs.artefacts == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
@@ -238,10 +296,39 @@ jobs:
         name: Final disk usage
         run: df -h /
 
-  # Green only when every Linux part succeeded: a failed, cancelled or skipped
-  # part makes it red.
+  # The workspace tests on macOS (before a merge they run on the developer's
+  # Mac), in complete runs only.
+  macos:
+    needs: scope
+    if: ${{ github.event_name != 'pull_request' && !inputs.windows_only && !inputs.windows_app_only && needs.scope.outputs.full == 'true' }}
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: macos
+          # The repository's caches sit near GitHub's 10 GB limit.
+          save-if: false
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9.104
+      - run: brew install nasm
+      - run: npm ci
+      - run: npm run build
+      - run: cargo nextest run --workspace --locked --no-fail-fast
+
+  # Green only when every Linux part succeeded: a failed or cancelled part makes
+  # it red, and so does a skipped one unless `scope` said it is not needed.
   verify:
-    needs: [lint, gates, frontend, test, artefacts]
+    needs: [scope, lint, gates, frontend, test, artefacts]
     if: ${{ always() && github.event_name != 'pull_request' && !inputs.windows_only && !inputs.windows_app_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -251,13 +338,17 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          echo "$NEEDS" | jq -e '[.[].result] | length == 5 and all(. == "success")' >/dev/null
+          echo "$NEEDS" | jq -e '.scope.outputs as $wanted
+            | [to_entries[] | .value.result == "success"
+                or (.value.result == "skipped" and $wanted[.key] == "false")]
+            | length == 6 and all' >/dev/null
 
   # The file-safety and core crates on Windows (G77): rename over existing or
   # open files, sharing violations, read-only attributes, reserved names, long
   # paths and the recycle bin behave differently there.
   windows-core:
-    if: ${{ github.event_name != 'pull_request' && !inputs.windows_app_only }}
+    needs: scope
+    if: ${{ github.event_name != 'pull_request' && !inputs.windows_app_only && needs.scope.outputs.windows_core == 'true' }}
     runs-on: windows-2025
     timeout-minutes: 90
     env:
@@ -290,7 +381,8 @@ jobs:
 
   # Beside windows-core: the doc tests build apart from the tests anyway.
   windows-doc:
-    if: ${{ github.event_name != 'pull_request' && !inputs.windows_app_only }}
+    needs: scope
+    if: ${{ github.event_name != 'pull_request' && !inputs.windows_app_only && needs.scope.outputs.windows_core == 'true' }}
     runs-on: windows-2025
     timeout-minutes: 60
     env:
@@ -317,7 +409,8 @@ jobs:
   # Check the desktop's dependency features in its own build, as the
   # installer does. Checking the workspace can unify in additional features.
   windows-app:
-    if: ${{ !inputs.windows_only || inputs.windows_app_only }}
+    needs: scope
+    if: ${{ (!inputs.windows_only || inputs.windows_app_only) && needs.scope.outputs.windows_app == 'true' }}
     runs-on: windows-2025
     timeout-minutes: 60
     steps:

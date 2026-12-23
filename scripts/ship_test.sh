@@ -33,8 +33,9 @@ case "$1 $2" in
     echo https://github.com/rawtonic-app/rawtonic/pull/7 | tee "$GH_STATE" ;;
   "api "*)
     [ ! -f "$GH_STATE.offline" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
-    printf '{"workflow_runs": [{"run_number": 1, "status": "completed", "conclusion": "%s", "head_sha": "abc", "html_url": "run-url"}]}\n' \
-      "$(cat "$GH_STATE.ci" 2>/dev/null || echo success)" ;;
+    case "$2" in */nightly.yml/*) state=night ;; *) state=ci ;; esac
+    printf '{"workflow_runs": [{"run_number": 1, "status": "completed", "conclusion": "%s", "head_sha": "abc", "html_url": "run-url", "created_at": "%s"}]}\n' \
+      "$(cat "$GH_STATE.$state" 2>/dev/null || echo success)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ;;
   *) echo "gh stub: unexpected: $*" >&2; exit 1 ;;
 esac
 EOF
@@ -293,6 +294,17 @@ grep -q 'guard-source.txt' "$T/gh-guard-revert.body" || fail "revert override mi
 # main's CI is not green (a cancelled run counts as such): nothing is merged,
 # except a named repair, whose reason goes into the pull request. Opening a
 # pull request alone is allowed.
+# --selected accepts the selected check's pass and says so in the pull request;
+# without the option that pass is not enough.
+new_branch selected
+gd=$(git -C "$T/wt-selected" rev-parse --git-dir)
+mv "$gd/rawtonic-check-passed" "$gd/rawtonic-check-selected"
+ship selected "$T/wt-selected" --dry-run || fail "dry run without the full check exited $?"
+grep -q "would run scripts/check.sh --brief (no pass" "$T/out" || fail "a selected pass counted as the full check"
+ship selected "$T/main" --selected || fail "--selected exited $?"
+expect_last "$T/out" "ship: merged PR #7 as *"
+grep -q "Selected checks only" "$T/gh-selected.body" || fail "selected checks not named in the pull request"
+
 new_branch red
 before=$(git -C "$T/origin.git" rev-parse main)
 for conclusion in failure cancelled; do
@@ -301,6 +313,12 @@ for conclusion in failure cancelled; do
   expect_last "$T/out" "ship: FAILED during preconditions (exit 1); merge attempts: 0"
   grep -q "main's CI is not green: .*: $conclusion (run-url)" "$T/out" || fail "no reason given for a $conclusion main"
 done
+rm "$T/gh-red.ci"
+echo failure >"$T/gh-red.night"
+ship red "$T/wt-red" && fail "shipped on a main whose night failed"
+grep -q "main's CI is not green: nightly.yml .*: failure" "$T/out" || fail "red night: no reason given"
+rm "$T/gh-red.night"
+echo failure >"$T/gh-red.ci"
 ship red "$T/wt-red" --main-red "" && fail "--main-red without a reason accepted"
 ship red "$T/wt-red" --main-red --dry-run && fail "--main-red took --dry-run as its reason"
 grep -q -- "--main-red needs the reason" "$T/out" || fail "--main-red --dry-run: no reason given"
