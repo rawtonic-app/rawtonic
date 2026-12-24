@@ -407,8 +407,8 @@ impl Library {
                 Vec::new()
             },
         };
-        let conn = Connection::open(directory.join(database_name(mode)))?;
-        Self::configure(&conn)?;
+        let mut conn = Connection::open(directory.join(database_name(mode)))?;
+        Self::configure(&mut conn)?;
         migrations::create(&conn)?;
         conn.execute(
             "INSERT INTO roots(id,path,external) VALUES('session','.',0)",
@@ -478,8 +478,9 @@ impl Library {
             !fs::symlink_metadata(&db)?.file_type().is_symlink(),
             "Library database cannot be a symlink"
         );
-        let conn = Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-        Self::configure(&conn)?;
+        let mut conn =
+            Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        Self::configure(&mut conn)?;
         migrations::upgrade(&conn)?;
         let library = Self {
             directory,
@@ -622,8 +623,21 @@ impl Library {
         Ok(())
     }
 
-    fn configure(conn: &Connection) -> Result<()> {
+    /// Several reads of one state of the library. The only transaction that
+    /// does not ask for the write lock (`configure`): it never writes, so it
+    /// neither waits for a writer nor holds one up.
+    fn read_snapshot(&self) -> rusqlite::Result<rusqlite::Transaction<'_>> {
+        rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Deferred)
+    }
+
+    fn configure(conn: &mut Connection) -> Result<()> {
         conn.busy_timeout(Duration::from_secs(5))?;
+        // Every transaction takes the write lock when it begins, where the
+        // busy timeout waits for another writer. A deferred one that reads
+        // first is refused at once when it then writes beside another
+        // connection ("database is locked"): flags pressed during the
+        // background passes were lost (FLAGBUSY1). Reads: `read_snapshot`.
+        conn.set_transaction_behavior(TransactionBehavior::Immediate);
         // WAL is persistent. Reopening a library should read its mode rather
         // than request a journal-mode change on every thumbnail connection.
         let mode: String = conn
@@ -819,7 +833,7 @@ impl Library {
         &self,
         paths: impl Iterator<Item = &'a Path>,
     ) -> Result<HashSet<PathBuf>, CatalogError> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.read_snapshot()?;
         let mut local =
             tx.prepare_cached("SELECT removed FROM assets WHERE root_id='session' AND rel_path=?")?;
         let mut removed = HashSet::new();
@@ -1671,7 +1685,7 @@ impl Library {
             return Ok(());
         }
         // Keep one read snapshot across indexed (root_id, rel_path) lookups.
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = self.read_snapshot()?;
         let mut roots = HashMap::<PathBuf, Vec<String>>::new();
         let mut query = tx.prepare_cached("SELECT id,path,external FROM roots")?;
         let mut rows = query.query([])?;
