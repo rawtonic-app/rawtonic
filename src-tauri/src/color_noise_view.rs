@@ -1372,6 +1372,7 @@ fn build(app: &tauri::AppHandle, wanted: Wanted) {
         mask_overlay: refresh.mask_overlay,
         crop_edit: false,
         region_first: false,
+        visible_roi: None,
         responder,
     };
     app.state::<crate::app_state::AppState>()

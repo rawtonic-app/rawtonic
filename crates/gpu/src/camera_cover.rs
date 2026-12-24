@@ -78,6 +78,7 @@ pub fn cover_transform(
         region: [0.0; 4],
         box_rect: [0.0; 4],
         split: [0.0; 4],
+        region_shown: [0.0; 4],
         ..*base
     }
 }
@@ -102,6 +103,7 @@ mod tests {
             region: [0.0; 4],
             box_rect: [1.0, 2.0, 3.0, 4.0],
             split: [1.0, 300.0, 0.0, 0.0],
+            region_shown: [0.0; 4],
         }
     }
 

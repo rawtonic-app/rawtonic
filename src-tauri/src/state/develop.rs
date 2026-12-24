@@ -138,6 +138,8 @@ pub struct DevelopSession {
     pub(crate) reusable_previews: Mutex<crate::preview_cache::PreviewBaseCache>,
     /// Noise statistics shared by all native regions of one preview base.
     pub(crate) region_noise: Mutex<Option<crate::editor_preview::RegionNoise>>,
+    /// The pan margin still to be drawn around the settled region on screen.
+    pub(crate) region_margin: Mutex<Option<crate::editor_preview::RegionMarginJob>>,
     /// Tone version 29's Whites/Blacks anchors of the open photograph:
     /// its downsampled export source and the anchors per recipe state
     /// (`editor_preview::ensure_preview_tone_proxy`), shared by the fit
@@ -202,6 +204,7 @@ impl Default for DevelopSession {
             cached_preview: Mutex::new(None),
             reusable_previews: Mutex::new(Default::default()),
             region_noise: Mutex::new(None),
+            region_margin: Mutex::new(None),
             tone_proxy_cache: Mutex::new(None),
             tone_measures: Mutex::default(),
             gpu_image_cache: Mutex::new(None),

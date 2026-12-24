@@ -3177,6 +3177,7 @@ pub fn build_single_mask_adjustments(
         color_noise_measurement: all.color_noise_measurement.clone(),
         photo_placement: all.photo_placement,
         flare_samples: all.flare_samples.clone(),
+        region_frame: all.region_frame,
         drag_effects: all.drag_effects,
         layer_opacity: all.layer_opacity.as_ref().map(|opacity| {
             let mut single = [1.0; crate::image_processing::MAX_MASKS];

@@ -9324,6 +9324,7 @@ fn a_kept_window_serves_only_its_own_region() {
         photo: (1, placement),
         roi: rect(1000, 800, 2000, 1500),
         window: rect(352, 160, 3296, 2784),
+        settled: false,
     };
     let smaller = SourceRegion {
         window: rect(480, 288, 3040, 2528),
@@ -9355,6 +9356,379 @@ fn a_kept_window_serves_only_its_own_region() {
         ..smaller
     };
     assert!(!kept.serves(&other_photo) && !kept.serves(&reduced));
+}
+
+/// SCOPE100: only a GPU that works in more than 8 GB of the system's memory
+/// keeps a region; 8 GB, a discrete GPU and an unknown memory (0) stay as
+/// they were, and the most kept is the previews' limit.
+#[test]
+fn regions_are_kept_only_with_memory_to_spare() {
+    assert_eq!(region_room(0), None);
+    assert_eq!(region_room(8 << 30), None);
+    for memory in [16u64 << 30, 24 << 30, 64 << 30] {
+        assert_eq!(region_room(memory), Some(blur_cache_room(memory)));
+    }
+    assert!(region_room(16 << 30) < region_room(24 << 30));
+}
+
+/// SCOPE100: Clarity crossing 0 reads less far around a region. That frame
+/// draws from the kept window, and the settled region's fields and tiles are
+/// still there when Clarity leaves 0 again; a margin of the frame before is
+/// never finished over the newer one.
+#[test]
+#[ignore = "requires a native GPU; a settled region across edits"]
+fn a_settled_region_survives_clarity_at_zero_and_drops_an_old_margin() {
+    use crate::image_processing::RegionFrame;
+    let context = context();
+    let (width, height) = (2400, 1800);
+    let photo = ramped_chroma_noise_frame(width, height);
+    let frame = Roi {
+        x: 500,
+        y: 400,
+        width: 1000,
+        height: 750,
+    };
+    let visible = Roi {
+        x: 600,
+        y: 475,
+        width: 800,
+        height: 600,
+    };
+    set_shared_memory(24 << 30);
+    let slot = ProcessorSlot::new(None);
+    let cache = Mutex::new(None);
+    let render = |clarity: i32, roi: Roi, margin: Option<bool>| {
+        let mut json = json!({"sharpness": 40, "clarity": clarity});
+        for entry in rawtonic_engine::recipe_versions::new_edit_versions(true) {
+            json[entry.key] = entry.current.into();
+        }
+        let mut adjustments = get_all_adjustments_from_json(&json, true, Some(1));
+        adjustments.photo_placement = Some(crate::image_processing::PhotoPlacement {
+            photo_width: width,
+            photo_height: height,
+            x: 0,
+            y: 0,
+        });
+        adjustments.region_frame = margin.map(|margin| RegionFrame {
+            x: frame.x,
+            y: frame.y,
+            width: frame.width,
+            height: frame.height,
+            margin,
+        });
+        process_and_get_dynamic_image_inner(
+            &context,
+            &slot,
+            &cache,
+            RenderSource::Image {
+                image: &photo,
+                transform_hash: 1,
+            },
+            RenderRequest {
+                adjustments,
+                mask_bitmaps: &[],
+                lut: None,
+                roi: Some(roi),
+            },
+            "apply_adjustments",
+            RenderOutputPrecision::EightBit,
+            true,
+            None,
+            None,
+            ReadbackShader::Export,
+        )
+        .map(|_| ())
+    };
+    let settled = || {
+        let guard = slot.lock().unwrap();
+        let kept = guard.as_ref().unwrap().processor.blur_cache.lock().unwrap();
+        let of = |cache: &BlurCache| {
+            (cache.role == CacheRole::Settled).then(|| {
+                (
+                    cache.input.clone(),
+                    cache.clarity_field.is_some(),
+                    cache.bytes,
+                )
+            })
+        };
+        of(&kept)
+            .or_else(|| kept.other.as_deref().and_then(of))
+            .expect("the settled region's cache")
+    };
+    render(40, visible, Some(false)).unwrap();
+    let before = settled();
+    assert!(before.1 && before.2 > 0);
+    // The drag's frame over 0, then the settled one there and back.
+    render(0, visible, None).unwrap();
+    // It may add its own detail stage, never take the settled frame's.
+    let drag = settled();
+    assert!(
+        drag.0 == before.0 && drag.1 && drag.2 >= before.2,
+        "a drag's frame at 0 takes nothing: {} then {}",
+        before.2,
+        drag.2
+    );
+    render(0, visible, Some(false)).unwrap();
+    assert!(settled().0 == before.0, "the same source at 0");
+    render(40, visible, Some(false)).unwrap();
+    let after = settled();
+    assert!(after.0 == before.0 && after.1, "the source and its field");
+
+    // No window here: what a shown frame leaves behind.
+    let margin_begins = || {
+        let guard = slot.lock().unwrap();
+        let processor = &guard.as_ref().unwrap().processor;
+        let targets = processor.display_targets.lock().unwrap().clone().unwrap();
+        *processor.region_margin.lock().unwrap() = Some(RegionMargin {
+            serial: 0,
+            frame,
+            targets,
+        });
+    };
+    let piece = region_margin_pieces(frame, visible, 256)[0];
+    margin_begins();
+    render(40, piece, Some(true)).unwrap();
+    render(-20, visible, None).unwrap();
+    let error = render(40, piece, Some(true)).unwrap_err();
+    assert!(is_superseded(&error), "{error}");
+    let shown = show_region_margin(&context, &slot, "photo", None);
+    assert_eq!(shown, Ok(false));
+    set_shared_memory(0);
+}
+
+/// SCOPE100: a region drawn in two steps, its visible part and then the pan
+/// margin around it in pieces, is byte for byte the region drawn as one, as
+/// it is on screen today (small tiles), with the wide blurs, the noise
+/// reductions, grain and a mask. Its source, fields and tiles stay within
+/// the one limit throughout.
+#[test]
+#[ignore = "requires a native GPU; a region and its margin vs one render"]
+fn a_region_and_its_margin_are_one_render_byte_for_byte() {
+    use crate::image_processing::RegionFrame;
+    let context = context();
+    let (width, height) = (3600, 2700);
+    let photo = ramped_chroma_noise_frame(width, height);
+    let frame = Roi {
+        x: 303,
+        y: 210,
+        width: 2801,
+        height: 2121,
+    };
+    let visible = Roi {
+        x: 583,
+        y: 422,
+        width: 2241,
+        height: 1697,
+    };
+    let base = json!({
+        "sharpness": 40, "colorNoiseReduction": 25, "lumaNoiseReduction": 15
+    });
+    let recipes = [
+        ("clarity", json!({"clarity": 60})),
+        ("clarity down", json!({"clarity": -60})),
+        ("dehaze", json!({"dehaze": 50, "dehazeVersion": 6})),
+        (
+            "tones",
+            json!({"exposure": 0.6, "highlights": -100, "shadows": 100, "whites": 30, "blacks": -20}),
+        ),
+        ("structure", json!({"structure": 60})),
+        (
+            "glow",
+            json!({"glowAmount": 60, "grainAmount": 40, "vignetteAmount": -40}),
+        ),
+        (
+            "mask",
+            local_profile(json!({"exposure": 1.0, "clarity": 50, "shadows": 60})),
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (name, own) in recipes {
+        let mut json = json!({});
+        for entry in rawtonic_engine::recipe_versions::new_edit_versions(true) {
+            json[entry.key] = entry.current.into();
+        }
+        for (key, value) in base.as_object().unwrap() {
+            json[key] = value.clone();
+        }
+        for (key, value) in own.as_object().unwrap() {
+            json[key] = value.clone();
+        }
+        // One session per recipe: nothing kept may hide a difference.
+        set_shared_memory(24 << 30);
+        set_short_submissions(true);
+        let slot = ProcessorSlot::new(None);
+        let cache = Mutex::new(None);
+        let mut recipe = get_all_adjustments_from_json(&json, true, Some(1));
+        recipe.color_noise_measurement =
+            measure_color_noise(&context, &slot, &photo, &recipe, "test")
+                .unwrap()
+                .map(Box::new);
+        let measured = {
+            let guard = slot.lock().unwrap();
+            crate::tone_proxy::needs_proxy(&recipe.uniforms).then(|| {
+                guard
+                    .as_ref()
+                    .unwrap()
+                    .processor
+                    .measure_tone_proxy_on_cpu_image(&photo, &recipe, false)
+                    .unwrap()
+            })
+        };
+        if let Some(measures) = measured {
+            recipe.uniforms.set_tone_proxy(measures);
+        }
+        recipe.photo_placement = Some(crate::image_processing::PhotoPlacement {
+            photo_width: width,
+            photo_height: height,
+            x: 0,
+            y: 0,
+        });
+        let masks: Vec<Arc<MaskBitmap>> = if name == "mask" {
+            let ramp: Vec<f32> = (0..width * height)
+                .map(|i| (i % width) as f32 / width as f32)
+                .collect();
+            vec![Arc::new(MaskBitmap::from_coverage(width, height, &ramp))]
+        } else {
+            Vec::new()
+        };
+        let render = |roi: Roi, part: Option<bool>| {
+            let mut adjustments = recipe.clone();
+            adjustments.region_frame = part.map(|margin| RegionFrame {
+                x: frame.x,
+                y: frame.y,
+                width: frame.width,
+                height: frame.height,
+                margin,
+            });
+            process_and_get_dynamic_image_inner(
+                &context,
+                &slot,
+                &cache,
+                RenderSource::Image {
+                    image: &photo,
+                    transform_hash: 1,
+                },
+                RenderRequest {
+                    adjustments,
+                    mask_bitmaps: &masks,
+                    lut: None,
+                    roi: Some(roi),
+                },
+                "apply_adjustments",
+                RenderOutputPrecision::EightBit,
+                true,
+                None,
+                None,
+                ReadbackShader::Export,
+            )
+            .unwrap();
+            let guard = slot.lock().unwrap();
+            let processor = &guard.as_ref().unwrap().processor;
+            if part.is_some() {
+                let kept = processor.blur_cache.lock().unwrap();
+                let whole =
+                    kept.with_input() + kept.other.as_ref().map_or(0, |other| other.with_input());
+                assert!(whole <= region_room(24 << 30).unwrap(), "{name}: {whole}");
+            }
+            let targets = processor.display_targets.lock().unwrap().clone().unwrap();
+            assert_eq!((targets.width, targets.height), (frame.width, frame.height));
+            // No window here: what a shown frame leaves behind.
+            if part == Some(false) {
+                *processor.region_margin.lock().unwrap() = Some(RegionMargin {
+                    serial: 0,
+                    frame,
+                    targets: Arc::clone(&targets),
+                });
+            }
+            [&targets.working_texture, &targets.analytics_texture].map(|texture| {
+                let pixels = read_texture_data_roi(
+                    &context.device,
+                    &context.queue,
+                    texture,
+                    wgpu::Origin3d::ZERO,
+                    texture.size(),
+                    4,
+                )
+                .unwrap();
+                image::RgbaImage::from_raw(frame.width, frame.height, pixels).unwrap()
+            })
+        };
+        // As main draws it: one region, small tiles, nothing kept.
+        set_shared_memory(8 << 30);
+        *slot.lock().unwrap() = None;
+        let ready = |roi, part| {
+            render(roi, part);
+            let guard = slot.lock().unwrap();
+            let processor = &guard.as_ref().unwrap().processor;
+            assert!(
+                processor
+                    .wait_for_display_variant(preview_features(&recipe))
+                    .is_some(),
+                "{name}: the recipe's own variant"
+            );
+            processor
+                .force_full_display_render
+                .store(true, Ordering::Relaxed);
+        };
+        ready(frame, None);
+        let today = render(frame, None);
+        set_shared_memory(24 << 30);
+        *slot.lock().unwrap() = None;
+        *cache.lock().unwrap() = None;
+        ready(visible, Some(false));
+        render(visible, Some(false));
+        let pieces = region_margin_pieces(frame, visible, 256);
+        let area: u64 = pieces
+            .iter()
+            .map(|p| u64::from(p.width) * u64::from(p.height))
+            .sum();
+        assert_eq!(
+            area + u64::from(visible.width) * u64::from(visible.height),
+            u64::from(frame.width) * u64::from(frame.height)
+        );
+        let mut steps = None;
+        for piece in pieces {
+            steps = Some(render(piece, Some(true)));
+        }
+        for (what, (one, two)) in ["picture", "analytics"]
+            .iter()
+            .zip(today.iter().zip(steps.as_ref().unwrap()))
+        {
+            let mut differing = 0u32;
+            let (mut most, mut visible_part, mut near_seam) = (0u8, 0u32, 0u32);
+            let mut first = None;
+            for (x, y, a) in one.enumerate_pixels() {
+                let b = two.get_pixel(x, y);
+                if a == b {
+                    continue;
+                }
+                differing += 1;
+                first.get_or_insert((x, y));
+                most = most.max((0..4).map(|c| a.0[c].abs_diff(b.0[c])).max().unwrap());
+                let (px, py) = (x + frame.x, y + frame.y);
+                let inside = |v: Roi| {
+                    (v.x..v.x + v.width).contains(&px) && (v.y..v.y + v.height).contains(&py)
+                };
+                visible_part += u32::from(inside(visible));
+                let seam = |v: u32, edge: u32| v.abs_diff(edge) <= 2;
+                near_seam += u32::from(
+                    seam(px, visible.x)
+                        || seam(px, visible.x + visible.width)
+                        || seam(py, visible.y)
+                        || seam(py, visible.y + visible.height),
+                );
+            }
+            eprintln!(
+                "{name} {what}: {differing} differ, most {most}, visible {visible_part}, near a seam {near_seam}, first {first:?}"
+            );
+            if differing > 0 {
+                failures.push(format!("{name} {what}"));
+            }
+        }
+    }
+    set_shared_memory(0);
+    set_short_submissions(false);
+    assert!(failures.is_empty(), "{failures:?}");
 }
 
 #[test]
@@ -9840,6 +10214,12 @@ fn display_color_sample_uses_developed_output_and_clamps_edges() {
             width: 20,
             height: 17,
         },
+        texture: Roi {
+            x: 0,
+            y: 0,
+            width: 20,
+            height: 17,
+        },
     });
     let sample = |path, load, render, x, y| {
         processor
@@ -9970,6 +10350,7 @@ fn display_patch_matches_the_colour_picker_sample() {
                 render_generation: 2,
             },
             roi,
+            texture: roi,
         });
     };
     set_roi(Roi {
@@ -22201,6 +22582,7 @@ fn display_at_own_size_shows_whole_texels_between_device_pixels() {
             region: [0.0; 4],
             box_rect: [0.0; 4],
             split,
+            region_shown: [0.0; 4],
         };
         let uniforms = create_buffer_init(
             device,
@@ -22383,6 +22765,7 @@ fn display_split_shows_the_before_left_of_the_divider() {
             region: [0.0; 4],
             box_rect: [0.0; 4],
             split,
+            region_shown: [0.0; 4],
         };
         let uniforms = create_buffer_init(
             device,

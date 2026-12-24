@@ -300,15 +300,19 @@ struct SourceRegion {
     /// What is rendered, and the pixels uploaded for it (`placed_window`).
     roi: Roi,
     window: Roi,
+    /// A settled frame's with its pan margin (`region_frame`), kept beside a
+    /// drag's.
+    settled: bool,
 }
 
 impl SourceRegion {
-    /// Whether this window renders the region `wanted` too: the same region,
-    /// and every pixel it needs around it. Never another region: a pan makes
-    /// its own window and leaves none of the one before behind.
+    /// Whether this window renders the region `wanted` too: it holds every
+    /// pixel needed, for the same region or for a drag over a settled one.
+    /// Never another settled region: a pan makes its own window and leaves
+    /// none of the one before behind.
     fn serves(&self, wanted: &Self) -> bool {
         self.photo == wanted.photo
-            && self.roi == wanted.roi
+            && (self.roi == wanted.roi || (self.settled && !wanted.settled))
             && intersect_roi(self.window, wanted.window) == Some(wanted.window)
     }
 }
@@ -2570,6 +2574,8 @@ pub struct DisplayTransform {
     /// Before/after split: x 1 while it shows, y the divider's screen coordinate
     /// (device pixels, the unit of `rect`), z 1 for top/bottom. Set by `render`.
     pub split: [f32; 4],
+    /// Native region: the part of its texture that is rendered (x, y, w, h).
+    pub region_shown: [f32; 4],
 }
 
 /// Where the webview places the image: `rect` for normal frames (crop and
@@ -3224,6 +3230,7 @@ impl WgpuDisplay {
                 region: [0.0; 4],
                 box_rect: [0.0; 4],
                 split: [0.0; 4],
+                region_shown: [0.0; 4],
             },
             geometry: DisplayGeometry {
                 rect: [0.0, 0.0, 100.0, 100.0],
@@ -5261,6 +5268,18 @@ struct DisplayFrame {
     /// Full photo dimensions when the texture holds only `roi`.
     region: Option<(u32, u32)>,
     roi: Roi,
+    /// The first photo pixel of the texture and its size: `roi` and, until
+    /// it is drawn, the pan margin around it.
+    texture: Roi,
+}
+
+/// The settled region shown whose pan margin may still be drawn into its
+/// working texture; gone with the next display frame.
+struct RegionMargin {
+    /// `WgpuDisplay::frame_serial` of its frame.
+    serial: u64,
+    frame: Roi,
+    targets: Arc<DisplayTargets>,
 }
 
 pub fn preview_sample_roi(width: u32, height: u32, x: f64, y: f64) -> Option<Roi> {
@@ -5616,6 +5635,7 @@ pub struct GpuProcessor {
     scope_reducer: std::sync::OnceLock<scope_reduce::Reducer>,
     analytics_readback: std::sync::OnceLock<LatestJobSender<AnalyticsReadbackJob>>,
     display_frame: Mutex<Option<DisplayFrame>>,
+    region_margin: Mutex<Option<RegionMargin>>,
     display_render_state: Mutex<Option<DisplayRenderState>>,
     #[cfg(test)]
     force_full_display_render: std::sync::atomic::AtomicBool,
@@ -6446,8 +6466,31 @@ struct BlurCache {
     bytes: usize,
     /// The pixels of `input`.
     pixels: u64,
+    /// What `input` is a source of.
+    role: CacheRole,
+    /// Counts the renders, to tell the tiles of the current one.
+    render: u64,
     /// The cache of the input before, where both fit (`turn_to`).
     other: Option<Box<BlurCache>>,
+}
+
+/// What a blur cache's input shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum CacheRole {
+    /// A whole preview, or a region where none is kept (`regions_kept`).
+    #[default]
+    Whole,
+    /// A drag's frame over a region.
+    Drag,
+    /// A settled region with its pan margin.
+    Settled,
+}
+
+/// The memory the caches of a preview and its drag frames share.
+#[derive(Clone, Copy)]
+struct BlurRoom {
+    bytes: usize,
+    role: CacheRole,
 }
 
 /// With the luminance noise reduction's three blur levels and the detail
@@ -6506,6 +6549,18 @@ pub fn set_shared_memory(bytes: u64) {
     SHARED_MEMORY.store(bytes, std::sync::atomic::Ordering::Release);
 }
 
+/// Whether a settled region keeps what it is drawn from between edits: the
+/// GPU works in the system's memory and has some to spare.
+pub fn regions_kept() -> bool {
+    region_room(SHARED_MEMORY.load(std::sync::atomic::Ordering::Acquire)).is_some()
+}
+
+/// The most a settled region's source, fields and tiles and its drag's may
+/// take together; `None` with 8 GB, a discrete GPU or a memory not known.
+fn region_room(shared_memory: u64) -> Option<usize> {
+    Some(blur_cache_room(shared_memory)).filter(|&room| room > BLUR_CACHE_BYTES)
+}
+
 impl BlurCache {
     /// Makes this the cache of `input` (`pixels` large). A drag in a large
     /// window renders a smaller copy of the preview (drag_size.rs in the
@@ -6513,18 +6568,44 @@ impl BlurCache {
     /// the preview's, or the frame after each press and release would build
     /// all of it again (up to four frames' time, SLIDEFAST2). Only while both
     /// stay within `room` together.
-    fn turn_to(&mut self, input: &wgpu::TextureView, pixels: u64, room: usize) {
+    fn turn_to(&mut self, input: &wgpu::TextureView, pixels: u64, room: BlurRoom) {
         if self.input.as_ref() == Some(input) {
             return;
         }
         let mut before = std::mem::take(self);
-        let other = before.other.take();
+        let render = before.render;
+        let mut other = before.other.take();
+        if room.role != CacheRole::Whole || before.role != CacheRole::Whole {
+            let found = other
+                .as_ref()
+                .is_some_and(|kept| kept.input.as_ref() == Some(input));
+            let partner = match room.role {
+                CacheRole::Whole => None,
+                CacheRole::Drag => [Some(Box::new(before)), other.take_if(|_| !found)]
+                    .into_iter()
+                    .flatten()
+                    .find(|cache| cache.role == CacheRole::Settled),
+                CacheRole::Settled => {
+                    Some(Box::new(before)).filter(|cache| found && cache.role == CacheRole::Drag)
+                }
+            };
+            if found {
+                *self = *other.expect("found above");
+            }
+            self.input = Some(input.clone());
+            self.pixels = pixels;
+            self.role = room.role;
+            self.render = render;
+            self.other = partner;
+            return;
+        }
         if let Some(kept) = other.filter(|kept| kept.input.as_ref() == Some(input)) {
             *self = *kept;
         }
         self.input = Some(input.clone());
         self.pixels = pixels;
-        if before.input.is_some() && fit_together(before.size(), before.pixels, pixels, room) {
+        if before.input.is_some() && fit_together(before.size(), before.pixels, pixels, room.bytes)
+        {
             self.other = Some(Box::new(before));
         }
     }
@@ -6544,12 +6625,60 @@ impl BlurCache {
             + self.bytes
     }
 
+    /// All it holds with its input (Rgba16Float).
+    fn with_input(&self) -> usize {
+        self.size() + self.pixels as usize * 8
+    }
+
+    /// What the tiles of a region may take of `room` beside the fields and
+    /// the source. A drag's frame leaves the settled region all it keeps; a
+    /// piece of the pan margin (`piece`: its own textures, freed with it)
+    /// leaves the drag's set too, so that a drag beginning meanwhile finds it.
+    fn region_tile_budget(&self, room: usize, piece: Option<usize>) -> usize {
+        let other = match self.role {
+            CacheRole::Settled if piece.is_none() => 0,
+            _ => self.other.as_ref().map_or(0, |other| other.with_input()),
+        };
+        room.saturating_sub(self.with_input() - self.bytes)
+            .saturating_sub(other + piece.unwrap_or(0))
+    }
+
+    /// Frees kept tiles until they fit `budget`, the smallest that do first;
+    /// never one the current render has used.
+    fn free_tiles(&mut self, budget: usize) {
+        while self.bytes > budget {
+            let over = self.bytes - budget;
+            let free = |tile: &&(usize, usize)| tile.1 >= over;
+            let sizes: Vec<(usize, usize)> = self
+                .tiles
+                .iter()
+                .enumerate()
+                .filter(|(_, tile)| tile.render != self.render)
+                .map(|(index, tile)| (index, tile.bytes))
+                .collect();
+            let Some(&(index, bytes)) = sizes
+                .iter()
+                .filter(free)
+                .min_by_key(|tile| tile.1)
+                .or_else(|| sizes.iter().max_by_key(|tile| tile.1))
+            else {
+                return;
+            };
+            self.tiles.remove(index);
+            self.bytes -= bytes;
+        }
+    }
+
     /// Lets the other input's cache go once both take more than `room`: this
     /// one grows with the effects of the frames drawn since `turn_to`.
     fn keep_within(&mut self, room: usize) {
-        if let Some(other) = &self.other
-            && self.size() + other.size() > room
-        {
+        let both = |other: &BlurCache| match self.role {
+            CacheRole::Whole => self.size() + other.size() > room,
+            // The settled region goes before its drag's.
+            CacheRole::Drag => false,
+            CacheRole::Settled => self.with_input() + other.with_input() > room,
+        };
+        if self.other.as_ref().is_some_and(|other| both(other)) {
             self.other = None;
         }
     }
@@ -6599,6 +6728,8 @@ struct BlurTile {
     /// The detail stage of this tile and the settings it was computed with.
     detail: Option<(DetailKey, wgpu::TextureView)>,
     bytes: usize,
+    /// The render that used it last (`BlurCache::render`).
+    render: u64,
 }
 
 /// Without a field, distinguish grid colour from the full blur used by
@@ -10805,6 +10936,7 @@ impl GpuProcessor {
             scope_reducer: std::sync::OnceLock::new(),
             analytics_readback: std::sync::OnceLock::new(),
             display_frame: Mutex::new(None),
+            region_margin: Mutex::new(None),
             display_render_state: Mutex::new(None),
             #[cfg(test)]
             force_full_display_render: std::sync::atomic::AtomicBool::new(false),
@@ -11567,7 +11699,7 @@ impl GpuProcessor {
     ) -> Result<Option<DisplayPatch>, String> {
         // Hold neither lock during the readback: the next frame may be bound
         // meanwhile (the targets stay alive through the Arc).
-        let (targets, frame_roi, region) = {
+        let (targets, frame_roi, region, texture) = {
             let frame = self
                 .display_frame
                 .lock()
@@ -11588,15 +11720,15 @@ impl GpuProcessor {
             // A different-size render may already have replaced the targets
             // before it binds the next frame.
             if frame.region.is_some()
-                && (frame.roi.width, frame.roi.height) != (targets.width, targets.height)
+                && (frame.texture.width, frame.texture.height) != (targets.width, targets.height)
             {
                 return Ok(None);
             }
-            (Arc::clone(targets), frame.roi, frame.region)
+            (Arc::clone(targets), frame.roi, frame.region, frame.texture)
         };
         let (width, height) = region.unwrap_or((targets.width, targets.height));
         let origin = if region.is_some() {
-            (frame_roi.x, frame_roi.y)
+            (texture.x, texture.y)
         } else {
             (0, 0)
         };
@@ -11678,8 +11810,19 @@ impl GpuProcessor {
     /// The size of a render's tiles: [`EXPORT_TILE_SIZE`] on processors for
     /// exports when the blurs have their whole radius at tile seams (the
     /// bytes do not depend on the tiles then), else [`TILE_SIZE`].
-    fn render_tile_size(&self, adjustments: &crate::image_processing::PreparedAdjustments) -> u32 {
-        if self.small_export_tiles && adjustments.whole_blur_radius {
+    fn render_tile_size(
+        &self,
+        adjustments: &crate::image_processing::PreparedAdjustments,
+        display: bool,
+    ) -> u32 {
+        // A kept region's tiles: large ones hold less overlap. The driver
+        // that needs short submissions (`short_submissions`) is Windows'.
+        let kept = cfg!(target_os = "macos")
+            && display
+            && adjustments.photo_placement.is_some()
+            && region_room(self.shared_memory).is_some()
+            && adjustments.region_frame.is_none_or(|f| !f.margin);
+        if self.small_export_tiles && adjustments.whole_blur_radius && !kept {
             EXPORT_TILE_SIZE
         } else {
             TILE_SIZE
@@ -13745,7 +13888,7 @@ impl GpuProcessor {
             request.adjustments.uniforms.global.has_lut = 0;
         }
         set_anchor_v23_segments(&mut request.adjustments.uniforms);
-        let tile_size = self.render_tile_size(&request.adjustments);
+        let tile_size = self.render_tile_size(&request.adjustments, output_to_display);
         if chroma.is_none() {
             // No chroma pyramid: the cross-bilateral colour noise reduction.
             request.adjustments.uniforms.global.color_noise[0] = 0.0;
@@ -13852,11 +13995,25 @@ impl GpuProcessor {
         };
         let blur_pixels = u64::from(window.width) * u64::from(window.height);
         // A region leaves the caches of whole previews behind.
-        let blur_room = if request.adjustments.photo_placement.is_none() {
-            blur_cache_room(self.shared_memory)
-        } else {
-            0
+        let region_kept = region_room(self.shared_memory)
+            .filter(|_| output_to_display && request.adjustments.photo_placement.is_some());
+        let blur_room = BlurRoom {
+            bytes: match region_kept {
+                Some(room) => room,
+                None if request.adjustments.photo_placement.is_none() => {
+                    blur_cache_room(self.shared_memory)
+                }
+                None => 0,
+            },
+            role: match (region_kept, request.adjustments.region_frame) {
+                (None, _) => CacheRole::Whole,
+                (Some(_), None) => CacheRole::Drag,
+                (Some(_), Some(_)) => CacheRole::Settled,
+            },
         };
+        if region_kept.is_some() {
+            blur_cache.lock().unwrap_or_else(|e| e.into_inner()).render += 1;
+        }
 
         #[cfg(test)]
         let force_full_preparation = self
@@ -14048,6 +14205,12 @@ impl GpuProcessor {
         });
         let out_width = bounds.width;
         let out_height = bounds.height;
+        // A part of a region dithers as one render of the whole region.
+        let region_frame = request.adjustments.region_frame;
+        let dither_origin = region_frame.map_or((bounds.x, bounds.y), |f| (f.x, f.y));
+        // A piece of a pan margin leaves the kept tiles and the state of the
+        // frame it belongs to as they are.
+        let margin_piece = region_frame.is_some_and(|f| f.margin);
         // Taken before any work so that a failed frame never leaves a state
         // describing pixels the working texture no longer holds.
         let previous_display_state = if output_to_display {
@@ -14131,7 +14294,7 @@ impl GpuProcessor {
         let dirty: Option<Vec<Roi>> = match (&previous_display_state, &display_state, &mask_update)
         {
             (Some(previous), Some(current), MaskTextureUpdate::Reused(changed))
-                if previous.matches(current) =>
+                if !margin_piece && previous.matches(current) =>
             {
                 Some(
                     changed
@@ -14881,6 +15044,12 @@ impl GpuProcessor {
         } else {
             None
         };
+        // The most of a tile a render's own blur textures cover.
+        let blur_span = if margin_piece {
+            (tile_size.min(bounds.width), tile_size.min(bounds.height))
+        } else {
+            (tile_size, tile_size)
+        };
         // The tonal blur before that pass replaces its alpha, as large as a
         // tile's input region.
         let mut tonal_target: Option<wgpu::TextureView> = None;
@@ -14927,23 +15096,26 @@ impl GpuProcessor {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .field_bytes = field_bytes;
+        let kept_tiles = |cache: &BlurCache, piece: Option<usize>| match region_kept {
+            Some(room) => cache.region_tile_budget(room, piece),
+            None => cache.tile_budget(blur_budget),
+        };
         // Display frames cache the detail stage with the blurs when every tile
         // of the frame fits the cache budget together, the fields' room taken
         // off first: a tile cached beside a field the budget never saw was
         // memory above it (TEXMEM1).
-        let detail_fits = display_cache_bytes(
-            width,
-            height,
-            tile_size,
-            TILE_OVERLAP,
-            blur_requirements
-                .iter()
-                .filter(|&&required| required)
-                .count(),
-        ) <= blur_cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .tile_budget(blur_budget);
+        let detail_fits =
+            display_cache_bytes(
+                width,
+                height,
+                tile_size,
+                TILE_OVERLAP,
+                blur_requirements
+                    .iter()
+                    .filter(|&&required| required)
+                    .count(),
+            ) <= kept_tiles(&blur_cache.lock().unwrap_or_else(|e| e.into_inner()), None)
+                && !margin_piece;
         for tile_y in start_tile_y..end_tile_y {
             for tile_x in start_tile_x..end_tile_x {
                 let x_start_unclamped = tile_x * tile_size;
@@ -15065,8 +15237,18 @@ impl GpuProcessor {
                             large: LargeBlur::Full,
                             detail: None,
                             bytes: 0,
+                            render: 0,
                         }
                     };
+                if margin_piece {
+                    // Its own blurs, freed with it, count too.
+                    let blurs = blur_requirements.iter().filter(|&&wanted| wanted).count()
+                        + usize::from(shadows_region.is_some())
+                        + usize::from(clarity_field.is_some() && large_colour);
+                    let own = input_width as usize * input_height as usize * 8 * blurs;
+                    let budget = kept_tiles(&cache, Some(own));
+                    cache.free_tiles(budget);
+                }
                 let mut run_blur = |index: usize, base_radius: f32| -> Option<wgpu::TextureView> {
                     if !blur_requirements[index] {
                         return None;
@@ -15128,8 +15310,8 @@ impl GpuProcessor {
                                     .create_texture(&wgpu::TextureDescriptor {
                                         label: Some("Large blur colour"),
                                         size: wgpu::Extent3d {
-                                            width: (tile_size + 2 * TILE_OVERLAP).min(width),
-                                            height: (tile_size + 2 * TILE_OVERLAP).min(height),
+                                            width: (blur_span.0 + 2 * TILE_OVERLAP).min(width),
+                                            height: (blur_span.1 + 2 * TILE_OVERLAP).min(height),
                                             depth_or_array_layers: 1,
                                         },
                                         mip_level_count: 1,
@@ -15152,8 +15334,8 @@ impl GpuProcessor {
                                     .create_texture(&wgpu::TextureDescriptor {
                                         label: Some("Tonal blur before the Shadows level"),
                                         size: wgpu::Extent3d {
-                                            width: (tile_size + 2 * TILE_OVERLAP).min(width),
-                                            height: (tile_size + 2 * TILE_OVERLAP).min(height),
+                                            width: (blur_span.0 + 2 * TILE_OVERLAP).min(width),
+                                            height: (blur_span.1 + 2 * TILE_OVERLAP).min(height),
                                             depth_or_array_layers: 1,
                                         },
                                         mip_level_count: 1,
@@ -15371,7 +15553,7 @@ impl GpuProcessor {
                             } else {
                                 detail_bytes
                             }
-                            <= cache.tile_budget(blur_budget))
+                            <= kept_tiles(&cache, None))
                     .then(|| self.detail_pipeline_slot(detail_slot_of(adjustments)))
                     .flatten()
                 });
@@ -15417,18 +15599,29 @@ impl GpuProcessor {
                 // The fields take their room first (`tile_budget`): a tile
                 // kept beside them was drawn from memory the budget counts
                 // (TEXMEM1).
-                let budget = cache.tile_budget(blur_budget);
-                while cache.bytes + tile.bytes > budget {
+                let budget = kept_tiles(&cache, None);
+                if region_kept.is_some() {
+                    // Never a tile of this frame for another of it: each
+                    // would push out the one the next frame needs first.
+                    tile.render = cache.render;
+                    cache.free_tiles(budget.saturating_sub(tile.bytes));
+                }
+                while region_kept.is_none() && cache.bytes + tile.bytes > budget {
                     let Some(oldest) = cache.tiles.pop_back() else {
                         break;
                     };
                     cache.bytes -= oldest.bytes;
                 }
-                if retain_intermediates && tile.bytes > 0 && tile.bytes <= budget {
+                if retain_intermediates
+                    && !margin_piece
+                    && tile.bytes > 0
+                    && tile.bytes <= budget
+                    && (region_kept.is_none() || cache.bytes + tile.bytes <= budget)
+                {
                     cache.bytes += tile.bytes;
                     cache.tiles.push_front(tile);
                 }
-                cache.keep_within(blur_room);
+                cache.keep_within(blur_room.bytes);
                 drop(cache);
 
                 let mut bind_group_entries = vec![
@@ -15890,12 +16083,12 @@ impl GpuProcessor {
                     .map(|region| region[2].div_ceil(8) * region[3].div_ceil(8))
                     .sum();
                 let shift = |read: u32, input_start: u32, bound: u32| {
-                    dither_shift(tile_size, whole_tile_inputs, read, input_start, bound)
+                    dither_shift(whole_tile_inputs, read, input_start, bound)
                 };
                 let mut region_data = vec![[
                     regions.len() as u32,
-                    shift(read_x, input_x_start, bounds.x),
-                    shift(read_y, input_y_start, bounds.y),
+                    shift(read_x, input_x_start, dither_origin.0),
+                    shift(read_y, input_y_start, dither_origin.1),
                     0,
                 ]];
                 region_data.extend_from_slice(&regions);
@@ -16142,7 +16335,11 @@ impl GpuProcessor {
             }
         }
 
-        if let Some(state) = display_state {
+        if let Some(state) = if margin_piece {
+            previous_display_state
+        } else {
+            display_state
+        } {
             *self
                 .display_render_state
                 .lock()
@@ -16649,17 +16846,9 @@ fn render_window_margin(adjustments: &AllAdjustments, width: u32, height: u32) -
 /// have in [`TILE_SIZE`] tiles, along one axis (`bound`: the render's first
 /// pixel). shader.wgsl keys its 8-bit dither on the tile's coordinates, so
 /// renders in smaller tiles ([`EXPORT_TILE_SIZE`]) add this to dither as
-/// in [`TILE_SIZE`] tiles, byte for byte; 0 for [`TILE_SIZE`] tiles.
-fn dither_shift(
-    tile_size: u32,
-    whole_tile_inputs: bool,
-    read: u32,
-    input_start: u32,
-    bound: u32,
-) -> u32 {
-    if tile_size == TILE_SIZE {
-        return 0;
-    }
+/// in [`TILE_SIZE`] tiles, byte for byte; so does a part of a region
+/// (`bound`: the region's first pixel).
+fn dither_shift(whole_tile_inputs: bool, read: u32, input_start: u32, bound: u32) -> u32 {
     // The read start of the TILE_SIZE tile that holds this tile (a divisor
     // of TILE_SIZE, so the whole tile lies in it).
     let tile = read.max(bound) / TILE_SIZE * TILE_SIZE;
@@ -18681,7 +18870,12 @@ fn display_extent(width: u32, height: u32, request: &RenderRequest) -> Roi {
     if request.adjustments.photo_placement.is_some()
         && let Some(roi) = request.roi
     {
-        return roi;
+        return request.adjustments.region_frame.map_or(roi, |f| Roi {
+            x: f.x,
+            y: f.y,
+            width: f.width,
+            height: f.height,
+        });
     }
     Roi {
         x: 0,
@@ -18689,6 +18883,145 @@ fn display_extent(width: u32, height: u32, request: &RenderRequest) -> Roi {
         width,
         height,
     }
+}
+
+/// The pan margin of `frame` around `visible` in pieces of at most `piece`
+/// pixels a side, cut where render tiles meet ([`EXPORT_TILE_SIZE`]).
+pub fn region_margin_pieces(frame: Roi, visible: Roi, piece: u32) -> Vec<Roi> {
+    let (right, bottom) = (frame.x + frame.width, frame.y + frame.height);
+    let (v_right, v_bottom) = (visible.x + visible.width, visible.y + visible.height);
+    let cuts = |from: u32, to: u32| {
+        let mut cuts = vec![from];
+        let mut at = from;
+        while at < to {
+            at = (at + piece)
+                .min((at / EXPORT_TILE_SIZE + 1) * EXPORT_TILE_SIZE)
+                .min(to);
+            cuts.push(at);
+        }
+        cuts
+    };
+    [
+        (frame.x, visible.x, visible.y, v_bottom),
+        (v_right, right, visible.y, v_bottom),
+        (frame.x, right, frame.y, visible.y),
+        (frame.x, right, v_bottom, bottom),
+    ]
+    .into_iter()
+    .flat_map(|(x0, x1, y0, y1)| {
+        let (columns, rows) = (cuts(x0, x1), cuts(y0, y1));
+        rows.windows(2)
+            .flat_map(|y| {
+                let y = [y[0], y[1]];
+                columns
+                    .windows(2)
+                    .map(move |x| Roi {
+                        x: x[0],
+                        y: y[0],
+                        width: x[1] - x[0],
+                        height: y[1] - y[0],
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    })
+    .collect()
+}
+
+/// Shows the pan margin drawn around the settled region on screen, unless
+/// another frame was shown meanwhile. Returns whether it is shown.
+pub fn show_region_margin(
+    context: &GpuContext,
+    processor_slot: &GpuProcessorSlot,
+    path: &str,
+    check: Option<&PreviewCheck>,
+) -> Result<bool, String> {
+    let slot = processor_slot.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(processor) = slot.as_ref().map(|state| &state.processor) else {
+        return Ok(false);
+    };
+    let Some(margin) = processor
+        .region_margin
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+    else {
+        return Ok(false);
+    };
+    let (device, queue) = (&context.device, &context.queue);
+    let mut guard = context.display.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(display) = guard.as_mut().filter(|display| {
+        display.frame_serial == margin.serial && display.shows_frame_of(Some(path))
+    }) else {
+        return Ok(false);
+    };
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("Region margin"),
+    });
+    encoder.copy_texture_to_texture(
+        margin.targets.working_texture.as_image_copy(),
+        margin.targets.output_texture.as_image_copy(),
+        margin.targets.working_texture.size(),
+    );
+    let observed = check
+        .and_then(|check| check.observation(false))
+        .map(|mut observation| {
+            let [width, height] = display.latest_transform.image_size.map(|v| v as u32);
+            observation.region(margin.frame, width, height);
+            let (buffer, pending) = processor
+                .scope_reducer
+                .get_or_init(|| scope_reduce::Reducer::new(device))
+                .encode_counts(
+                    context,
+                    &mut encoder,
+                    &margin.targets.analytics_texture,
+                    context.display_space,
+                    scope_reduce::Mode::Histogram,
+                    false,
+                );
+            (observation, buffer, pending)
+        });
+    gpu_submit::submit_at_once(device, queue, "region margin", 0, Some(encoder.finish()));
+    display.latest_transform.region_shown = [
+        0.0,
+        0.0,
+        margin.frame.width as f32,
+        margin.frame.height as f32,
+    ];
+    queue.write_buffer(
+        &display.transform_buffer,
+        0,
+        bytemuck::bytes_of(&display.latest_transform),
+    );
+    display.render(device, queue);
+    if let Some(frame) = processor
+        .display_frame
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_mut()
+    {
+        frame.roi = margin.frame;
+    }
+    drop(guard);
+    if let Some((observation, buffer, pending)) = observed {
+        let worker = processor.analytics_readback.get_or_init(|| {
+            let device = Arc::clone(&context.device);
+            start_latest_job_worker(move |job| complete_analytics_readback(&device, job))
+        });
+        worker.send(AnalyticsReadbackJob {
+            check: Some(observation),
+            reduced: Some(pending),
+            buffer,
+            width: margin.frame.width,
+            height: margin.frame.height,
+            padded_bytes_per_row: 0,
+            analytics: None,
+            space: context.display_space,
+            proof_space: None,
+            proof_warning: false,
+        });
+    }
+    Ok(true)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -18730,10 +19063,17 @@ fn render_dynamic_image(
             } else {
                 placed_margin(&request.adjustments.uniforms, photo)
             };
+            let frame = request.adjustments.region_frame.map_or(roi, |f| Roi {
+                x: f.x,
+                y: f.y,
+                width: f.width,
+                height: f.height,
+            });
             let wanted = SourceRegion {
                 photo: (*transform_hash, placement),
-                roi,
-                window: placed_window(roi, margin, photo),
+                roi: frame,
+                window: placed_window(frame, margin, photo),
+                settled: request.adjustments.region_frame.is_some(),
             };
             let window = output_to_display
                 .then(|| {
@@ -18858,6 +19198,21 @@ fn render_dynamic_image(
     qa_marks.mark("turn");
     let processor_state = processor_lock.as_ref().unwrap();
     let processor = &processor_state.processor;
+    let region_frame = request.adjustments.region_frame;
+    if output_to_display {
+        let mut margin = processor
+            .region_margin
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if region_frame.is_none_or(|f| !f.margin) {
+            *margin = None;
+        } else if margin
+            .as_ref()
+            .is_none_or(|m| m.frame != display_extent(0, 0, &request))
+        {
+            return Err(FRAME_SUPERSEDED.to_string());
+        }
+    }
 
     // CPU-readback jobs (thumbnails, exports) use a transient input. Otherwise
     // each saved thumbnail forces the next slider frame to re-upload its RAW
@@ -18913,9 +19268,23 @@ fn render_dynamic_image(
     if needs_new_cache {
         let mut old_cache = cache_lock.take();
         let older = old_cache.as_mut().and_then(|old| old.spare.take());
+        let settled = |source: &GpuImageCache| source.region.is_some_and(|r| r.settled);
+        // A settled region's source stays beside its drag's, and nothing of
+        // another place beside a new settled region's.
+        let drag = regions_kept() && source_region.is_some_and(|r| !r.settled);
+        let found = older
+            .as_ref()
+            .is_some_and(|o| o.is_source(&context.device, transform_hash, width, height));
+        let leaves_all = source_region.is_some_and(|r| r.settled) && !found;
         let keep = old_cache
-            .filter(|old| !preuploaded && old.worth_keeping())
+            .filter(|old| {
+                !preuploaded && !leaves_all && (old.worth_keeping() || (drag && settled(old)))
+            })
             .map(Box::new);
+        let (older, keep) = match (older, keep) {
+            (Some(older), _) if drag && !found && settled(&older) => (None, Some(older)),
+            other => other,
+        };
         match older {
             // A drag's draft and its final frame alternate.
             Some(mut older) if older.is_source(&context.device, transform_hash, width, height) => {
@@ -19126,6 +19495,9 @@ fn render_dynamic_image(
             out_h,
         );
     }
+    if region_frame.is_some_and(|f| f.margin) {
+        return Ok(DynamicImage::new_rgba8(0, 0));
+    }
     let analytics_pixels = readback_analytics.then(|| rendered.pop()).flatten();
     let processed_pixels = rendered.remove(0);
     #[cfg(feature = "performance-profiling")]
@@ -19140,11 +19512,12 @@ fn render_dynamic_image(
     let mut async_padded_bpr: u32 = 0;
 
     let mut check = match readback_shader {
-        ReadbackShader::Checked(check) if output_to_display => check.observation(
-            analytics_config
-                .as_ref()
-                .is_some_and(|config| config.crop_edit),
-        ),
+        ReadbackShader::Checked(check) if output_to_display && region_frame.is_none() => check
+            .observation(
+                analytics_config
+                    .as_ref()
+                    .is_some_and(|config| config.crop_edit),
+            ),
         _ => None,
     };
     let mut reduced = None;
@@ -19339,14 +19712,20 @@ fn render_dynamic_image(
             .map(|(texture, _, _)| texture.create_view(&Default::default()));
         display.latest_transform.region = if placed.is_some() {
             [
-                out_x as f32,
-                out_y as f32,
+                target.x as f32,
+                target.y as f32,
                 1.0,
                 if backdrop.is_some() { 1.0 } else { 0.0 },
             ]
         } else {
             [0.0; 4]
         };
+        display.latest_transform.region_shown = [
+            (out_x - target.x) as f32,
+            (out_y - target.y) as f32,
+            out_w as f32,
+            out_h as f32,
+        ];
         display.present_frame_geometry(
             display_identity
                 .as_ref()
@@ -19431,7 +19810,18 @@ fn render_dynamic_image(
                     width: out_w,
                     height: out_h,
                 },
+                texture: target,
             });
+        if region_frame.is_some() {
+            *processor
+                .region_margin
+                .lock()
+                .unwrap_or_else(|error| error.into_inner()) = Some(RegionMargin {
+                serial: display.frame_serial,
+                frame: target,
+                targets: Arc::clone(targets),
+            });
+        }
     }
     drop(display_guard);
 

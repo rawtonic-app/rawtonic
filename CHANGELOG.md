@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixes
+
+- At 100 %, the sharp picture comes back sooner after you let go of a slider. In scripted drags of Exposure, Highlights, Clarity and Luminance noise reduction on one 24-megapixel RAW in a large window on a Mac mini M4 Pro with 24 GB, it took about 0.2 instead of 0.7 seconds. The area just outside the window, which keeps a short pan sharp, follows about half a second later. Until then a pan can show a strip at the edge in the brightness from before the edit. This applies to Apple silicon Macs and computers with integrated graphics and more than 8 GB of memory, and was measured on that Mac only. The preview keeps more in graphics memory at 100 %: up to 0.9 GB with 24 GB of memory. The photos look the same.
+
 ## 0.1.0-beta.6 — 2026-12-23
 
 Raising Shadows works again on Windows PCs with AMD graphics that use Vulkan. In beta.5 it could stop the preview and every export with a "too complex" message. Sliders, letting go of a slider, starting the next one and switching photos are also quicker than in beta.5 in most of the cases we measured on a Mac.
