@@ -5228,7 +5228,7 @@ fn clipping_view_draws_the_clipped_channels_and_leaves_other_renders_alone() {
         roi: None,
     };
     // (display, analytics) of a display frame.
-    let display = |adjustments| {
+    let display_on = |processor: &GpuProcessor, adjustments| {
         processor
             .run(
                 &view,
@@ -5245,32 +5245,37 @@ fn clipping_view_draws_the_clipped_channels_and_leaves_other_renders_alone() {
             read(&processor.test_analytics_texture()),
         )
     };
-    let with_warning = |show_clipping| {
-        let mut adjustments = adjustments(None);
-        adjustments.global.show_clipping = show_clipping;
-        display(adjustments)
-    };
-    let highlights = adjustments(Some("highlights"));
-    assert_eq!(highlights.global.show_clipping, CLIPPING_VIEW_HIGHLIGHTS);
-    let features = preview_features(&highlights);
-    prepare_preview_pipeline(&processor, features);
+    let display = |adjustments| display_on(&processor, adjustments);
     // Until the view's variant is compiled the frame shows that side's
-    // clipping warning.
-    assert!(
-        processor.sharpen_view_pipelines[sharpen_view_features(features)]
-            .get()
-            .is_none()
-    );
-    assert_eq!(
-        display(highlights).0,
-        with_warning(SHOW_CLIPPING_HIGHLIGHTS).0,
-        "a highlights view frame before its variant is ready shows the highlight warning"
-    );
-    assert_eq!(
-        display(adjustments(Some("shadows"))).0,
-        with_warning(SHOW_CLIPPING_SHADOWS).0,
-        "a shadows view frame before its variant is ready shows the shadow warning"
-    );
+    // clipping warning. One variant serves both sides and the first view
+    // frame starts its compile, which can end before the next frame, so this
+    // processor counts it as started and never gets it.
+    {
+        let waiting = GpuProcessor::new(context.clone(), WIDTH, HEIGHT).unwrap();
+        let features = preview_features(&adjustments(Some("highlights")));
+        prepare_preview_pipeline(&waiting, features);
+        waiting.sharpen_view_compilation[sharpen_view_features(features)]
+            .set(())
+            .unwrap();
+        for (side, value, warning) in [
+            (
+                "highlights",
+                CLIPPING_VIEW_HIGHLIGHTS,
+                SHOW_CLIPPING_HIGHLIGHTS,
+            ),
+            ("shadows", CLIPPING_VIEW_SHADOWS, SHOW_CLIPPING_SHADOWS),
+        ] {
+            let shown = adjustments(Some(side));
+            assert_eq!(shown.global.show_clipping, value);
+            let mut warned = adjustments(None);
+            warned.global.show_clipping = warning;
+            assert_eq!(
+                display_on(&waiting, shown).0,
+                display_on(&waiting, warned).0,
+                "a {side} view frame before its variant is ready shows the {side} warning"
+            );
+        }
+    }
     for grain in [false, true] {
         let features = preview_features(&recipe_with(grain, Some("highlights")));
         prepare_preview_pipeline(&processor, features);
