@@ -289,7 +289,7 @@ pub struct GpuImageCache {
     tone_proxy: Option<Box<crate::tone_proxy::ToneProxyCache>>,
     /// The part of a photograph this source holds, when it is the window of
     /// a placed region.
-    region: Option<SourceRegion>,
+    region: Option<Box<SourceRegion>>,
 }
 
 /// The window of a photograph uploaded to render one region of it.
@@ -343,7 +343,7 @@ impl GpuImageCache {
     fn window_kept_for(&self, wanted: &SourceRegion) -> Option<Roi> {
         std::iter::once(self)
             .chain(self.spare.as_deref())
-            .filter_map(|source| source.region)
+            .filter_map(|source| source.region.as_deref())
             .find(|kept| kept.serves(wanted))
             .map(|kept| kept.window)
     }
@@ -19268,7 +19268,7 @@ fn render_dynamic_image(
     if needs_new_cache {
         let mut old_cache = cache_lock.take();
         let older = old_cache.as_mut().and_then(|old| old.spare.take());
-        let settled = |source: &GpuImageCache| source.region.is_some_and(|r| r.settled);
+        let settled = |source: &GpuImageCache| source.region.as_ref().is_some_and(|r| r.settled);
         // A settled region's source stays beside its drag's, and nothing of
         // another place beside a new settled region's.
         let drag = regions_kept() && source_region.is_some_and(|r| !r.settled);
@@ -19329,7 +19329,7 @@ fn render_dynamic_image(
             chroma_given: None,
             spare,
             tone_proxy: None,
-            region: source_region,
+            region: source_region.map(Box::new),
         });
     }
 
