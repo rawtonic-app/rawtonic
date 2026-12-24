@@ -478,7 +478,7 @@ fn a_decision_waits_for_another_writer_instead_of_being_refused() {
         let (locked, wait) = mpsc::channel();
         let writer = std::thread::spawn(move || {
             let conn = rusqlite::Connection::open(&db).unwrap();
-            conn.execute_batch("BEGIN IMMEDIATE; UPDATE assets SET missing=missing;")
+            conn.execute_batch("BEGIN IMMEDIATE; UPDATE assets SET size=size+1;")
                 .unwrap();
             locked.send(()).unwrap();
             std::thread::sleep(Duration::from_millis(300));
@@ -513,8 +513,8 @@ fn a_decision_beside_short_commits_is_never_refused() {
             conn.busy_timeout(Duration::from_secs(5)).unwrap();
             let mut commits = 0;
             while !stop.load(Ordering::Relaxed) {
-                conn.execute_batch("UPDATE assets SET missing=missing")
-                    .unwrap();
+                // A changed value: SQLite may skip writing an identical one.
+                conn.execute_batch("UPDATE assets SET size=size+1").unwrap();
                 commits += 1;
                 if commits == 1 {
                     started.send(()).unwrap();
@@ -555,7 +555,7 @@ fn reading_snapshots_do_not_wait_for_a_writer() {
     let culled = culled();
     let photo = culled.lib.asset(&culled.id).unwrap().path;
     let conn = rusqlite::Connection::open(culled.temp.path().join("session.sqlite")).unwrap();
-    conn.execute_batch("BEGIN IMMEDIATE; UPDATE assets SET missing=missing;")
+    conn.execute_batch("BEGIN IMMEDIATE; UPDATE assets SET size=size+1;")
         .unwrap();
     // Asking for the lock would fail after the 5 s busy timeout.
     assert!(
