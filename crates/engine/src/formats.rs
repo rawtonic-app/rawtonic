@@ -42,7 +42,7 @@ pub fn raster_content_type(path: &Path) -> Option<&'static str> {
     type Stamped = (u64, Option<SystemTime>, Option<&'static str>);
     static CACHE: LazyLock<Mutex<HashMap<PathBuf, Stamped>>> =
         LazyLock::new(|| Mutex::new(HashMap::new()));
-    let meta = std::fs::metadata(path).ok()?;
+    let meta = rawtonic_fs::source_reads::metadata(path).ok()?;
     if rawtonic_fs::is_cloud_placeholder_metadata(&meta) {
         return None;
     }
@@ -53,8 +53,11 @@ pub fn raster_content_type(path: &Path) -> Option<&'static str> {
     {
         return kind;
     }
+    let failures = rawtonic_fs::source_reads::failures();
     let kind = raster_content_type_local(path);
-    if let Ok(mut cache) = CACHE.lock() {
+    if rawtonic_fs::source_reads::failures() == failures
+        && let Ok(mut cache) = CACHE.lock()
+    {
         if cache.len() >= 16_384 {
             cache.clear();
         }
@@ -66,12 +69,12 @@ pub fn raster_content_type(path: &Path) -> Option<&'static str> {
 fn raster_content_type_local(path: &Path) -> Option<&'static str> {
     use std::io::Read;
     let mut header = [0; 32];
-    let mut file = std::fs::File::open(path).ok()?;
+    let mut file = rawtonic_fs::source_reads::open(path).ok()?;
     // These 32 bytes only: a scan of a card's folder otherwise read ahead
     // 128 KB or more of every file, and the import grid's tile read later
     // grew that read-ahead to 11.0 instead of 4.2 MB per X100V RAF (notes:
     // benchmark-results/impv1-2026-12-05).
-    crate::file_io::set_read_ahead(&file, false);
+    crate::file_io::set_read_ahead(file.file(), false);
     let len = file.read(&mut header).ok()?;
     let bytes = &header[..len];
     if bytes.starts_with(&[0xff, 0xd8, 0xff]) {

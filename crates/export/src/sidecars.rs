@@ -320,6 +320,9 @@ fn read_sidecar_parsed(
     library: Option<&Path>,
 ) -> (ImageMetadata, bool, SidecarText) {
     let text = read_text(sidecar_path);
+    if let Err(kind) = &text {
+        let _ = rawtonic_fs::source_reads::note::<()>(sidecar_path, Err((*kind).into()));
+    }
     let Ok(Some(content)) = &text else {
         return (ImageMetadata::default(), false, text);
     };

@@ -19,6 +19,7 @@ use little_exif::metadata::Metadata;
 use little_exif::rational::{iR64, uR64};
 use rawler::decoders::RawMetadata;
 use rawtonic_engine::lens_detect;
+use rawtonic_fs::source_reads;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -1173,7 +1174,7 @@ fn extract_metadata_from_exif(
 pub fn read_exif_of_file(path: &Path) -> Option<Exif> {
     match rawtonic_engine::file_io::read_file_mapped(path) {
         Ok(file) => read_exif(&file),
-        Err(_) => read_exif(&fs::read(path).ok()?),
+        Err(_) => read_exif(&source_reads::read(path).ok()?),
     }
 }
 
@@ -1202,7 +1203,7 @@ pub fn try_capture_date_with(
 
     if is_raw_file(path) {
         let loader = rawler::RawLoader::new();
-        if let Ok(raw_source) = rawler::rawsource::RawSource::new(path)
+        if let Ok(raw_source) = source_reads::mapped(path, rawler::rawsource::RawSource::new(path))
             && let Ok(decoder) = loader.get_decoder(&raw_source)
             && let Ok(metadata) = decoder.raw_metadata(&raw_source, &Default::default())
         {
@@ -1227,7 +1228,7 @@ pub fn capture_date_with(
         return dt;
     }
 
-    fs::metadata(path)
+    source_reads::metadata(path)
         .ok()
         .and_then(|m| m.created().ok())
         .and_then(|time| Timestamp::try_from(time).ok())
@@ -1239,8 +1240,16 @@ pub fn copy_full_exif_from_source(
     original_path: &Path,
     strip_gps: bool,
 ) -> bool {
-    let Ok(source_metadata) = Metadata::new_from_path(original_path) else {
-        return false;
+    let source_metadata = match Metadata::new_from_path(original_path) {
+        Ok(metadata) => metadata,
+        // The system's own errors: the file could not be read. Any other is
+        // a format or content it cannot parse.
+        Err(e) => {
+            if e.kind() == std::io::ErrorKind::NotFound || e.raw_os_error().is_some() {
+                let _ = source_reads::note::<()>(original_path, Err(e));
+            }
+            return false;
+        }
     };
 
     let mut copied_any = false;
@@ -1639,7 +1648,9 @@ pub fn apply_gps_from_kamadak(metadata: &mut Metadata, original_path: &Path) {
 }
 
 pub fn apply_gps_from_rawler(metadata: &mut Metadata, original_path_str: &str) {
-    let Ok(raw_source) = rawler::rawsource::RawSource::new_lazy(Path::new(original_path_str))
+    let original = Path::new(original_path_str);
+    let Ok(raw_source) =
+        source_reads::mapped(original, rawler::rawsource::RawSource::new_lazy(original))
     else {
         return;
     };
@@ -1817,8 +1828,10 @@ pub fn export_rights(
                 rights = (text(exif::Tag::Artist), text(exif::Tag::Copyright));
             } else if is_raw_file(source) {
                 let loader = rawler::RawLoader::new();
-                if let Ok(raw_source) = rawler::rawsource::RawSource::new(Path::new(source))
-                    && let Ok(decoder) = loader.get_decoder(&raw_source)
+                if let Ok(raw_source) = source_reads::mapped(
+                    Path::new(source),
+                    rawler::rawsource::RawSource::new(Path::new(source)),
+                ) && let Ok(decoder) = loader.get_decoder(&raw_source)
                     && let Ok(meta) = decoder.raw_metadata(&raw_source, &Default::default())
                 {
                     rights = (
@@ -2072,7 +2085,9 @@ pub fn export_metadata_with(
         );
     }
     let original_path = Path::new(original_path_str);
-    if !original_path.exists() {
+    // Rightly gone (an estimate or a rendered image whose photo is
+    // offline); an export fails here (`original::Original::read`).
+    if source_reads::metadata(original_path).is_err() {
         return marking_only();
     }
 
@@ -2233,8 +2248,10 @@ pub fn export_metadata_with(
 
     if !source_read_success && is_raw_file(original_path_str) {
         let loader = rawler::RawLoader::new();
-        if let Ok(raw_source) = rawler::rawsource::RawSource::new(Path::new(original_path_str))
-            && let Ok(decoder) = loader.get_decoder(&raw_source)
+        if let Ok(raw_source) = source_reads::mapped(
+            original_path,
+            rawler::rawsource::RawSource::new(original_path),
+        ) && let Ok(decoder) = loader.get_decoder(&raw_source)
             && let Ok(meta) = decoder.raw_metadata(&raw_source, &Default::default())
         {
             apply_decoder_exif(&mut metadata, meta);
@@ -2541,7 +2558,7 @@ pub fn resolve_unresolved_lens(recipe: &mut Value, source: &Path) -> Result<(), 
         rawtonic_engine::source_facts::forget(&source.to_string_lossy());
     }
     let exif = available
-        .then(|| std::fs::read(source).ok())
+        .then(|| source_reads::read(source).ok())
         .flatten()
         .map(|bytes| read_exif_data_from_bytes(&source.to_string_lossy(), &bytes))
         .filter(|exif| !exif.is_empty());
@@ -2581,7 +2598,7 @@ pub fn prepare_recipe_lens(recipe: &mut Value, source: &Path) -> Result<(), Stri
 pub fn record_lightroom_orientation(recipe: &mut Value, source: &Path) {
     if rawtonic_engine::lightroom_retouch::needs_orientation(recipe)
         && rawtonic_engine::lens_recipe::readable(source)
-        && let Ok(bytes) = std::fs::read(source)
+        && let Ok(bytes) = source_reads::read(source)
     {
         let orientation =
             rawtonic_engine::image_loader::source_orientation(&bytes, &source.to_string_lossy());

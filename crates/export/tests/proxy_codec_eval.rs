@@ -938,6 +938,7 @@ fn render(
         converted: false,
         measures: None,
         library: None,
+        original: None,
     };
     process_image_for_export_pipeline(
         path,

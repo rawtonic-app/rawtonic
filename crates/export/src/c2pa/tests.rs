@@ -931,6 +931,7 @@ mod export {
                 write: &write,
                 provenance: identity,
                 source_generated: false,
+                original: None,
             },
             &|| Ok(()),
         );
@@ -1020,6 +1021,7 @@ mod export {
                     write: &write,
                     provenance: signed.then_some(&identity),
                     source_generated: false,
+                    original: None,
                 },
                 &|| Ok(()),
             )
@@ -1142,6 +1144,7 @@ mod export {
                     write: &write,
                     provenance: Some(&identity),
                     source_generated: false,
+                    original: None,
                 },
                 &|| Ok(()),
             )

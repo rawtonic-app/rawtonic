@@ -8,6 +8,7 @@
 pub mod anchored;
 pub mod no_clobber;
 mod rename;
+pub mod source_reads;
 pub mod staging;
 pub mod temp;
 pub mod volume;
@@ -659,6 +660,13 @@ impl FileStamp {
             #[cfg(not(unix))]
             id: None,
         }
+    }
+
+    /// Stamps the file `path` names, through a symlink, with its identity on
+    /// Windows too (which opens it).
+    pub fn followed(path: &Path) -> io::Result<Self> {
+        let meta = fs::metadata(path)?;
+        Ok(Self::of(path, &meta))
     }
 
     /// Stamps the regular file at `path` as the replace checks compare it

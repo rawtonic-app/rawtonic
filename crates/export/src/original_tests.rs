@@ -19,7 +19,8 @@ use crate::output::Publish;
 use crate::queue::{ExportQueue, ItemState, JobState, RunEnd};
 
 /// The start of the sentence for an original that is gone.
-const GONE: &str = "cannot be found: the original was moved, renamed or deleted, or its drive is not connected";
+const GONE: &str =
+    "cannot be found: the original was moved, renamed or deleted, or its drive is not connected";
 const CHANGED: &str = "was changed or replaced while it was exported";
 
 fn lensfun() -> PathBuf {
@@ -267,11 +268,56 @@ fn a_job_does_not_count_a_photo_whose_original_went_away() {
     };
     assert_eq!(failed.state, JobState::Failed);
     assert_eq!(queue.item(&id, 0).unwrap().state, ItemState::Failed);
-    assert!(queue.item(&id, 0).unwrap().error.as_deref().unwrap().contains(GONE));
+    assert!(
+        queue
+            .item(&id, 0)
+            .unwrap()
+            .error
+            .as_deref()
+            .unwrap()
+            .contains(GONE)
+    );
     assert!(shoot.files().is_empty());
     drive.bring_back();
     queue.retry(&id).unwrap();
     let done = run(&queue);
     assert_eq!(done.state, JobState::Done);
     assert_eq!(shoot.files(), ["queued.jpg"]);
+}
+
+/// A rendered image whose photo is offline has no original to hold to and is
+/// written without it; an export of that photo is not.
+#[test]
+fn a_file_without_an_original_is_written_though_its_photo_is_missing() {
+    use crate::export_processing::{ExportOutput, save_export_image};
+    let dir = tempfile::tempdir().unwrap();
+    let photo = dir.path().join("offline.jpg");
+    fs::write(&photo, b"a photo").unwrap();
+    let original = crate::original::Original::begin(&photo).unwrap();
+    fs::remove_file(&photo).unwrap();
+    let save = |name: &str, original| {
+        let path = dir.path().join(name);
+        let saved = save_export_image(
+            image::DynamicImage::new_rgb8(4, 4),
+            &photo.to_string_lossy(),
+            &settings(),
+            true,
+            &ExportOutput {
+                path: &path,
+                format: "jpg",
+                exif_sidecar: &|| None,
+                catalog: &|| None,
+                write: &|path, _, encoded| crate::output::write_new_export(path, encoded),
+                enlarger: None,
+                provenance: None,
+                source_generated: false,
+                original,
+            },
+        );
+        (saved, path.exists())
+    };
+    assert_eq!(save("rendered.jpg", None), (Ok(()), true));
+    let (refused, written) = save("exported.jpg", Some(&original));
+    assert!(refused.unwrap_err().contains(GONE));
+    assert!(!written);
 }

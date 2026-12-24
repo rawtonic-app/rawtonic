@@ -385,7 +385,7 @@ fn shot_facts(
 /// downloaded (reading that starts the download; as the app's
 /// `preview_proxy::source_available`).
 pub fn readable(source: &Path) -> bool {
-    !rawtonic_fs::is_cloud_placeholder(source) && std::fs::File::open(source).is_ok()
+    !rawtonic_fs::is_cloud_placeholder(source) && rawtonic_fs::source_reads::open(source).is_ok()
 }
 
 /// Whether the recipe was saved while its lens parameters could not be

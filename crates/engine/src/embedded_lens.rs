@@ -20,6 +20,7 @@ use std::path::Path;
 
 use rawler::formats::tiff::IFD;
 use rawler::rawsource::RawSource;
+use rawtonic_fs::source_reads;
 
 use crate::lens_correction::{LensDistortionParams, RadialTable};
 
@@ -1390,7 +1391,7 @@ pub fn read_version(
     geometry_version: u64,
     frame_version: u32,
 ) -> Option<EmbeddedLensData> {
-    let source = RawSource::new(path).ok()?;
+    let source = source_reads::mapped(path, RawSource::new(path)).ok()?;
     read_source(path, &source, ca_version, geometry_version, frame_version)
 }
 
@@ -2059,10 +2060,11 @@ fn file_params_for_version(
     {
         return params.clone();
     }
+    let failures = source_reads::failures();
     let params = read_version(source, ca_version, geometry_version, frame)
         .as_ref()
         .and_then(to_params);
-    if let Some(key) = key {
+    if let Some(key) = key.filter(|_| source_reads::failures() == failures) {
         let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
         if cache.len() > 4096 {
             cache.clear();
@@ -2990,10 +2992,11 @@ pub fn lensfun_default(source: &Path) -> Option<(String, String, LensDistortionP
     {
         return hit.clone();
     }
+    let failures = source_reads::failures();
     let result = std::panic::catch_unwind(|| lensfun_default_uncached(source))
         .ok()
         .flatten();
-    if let Some(key) = key {
+    if let Some(key) = key.filter(|_| source_reads::failures() == failures) {
         let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
         if cache.len() > 4096 {
             cache.clear();
@@ -3032,7 +3035,7 @@ fn lensfun_uncached(
         return None;
     }
     crate::lens_correction::global_lens_db()?;
-    let raw = RawSource::new(source).ok()?;
+    let raw = source_reads::mapped(source, RawSource::new(source)).ok()?;
     lensfun_from_source(source, &raw, any_lens)
 }
 

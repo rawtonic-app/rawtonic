@@ -6,6 +6,7 @@ use rawtonic_export::existing_files::{
 };
 pub use rawtonic_export::export_processing::*;
 use rawtonic_export::file_export::require_local_tiff;
+use rawtonic_export::original::Original;
 use rawtonic_export::output::Written;
 use rawtonic_recipe::masks;
 
@@ -722,6 +723,11 @@ pub struct PinnedPhoto {
     /// exports are marked as containing generated content.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub generated_source: bool,
+    /// Why its saved edits could not be read when it was queued (its
+    /// sidecar unreadable, or on a drive not connected then): it is not
+    /// exported as if it had none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edits_unread: Option<String>,
 }
 
 impl PinnedPhoto {
@@ -745,7 +751,7 @@ impl PinnedPhoto {
 
     /// The EXIF text fields of the editor state's map that differ from the
     /// original's (`exif_edits`). None without a map, or an original that
-    /// cannot be read (its export embeds no EXIF then).
+    /// cannot be read (noted, `source_reads`: its export fails then).
     fn exif_edits(&self, source: &Path) -> std::collections::HashMap<String, String> {
         if self.exif.is_none() && self.exif_overrides.is_none() {
             return Default::default();
@@ -754,9 +760,10 @@ impl PinnedPhoto {
             let path = source.to_string_lossy();
             Some(match read_file_mapped(source) {
                 Ok(bytes) => exif_processing::read_exif_data_from_bytes(&path, &bytes),
-                Err(_) => {
-                    exif_processing::read_exif_data_from_bytes(&path, &fs::read(source).ok()?)
-                }
+                Err(_) => exif_processing::read_exif_data_from_bytes(
+                    &path,
+                    &rawtonic_fs::source_reads::read(source).ok()?,
+                ),
             })
         });
         let Some(own) = own else {
@@ -834,7 +841,7 @@ pub(crate) fn pin_photos(
             }
             let owner = owner.map(|dir| dir.to_string_lossy().into_owned());
             crate::session_bridge::with_culling_owner(owner.as_deref(), || {
-                let saved = exif_processing::load_sidecar(&sidecar);
+                let (saved, mut edits_unread) = load_edits(&source, &sidecar, owner.is_some());
                 let metadata = crate::session_bridge::catalog_metadata(&source);
                 // A virtual copy is rated, labelled and tagged on its own.
                 let metadata = if rawtonic_metadata::photo_ref::is_copy(path) {
@@ -854,7 +861,8 @@ pub(crate) fn pin_photos(
                 let (exif, exif_overrides) = if primary == sidecar {
                     (saved.exif, saved.exif_overrides)
                 } else {
-                    let primary = exif_processing::load_sidecar(&primary);
+                    let (primary, unread) = load_edits(&source, &primary, owner.is_some());
+                    edits_unread = edits_unread.or(unread);
                     (primary.exif, primary.exif_overrides)
                 };
                 Ok(PinnedPhoto {
@@ -869,10 +877,39 @@ pub(crate) fn pin_photos(
                         .ok()
                         .and_then(|()| crate::session_bridge::source_identity(&source)),
                     generated_source: crate::session_bridge::generated_provenance(&source),
+                    edits_unread,
                 })
             })
         })
         .collect()
+}
+
+/// The editor state of `source` in its `sidecar` (or its library), and why
+/// it could not be read, None when it could or there is none. A photo in a
+/// library (`managed`) that is offline has it there; any other's went with
+/// its drive.
+fn load_edits(
+    source: &Path,
+    sidecar: &Path,
+    managed: bool,
+) -> (
+    rawtonic_engine::image_processing::ImageMetadata,
+    Option<String>,
+) {
+    let mut saved = Default::default();
+    let read = rawtonic_fs::source_reads::complete(|| {
+        saved = exif_processing::load_sidecar(sidecar);
+    });
+    let error = match read {
+        Err(error) => error,
+        Ok(()) if !managed && !source.exists() => "its drive was not connected".to_string(),
+        Ok(()) => return (saved, None),
+    };
+    let unread = format!(
+        "{}: the saved edits could not be read when this export was queued ({error}). Export the photo again",
+        source.display()
+    );
+    (saved, Some(unread))
 }
 
 /// Whether the library `owner` reads what it holds of `source` (its
@@ -897,12 +934,7 @@ fn library_readable(owner: &Path, source: &Path) -> Result<(), String> {
 /// fails on its own (a cloud file not downloaded yet is there: reading it
 /// downloads it).
 pub(crate) fn missing_source(source: &Path) -> Option<String> {
-    (!source.exists()).then(|| {
-        format!(
-            "{} cannot be found: the original was moved, renamed or deleted, or its drive is not connected",
-            source.display()
-        )
-    })
+    rawtonic_export::original::missing(source)
 }
 
 /// Whether the JPEG file size limit applies to an export in `format`.
@@ -933,6 +965,7 @@ fn cap_estimate(bytes: usize, export_settings: &ExportSettings, format: &str) ->
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn save_image_with_metadata(
     image: DynamicImage,
     output_path: &std::path::Path,
@@ -940,6 +973,7 @@ fn save_image_with_metadata(
     export_settings: &ExportSettings,
     generated: bool,
     pinned: &PinnedPhoto,
+    original: Option<&Original>,
     size_limit_missed: &dyn Fn(rawtonic_export::size_limit::SizeLimitNotice),
 ) -> Result<(), String> {
     let exif_sidecar = || pinned.exif(Path::new(source_path_str));
@@ -972,6 +1006,7 @@ fn save_image_with_metadata(
             // Mask images carry no manifest.
             provenance: None,
             source_generated: pinned.generated_source,
+            original,
         },
     )
 }
@@ -1137,6 +1172,8 @@ fn export_masks_for_image(
     lut: Option<Arc<crate::lut_processing::Lut>>,
     enlarger: Option<&dyn rawtonic_export::export_processing::Enlarger>,
     pinned: &PinnedPhoto,
+    original: &Original,
+    captured: Option<jiff::Timestamp>,
     cancellation_token: &AtomicBool,
     size_limit_missed: &dyn Fn(rawtonic_export::size_limit::SizeLimitNotice),
 ) -> Result<(), String> {
@@ -1182,7 +1219,12 @@ fn export_masks_for_image(
         let mut all_adjustments =
             get_all_adjustments_from_json(js_adjustments, is_raw, tm_override);
         // The layer images show a PQ/HLG photo's highlights as the main image does.
-        rawtonic_engine::hdr_source::apply(&mut all_adjustments.uniforms.global, source_path_str);
+        original.read(|| {
+            rawtonic_engine::hdr_source::apply(
+                &mut all_adjustments.uniforms.global,
+                source_path_str,
+            )
+        })?;
         let unique_hash = calculate_full_job_hash(source_path_str, js_adjustments);
         let extension = output_path_obj
             .extension()
@@ -1243,15 +1285,13 @@ fn export_masks_for_image(
                 rawtonic_engine::image_loader::has_generated_areas(js_adjustments)
                     || pinned.generated_source,
                 pinned,
+                Some(original),
                 size_limit_missed,
             )?;
             ensure_export_not_cancelled(cancellation_token)?;
 
-            if export_settings.preserve_timestamps {
-                set_capture_file_times(
-                    &mask_image_path,
-                    pinned.capture_date(Path::new(source_path_str)),
-                );
+            if let Some(captured) = captured {
+                set_capture_file_times(&mask_image_path, captured);
             }
 
             let alpha_bytes = encode_grayscale_to_png(&alpha_resized)?;
@@ -3444,6 +3484,10 @@ fn export_photo(
     };
     let is_raw = is_raw_file(&source_path_str);
     let original_path = std::path::Path::new(&source_path_str);
+    // Which file the whole export reads, from its name's capture date to its
+    // last output. Gone or unreadable, it fails the recipes that write; a
+    // photo every recipe skips does not need it.
+    let mut original = Original::begin(original_path).map(Arc::new);
 
     // What decides each recipe's file, for Replace if changed: the photo as
     // queued (its recipe, library metadata, corrected capture time and the
@@ -3505,11 +3549,31 @@ fn export_photo(
     let cancelled = || cancellation_token.load(Ordering::SeqCst);
     // Named as before for every choice: the name may need the capture date
     // or facts (read from the original when the snapshot has none).
-    let file_date = pinned.naming_date(original_path);
-    let capture = wanted
-        .iter()
-        .any(|&t| targets[t].export_settings.naming_needs_capture())
-        .then(|| naming_capture(original_path, pinned.metadata.as_ref()));
+    let mut named = None;
+    let mut read_named = || {
+        named = Some((
+            pinned.naming_date(original_path),
+            wanted
+                .iter()
+                .any(|&t| targets[t].export_settings.naming_needs_capture())
+                .then(|| naming_capture(original_path, pinned.metadata.as_ref())),
+        ));
+    };
+    let read = match &original {
+        Ok(original) => original.read(read_named),
+        Err(_) => {
+            read_named();
+            Ok(())
+        }
+    };
+    if let Err(error) = read {
+        original = Err(error);
+    }
+    let original = original;
+    let (file_date, capture) = named.unwrap_or_else(|| {
+        // The original was gone before it was asked: only for a skip's name.
+        (pinned.naming_date(original_path), None)
+    });
 
     // Each recipe's file is named in the photo's turn, in batch order
     // (`NameTurns`), and recorded right before it is written; its folder is
@@ -3669,14 +3733,20 @@ fn export_photo(
             return Err(error);
         }
         require_local_tiff(&source_path)?;
+        let original = original.as_ref().map_err(Clone::clone)?;
         check_identity()?;
+        if let Some(error) = &pinned.edits_unread {
+            return Err(error.clone());
+        }
         let mut adjustments = std::mem::take(&mut pinned.adjustments);
-        let normalized = rawtonic_export::normalize::normalize(
-            &mut adjustments,
-            &rawtonic_export::normalize::RecipeSource::file(&source_path),
-            rawtonic_export::normalize::Bitmaps::Queued(&develop.patch_cache),
-            rawtonic_export::normalize::Defaults::Render,
-        );
+        let normalized = original.read(|| {
+            rawtonic_export::normalize::normalize(
+                &mut adjustments,
+                &rawtonic_export::normalize::RecipeSource::file(&source_path),
+                rawtonic_export::normalize::Bitmaps::Queued(&develop.patch_cache),
+                rawtonic_export::normalize::Defaults::Render,
+            )
+        })?;
         let versions = normalized.file_versions();
         normalized.lens?;
         Ok((adjustments, versions))
@@ -3761,28 +3831,33 @@ fn export_photo(
         .expect("admitted for writes")
         .first_run_counted();
     admission.keep_ordinary(needs_subject, &mut budget);
-    if let Err(error) = check_identity() {
-        results.extend(
-            writes
-                .into_iter()
-                .map(|target| (target, Err(error.clone()))),
-        );
-        return results;
-    }
+    let original = match check_identity().and(original) {
+        Ok(original) => original,
+        Err(error) => {
+            results.extend(
+                writes
+                    .into_iter()
+                    .map(|target| (target, Err(error.clone()))),
+            );
+            return results;
+        }
+    };
     let wanted = writes;
     results.extend(export_in_turn(
         wanted.iter().copied().filter(|&t| is_cube(t)),
         plan,
         |target, output_path| {
-            let cube_bytes = export_adjustments_as_lut(
-                &js_adjustments,
-                &source_path_str,
-                context,
-                &develop,
-                app_handle,
-                cancellation_token,
-                crate::image_processing::resolve_tonemapper_override(settings, false),
-            )?;
+            let cube_bytes = original.read(|| {
+                export_adjustments_as_lut(
+                    &js_adjustments,
+                    &source_path_str,
+                    context,
+                    &develop,
+                    app_handle,
+                    cancellation_token,
+                    crate::image_processing::resolve_tonemapper_override(settings, false),
+                )
+            })??;
             ensure_export_not_cancelled(cancellation_token)?;
             let previous = replacing(target);
             let written = publish_with(
@@ -3792,10 +3867,9 @@ fn export_photo(
                 &protected,
                 &cancelled,
             )
-            .write_with(output_path, |file| {
+            .write_of(output_path, Some(&original), |file| {
                 std::io::Write::write_all(file, &cube_bytes)
-            })
-            .map_err(|e| e.to_string())?;
+            })?;
             published(target, output_path, Some(written));
             Ok(())
         },
@@ -3807,6 +3881,7 @@ fn export_photo(
 
     let source = (|| {
         ensure_export_not_cancelled(cancellation_token)?;
+        original.check()?;
         // An offline RAW is shown from its preview proxy; exports
         // are made from the RAW only, never from preview data.
         // (A cloud file not downloaded yet is read, which
@@ -3860,21 +3935,24 @@ fn export_photo(
             {
                 let _ = app_handle.emit("export-denoising", image_path_str);
             }
-            let (image, measures) = load_export_base_image(
-                &app_handle.state::<AiState>(),
-                &source_path_str,
-                is_raw,
-                &js_adjustments,
-                settings,
-                (!trackings.is_empty()).then(|| {
-                    crate::export_queue::denoise_progress(trackings.clone(), item.global_index)
-                }),
-                if admission.memory.ai_denoise == crate::memory_broker::ExportDenoise::FullCuda {
-                    DenoiseAdmission::FullCuda
-                } else {
-                    DenoiseAdmission::Standard { first_run_counted }
-                },
-            )?;
+            let (image, measures) = original.read(|| {
+                load_export_base_image(
+                    &app_handle.state::<AiState>(),
+                    &source_path_str,
+                    is_raw,
+                    &js_adjustments,
+                    settings,
+                    (!trackings.is_empty()).then(|| {
+                        crate::export_queue::denoise_progress(trackings.clone(), item.global_index)
+                    }),
+                    if admission.memory.ai_denoise == crate::memory_broker::ExportDenoise::FullCuda
+                    {
+                        DenoiseAdmission::FullCuda
+                    } else {
+                        DenoiseAdmission::Standard { first_run_counted }
+                    },
+                )
+            })??;
             (Arc::new(image), measures)
         };
         #[cfg(feature = "performance-profiling")]
@@ -3923,7 +4001,8 @@ fn export_photo(
         }
         let source =
             prepare_export_source(&source_path_str, pristine_source, measures, &js_adjustments)?
-                .in_library(crate::photo_library::library_of_str(&source_path_str));
+                .in_library(crate::photo_library::library_of_str(&source_path_str))
+                .of_original(Arc::clone(&original));
         ensure_export_not_cancelled(cancellation_token)?;
         Ok(source)
     });
@@ -4087,6 +4166,12 @@ fn export_photo(
             ensure_export_not_cancelled(cancellation_token)?;
             #[cfg(feature = "qa-control")]
             crate::qa_crash::gpu_out_of_memory()?;
+            // For the files' times once they are published: read before, so
+            // an original gone by then changes nothing any more.
+            let captured = export_settings
+                .preserve_timestamps
+                .then(|| original.read(|| pinned.capture_date(original_path)))
+                .transpose()?;
             let output = ExportOutput {
                 path: output_path,
                 format: targets[target].output_format.as_str(),
@@ -4096,6 +4181,7 @@ fn export_photo(
                 enlarger: Some(&enlarger),
                 provenance: provenance.as_deref(),
                 source_generated: pinned.generated_source,
+                original: Some(&original),
             };
             let cancelled = || ensure_export_not_cancelled(cancellation_token);
             // A group renders at the first of its recipes still to be
@@ -4160,8 +4246,8 @@ fn export_photo(
             // complete or not exported (a resume would otherwise
             // export it again under a new name or miss its masks).
             let finish_photo = AtomicBool::new(false);
-            if export_settings.preserve_timestamps {
-                set_capture_file_times(output_path, pinned.capture_date(original_path));
+            if let Some(captured) = captured {
+                set_capture_file_times(output_path, captured);
             }
 
             if export_settings.export_masks
@@ -4193,6 +4279,8 @@ fn export_photo(
                         }),
                     Some(&crate::super_resolution::ExportEnlarger { app_handle }),
                     &pinned,
+                    &original,
+                    captured,
                     &finish_photo,
                     &|notice| match &targets[target].tracking {
                         Some(tracking) => tracking.size_limit_miss(item.global_index, notice),
@@ -4504,6 +4592,7 @@ pub async fn run_headless_export(
                 pin_photos(&paths[index..=index], None, None, library.as_deref())?.remove(0);
             if let Some(adjustments) = &custom_adjustments {
                 photo.adjustments = adjustments.clone();
+                photo.edits_unread = None;
             }
             Ok(photo)
         })
@@ -5478,6 +5567,7 @@ mod tests {
         photo.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
         crate::session_bridge::write_new_output(&source, bytes.into_inner()).unwrap();
         let original = std::fs::read(&source).unwrap();
+        let held = Original::begin(&source).unwrap();
         let adjustments = serde_json::json!({"masks": [{
             "id": "layer", "name": "Gradient", "visible": true, "invert": false,
             "adjustments": {"exposure": 0.5}, "subMasks": [{
@@ -5508,6 +5598,7 @@ mod tests {
                 &settings,
                 false,
                 &pinned,
+                Some(&held),
                 &|_| {},
             )
             .unwrap();
@@ -5526,6 +5617,8 @@ mod tests {
                 None,
                 Some(&Doubler),
                 &pinned,
+                &held,
+                None,
                 &AtomicBool::new(false),
                 &|_| {},
             )
@@ -5540,6 +5633,25 @@ mod tests {
             assert_eq!(alpha.dimensions(), main.dimensions());
         }
         assert_eq!(std::fs::read(source).unwrap(), original);
+    }
+
+    /// A photo without saved edits is queued as such; one whose edits are
+    /// there but unreadable, or went with its drive, says so (EXPSRC1).
+    #[test]
+    fn edits_that_cannot_be_read_are_not_queued_as_none() {
+        let temp = tempfile::tempdir().unwrap();
+        let photo = temp.path().join("photo.jpg");
+        let sidecar = temp.path().join("photo.jpg.rrdata");
+        let unread = |managed| super::load_edits(&photo, &sidecar, managed).1;
+        std::fs::write(&photo, b"any").unwrap();
+        assert_eq!(unread(false), None, "no sidecar");
+        // A folder in the sidecar's place: it exists, and reading it fails.
+        std::fs::create_dir(&sidecar).unwrap();
+        assert!(unread(false).unwrap().contains("could not be read"));
+        std::fs::remove_dir(&sidecar).unwrap();
+        std::fs::remove_file(&photo).unwrap();
+        assert!(unread(false).unwrap().contains("not connected"));
+        assert_eq!(unread(true), None, "its library holds the edits");
     }
 
     /// The exact full-size RAW render used by the import dialog, including

@@ -60,6 +60,7 @@ fn output<'a>(path: &'a Path, format: &'a str) -> ExportOutput<'a> {
         write: &write,
         provenance: None,
         source_generated: false,
+        original: None,
     }
 }
 
@@ -210,6 +211,7 @@ fn a_group_writes_each_tiff_while_it_renders_with_the_bytes_of_its_render() {
         converted: false,
         measures: None,
         library: None,
+        original: None,
     };
     let prepared =
         prepare_export_render(SOURCE, source, &adjustments, &versions, &env, false).unwrap();
@@ -333,6 +335,7 @@ fn an_unsignable_streaming_member_fails_alone() {
         converted: false,
         measures: None,
         library: None,
+        original: None,
     };
     let prepared =
         prepare_export_render(SOURCE, source, &adjustments, &versions, &env, false).unwrap();

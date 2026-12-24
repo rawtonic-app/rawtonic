@@ -604,7 +604,7 @@ fn read_image_shape(path: &str) -> Option<(u32, bool)> {
 /// rational in EV).
 fn read_raf_exposure_bias(path: &str) -> Option<f32> {
     use std::io::{Read, Seek, SeekFrom};
-    let mut file = std::fs::File::open(path).ok()?;
+    let mut file = rawtonic_fs::source_reads::open(Path::new(path)).ok()?;
     let mut header = [0u8; 100];
     file.read_exact(&mut header).ok()?;
     if &header[..8] != b"FUJIFILM" {
