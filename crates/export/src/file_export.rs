@@ -276,6 +276,8 @@ impl FileExporter {
                     }
                 }
             })?;
+        #[cfg(test)]
+        crate::original::points::reach(crate::original::points::Point::Decoded);
         let pristine_source = Arc::new(pristine_source);
         // As the editor computes them when the photo opens (nothing is
         // written back: the CLI never changes a recipe).

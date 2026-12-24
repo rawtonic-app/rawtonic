@@ -1495,6 +1495,8 @@ pub fn save_export_image(
     let encoded = encode_export(image, &extension, export_settings, metadata)?;
     #[cfg(feature = "performance-profiling")]
     let _write_stage = crate::performance::PerformanceStage::new("export_write");
+    #[cfg(test)]
+    crate::original::points::reach(crate::original::points::Point::Described);
     (output.write)(output.path, &extension, encoded)
 }
 
@@ -1520,6 +1522,8 @@ fn export_file_metadata(
     output: &ExportOutput,
     (width, height): (u32, u32),
 ) -> Option<crate::exif_processing::ExportMetadata> {
+    #[cfg(test)]
+    crate::original::points::reach(crate::original::points::Point::Developed);
     let generated = generated || output.source_generated;
     let metadata = crate::exif_processing::export_metadata_with(
         source_path_str,
@@ -1752,6 +1756,8 @@ fn stream_prepared_and_save(
             )
         },
     )?;
+    #[cfg(test)]
+    crate::original::points::reach(crate::original::points::Point::Described);
     (output.write)(output.path, &extension, encoded)
 }
 
@@ -1856,6 +1862,8 @@ pub fn save_rendered_export(
     };
     #[cfg(feature = "performance-profiling")]
     let _write_stage = crate::performance::PerformanceStage::new("export_write");
+    #[cfg(test)]
+    crate::original::points::reach(crate::original::points::Point::Described);
     (output.write)(output.path, &extension, encoded)
 }
 
