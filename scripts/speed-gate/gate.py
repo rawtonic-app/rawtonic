@@ -14,6 +14,11 @@
 
 Over a limit only with Niels' yes, value by value: scripts/speed-gate/accepted.tsv.
 
+What is recorded for a commit is its newest run with a result. A run slower than a limit, short or --full, also one
+narrowed by --cells or --blocks, replaces an earlier pass of either matrix; a new pass is needed then. A run without
+a result (exit 2: stopped because someone used the Mac, failed, too noisy) says nothing about the commit and leaves
+what is recorded, a pass or a failure, as it is.
+
 Exit: 0 pass (or only approved values over a limit), 1 slower than a limit, 2 no valid measurement. Machine settings (environment or
 ~/.config/rawtonic/speed-gate.env): RAWTONIC_SPEED_DIR (work folder, default ~/rawtonic-speed-gate),
 RAWTONIC_SPEED_RUNS (logs, scratch sessions and reports, default runs/ in it), RAWTONIC_BUILD_LOCK (command prefix that holds the host's locks; taken for
@@ -147,7 +152,7 @@ def stamp_file(sha):
 
 
 def recorded(ref, full=False):
-    """The recorded pass of a commit against the reference, or None and why."""
+    """The recorded pass of a commit against the reference, or None and why. A failure is recorded in its place."""
     sha = git("rev-parse", f"{ref}^{{commit}}")
     path = stamp_file(sha)
     if not path.is_file():
@@ -155,6 +160,8 @@ def recorded(ref, full=False):
     stamp = json.loads(path.read_text())
     if stamp["reference_sha"] != git("rev-parse", f"{REFERENCE}^{{commit}}"):
         return None, f"the recorded pass compares with {stamp['reference']}, not with {REFERENCE}"
+    if stamp["verdict"] == "fail":
+        return None, f"the newest speed gate run of {sha[:9]} failed ({stamp['when']}, {stamp['report']})"
     if stamp["tools"] != tools_hash():
         return None, "the recorded pass was made with other gate scripts"
     if any(not logic.covered(r, approved(stamp["reference_sha"])) for r in stamp["over"]):
@@ -423,10 +430,11 @@ def judge(args):
     (folder / "rows.json").write_text(json.dumps(rows, indent=1))
     print(text, flush=True)
     say(f"{minutes:.0f} min, waits for the locks included; report {folder / 'report.md'}")
-    partial = bool(args.cells or args.blocks) or shas["reference"] != git("rev-parse", f"{REFERENCE}^{{commit}}")
+    fixed = shas["reference"] == git("rev-parse", f"{REFERENCE}^{{commit}}")
+    partial = bool(args.cells or args.blocks) or not fixed
     for reason in reasons:
         say(reason)
-    if outcome in ("pass", "accepted") and not partial:
+    if (outcome in ("pass", "accepted") and not partial) or (outcome == "fail" and fixed):
         path = stamp_file(candidate)
         path.parent.mkdir(exist_ok=True)
         path.write_text(json.dumps({

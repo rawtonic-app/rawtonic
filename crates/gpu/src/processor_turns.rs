@@ -663,6 +663,41 @@ mod tests {
         thumbnail.join().unwrap();
     }
 
+    /// LINREL1: a geometry drag announces each frame's new base within the
+    /// pause after the frame before. The Crop panel's photo in a webview,
+    /// which the user watches meanwhile, is rendered between them; a
+    /// thumbnail still waits for the end of the drag.
+    #[test]
+    fn the_crop_panels_photo_is_rendered_during_a_geometry_drag_and_a_thumbnail_is_not() {
+        use super::super::{THUMBNAIL_CALLER, UNCROPPED_PREVIEW_CALLER, foreground_turn};
+        let turns = turns();
+        let slot: &'static ProcessorSlot<()> = Box::leak(Box::new(ProcessorSlot::new(())));
+        let first = turns.prepare();
+        let renders = [UNCROPPED_PREVIEW_CALLER, THUMBNAIL_CALLER].map(|caller| {
+            let (sent, done) = channel();
+            let render = std::thread::spawn(move || {
+                drop(turns.lock(slot, foreground_turn(caller, false)).unwrap());
+                sent.send(Instant::now()).unwrap();
+            });
+            (render, done)
+        });
+        drop(first);
+        for _ in 0..4 {
+            let base = turns.prepare();
+            std::thread::sleep(Duration::from_millis(50));
+            drop(base);
+            drop(turns.lock(slot, true).unwrap());
+        }
+        let ended = Instant::now();
+        let [crop, thumbnail] = renders.map(|(render, done)| {
+            let at = done.recv_timeout(Duration::from_secs(5)).unwrap();
+            render.join().unwrap();
+            at
+        });
+        assert!(crop < ended, "the Crop panel's photo waited out the drag");
+        assert!(thumbnail > ended, "a thumbnail ran beside a new base");
+    }
+
     /// A preparation waiting for memory a thumbnail holds must not keep that
     /// thumbnail waiting for it.
     #[test]

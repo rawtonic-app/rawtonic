@@ -2,6 +2,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { nextAnalyticsTime, useImageProcessing, withViewStates } from './useImageProcessing';
 import browserFullZoomArgs from '../contracts/browserFullZoom.json';
 import sharpenViewPayloads from '../../crates/engine/tests/fixtures/sharpen-view-payloads.json';
@@ -125,6 +126,92 @@ it('rerenders browser previews when clipping and soft proof change without savin
   expect(calls()[5][1]).toMatchObject({ jsAdjustments: { showClipping: 0, colorRangeShow: 'red' } });
   expect(useEditorStore.getState().adjustments).toBe(recipe);
   expect(debouncedSave).not.toHaveBeenCalled();
+});
+
+it("gives the crop panel's uncropped photo its own tone measures once a drag has ended", async () => {
+  const asked = () => vi.mocked(invoke).mock.calls.filter(([name]) => name === Invokes.GenerateUncroppedPreview);
+  const answers: ((value: unknown) => void)[] = [];
+  vi.mocked(invoke).mockImplementation(
+    (name) =>
+      new Promise((resolve) => {
+        if (name === Invokes.GenerateUncroppedPreview) answers.push(resolve);
+      })
+  );
+  const answer = (url: string, borrowedMeasures: boolean) =>
+    act(async () => answers.shift()!({ url, borrowedMeasures }));
+  const rest = (ms: number) => act(async () => void vi.advanceTimersByTime(ms));
+  useUIStore.setState({ activePanel: Panel.Crop });
+  mount();
+  expect(asked()[0][1]).toMatchObject({ ownMeasures: false });
+  await answer('opened', false);
+  await rest(2000);
+  // Its own already: no second request.
+  expect(asked()).toHaveLength(1);
+
+  act(() =>
+    useEditorStore.setState({
+      isSliderDragging: true,
+      adjustments: { ...structuredClone(INITIAL_ADJUSTMENTS), rotation: 2 }
+    })
+  );
+  await rest(50);
+  await answer('dragged', true);
+  // Held still, still dragging: no measurement.
+  await rest(3000);
+  expect(asked()).toHaveLength(2);
+  act(() => useEditorStore.setState({ isSliderDragging: false }));
+  await rest(1000);
+  expect(asked()).toHaveLength(3);
+  expect(asked()[2][1]).toMatchObject({ ownMeasures: true, jsAdjustments: { rotation: 2 } });
+  await answer('own', false);
+  expect(useEditorStore.getState().uncroppedAdjustedPreviewUrl).toBe('own');
+  await rest(3000);
+  expect(asked()).toHaveLength(3);
+
+  // The next photo is selected while this one is measured: its late picture
+  // never shows under the other's crop.
+  act(() => useEditorStore.setState({ adjustments: { ...structuredClone(INITIAL_ADJUSTMENTS), rotation: 3 } }));
+  await rest(50);
+  await answer('released', true);
+  await rest(1000);
+  expect(asked()[4][1]).toMatchObject({ ownMeasures: true, jsAdjustments: { rotation: 3 } });
+  const { selectedImage } = useEditorStore.getState();
+  act(() =>
+    useEditorStore.setState({
+      selectedImage: { ...selectedImage!, path: '/photos/next.nef', isReady: false },
+      uncroppedAdjustedPreviewUrl: null
+    })
+  );
+  await answer('left', false);
+  expect(useEditorStore.getState().uncroppedAdjustedPreviewUrl).toBeNull();
+  useUIStore.setState({ activePanel: Panel.Adjustments });
+});
+
+it('asks for a released frame again, in its latest state, once its tone measures are in', async () => {
+  let ready = (_path: string) => {};
+  vi.mocked(listen).mockImplementation(async (event, handler) => {
+    if (event === 'settled-frame-measures-ready')
+      ready = (path) => handler({ event, id: 0, payload: { path } } as never);
+    return () => {};
+  });
+  mount();
+  await finish(); // Browser response, not WGPU_RENDER.
+  const released = { ...structuredClone(INITIAL_ADJUSTMENTS), exposure: 1 };
+  act(() => useEditorStore.setState({ adjustments: released }));
+  await finish();
+  expect(calls()).toHaveLength(2);
+  act(() => ready('/first.dng'));
+  expect(calls()).toHaveLength(3);
+  expect(calls()[2][1]).toMatchObject({ jsAdjustments: { exposure: 1 }, isInteractive: false });
+  expect(args(2).sequence).toBeGreaterThan(args(1).sequence);
+  await finish();
+  // Another photo's: nothing. A drag began: its release renders anyway.
+  act(() => ready('/other.dng'));
+  act(() => useEditorStore.setState({ isSliderDragging: true }));
+  const before = calls().length;
+  act(() => ready('/first.dng'));
+  expect(calls()).toHaveLength(before);
+  vi.mocked(listen).mockImplementation(() => Promise.resolve(() => {}));
 });
 
 it('renders a layer solo without changing or saving the recipe', async () => {

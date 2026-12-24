@@ -58,7 +58,7 @@ import { onSharpenViewReady, type SharpenView } from '../utils/sharpenView';
 import type { ClippingView } from '../utils/clippingView';
 import { onGpuRecovered } from '../utils/gpuRecovery';
 import { onMonitorColourChanged } from '../utils/thumbnailUrl';
-import { onColorNoiseViewReady } from '../utils/colorNoiseView';
+import { onSettledFrameReady } from '../utils/settledFrameReady';
 import { acknowledgeParameters, forgetParameterReferences, withParameterReferences } from '../utils/maskParameterRefs';
 import { useOsPlatform } from './useOsPlatform';
 import { viewerShown } from '../utils/viewerMode';
@@ -134,6 +134,15 @@ export interface PreviousAdjustments {
   adjustments: Adjustments;
 }
 
+/** `generate_uncropped_preview`'s answer (editor_preview.rs, `UncroppedPreview`). */
+interface UncroppedPreview {
+  url: string;
+  borrowedMeasures: boolean;
+}
+/** After the last step before the uncropped photo gets its own tone
+ * measures: past the released frame, which must not wait for them. */
+const UNCROPPED_AT_REST_MS = 800;
+
 export function useImageProcessing(
   transformWrapperRef: React.RefObject<TransformWrapperHandle | null>,
   prevAdjustmentsRef: React.RefObject<PreviousAdjustments | null>,
@@ -172,6 +181,7 @@ export function useImageProcessing(
 
   const uncroppedJobIdRef = useRef(0);
   const latestUncroppedJobIdRef = useRef(0);
+  const uncroppedAtRestRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const lastAnalyticsTimeRef = useRef<number>(0);
   const activeWaveformChannelRef = useRef(activeWaveformChannel);
@@ -702,13 +712,14 @@ export function useImageProcessing(
       stopColour();
     };
   }, [previewQueue, currentResRef]);
-  // The export's colour noise reduction for the fit view is in: a webview
-  // preview asks for its frame again (utils/colorNoiseView; the native
-  // display shows it without a request). Not during a drag: its release
-  // renders the final frame anyway.
+  // The settled frame on screen can be rendered better now (the export's
+  // colour noise reduction for the fit view, or the measures its tone
+  // controls need, are in): a webview preview asks for its frame again
+  // (utils/settledFrameReady; the native display shows it without a
+  // request). Not during a drag: its release renders the final frame anyway.
   useEffect(
     () =>
-      onColorNoiseViewReady((path) => {
+      onSettledFrameReady((path) => {
         const state = useEditorStore.getState();
         const image = state.selectedImage;
         const targetRes = currentResRef.current;
@@ -973,16 +984,34 @@ export function useImageProcessing(
     () =>
       throttle(
         (adj: Adjustments) => {
-          if (!useEditorStore.getState().selectedImage?.isReady) return;
-          const jobId = ++uncroppedJobIdRef.current;
-          invoke<string>(Invokes.GenerateUncroppedPreview, { jsAdjustments: adj })
-            .then((dataUrl) => {
-              if (jobId >= latestUncroppedJobIdRef.current) {
+          const { selectedImage: image } = useEditorStore.getState();
+          if (!image?.isReady) return;
+          clearTimeout(uncroppedAtRestRef.current);
+          // A step to another photo clears the picture: never this one's again.
+          const isOpen = () => useEditorStore.getState().selectedImage?.path === image.path;
+          const request = (ownMeasures: boolean) => {
+            const jobId = ++uncroppedJobIdRef.current;
+            invoke<UncroppedPreview>(Invokes.GenerateUncroppedPreview, { jsAdjustments: adj, ownMeasures })
+              .then(({ url, borrowedMeasures }) => {
+                if (jobId < latestUncroppedJobIdRef.current || !isOpen()) return;
                 latestUncroppedJobIdRef.current = jobId;
-                useEditorStore.getState().setEditor({ uncroppedAdjustedPreviewUrl: dataUrl });
-              }
-            })
-            .catch(console.error);
+                useEditorStore.getState().setEditor({ uncroppedAdjustedPreviewUrl: url });
+                if (borrowedMeasures && jobId === uncroppedJobIdRef.current) atRest(jobId);
+              })
+              .catch(console.error);
+          };
+          // It showed the tones measured on the photo's own frame, so a drag
+          // never waits for a measurement; once the photo is at rest it gets
+          // its own, unless a later step or another panel replaced it.
+          const atRest = (jobId: number) => {
+            uncroppedAtRestRef.current = setTimeout(() => {
+              if (jobId !== uncroppedJobIdRef.current || useUIStore.getState().activePanel !== Panel.Crop) return;
+              const editor = useEditorStore.getState();
+              if (editor.isSliderDragging) atRest(jobId);
+              else if (isOpen() && editor.adjustments === adj && editor.selectedImage?.isReady) request(true);
+            }, UNCROPPED_AT_REST_MS);
+          };
+          request(false);
         },
         30,
         { leading: true, trailing: true }
