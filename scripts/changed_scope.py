@@ -276,8 +276,6 @@ OWN_LIMIT = "sets the process-wide compile limit"
 KNOWN_RED_ON_METAL = {
     # The guard step differs by 0.036 with a compile limit, 0.02 allowed (GUARDCAP1 follow-up).
     "limited_probes_measure_as_elsewhere",
-    # Unstable: red in one of three runs (a shadows view frame before its variant is ready).
-    "clipping_view_draws_the_clipped_channels_and_leaves_other_renders_alone",
 }
 
 
