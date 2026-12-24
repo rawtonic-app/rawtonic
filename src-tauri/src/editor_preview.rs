@@ -5012,8 +5012,8 @@ fn process_preview_job(
             },
         )
     });
-    let in_parts = gpu_processing::region_drawn_in_parts(&final_adjustments);
-    let visible = visible.and_then(|visible| if in_parts { Some(visible) } else { pixel_roi });
+    // An early edit's region takes the way it always took.
+    let visible = visible.filter(|_| gpu_processing::region_drawn_in_parts(&final_adjustments));
     let margin_adjustments = visible.zip(pixel_roi).map(|(visible, frame)| {
         final_adjustments.region_frame = Some(rawtonic_engine::image_processing::RegionFrame {
             x: frame.x,
@@ -5060,9 +5060,7 @@ fn process_preview_job(
             return Err(preview_render_error(error));
         }
     };
-    if let Some((mut adjustments, visible, frame)) =
-        margin_adjustments.filter(|(_, visible, frame)| visible != frame)
-    {
+    if let Some((mut adjustments, visible, frame)) = margin_adjustments {
         if let Some(region) = &mut adjustments.region_frame {
             region.margin = true;
         }

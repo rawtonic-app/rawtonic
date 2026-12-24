@@ -14002,8 +14002,11 @@ impl GpuProcessor {
         };
         let blur_pixels = u64::from(window.width) * u64::from(window.height);
         // A region leaves the caches of whole previews behind.
-        let region_kept = region_room(self.shared_memory)
-            .filter(|_| output_to_display && request.adjustments.photo_placement.is_some());
+        let region_kept = region_room(self.shared_memory).filter(|_| {
+            output_to_display
+                && request.adjustments.photo_placement.is_some()
+                && request.adjustments.whole_blur_radius
+        });
         let blur_room = BlurRoom {
             bytes: match region_kept {
                 Some(room) => room,

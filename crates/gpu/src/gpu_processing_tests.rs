@@ -9421,7 +9421,9 @@ fn an_early_edit_draws_its_region_in_one_piece() {
         let cache = Mutex::new(None);
         let render = |recipe: &PreparedAdjustments, roi: Roi, margin: bool| {
             let mut adjustments = recipe.clone();
-            adjustments.region_frame = regions_kept().then_some(RegionFrame {
+            // As the editor asks (`region_drawn_in_parts`), or in parts.
+            let parted = in_parts || region_drawn_in_parts(recipe);
+            adjustments.region_frame = parted.then_some(RegionFrame {
                 x: frame.x,
                 y: frame.y,
                 width: frame.width,
