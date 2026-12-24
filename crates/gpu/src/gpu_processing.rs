@@ -19090,9 +19090,7 @@ fn render_dynamic_image(
                 window: placed_window(frame, margin, photo),
                 settled: request.adjustments.region_frame.is_some(),
             };
-            // The first render version's blurs stop at the tiles' edges, which
-            // lie by the window: only its own window draws the same pixels.
-            let window = (output_to_display && request.adjustments.whole_blur_radius)
+            let window = output_to_display
                 .then(|| {
                     image_cache
                         .lock()

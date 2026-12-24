@@ -9371,56 +9371,62 @@ fn regions_are_kept_only_with_memory_to_spare() {
     assert!(region_room(16 << 30) < region_room(24 << 30));
 }
 
-/// SCOPE100: an edit of the first render version, whose wide blurs stop at a
-/// tile's edges, is never drawn in parts nor from the window kept for another
-/// recipe: at a photo large enough for that to show (short side over 3456
-/// pixels) its region is byte for byte what a new session draws.
+/// SCOPE100: the wide blurs of an edit of the first render version stop at the
+/// edges of what is drawn at once, so its region is drawn in one piece: in
+/// parts its pixels change. In one piece they stay byte for byte those of a
+/// new session, also from the larger window kept for another recipe.
 #[test]
 #[ignore = "requires a native GPU; a region of an early edit"]
-fn an_early_edit_draws_its_region_as_before() {
-    use crate::image_processing::RegionFrame;
+fn an_early_edit_draws_its_region_in_one_piece() {
+    use crate::image_processing::{PreparedAdjustments, RegionFrame};
     let context = context();
-    let (width, height) = (5400, 3700);
-    let photo = ramped_chroma_noise_frame(width, height);
+    // The part of a photograph of 9600 x 6400 pixels around the region: the
+    // large blur reaches beyond a tile's overlap.
+    let (width, height) = (9600, 6400);
+    let (left, top) = (2048, 1024);
+    let photo = ramped_chroma_noise_frame(5000, 4600);
     let frame = Roi {
-        x: 1203,
-        y: 1010,
-        width: 1400,
-        height: 1000,
+        x: left + 1403,
+        y: top + 1310,
+        width: 2200,
+        height: 1900,
+    };
+    let visible = Roi {
+        x: frame.x + 220,
+        y: frame.y + 190,
+        width: 1760,
+        height: 1520,
     };
     let recipe = |json: serde_json::Value| {
         let mut adjustments = get_all_adjustments_from_json(&json, true, Some(1));
         adjustments.photo_placement = Some(crate::image_processing::PhotoPlacement {
             photo_width: width,
             photo_height: height,
-            x: 0,
-            y: 0,
+            x: left,
+            y: top,
         });
         adjustments
     };
-    set_shared_memory(24 << 30);
-    let early = recipe(json!({"clarity": 60}));
-    assert!(!early.whole_blur_radius && !region_drawn_in_parts(&early));
     let mut current = json!({"clarity": 60});
     for entry in rawtonic_engine::recipe_versions::new_edit_versions(true) {
         current[entry.key] = entry.current.into();
     }
-    let current = recipe(current);
-    assert!(region_drawn_in_parts(&current));
-    let wider = recipe(json!({"clarity": 60, "dehaze": 50, "sharpness": 40}));
+    let (early, current) = (recipe(json!({"clarity": 60})), recipe(current));
+    set_shared_memory(24 << 30);
+    assert!(!region_drawn_in_parts(&early) && region_drawn_in_parts(&current));
 
-    let drawn = |memory: u64, recipes: &[&crate::image_processing::PreparedAdjustments]| {
+    let drawn = |memory: u64, recipes: &[&PreparedAdjustments], in_parts: bool| {
         set_shared_memory(memory);
         let slot = ProcessorSlot::new(None);
         let cache = Mutex::new(None);
-        for recipe in recipes {
-            let mut adjustments = (*recipe).clone();
+        let render = |recipe: &PreparedAdjustments, roi: Roi, margin: bool| {
+            let mut adjustments = recipe.clone();
             adjustments.region_frame = regions_kept().then_some(RegionFrame {
                 x: frame.x,
                 y: frame.y,
                 width: frame.width,
                 height: frame.height,
-                margin: false,
+                margin,
             });
             process_and_get_dynamic_image_inner(
                 &context,
@@ -9434,7 +9440,11 @@ fn an_early_edit_draws_its_region_as_before() {
                     adjustments,
                     mask_bitmaps: &[],
                     lut: None,
-                    roi: Some(frame),
+                    roi: Some(Roi {
+                        x: roi.x - left,
+                        y: roi.y - top,
+                        ..roi
+                    }),
                 },
                 "apply_adjustments",
                 RenderOutputPrecision::EightBit,
@@ -9444,6 +9454,14 @@ fn an_early_edit_draws_its_region_as_before() {
                 ReadbackShader::Export,
             )
             .unwrap();
+        };
+        let targets = || {
+            let guard = slot.lock().unwrap();
+            let processor = &guard.as_ref().unwrap().processor;
+            processor.display_targets.lock().unwrap().clone().unwrap()
+        };
+        for recipe in recipes {
+            render(recipe, if in_parts { visible } else { frame }, false);
             let guard = slot.lock().unwrap();
             let processor = &guard.as_ref().unwrap().processor;
             assert!(
@@ -9455,33 +9473,47 @@ fn an_early_edit_draws_its_region_as_before() {
                 .force_full_display_render
                 .store(true, Ordering::Relaxed);
         }
-        let guard = slot.lock().unwrap();
-        let targets = guard
-            .as_ref()
-            .unwrap()
-            .processor
-            .display_targets
-            .lock()
-            .unwrap()
-            .clone();
-        let texture = &targets.unwrap().working_texture;
-        let size = texture.size();
+        if in_parts {
+            // No window here: what a shown frame leaves behind.
+            let shown = targets();
+            let guard = slot.lock().unwrap();
+            *guard
+                .as_ref()
+                .unwrap()
+                .processor
+                .region_margin
+                .lock()
+                .unwrap() = Some(RegionMargin {
+                serial: 0,
+                frame,
+                targets: shown,
+            });
+            drop(guard);
+            for piece in region_margin_pieces(frame, visible, 256) {
+                render(recipes[0], piece, true);
+            }
+        }
+        let texture = &targets().working_texture;
         read_texture_data_roi(
             &context.device,
             &context.queue,
             texture,
             wgpu::Origin3d::ZERO,
-            size,
+            texture.size(),
             4,
         )
         .unwrap()
     };
     // Twice: the second render has the recipe's own variant.
-    let before = drawn(8 << 30, &[&early, &early]);
-    let now = drawn(24 << 30, &[&wider, &early, &early]);
+    let before = drawn(8 << 30, &[&early, &early], false);
+    let now = drawn(24 << 30, &[&current, &early, &early], false);
+    let parts = drawn(24 << 30, &[&early, &early], true);
     set_shared_memory(0);
-    let differing = before.iter().zip(&now).filter(|(a, b)| a != b).count();
-    assert_eq!((before.len(), differing), (now.len(), 0));
+    let differing = |other: &[u8]| before.iter().zip(other).filter(|(a, b)| a != b).count();
+    assert_eq!((now.len(), differing(&now)), (before.len(), 0));
+    // Were this 0, early edits could be drawn in parts too.
+    eprintln!("in parts {} bytes differ", differing(&parts));
+    assert!(parts.len() == before.len() && differing(&parts) > 0);
 }
 
 /// SCOPE100: Clarity crossing 0 reads less far around a region. That frame
