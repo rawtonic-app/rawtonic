@@ -282,6 +282,74 @@ class GateTests(unittest.TestCase):
                 logic.begun_while_saving(log, 1000.0, press)
 
 
+class RecordTests(unittest.TestCase):
+    """What a run leaves for --passed, which ship.sh and release.sh ask."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.dir = Path(folder.name)
+
+    def judge(self, result, matrix="merge", **options):
+        """The exit code of a run that measures this candidate against 20 ms, or ends with this error."""
+        args = argparse.Namespace(**{"candidate": "c" * 40, "reference": None, "matrix": matrix, "cells": "",
+                                     "blocks": None, **options})
+
+        def measure(_):
+            if isinstance(result, Exception):
+                raise result
+            return logic.compare(result), [("c", "gpu")]
+
+        with self.host(), patch.object(gate.Run, "measure", measure), patch.object(gate, "say"), \
+                patch("builtins.print"), patch.object(gate.time, "strftime", lambda _: str(len(list(self.dir.iterdir())))):
+            return gate.judge(args)
+
+    def host(self):
+        """Commits are named by themselves; nothing is built, fetched or launched."""
+        return patch.multiple(
+            gate, cannot_run=lambda: "", photos=lambda: [], build=lambda sha: self.dir, runs=lambda: self.dir,
+            approved=lambda _: {}, stamp_file=lambda sha: self.dir / "stamps" / f"{sha}.json",
+            git=lambda *a: a[-1].replace("^{commit}", ""))
+
+    def passed(self, full=False):
+        with self.host():
+            return gate.recorded("c" * 40, full)[0] is not None
+
+    def test_a_failed_rerun_takes_an_earlier_pass_back(self):
+        good, slow = turns(20, 20), turns(20, 30)
+        for first in ("merge", "full"):
+            for second, options in (("merge", {}), ("full", {}), ("merge", {"cells": "c"}), ("merge", {"blocks": 2})):
+                with self.subTest(first=first, second=second, **options):
+                    self.assertEqual(self.judge(good, first), 0)
+                    self.assertEqual((self.passed(), self.passed(full=True)), (True, first == "full"))
+                    self.assertEqual(self.judge(slow, second, **options), 1)
+                    self.assertEqual((self.passed(), self.passed(full=True)), (False, False))
+        with self.host():
+            self.assertIn("newest speed gate run of ccccccccc failed", gate.recorded("c" * 40)[1])
+            with patch.object(gate, "approved", lambda _: {("c", "gpu"): 99.0}):   # a yes given later needs a new run
+                self.assertIsNone(gate.recorded("c" * 40)[0])
+        self.assertEqual(self.judge(good), 0)
+        self.assertTrue(self.passed())
+
+    def test_a_run_without_a_result_changes_nothing(self):
+        noisy = turns(200, 200, spread=0.3)
+        for before, passes in ((turns(20, 20), True), (turns(20, 30), False)):
+            self.judge(before, "full")
+            self.assertEqual(self.judge(noisy, "full"), 2)
+            self.assertEqual(self.passed(full=True), passes)
+            for error in (session.UserActive("someone uses this Mac"), logic.Invalid("hidden window")):
+                with self.assertRaises(type(error)):
+                    self.judge(error, "full")
+                self.assertEqual(self.passed(full=True), passes)
+
+    def test_a_look_never_passes_and_another_reference_never_counts(self):
+        self.assertEqual(self.judge(turns(20, 20), cells="c"), 2)
+        self.assertFalse(self.passed())
+        self.judge(turns(20, 20))
+        self.assertEqual(self.judge(turns(20, 30), reference="v0.1.0-beta.5"), 1)
+        self.assertTrue(self.passed())
+
+
 class ScopeTests(unittest.TestCase):
     def test_paths(self):
         for path in ("crates/gpu/src/shaders/shader.wgsl", "crates/gpu/src/gpu_processing.rs",

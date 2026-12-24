@@ -4,7 +4,9 @@ import contextlib
 import datetime
 import io
 import subprocess
+import sys
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import main_ci
@@ -115,12 +117,39 @@ class MainCiTest(unittest.TestCase):
 
 
 class MacosTest(unittest.TestCase):
-    def test_the_newest_status_decides_whatever_its_commit(self):
+    def test_the_newest_commit_with_a_finished_check_decides(self):
         self.assertTrue(main_ci.macos_verdict([mac(1)], NOW)[0])
-        self.assertTrue(main_ci.macos_verdict([mac(1, "failure", 5), mac(1, hours=1)], NOW)[0])
-        for state in ("failure", "error", "pending"):
+        for state in ("failure", "error"):
             with self.subTest(state=state):
-                self.assertFalse(main_ci.macos_verdict([mac(2, hours=5), mac(1, state, 1)], NOW)[0])
+                # An older commit's success, posted later, does not hide the failure, nor the other way round.
+                green, text = main_ci.macos_verdict([mac(2, state, 5), mac(1, hours=1)], NOW)
+                self.assertFalse(green)
+                self.assertIn(state, text)
+                self.assertTrue(main_ci.macos_verdict([mac(2, hours=5), mac(1, state, 1)], NOW)[0])
+        # A check still running is no result: the commit before it decides.
+        self.assertFalse(main_ci.macos_verdict([mac(2, "pending"), mac(1, "failure", 5)], NOW)[0])
+        self.assertIsNone(main_ci.macos_verdict([mac(2, "pending")], NOW)[0])
+        # Too old on the newest commit stays too old, whatever an older one got since.
+        self.assertFalse(main_ci.macos_verdict([mac(2, hours=80), mac(1, hours=1)], NOW)[0])
+
+    def test_a_later_success_on_an_older_commit_does_not_turn_main_green(self):
+        now = datetime.datetime.now(datetime.timezone.utc)
+        failure = {**STATUS, "state": "FAILURE", "createdAt": (now - datetime.timedelta(hours=5)).isoformat()}
+        success = {**STATUS, "createdAt": now.isoformat()}
+        for nodes, want in ((((3, None), (2, failure), (1, success)), 1), (((3, success), (2, failure)), 0)):
+            with patch.object(main_ci.subprocess, "run", return_value=page(*nodes)), \
+                    patch.object(main_ci, "fetch", return_value=[{**run(9), "created_at": now.isoformat()}]), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(main_ci.main([]), want)
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS's own Python")
+    def test_macos_own_python_reads_githubs_timestamps(self):
+        code = ("import datetime, main_ci; "
+                "print(main_ci.age('2026-12-23T11:00:00Z', datetime.datetime(2026, 12, 23, 12, "
+                "tzinfo=datetime.timezone.utc)))")
+        out = subprocess.run(["/usr/bin/python3", "-c", code], cwd=Path(main_ci.__file__).resolve().parent,
+                             capture_output=True, text=True)
+        self.assertEqual((out.stdout.strip(), out.stderr), ("1:00:00", ""))
 
     def test_missing_old_or_foreign_status_is_not_green(self):
         self.assertFalse(main_ci.macos_verdict([], NOW)[0])
@@ -160,13 +189,13 @@ class MacosTest(unittest.TestCase):
         # Another context alone answers `context: null`, no status at all `status: null`.
         answers = [page((3, None), (2, "other"), more="cursor"), page((1, STATUS))]
         with patch.object(main_ci.subprocess, "run", side_effect=answers) as gh:
-            self.assertEqual(main_ci.fetch_macos(), [
+            self.assertEqual(list(main_ci.fetch_macos()), [
                 {"sha": f"{1:040x}", "state": "success", "created_at": STATUS["createdAt"], "creator": main_ci.MACOS_CREATOR}])
         self.assertIn("context=rawtonic/macos-ci", gh.call_args.args[0])
         self.assertIn("after=cursor", gh.call_args.args[0])
         sha = f"{1:040x}"
         with patch.object(main_ci.subprocess, "run", side_effect=[page((1, STATUS), more="cursor")]) as gh:
-            self.assertEqual(len(main_ci.fetch_macos(sha)), 1)
+            self.assertEqual(len(list(main_ci.fetch_macos(sha))), 1)
         self.assertIn(f"rev={sha}", gh.call_args.args[0])
 
     def test_another_publisher_does_not_hide_the_maintainers_failure(self):
@@ -181,7 +210,42 @@ class MacosTest(unittest.TestCase):
             self.assertFalse(main_ci.macos_verdict(main_ci.fetch_macos(), NOW)[0])
         answers = [page((2, foreign)), subprocess.CompletedProcess([], 0, "[]", "")]
         with patch.object(main_ci.subprocess, "run", side_effect=answers):
-            self.assertEqual(main_ci.fetch_macos(), [])
+            self.assertEqual(list(main_ci.fetch_macos()), [])
+
+    def test_the_maintainers_status_is_found_behind_many_others(self):
+        def status(state="success", login="github-actions[bot]", context=main_ci.MACOS_CONTEXT):
+            return {"context": context, "state": state, "created_at": "2026-12-23T10:00:00Z", "creator": {"login": login}}
+
+        foreign = {**STATUS, "creator": {"login": "github-actions[bot]"}}
+        mine = main_ci.MACOS_CREATOR
+
+        def verdict(statuses, newest=foreign):
+            """Of main with a commit that has these statuses, over an older one with a later success."""
+            asked = []
+
+            def github(command, **_):
+                if command[2] == "graphql":
+                    return page((2, newest), (1, STATUS))
+                asked.append(command[2])
+                query = dict(q.split("=") for q in command[2].split("?")[1].split("&"))
+                size, number = int(query["per_page"]), int(query.get("page", 1))
+                return subprocess.CompletedProcess(
+                    [], 0, main_ci.json.dumps(statuses[size * (number - 1):size * number]), "")
+
+            with patch.object(main_ci.subprocess, "run", side_effect=github):
+                return main_ci.macos_verdict(main_ci.fetch_macos(), NOW)[0], len(asked)
+
+        self.assertEqual(verdict([status()] * 250 + [status("failure", mine), status(login=mine)]), (False, 3))
+        # Exactly full pages and none of the maintainer's: the older commit decides.
+        self.assertEqual(verdict([status()] * 200), (True, 3))
+        # Several of the maintainer's: the newest finished one, also behind a pending one.
+        pending = {**STATUS, "state": "PENDING"}
+        self.assertEqual(verdict([status("pending", mine), status("failure", mine), status(login=mine)], pending),
+                         (False, 1))
+        self.assertEqual(verdict([status("pending", mine), status(login=mine), status("failure", mine)], pending),
+                         (True, 1))
+        with self.assertRaisesRegex(main_ci.Unreachable, "more than 1000 statuses"):
+            verdict([status()] * 2000)
 
     def test_a_hotfix_status_does_not_turn_main_green(self):
         hotfix, main_tip = f"{9:040x}", f"{8:040x}"

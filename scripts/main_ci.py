@@ -6,13 +6,14 @@ Two workflows and one Mac judge main. A push to main runs what the merge
 touches (ci.yml), every night, or when started by hand, everything runs
 (nightly.yml), and a maintainer's Mac runs the workspace tests on macOS and
 posts the result as a commit status (scripts/macos_ci.sh). Main is green when
-the newest status is and the newest finished run of each workflow is: the
+its macOS check is and the newest finished run of each workflow is: the
 conclusion `success` only, since a cancelled run or one whose runner died
 proves nothing about the commit. ci.yml runs started by hand do not count,
 they can cover a part of the jobs only. A red night stays red until a later
 complete run passes: `gh workflow run nightly.yml --ref main` after the repair,
-or a rerun of its failed jobs. The newest status counts whichever commit of
-main it is on, so a failure stays until a later check passes.
+or a rerun of its failed jobs. The macOS check that counts is the newest
+finished one of the newest commit of main that has any: a success posted later
+on an older commit does not hide the failure of a newer one.
 
   main_ci.py                 one line. Exit 0: green, 1: not green,
                              3: GitHub could not be asked
@@ -47,6 +48,10 @@ MACOS_RENEW_AGE = datetime.timedelta(days=2)
 # How far back on main statuses are looked for (300 commits; main got 224 in the
 # week before 2026-12-23).
 MACOS_PAGES = 3
+# Of these states the check is over; `pending` is no result yet.
+MACOS_FINISHED = "success", "failure", "error"
+# How many statuses of one commit are searched for the maintainer's (100 each).
+STATUS_PAGES = 10
 MACOS_QUERY = """
 query($owner: String!, $name: String!, $rev: String!, $count: Int!, $context: String!, $after: String) {
   repository(owner: $owner, name: $name) { object(expression: $rev) { ... on Commit {
@@ -82,22 +87,29 @@ def fetch(workflow, query):
 
 
 def trusted_status(sha):
-    """The maintainer's newest status of a commit whose newest is someone
-    else's: GraphQL names only the newest per context, so it could hide a
-    failure. None when there is none."""
-    out = gh_api(f"repos/{REPO}/commits/{sha}/statuses?per_page=100")
-    if out.returncode != 0:
-        raise Unreachable((out.stderr or out.stdout).strip() or f"gh exited {out.returncode}")
-    return next(({"state": s["state"], "createdAt": s["created_at"], "creator": s["creator"]}
-                 for s in json.loads(out.stdout)  # newest first
-                 if s["context"] == MACOS_CONTEXT and (s["creator"] or {}).get("login") == MACOS_CREATOR), None)
+    """The maintainer's newest finished status of a commit whose newest is
+    someone else's or pending: GraphQL names only the newest per context, so it
+    could hide a failure. None when there is none."""
+    for number in range(1, STATUS_PAGES + 1):
+        out = gh_api(f"repos/{REPO}/commits/{sha}/statuses?per_page=100&page={number}")
+        if out.returncode != 0:
+            raise Unreachable((out.stderr or out.stdout).strip() or f"gh exited {out.returncode}")
+        statuses = json.loads(out.stdout)  # newest first
+        for s in statuses:
+            if (s["context"] == MACOS_CONTEXT and s["state"] in MACOS_FINISHED
+                    and (s["creator"] or {}).get("login") == MACOS_CREATOR):
+                return {"state": s["state"], "createdAt": s["created_at"], "creator": s["creator"]}
+        if len(statuses) < 100:
+            return None
+    raise Unreachable(f"{sha[:9]} has more than {STATUS_PAGES * 100} statuses, the macOS check is not among the newest")
 
 
 def fetch_macos(sha=None):
-    """The macOS check's statuses, on the newest commits of main or on `sha`
-    alone (the first commit of its own history)."""
+    """Yields the macOS check of each commit that has one, the newest commit
+    first: on main, or on `sha` alone (the first commit of its own history).
+    Lazy, so that older commits are not asked about once one has decided."""
     owner, name = REPO.split("/")
-    found, after = [], None
+    after = None
     for _ in range(1 if sha else MACOS_PAGES):
         out = gh_api("graphql", "-f", f"query={MACOS_QUERY}", "-f", f"owner={owner}", "-f", f"name={name}",
                      "-f", f"rev={sha or 'refs/heads/main'}", "-F", f"count={1 if sha else 100}",
@@ -108,30 +120,30 @@ def fetch_macos(sha=None):
             history = json.loads(out.stdout)["data"]["repository"]["object"]["history"]
             for node in history["nodes"]:
                 status = (node["status"] or {}).get("context")
-                if status and (status["creator"] or {}).get("login") != MACOS_CREATOR:
+                if status and ((status["creator"] or {}).get("login") != MACOS_CREATOR
+                               or status["state"].lower() not in MACOS_FINISHED):
                     status = trusted_status(node["oid"])
                 if status:
-                    found.append({"sha": node["oid"], "state": status["state"].lower(),
-                                  "created_at": status["createdAt"],
-                                  "creator": (status["creator"] or {}).get("login")})
+                    yield {"sha": node["oid"], "state": status["state"].lower(), "created_at": status["createdAt"],
+                           "creator": (status["creator"] or {}).get("login")}
             page = history["pageInfo"]
             if not page["hasNextPage"]:
                 break
             after = page["endCursor"]
         except (ValueError, KeyError, TypeError, AttributeError) as error:
             raise Unreachable(f"unexpected answer from GitHub ({error!r})") from error
-    return found
 
 
 def age(created_at, now):
-    return now - datetime.datetime.fromisoformat(created_at)
+    # Python before 3.11 does not know the Z, and macOS's own is 3.9.
+    return now - datetime.datetime.fromisoformat(created_at.replace("Z", "+00:00"))
 
 
 def macos_verdict(statuses, now, sha=None, max_age=NIGHT_MAX_AGE):
-    """(green, sentence) for the newest accepted status, of `sha` alone if given;
-    green is None when there is none."""
-    status = max((s for s in statuses if s["creator"] == MACOS_CREATOR and sha in (None, s["sha"])),
-                 key=lambda s: s["created_at"], default=None)
+    """(green, sentence) for the first accepted of `statuses` (newest commit
+    first), of `sha` alone if given; green is None when there is none."""
+    status = next((s for s in statuses if s["creator"] == MACOS_CREATOR and s["state"] in MACOS_FINISHED
+                   and sha in (None, s["sha"])), None)
     if status is None:
         return None, f"no macOS check of {sha[:9] if sha else 'main'} (scripts/macos_ci.sh{' ' + sha if sha else ''})"
     text = f"macOS check of {status['sha'][:9]}: {status['state']}"
