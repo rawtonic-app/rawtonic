@@ -9304,6 +9304,59 @@ fn native_region_targets_cover_the_output_only() {
     assert_eq!(display_extent(photo.width, photo.height, &request), roi);
 }
 
+/// SCOPE100: a window kept for a region serves it again while it holds every
+/// pixel needed, and never another region, photograph or framing.
+#[test]
+fn a_kept_window_serves_only_its_own_region() {
+    let rect = |x, y, width, height| Roi {
+        x,
+        y,
+        width,
+        height,
+    };
+    let placement = crate::image_processing::PhotoPlacement {
+        photo_width: 6048,
+        photo_height: 4024,
+        x: 0,
+        y: 0,
+    };
+    let kept = SourceRegion {
+        photo: (1, placement),
+        roi: rect(1000, 800, 2000, 1500),
+        window: rect(352, 160, 3296, 2784),
+    };
+    let smaller = SourceRegion {
+        window: rect(480, 288, 3040, 2528),
+        ..kept
+    };
+    assert!(kept.serves(&kept) && kept.serves(&smaller));
+    // Clarity leaving 0 needs more than the window holds.
+    assert!(!smaller.serves(&kept));
+    // A pan, also one whose window lies within the kept one.
+    let panned = SourceRegion {
+        roi: rect(1016, 800, 2000, 1500),
+        ..smaller
+    };
+    assert!(!kept.serves(&panned));
+    // Another photograph or edit base, and the drag's reduced photograph.
+    let other_photo = SourceRegion {
+        photo: (2, placement),
+        ..smaller
+    };
+    let reduced = SourceRegion {
+        photo: (
+            1,
+            crate::image_processing::PhotoPlacement {
+                photo_width: 3024,
+                photo_height: 2012,
+                ..placement
+            },
+        ),
+        ..smaller
+    };
+    assert!(!kept.serves(&other_photo) && !kept.serves(&reduced));
+}
+
 #[test]
 #[ignore = "requires a native GPU; compact native region vs whole display"]
 fn native_region_matches_the_whole_display_with_a_smaller_upload() {
@@ -27938,6 +27991,7 @@ fn multiscale_color_noise_latency_probe() {
                 chroma_given: None,
                 spare: None,
                 tone_proxy: None,
+                region: None,
             };
             let mut times = Vec::new();
             for frame in 0..12 {
@@ -28097,6 +28151,7 @@ fn multiscale_color_noise_rebuilds_alike_on_gpu_and_cpu() {
                 chroma_given: None,
                 spare: None,
                 tone_proxy: None,
+                region: None,
             };
             let profile = json!({"colorNoiseReduction": 60, "colorNoiseVersion": version});
             let mut adjustments = get_all_adjustments_from_json(&profile, true, Some(1));
@@ -28193,6 +28248,7 @@ fn multiscale_color_noise_version_switch_rebuilds_the_prepared_levels() {
             chroma_given: None,
             spare: None,
             tone_proxy: None,
+            region: None,
         }
     };
     let render = |source: &mut GpuImageCache, version: u64| {
@@ -28280,6 +28336,7 @@ fn chroma_test_source(context: &GpuContext, image: &DynamicImage) -> GpuImageCac
         chroma_given: None,
         spare: None,
         tone_proxy: None,
+        region: None,
     }
 }
 

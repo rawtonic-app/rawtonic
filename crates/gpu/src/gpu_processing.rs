@@ -287,6 +287,30 @@ pub struct GpuImageCache {
     /// The source downsampled for tone version 29's Whites/Blacks anchors
     /// and the anchors of its last recipes (`tone_proxy`).
     tone_proxy: Option<Box<crate::tone_proxy::ToneProxyCache>>,
+    /// The part of a photograph this source holds, when it is the window of
+    /// a placed region.
+    region: Option<SourceRegion>,
+}
+
+/// The window of a photograph uploaded to render one region of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SourceRegion {
+    /// The photograph's own transform hash and the region's place in it.
+    photo: (u64, crate::image_processing::PhotoPlacement),
+    /// What is rendered, and the pixels uploaded for it (`placed_window`).
+    roi: Roi,
+    window: Roi,
+}
+
+impl SourceRegion {
+    /// Whether this window renders the region `wanted` too: the same region,
+    /// and every pixel it needs around it. Never another region: a pan makes
+    /// its own window and leaves none of the one before behind.
+    fn serves(&self, wanted: &Self) -> bool {
+        self.photo == wanted.photo
+            && self.roi == wanted.roi
+            && intersect_roi(self.window, wanted.window) == Some(wanted.window)
+    }
 }
 
 /// Sources up to this size (Rgba16Float) are kept as the spare: the largest
@@ -305,6 +329,19 @@ impl GpuImageCache {
             && self.transform_hash == transform_hash
             && self.width == width
             && self.height == height
+    }
+
+    /// The window kept for the region `wanted` (this source's or the spare's),
+    /// if one serves it. The recipe decides how far beyond a region a render
+    /// reads (`region_reach`), and a slider passing 0 (Clarity) needs less for
+    /// that one frame: a smaller window was a new source, uploaded for a
+    /// single frame, that pushed out the kept ones (SCOPE100).
+    fn window_kept_for(&self, wanted: &SourceRegion) -> Option<Roi> {
+        std::iter::once(self)
+            .chain(self.spare.as_deref())
+            .filter_map(|source| source.region)
+            .find(|kept| kept.serves(wanted))
+            .map(|kept| kept.window)
     }
 
     fn worth_keeping(&self) -> bool {
@@ -16208,6 +16245,7 @@ pub fn upload_render_source(
             chroma_given: None,
             spare: None,
             tone_proxy: None,
+            region: None,
         }),
         None,
     )))
@@ -16267,6 +16305,7 @@ pub fn upload_fringed_render_source(
             chroma_given: None,
             spare: None,
             tone_proxy: None,
+            region: None,
         }),
         None,
     )))
@@ -16372,6 +16411,7 @@ pub fn upload_warped_render_source(
             chroma_given: None,
             spare: None,
             tone_proxy: None,
+            region: None,
         }),
         None,
     )))
@@ -18672,6 +18712,7 @@ fn render_dynamic_image(
     let mut request = request;
     // A region of a photograph renders as a window of the whole one.
     let whole_flare = request.adjustments.flare_samples.take();
+    let mut source_region = None;
     let placed = match (request.adjustments.photo_placement, &source) {
         (
             Some(placement),
@@ -18689,7 +18730,22 @@ fn render_dynamic_image(
             } else {
                 placed_margin(&request.adjustments.uniforms, photo)
             };
-            let window = placed_window(roi, margin, photo);
+            let wanted = SourceRegion {
+                photo: (*transform_hash, placement),
+                roi,
+                window: placed_window(roi, margin, photo),
+            };
+            let window = output_to_display
+                .then(|| {
+                    image_cache
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .as_ref()
+                        .and_then(|kept| kept.window_kept_for(&wanted))
+                })
+                .flatten()
+                .unwrap_or(wanted.window);
+            source_region = Some(SourceRegion { window, ..wanted });
             let max_dim = context.limits.max_texture_dimension_2d;
             if window.width > max_dim || window.height > max_dim {
                 // `process_and_get_dynamic_image_inner` renders it in
@@ -18904,6 +18960,7 @@ fn render_dynamic_image(
             chroma_given: None,
             spare,
             tone_proxy: None,
+            region: source_region,
         });
     }
 
