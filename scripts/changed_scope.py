@@ -273,10 +273,7 @@ OWN_LIMIT = "sets the process-wide compile limit"
 # Red or unstable on main on Metal when the selection was introduced (2026-12-23), so not a
 # finding about a change. No check runs them on a Mac until they are repaired.
 # Only shorten this list: a repaired test leaves it, a newly red one is a defect.
-KNOWN_RED_ON_METAL = {
-    # The guard step differs by 0.036 with a compile limit, 0.02 allowed (GUARDCAP1 follow-up).
-    "limited_probes_measure_as_elsewhere",
-}
+KNOWN_RED_ON_METAL = set()
 
 
 def gpu_tests_of(source):

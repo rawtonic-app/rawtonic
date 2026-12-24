@@ -437,8 +437,13 @@ fn a_background_measurement_leaves_the_processor_free() {
     set_compile_limit(None);
 }
 
-/// The probes under a compile limit measure what they measure elsewhere,
-/// and a picture hardly changes with the measures.
+/// The probes under a compile limit store what they store elsewhere, and a
+/// picture hardly changes with the measures taken from them.
+///
+/// The guard step has no bound of its own. The search for it falls back to an
+/// earlier step where its last one just breaks a guard, so on the ramp noise
+/// of one 16-bit code moves it by 0.05, in either variant. Metal's relaxed
+/// math rounds the two variants that far apart (safe math: not at all).
 #[test]
 #[ignore = "GPU; sets the process-wide compile limit, so it runs in a process of its own (`alone`)"]
 fn limited_probes_measure_as_elsewhere() {
@@ -463,17 +468,40 @@ fn limited_probes_measure_as_elsewhere() {
     let images: Vec<_> = scenes()
         .map(|(name, colour)| (name, scene_image(colour)))
         .into();
-    // Every scene and edit: the measures of a processor made now.
+    let inputs: Vec<_> = images
+        .iter()
+        .map(|(_, image)| {
+            [
+                crate::tone_proxy::LONG_EDGE,
+                crate::tone_proxy::GUARD_LONG_EDGE,
+            ]
+            .map(|edge| {
+                let proxy = crate::tone_proxy::area_downsample_cpu_to(image, edge);
+                upload_tone_proxy(&context, &proxy).unwrap()
+            })
+        })
+        .collect();
+    // Every scene and edit: what the guard's probes stored, in 16-bit codes
+    // (colour, Z and q per pixel), and the measures, of a processor made now.
     let measure = || {
         let processor = GpuProcessor::for_exports(context.clone(), width, height).unwrap();
         let mut all = Vec::new();
-        for (_, image) in &images {
+        for input in &inputs {
+            let [tone, guard] = input.each_ref().map(|i| Some((&i.view, i.width, i.height)));
             for (_, edit) in &edits {
-                all.push(
-                    processor
-                        .measure_tone_proxy_on_cpu_image(image, &adjustments_of(edit), true)
-                        .unwrap(),
-                );
+                let probes = processor
+                    .probe_tone_proxy_on_views(&adjustments_of(edit), tone, guard, true, &|| true)
+                    .unwrap();
+                let code = |value: f32| (value * 65535.0).round() as i32;
+                let stored = probes.guard.as_ref().map(|p| {
+                    (0..p.z.len())
+                        .map(|i| {
+                            let [r, g, b] = p.rgb[i];
+                            [r, g, b, p.z[i] / 100.0, (p.q[i] + 128.0) / 256.0].map(code)
+                        })
+                        .collect::<Vec<_>>()
+                });
+                all.push((stored, probes.measures()));
             }
         }
         all
@@ -481,14 +509,15 @@ fn limited_probes_measure_as_elsewhere() {
     let elsewhere = measure();
     set_compile_limit(Some(1));
     let limited = measure();
-    assert_eq!(limited, measure(), "not deterministic");
+    assert!(limited == measure(), "not deterministic");
     let slot = GpuProcessorSlot::new(None);
-    let (mut worst_h, mut worst_t, mut worst_step, mut worst) = (0.0f64, 0.0f64, 0.0f32, 0u16);
+    let (mut worst_h, mut worst_t, mut worst_code, mut worst) = (0.0f64, 0.0f64, 0i32, 0u16);
     let mut guarded = 0;
     let mut index = 0;
     for (scene, image) in &images {
         for (name, edit) in &edits {
-            let (a, b) = (elsewhere[index], limited[index]);
+            let ((stored_a, a), (stored_b, b)) = (&elsewhere[index], &limited[index]);
+            let (a, b) = (*a, *b);
             index += 1;
             if let (Some(a), Some(b)) = (a.anchors, b.anchors) {
                 worst_h = worst_h.max((a.0 - b.0).abs());
@@ -496,8 +525,17 @@ fn limited_probes_measure_as_elsewhere() {
             }
             assert_eq!(a.anchors.is_some(), b.anchors.is_some());
             assert_eq!(a.guard_step.is_some(), b.guard_step.is_some());
-            let step = a.guard_step.unwrap_or(0.0) - b.guard_step.unwrap_or(0.0);
-            worst_step = worst_step.max(step.abs());
+            let (stored_a, stored_b) = (
+                stored_a.as_deref().unwrap_or_default(),
+                stored_b.as_deref().unwrap_or_default(),
+            );
+            assert_eq!(stored_a.len(), stored_b.len());
+            let code = (stored_a.as_flattened().iter())
+                .zip(stored_b.as_flattened())
+                .map(|(a, b)| (a - b).abs())
+                .max()
+                .unwrap_or(0);
+            worst_code = worst_code.max(code);
             guarded += usize::from(a.guard_step.is_some_and(|step| step < 1.0));
             // The same export with either measures.
             let export = |measures| {
@@ -524,7 +562,7 @@ fn limited_probes_measure_as_elsewhere() {
                 .unwrap();
             worst = worst.max(difference);
             println!(
-                "{scene}, {name}: anchors {:?} / {:?}, guard step {:?} / {:?}, picture {:.3} of 255",
+                "{scene}, {name}: anchors {:?} / {:?}, guard probes {code} of 65535, step {:?} / {:?}, picture {:.3} of 255",
                 a.anchors,
                 b.anchors,
                 a.guard_step,
@@ -534,7 +572,7 @@ fn limited_probes_measure_as_elsewhere() {
         }
     }
     println!(
-        "worst: H {worst_h:.5} L*, T {worst_t:.5} L*, guard step {worst_step:.5}, picture {:.3} of 255",
+        "worst: H {worst_h:.5} L*, T {worst_t:.5} L*, guard probes {worst_code} of 65535, picture {:.3} of 255",
         f32::from(worst) / 257.0
     );
     drop(slot);
@@ -542,7 +580,8 @@ fn limited_probes_measure_as_elsewhere() {
     set_compile_limit(None);
     assert!(guarded > 0, "the guard acts nowhere");
     assert!(worst_h <= 0.05 && worst_t <= 0.05, "{worst_h} {worst_t}");
-    assert!(worst_step <= 0.02, "{worst_step}");
+    // Measured: 1 on an M4 Pro.
+    assert!(worst_code <= 2, "guard probes {worst_code} of 65535");
     assert!(worst <= 257, "{worst} of 65535");
 }
 
