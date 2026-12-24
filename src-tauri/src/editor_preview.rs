@@ -3078,12 +3078,12 @@ pub(crate) struct ToneProxySessionCache {
     proxy_images: Option<rawtonic_gpu::tone_proxy::ProxyImages>,
     /// Measured on `base`.
     entries: Vec<(u64, rawtonic_engine::image_processing::ToneProxyMeasures)>,
-    /// The latest measures of the photo's base before this one: a stand-in
-    /// only, never a state's own.
-    carried: Option<rawtonic_engine::image_processing::ToneProxyMeasures>,
-    /// The render generation whose frame was last shown again with
+    /// The latest measures of the photo's base before this one, with their
+    /// recipe state: a stand-in only, never a state's own.
+    carried: Option<(u64, rawtonic_engine::image_processing::ToneProxyMeasures)>,
+    /// The recipe state and [`FrameIdentity`] last shown again with
     /// background measures, and how often.
-    shown_again: (usize, u8),
+    shown_again: Option<(u64, FrameIdentity, u8)>,
     /// The measurement running in the background for settled frames.
     pending: Option<PendingMeasure>,
 }
@@ -3123,8 +3123,8 @@ struct PendingMeasure {
     /// The photo load (`load_image_generation`) of its frames: the photo
     /// opened again waits for no measurement of the load before, which ends.
     load: usize,
-    /// The render generation of its latest frame.
-    generation: usize,
+    /// Its latest frame.
+    identity: FrameIdentity,
     /// The measurement itself: a later one of the same state is another.
     token: Arc<()>,
     frames: Vec<Resubmit>,
@@ -3143,7 +3143,7 @@ impl ToneProxySessionCache {
             proxy_images: None,
             entries: Vec::new(),
             carried: None,
-            shown_again: (0, 0),
+            shown_again: None,
             pending: None,
         }
     }
@@ -3174,27 +3174,47 @@ impl ToneProxySessionCache {
 
     /// The measures a drag frame takes ([`drag_measures`]).
     fn latest(&self) -> Option<rawtonic_engine::image_processing::ToneProxyMeasures> {
-        drag_measures(&self.entries, self.carried)
+        drag_measures(&self.entries, self.carried.map(|(_, m)| m))
     }
 
-    /// The measures the settled frame of `generation` shows until its own
+    /// The measures of the recipe state `key` of `photo`, on whichever of
+    /// its bases: they stand in for the uncropped photo of the Crop panel
+    /// while a geometry control renders it anew on every step
+    /// ([`UncroppedPreview`]).
+    fn of_state(
+        &self,
+        photo: &ToneProxyPhoto,
+        key: u64,
+    ) -> Option<rawtonic_engine::image_processing::ToneProxyMeasures> {
+        self.entries
+            .iter()
+            .chain(&self.carried)
+            .find(|(of, _)| *of == key && self.photo.is(photo))
+            .map(|&(_, measures)| measures)
+    }
+
+    /// The measures the settled frame `identity` shows until its own
     /// arrive ([`settled_stand_in`]). None: it measures itself.
     fn stand_in(
         &self,
         same_base: bool,
-        generation: usize,
+        identity: FrameIdentity,
         state: &ToneProxyState<'_>,
     ) -> Option<rawtonic_engine::image_processing::ToneProxyMeasures> {
-        if !same_base && self.shown_again == (generation, MAX_SHOWN_AGAIN) {
+        if !same_base && self.shown_again == Some((state.key, identity, MAX_SHOWN_AGAIN)) {
             return None;
         }
-        settled_stand_in(self.latest(), state.wants_guard, state.wants_anchors)
+        settled_stand_in(self.latest(), state.wants_anchors)
     }
 
     /// Goes on with a new base of the same photo: its measures so far only
     /// stand in, and a measurement of the base before ends.
     fn rebase(&mut self, base: std::sync::Weak<DynamicImage>, preparation_key: u64) {
-        self.carried = self.latest();
+        // Under the photo's own state, which `of_state` looks for, not the
+        // entry a frame without a guard step put before it.
+        let mut keys = self.entries.iter().chain(&self.carried).map(|(k, _)| *k);
+        let key = keys.find(|k| *k != FULL_STEP_KEY).unwrap_or(FULL_STEP_KEY);
+        self.carried = self.latest().map(|measures| (key, measures));
         self.base = base;
         self.preparation_key = preparation_key;
         self.proxy_images = None;
@@ -3208,7 +3228,7 @@ impl ToneProxySessionCache {
     fn wait_for(&mut self, key: u64, frame: WaitingFrame) -> Option<Arc<()>> {
         let WaitingFrame {
             load,
-            generation,
+            identity,
             resubmit,
         } = frame;
         if let Some(pending) = &mut self.pending
@@ -3216,14 +3236,14 @@ impl ToneProxySessionCache {
             && pending.load == load
         {
             pending.frames.push(resubmit);
-            pending.generation = generation;
+            pending.identity = identity;
             return None;
         }
         let token = Arc::new(());
         self.pending = Some(PendingMeasure {
             key,
             load,
-            generation,
+            identity,
             token: Arc::clone(&token),
             frames: vec![resubmit],
         });
@@ -3274,30 +3294,87 @@ impl ToneProxySessionCache {
             return Vec::new();
         };
         let times = match self.shown_again {
-            (generation, times) if generation == pending.generation => times,
+            Some((of, identity, times)) if (of, identity) == (key, pending.identity) => times,
             _ => 0,
         };
-        self.shown_again = (pending.generation, (times + 1).min(MAX_SHOWN_AGAIN));
+        self.shown_again = Some((key, pending.identity, (times + 1).min(MAX_SHOWN_AGAIN)));
         pending.frames
     }
 }
 
-/// Resubmits a settled native frame's request (it checks that the request
-/// is still the latest).
+/// Asks for a settled frame again: the native display's is submitted once
+/// more, if its request is still the latest; a webview's is reported to the
+/// editor, which asks for it ([`MEASURES_READY_EVENT`]).
 type Resubmit = Box<dyn FnOnce() + Send + 'static>;
 
-/// How a settled native frame is shown again once the measures it lacked
-/// are in the cache (see [`ensure_preview_tone_proxy`]).
-pub(crate) struct SettledRefresh {
-    app: tauri::AppHandle,
-    frame: WaitingFrame,
+/// Reported to the editor when the tone proxy measures of the settled frame
+/// it shows are in (Linux, "Direct WGPU Render" off): previews in the
+/// webview are answers to its requests, so it asks for the frame again
+/// (`src/utils/settledFrameReady.ts`).
+const MEASURES_READY_EVENT: &str = "settled-frame-measures-ready";
+
+/// How a settled frame that shows the drag's measures gets its own (see
+/// [`ensure_preview_tone_proxy`]).
+pub(crate) enum SettledRefresh {
+    /// Shown again once they are in the cache.
+    Again(tauri::AppHandle, WaitingFrame),
+    /// Not by itself: the visible region, whose whole frame follows at once
+    /// and has them measured, or a pass for a region frame's analytics,
+    /// which comes again with that frame ([`FramePass::RegionFirst`],
+    /// [`FramePass::AnalyticsOnly`]).
+    WithAnother,
 }
 
-/// A settled native frame of the photo load `load` and render `generation`.
-struct WaitingFrame {
+/// How a frame gets the tone proxy measures it is shown without at first.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum MeasuresLater {
+    /// The app submits the native display's frame again.
+    Native,
+    /// The editor asks for the webview's again.
+    Webview,
+    /// [`SettledRefresh::WithAnother`].
+    WithAnother,
+}
+
+/// None: a drag's frame, which never measures its own (nor does the
+/// warm-up, rendered as one).
+fn measures_later(
+    is_interactive: bool,
+    pass: FramePass,
+    native_display: bool,
+) -> Option<MeasuresLater> {
+    match pass {
+        _ if is_interactive => None,
+        FramePass::Requested if native_display => Some(MeasuresLater::Native),
+        FramePass::Requested => Some(MeasuresLater::Webview),
+        FramePass::RegionFirst | FramePass::AnalyticsOnly => Some(MeasuresLater::WithAnother),
+        FramePass::DraftWarmup => None,
+    }
+}
+
+/// Which frame it is when it is shown again.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum FrameIdentity {
+    /// The native display's: the same request, its render generation.
+    Generation(usize),
+    /// A webview's: a new request, of the same geometry and retouching
+    /// (`calculate_transform_hash`).
+    Transform(u64),
+}
+
+/// A settled frame of the photo load `load`.
+pub(crate) struct WaitingFrame {
     load: usize,
-    generation: usize,
+    identity: FrameIdentity,
     resubmit: Resubmit,
+}
+
+/// How a frame looks until its own measures are in ([`cached_tone_proxy`]).
+enum Meanwhile {
+    /// With the drag's, and this frame waits for its own.
+    Again(WaitingFrame),
+    /// With the drag's; another frame has its own measured.
+    WithAnother,
 }
 
 /// What the measures a recipe state needs depend on.
@@ -3306,7 +3383,6 @@ struct ToneProxyState<'a> {
     base: &'a std::sync::Weak<DynamicImage>,
     preparation_key: u64,
     key: u64,
-    wants_guard: bool,
     wants_anchors: bool,
 }
 
@@ -3316,7 +3392,7 @@ enum CachedToneProxy {
     Take(rawtonic_engine::image_processing::ToneProxyMeasures),
     /// A settled frame's until its own are in: the measurement to start for
     /// them, with the base's downsampled copies as far as they exist, unless
-    /// one runs already.
+    /// one runs already or another frame starts it.
     StandIn(
         rawtonic_engine::image_processing::ToneProxyMeasures,
         Option<(Arc<()>, Option<rawtonic_gpu::tone_proxy::ProxyImages>)>,
@@ -3329,13 +3405,29 @@ enum CachedToneProxy {
 /// base of the same photo included ([`ToneProxyPhoto`]). `refresh`: how a
 /// settled frame is shown again, None where it cannot be.
 fn cached_tone_proxy(
-    cache: Option<&mut ToneProxySessionCache>,
+    session: &mut Option<ToneProxySessionCache>,
     state: &ToneProxyState<'_>,
     is_interactive: bool,
-    refresh: impl FnOnce() -> Option<WaitingFrame>,
+    refresh: impl FnOnce() -> Option<Meanwhile>,
 ) -> CachedToneProxy {
-    let Some(cache) = cache.filter(|cache| cache.photo.is(state.photo)) else {
-        return CachedToneProxy::Measure(None);
+    let Some(cache) = session.as_mut().filter(|cache| cache.photo.is(state.photo)) else {
+        // Nothing measured on this photo yet.
+        let stand_in = (!is_interactive)
+            .then(|| settled_stand_in(None, state.wants_anchors))
+            .flatten();
+        return match stand_in.and_then(|stand_in| Some((stand_in, refresh()?))) {
+            Some((stand_in, Meanwhile::Again(frame))) => {
+                let cache = session.insert(ToneProxySessionCache::of(
+                    state.photo.clone(),
+                    state.base.clone(),
+                    state.preparation_key,
+                ));
+                let start = cache.wait_for(state.key, frame).map(|token| (token, None));
+                CachedToneProxy::StandIn(stand_in, start)
+            }
+            Some((stand_in, Meanwhile::WithAnother)) => CachedToneProxy::StandIn(stand_in, None),
+            None => CachedToneProxy::Measure(None),
+        };
     };
     let same_base = cache.is_of_base(state.base, state.preparation_key);
     if same_base
@@ -3352,32 +3444,55 @@ fn cached_tone_proxy(
         {
             return CachedToneProxy::Take(measures);
         }
-    } else if let Some(frame) = refresh()
-        && let Some(stand_in) = cache.stand_in(same_base, frame.generation, state)
-    {
-        if !same_base {
-            cache.rebase(state.base.clone(), state.preparation_key);
+    } else {
+        match refresh() {
+            Some(Meanwhile::Again(frame)) => {
+                if let Some(stand_in) = cache.stand_in(same_base, frame.identity, state) {
+                    if !same_base {
+                        cache.rebase(state.base.clone(), state.preparation_key);
+                    }
+                    let start = cache
+                        .wait_for(state.key, frame)
+                        .map(|token| (token, cache.proxy_images.clone()));
+                    return CachedToneProxy::StandIn(stand_in, start);
+                }
+            }
+            Some(Meanwhile::WithAnother) => {
+                if let Some(stand_in) = settled_stand_in(cache.latest(), state.wants_anchors) {
+                    return CachedToneProxy::StandIn(stand_in, None);
+                }
+            }
+            None => {}
         }
-        let start = cache
-            .wait_for(state.key, frame)
-            .map(|token| (token, cache.proxy_images.clone()));
-        return CachedToneProxy::StandIn(stand_in, start);
     }
     CachedToneProxy::Measure(cache.proxy_images.clone().filter(|_| same_base))
 }
 
 /// The measures a settled frame shows until its own arrive: the drag's
-/// ([`drag_measures`]), when they hold everything this recipe state needs
-/// (a guard step, and Whites/Blacks anchors where they act). The settled
-/// frame then looks as the last drag frame did.
+/// ([`drag_measures`]), so it looks as the last drag frame did. Without a
+/// guard step yet (nothing of the photo's Highlights or Shadows measured) it
+/// takes the whole correction, as the drag does. None without the
+/// Whites/Blacks anchors it needs: they have no neutral stand-in, so it
+/// measures.
 fn settled_stand_in(
     latest: Option<rawtonic_engine::image_processing::ToneProxyMeasures>,
-    wants_guard: bool,
     wants_anchors: bool,
 ) -> Option<rawtonic_engine::image_processing::ToneProxyMeasures> {
-    latest.filter(|m| {
-        (!wants_guard || m.guard_step.is_some()) && (!wants_anchors || m.anchors.is_some())
-    })
+    Some(latest.unwrap_or_default()).filter(|m| !wants_anchors || m.anchors.is_some())
+}
+
+/// Sets `measures` on a frame shown without its own: with no guard step
+/// among them it takes the whole correction, rather than the renderer
+/// measuring one now.
+fn set_stand_in(
+    uniforms: &mut rawtonic_engine::image_processing::AllAdjustments,
+    wants_guard: bool,
+    measures: rawtonic_engine::image_processing::ToneProxyMeasures,
+) {
+    uniforms.set_tone_proxy(measures);
+    if wants_guard && measures.guard_step.is_none() {
+        uniforms.highlights_shadows = [1.0, 1.0, 0.0, 0.0];
+    }
 }
 
 /// A settled frame's tone proxy measurement, started off the preview worker
@@ -3746,11 +3861,14 @@ fn take_remembered(
 /// depend on: dragging a later control, panning or zooming to 100 % reuses
 /// them. A drag frame (`is_interactive`) of another state takes the latest
 /// ones instead of measuring ([`drag_measures`]). A settled frame with a
-/// `refresh` does too when they hold what it needs ([`settled_stand_in`]):
-/// it shows at once, as the drag's last frame looked, while its own
+/// `refresh` does too unless it lacks Whites/Blacks anchors ([`settled_stand_in`]):
+/// it shows at once, as the drag's last frame looked (without any guard step
+/// yet: the whole correction), while its own
 /// measures (tone version 30's guard search alone takes 150 to 190 ms on an
 /// M4 Pro, HLSH9) run off the preview worker and the frame is shown again
-/// with them. Without a refresh (or a stand-in) the settled frame measures.
+/// with them (a webview's by the editor's new request,
+/// [`MEASURES_READY_EVENT`]). Without a refresh (or a stand-in) the settled
+/// frame measures.
 /// A geometry or lens control makes a new base on every frame: the measures
 /// of the base before stand in the same way, as long as it is the same
 /// `photo` ([`ToneProxyPhoto`]), never another's. A photo opened again, and
@@ -3766,19 +3884,25 @@ fn ensure_preview_tone_proxy(
     base_image: &Arc<DynamicImage>,
     preparation_key: u64,
     is_interactive: bool,
+    pass: FramePass,
     adjustments: &mut rawtonic_engine::image_processing::PreparedAdjustments,
     refresh: &dyn Fn() -> Option<SettledRefresh>,
     remembered: &dyn Fn() -> Option<(RememberedPhoto, (u64, u32))>,
 ) -> Result<Option<SettledMeasure>, CommandError> {
     let key = rawtonic_gpu::tone_proxy::needs_proxy(&adjustments.uniforms)
         .then(|| rawtonic_gpu::tone_proxy::measures_key(adjustments));
-    if let Some(cache) = develop
-        .tone_proxy_cache
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_mut()
+    // The drag-draft warm-up is no drag: it runs while the settled frame
+    // before it may still wait for its measures.
+    if pass != FramePass::DraftWarmup
+        && let Some(cache) = develop
+            .tone_proxy_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
     {
-        cache.show(key, is_interactive, || refresh().is_some());
+        cache.show(key, is_interactive, || {
+            matches!(refresh(), Some(SettledRefresh::Again(..)))
+        });
     }
     step_without_guard(
         &mut develop
@@ -3813,36 +3937,31 @@ fn ensure_preview_tone_proxy(
     };
     let mut refresh_app = None;
     let cached = cached_tone_proxy(
-        develop
+        &mut develop
             .tone_proxy_cache
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_mut(),
+            .unwrap_or_else(|e| e.into_inner()),
         &ToneProxyState {
             photo: &photo,
             base: &base_weak,
             preparation_key,
             key,
-            wants_guard,
             wants_anchors: adjustments.uniforms.needs_whites_blacks_anchors(),
         },
         is_interactive,
         || {
-            refresh().map(|refresh| {
-                refresh_app = Some(refresh.app);
-                refresh.frame
+            refresh().map(|refresh| match refresh {
+                SettledRefresh::Again(app, frame) => {
+                    refresh_app = Some(app);
+                    Meanwhile::Again(frame)
+                }
+                SettledRefresh::WithAnother => Meanwhile::WithAnother,
             })
         },
     );
     let existing_images = match cached {
         CachedToneProxy::Take(measures) => {
-            adjustments.uniforms.set_tone_proxy(measures);
-            // No guard step measured yet (only Whites/Blacks anchors): the
-            // drag takes the whole correction, as below, rather than the
-            // renderer measuring it now.
-            if is_interactive && wants_guard && measures.guard_step.is_none() {
-                adjustments.uniforms.highlights_shadows = [1.0, 1.0, 0.0, 0.0];
-            }
+            set_stand_in(&mut adjustments.uniforms, wants_guard, measures);
             return Ok(None);
         }
         CachedToneProxy::StandIn(measures, start) => {
@@ -3862,7 +3981,7 @@ fn ensure_preview_tone_proxy(
                     remember,
                 }))
             });
-            adjustments.uniforms.set_tone_proxy(measures);
+            set_stand_in(&mut adjustments.uniforms, wants_guard, measures);
             return Ok(measure);
         }
         CachedToneProxy::Measure(images) => images,
@@ -4400,54 +4519,77 @@ fn process_preview_job(
         &adjustments_clone,
         &final_preview_base,
     );
-    // A settled native frame shows at once with the drag's tone proxy
-    // measures and again with its own (`ensure_preview_tone_proxy`); built
-    // only when it does.
-    let refresh_app =
-        app_handle.filter(|_| use_wgpu_renderer && !is_interactive && pass == FramePass::Requested);
+    // A settled frame shows at once with the drag's tone proxy measures and
+    // again with its own (`ensure_preview_tone_proxy`); built only when it
+    // does.
+    let refresh_app = app_handle.zip(measures_later(is_interactive, pass, use_wgpu_renderer));
     let settled_refresh = || {
-        refresh_app.map(|app| {
-            let retry_app = app.clone();
-            let load = display_identity.load_generation;
-            let recipe = adjustments_clone.clone();
-            let mask_overlay = mask_overlay.cloned();
-            let channel = active_waveform_channel.map(str::to_owned);
-            SettledRefresh {
-                app: app.clone(),
-                frame: WaitingFrame {
+        let (app, later) = refresh_app?;
+        if later == MeasuresLater::WithAnother {
+            return Some(SettledRefresh::WithAnother);
+        }
+        let retry_app = app.clone();
+        let load = display_identity.load_generation;
+        if later == MeasuresLater::Webview {
+            let path = display_identity.path.clone();
+            return Some(SettledRefresh::Again(
+                app.clone(),
+                WaitingFrame {
                     load,
-                    generation: render_generation,
+                    identity: FrameIdentity::Transform(new_transform_hash),
                     resubmit: Box::new(move || {
+                        use tauri::Emitter as _;
+                        // Not the request generation, which an older drag
+                        // request that arrives late raises too: a newer
+                        // frame shown ends this wait itself, and the editor
+                        // asks with its newest edit.
                         let state = retry_app.state::<AppState>();
-                        // Never replay an old edit over a newer edit or a new photo.
-                        if state.source.load_image_generation.load(Ordering::SeqCst) != load
-                            || state.preview.preview_generation.load(Ordering::SeqCst)
-                                != render_generation
-                        {
-                            return;
+                        if state.source.load_image_generation.load(Ordering::SeqCst) == load {
+                            let _ = retry_app
+                                .emit(MEASURES_READY_EVENT, serde_json::json!({ "path": path }));
                         }
-                        let (responder, _) = tokio::sync::oneshot::channel();
-                        state.preview.preview_jobs.submit_if_empty(PreviewJob {
-                            generation: render_generation,
-                            sequence: None,
-                            adjustments: recipe,
-                            is_interactive: false,
-                            grain_drag,
-                            browser_full_zoom,
-                            target_resolution,
-                            roi,
-                            request_analytics,
-                            compute_waveform,
-                            active_waveform_channel: channel,
-                            mask_overlay,
-                            crop_edit,
-                            region_first: false,
-                            responder,
-                        });
                     }),
                 },
-            }
-        })
+            ));
+        }
+        let recipe = adjustments_clone.clone();
+        let mask_overlay = mask_overlay.cloned();
+        let channel = active_waveform_channel.map(str::to_owned);
+        Some(SettledRefresh::Again(
+            app.clone(),
+            WaitingFrame {
+                load,
+                identity: FrameIdentity::Generation(render_generation),
+                resubmit: Box::new(move || {
+                    let state = retry_app.state::<AppState>();
+                    // Never an old edit over a newer edit or a new photo.
+                    if state.source.load_image_generation.load(Ordering::SeqCst) != load
+                        || state.preview.preview_generation.load(Ordering::SeqCst)
+                            != render_generation
+                    {
+                        return;
+                    }
+                    let (responder, _) = tokio::sync::oneshot::channel();
+                    state.preview.preview_jobs.submit_if_empty(PreviewJob {
+                        generation: render_generation,
+                        sequence: None,
+                        adjustments: recipe,
+                        is_interactive: false,
+                        grain_drag,
+                        browser_full_zoom,
+                        target_resolution,
+                        roi,
+                        request_analytics,
+                        compute_waveform,
+                        active_waveform_channel: channel,
+                        mask_overlay,
+                        crop_edit,
+                        region_first: false,
+                        responder,
+                    });
+                }),
+            },
+        ))
     };
     // Started once this frame is rendered (or the job ends early).
     let settled_measure = ensure_preview_tone_proxy(
@@ -4463,6 +4605,7 @@ fn process_preview_job(
         &tone_proxy_source,
         tone_proxy_key,
         is_interactive,
+        pass,
         &mut final_adjustments,
         &settled_refresh,
         &|| {
@@ -6845,12 +6988,26 @@ pub(crate) async fn apply_adjustments(
     }
 }
 
+/// The Crop panel's uncropped photo in a webview.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct UncroppedPreview {
+    url: String,
+    /// It took the tone measures of the photo's own frame, whose geometry
+    /// or crop can differ: the editor asks for one with its own once the
+    /// photo is at rest.
+    borrowed_measures: bool,
+}
+
+/// `own_measures`: measure this picture's tones even where the photo's own
+/// frame has measures of the same recipe state.
 #[tauri::command]
 pub(crate) async fn generate_uncropped_preview(
     js_adjustments: serde_json::Value,
+    own_measures: Option<bool>,
     state: tauri::State<'_, AppState>,
     app_handle: tauri::AppHandle,
-) -> Result<String, String> {
+) -> Result<UncroppedPreview, String> {
     let develop = tauri::Manager::state::<DevelopSession>(&app_handle);
     let context = get_or_init_gpu_context(
         &app_handle.state::<crate::state::gpu::GpuState>(),
@@ -7016,6 +7173,31 @@ pub(crate) async fn generate_uncropped_preview(
         );
         uncropped_adjustments.global.detail_scale = scale_for_gpu;
         uncropped_adjustments.global.show_clipping = 0;
+        let mut borrowed_measures = false;
+        if own_measures != Some(true)
+            && rawtonic_gpu::tone_proxy::needs_proxy(&uncropped_adjustments.uniforms)
+        {
+            let photo = ToneProxyPhoto {
+                path: path.clone(),
+                load: state.source.load_image_generation.load(Ordering::SeqCst),
+                source: Arc::downgrade(&loaded_image.image),
+                negative: rawtonic_engine::negative::is_active(&adjustments_clone),
+            };
+            let key = rawtonic_gpu::tone_proxy::measures_key(&uncropped_adjustments);
+            let measures = develop
+                .tone_proxy_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .and_then(|cache| cache.of_state(&photo, key));
+            // Without them the renderer measures on every step of a drag
+            // with the processor held, and the photo's own frames wait
+            // (notes: benchmark-results/linrel1-2026-12-22).
+            if let Some(measures) = measures {
+                borrowed_measures = true;
+                uncropped_adjustments.uniforms.set_tone_proxy(measures);
+            }
+        }
         let lut_path = adjustments_clone[effects::LUT_PATH.into_name()].as_str();
         let lut = lut_path.and_then(|p| {
             lut_processing::get_or_load_lut(&app_handle.state::<crate::state::luts::LutState>(), p)
@@ -7043,7 +7225,7 @@ pub(crate) async fn generate_uncropped_preview(
                     lut,
                     roi: None,
                 },
-                "generate_uncropped_preview",
+                gpu_processing::UNCROPPED_PREVIEW_CALLER,
                 None,
             )
         {
@@ -7055,8 +7237,10 @@ pub(crate) async fn generate_uncropped_preview(
                 .encode_rgb(&rgb_pixels, width, height)
             {
                 let base64_str = general_purpose::STANDARD.encode(&bytes);
-                let data_url = format!("data:image/jpeg;base64,{}", base64_str);
-                return Ok(data_url);
+                return Ok(UncroppedPreview {
+                    url: format!("data:image/jpeg;base64,{base64_str}"),
+                    borrowed_measures,
+                });
             }
         }
 
@@ -7238,8 +7422,9 @@ mod preview_error_tests {
 #[cfg(test)]
 mod tone_proxy_drag_tests {
     use super::{
-        CachedToneProxy, ToneProxyPhoto, ToneProxySessionCache, ToneProxyState, WaitingFrame,
-        cached_tone_proxy, drag_measures, settled_stand_in, step_without_guard,
+        CachedToneProxy, FULL_STEP_KEY, FrameIdentity, FramePass, Meanwhile, MeasuresLater,
+        ToneProxyPhoto, ToneProxySessionCache, ToneProxyState, WaitingFrame, cached_tone_proxy,
+        drag_measures, measures_later, set_stand_in, settled_stand_in, step_without_guard,
     };
     use rawtonic_engine::image_processing::ToneProxyMeasures;
     use std::sync::{Arc, Mutex};
@@ -7273,7 +7458,7 @@ mod tone_proxy_drag_tests {
     }
 
     #[test]
-    fn a_settled_frame_shows_the_drag_measures_only_when_they_hold_what_it_needs() {
+    fn a_settled_frame_shows_the_drag_measures_unless_it_lacks_anchors() {
         let anchors_only = [(
             1,
             ToneProxyMeasures {
@@ -7281,15 +7466,13 @@ mod tone_proxy_drag_tests {
                 guard_step: None,
             },
         )];
-        // No guard step measured yet: the settled frame measures its own.
-        assert_eq!(
-            settled_stand_in(drag_measures(&anchors_only, None), true, false),
-            None
-        );
-        assert_eq!(
-            settled_stand_in(drag_measures(&anchors_only, None), false, true),
-            Some(anchors_only[0].1)
-        );
+        // No guard step measured yet: the whole correction, as the drag.
+        for wants_anchors in [false, true] {
+            assert_eq!(
+                settled_stand_in(drag_measures(&anchors_only, None), wants_anchors),
+                Some(anchors_only[0].1)
+            );
+        }
         let guard_only = [(
             2,
             ToneProxyMeasures {
@@ -7299,14 +7482,19 @@ mod tone_proxy_drag_tests {
         )];
         // Whites/Blacks act now but no anchors were measured: measure.
         assert_eq!(
-            settled_stand_in(drag_measures(&guard_only, None), true, true),
+            settled_stand_in(drag_measures(&guard_only, None), true),
             None
         );
         assert_eq!(
-            settled_stand_in(drag_measures(&guard_only, None), true, false),
+            settled_stand_in(drag_measures(&guard_only, None), false),
             Some(guard_only[0].1)
         );
-        assert_eq!(settled_stand_in(None, true, false), None);
+        // Nothing measured on the photo yet.
+        assert_eq!(settled_stand_in(None, true), None);
+        assert_eq!(
+            settled_stand_in(None, false),
+            Some(ToneProxyMeasures::default())
+        );
     }
 
     const MEASURED: ToneProxyMeasures = ToneProxyMeasures {
@@ -7323,7 +7511,7 @@ mod tone_proxy_drag_tests {
             proxy_images: Some(rawtonic_gpu::tone_proxy::ProxyImages::of(&image, false)),
             entries: Vec::new(),
             carried: None,
-            shown_again: (0, 0),
+            shown_again: None,
             pending: None,
         }
     }
@@ -7337,7 +7525,7 @@ mod tone_proxy_drag_tests {
         let shown = Arc::clone(shown);
         WaitingFrame {
             load,
-            generation: 1,
+            identity: FrameIdentity::Generation(1),
             resubmit: Box::new(move || shown.lock().unwrap().push(name)),
         }
     }
@@ -7375,9 +7563,108 @@ mod tone_proxy_drag_tests {
             base,
             preparation_key,
             key: 1,
-            wants_guard: true,
             wants_anchors: true,
         }
+    }
+
+    /// [`cached_tone_proxy`] on a cache that is there.
+    fn look(
+        held: &mut ToneProxySessionCache,
+        state: &ToneProxyState<'_>,
+        is_interactive: bool,
+        refresh: impl FnOnce() -> Option<Meanwhile>,
+    ) -> CachedToneProxy {
+        let mut session = Some(std::mem::replace(held, cache()));
+        let found = cached_tone_proxy(&mut session, state, is_interactive, refresh);
+        *held = session.expect("the cache stays");
+        found
+    }
+
+    /// WINAMD2: the first Highlights or Shadows of a photo, set without a
+    /// drag or released after its first drag (whose frames take the whole
+    /// correction and so measure no guard step).
+    #[test]
+    fn a_first_guard_step_is_measured_after_its_frame_shows() {
+        let (source, base) = (new_base(), new_base());
+        let photo = photo(&source);
+        let weak = Arc::downgrade(&base);
+        let anchors_only = ToneProxyMeasures {
+            guard_step: None,
+            ..MEASURED
+        };
+        let mut dragged = measured(&photo, &base);
+        // Highlights dragged with Whites set: the drag measured the anchors.
+        dragged.entries = vec![(2, anchors_only)];
+        let other = ToneProxyPhoto {
+            path: "b.nef".into(),
+            ..photo.clone()
+        };
+        for (mut session, wants_anchors, stand_in) in [
+            (None, false, ToneProxyMeasures::default()),
+            (
+                Some(measured(&other, &base)),
+                false,
+                ToneProxyMeasures::default(),
+            ),
+            (Some(dragged), true, anchors_only),
+        ] {
+            let shown = Arc::default();
+            let own = ToneProxyState {
+                wants_anchors,
+                ..state(&photo, &weak, 0)
+            };
+            let again = |name| Some(Meanwhile::Again(frame(7, &shown, name)));
+            let found = cached_tone_proxy(&mut session, &own, false, || again("first"));
+            let CachedToneProxy::StandIn(first, Some((token, _))) = found else {
+                panic!("the frame measures itself or starts no measurement");
+            };
+            assert_eq!(first, stand_in);
+            // The same frame again meanwhile: no second measurement.
+            let found = cached_tone_proxy(&mut session, &own, false, || again("second"));
+            assert!(matches!(found, CachedToneProxy::StandIn(m, None) if m == stand_in));
+            let cache = session.as_mut().unwrap();
+            for resubmit in cache.finish(1, &token, Some(MEASURED)) {
+                resubmit();
+            }
+            assert_eq!(*shown.lock().unwrap(), ["first", "second"]);
+            // Shown again: its own measures, as if it had measured itself.
+            let found = cached_tone_proxy(&mut session, &own, false, || again("third"));
+            assert!(matches!(found, CachedToneProxy::Take(m) if m == MEASURED));
+        }
+    }
+
+    /// Exports, thumbnails and headless renders have no second frame.
+    #[test]
+    fn a_first_guard_step_without_a_second_frame_is_measured_at_once() {
+        let (source, base) = (new_base(), new_base());
+        let photo = photo(&source);
+        let weak = Arc::downgrade(&base);
+        let own = ToneProxyState {
+            wants_anchors: false,
+            ..state(&photo, &weak, 0)
+        };
+        let mut session = None;
+        let found = cached_tone_proxy(&mut session, &own, false, || None);
+        assert!(matches!(found, CachedToneProxy::Measure(None)));
+        assert!(session.is_none());
+        // Whites/Blacks anchors have no neutral stand-in: measured at once.
+        let own = state(&photo, &weak, 0);
+        let found = cached_tone_proxy(&mut session, &own, false, || {
+            Some(Meanwhile::Again(frame(7, &Arc::default(), "whites")))
+        });
+        assert!(matches!(found, CachedToneProxy::Measure(None)));
+        assert!(session.is_none());
+    }
+
+    /// The stand-in without a guard step is the drag's look, and the state
+    /// measured for it is still the edit's own.
+    #[test]
+    fn a_stand_in_without_a_guard_step_takes_the_whole_correction() {
+        let mut uniforms = rawtonic_engine::image_processing::AllAdjustments::default();
+        set_stand_in(&mut uniforms, true, ToneProxyMeasures::default());
+        assert_eq!(uniforms.highlights_shadows, [1.0, 1.0, 0.0, 0.0]);
+        set_stand_in(&mut uniforms, true, MEASURED);
+        assert_eq!(uniforms.highlights_shadows, [1.0, 0.5, 0.0, 0.0]);
     }
 
     /// GUARDSKIP1: Exposure dragged from +2 past 0 with lowered Highlights
@@ -7431,8 +7718,8 @@ mod tone_proxy_drag_tests {
             wants_anchors: false,
             ..state(&photo, &base, 0)
         };
-        let found = cached_tone_proxy(cache.as_mut(), &own, false, || {
-            Some(frame(7, &shown, "release"))
+        let found = cached_tone_proxy(&mut cache, &own, false, || {
+            Some(Meanwhile::Again(frame(7, &shown, "release")))
         });
         assert!(matches!(
             found,
@@ -7440,9 +7727,9 @@ mod tone_proxy_drag_tests {
         ));
         // Whites dragged now: no anchors to take, so the drag measures them.
         let whites = state(&photo, &base, 0);
-        let found = cached_tone_proxy(cache.as_mut(), &whites, true, || None);
+        let found = cached_tone_proxy(&mut cache, &whites, true, || None);
         assert!(matches!(found, CachedToneProxy::Measure(_)));
-        let found = cached_tone_proxy(cache.as_mut(), &own, true, || None);
+        let found = cached_tone_proxy(&mut cache, &own, true, || None);
         assert!(matches!(found, CachedToneProxy::Take(_)));
     }
 
@@ -7455,20 +7742,17 @@ mod tone_proxy_drag_tests {
         let shown = Arc::default();
         for preparation in 1..4 {
             let base = Arc::downgrade(&new_base());
-            let found = cached_tone_proxy(
-                Some(&mut cache),
-                &state(&photo, &base, preparation),
-                true,
-                || None,
-            );
+            let found = look(&mut cache, &state(&photo, &base, preparation), true, || {
+                None
+            });
             assert!(matches!(found, CachedToneProxy::Take(m) if m == MEASURED));
         }
         // Released: the same look at once, its own measures in the background.
         let released = new_base();
         let base = Arc::downgrade(&released);
         let own = state(&photo, &base, 4);
-        let found = cached_tone_proxy(Some(&mut cache), &own, false, || {
-            Some(frame(7, &shown, "release"))
+        let found = look(&mut cache, &own, false, || {
+            Some(Meanwhile::Again(frame(7, &shown, "release")))
         });
         let CachedToneProxy::StandIn(stand_in, Some((token, images))) = found else {
             panic!("the released frame measures or starts no measurement");
@@ -7479,7 +7763,7 @@ mod tone_proxy_drag_tests {
             "the new base's copies are made off the worker"
         );
         // The next drag, before they are in: still no measurement.
-        let found = cached_tone_proxy(Some(&mut cache), &own, true, || None);
+        let found = look(&mut cache, &own, true, || None);
         assert!(matches!(found, CachedToneProxy::Take(m) if m == MEASURED));
         let exact = ToneProxyMeasures {
             guard_step: Some(0.7),
@@ -7489,8 +7773,121 @@ mod tone_proxy_drag_tests {
             resubmit();
         }
         assert_eq!(*shown.lock().unwrap(), ["release"]);
-        let found = cached_tone_proxy(Some(&mut cache), &own, false, || None);
+        let found = look(&mut cache, &own, false, || None);
         assert!(matches!(found, CachedToneProxy::Take(m) if m == exact));
+    }
+
+    /// Lowered Highlights without a raised Exposure: no guard step to measure.
+    fn without_guard() -> rawtonic_engine::image_processing::AllAdjustments {
+        let uniforms = rawtonic_engine::image_processing::get_all_adjustments_from_json(
+            &serde_json::json!({"toneVersion": 30, "highlights": -100}),
+            true,
+            Some(rawtonic_engine::baseline_exposure::CAMERA_RAW_MODE),
+        )
+        .uniforms;
+        assert!(uniforms.skips_highlights_shadows_guard());
+        *uniforms
+    }
+
+    /// LINREL1 with GUARDSKIP1 and SWITCH3, a webview's releases one after
+    /// another: from a state without a guard step to two that need one, the
+    /// second on a new base. Each shows at once; the first one's measurement
+    /// comes in last and neither shows its frame nor counts for the photo.
+    #[test]
+    fn a_webviews_late_older_measurement_neither_shows_nor_counts() {
+        let source = new_base();
+        let (photo, first) = (photo(&source), new_base());
+        let shown = Arc::default();
+        let first = Arc::downgrade(&first);
+        let mut session = None;
+        step_without_guard(&mut session, &photo, &first, 0, false, &mut without_guard());
+        let release = |session: &mut Option<ToneProxySessionCache>,
+                       own: &ToneProxyState<'_>,
+                       transform: u64,
+                       name: &'static str| {
+            cached_tone_proxy(session, own, false, || {
+                Some(Meanwhile::Again(WaitingFrame {
+                    identity: FrameIdentity::Transform(transform),
+                    ..frame(7, &shown, name)
+                }))
+            })
+        };
+        let whole = ToneProxyMeasures {
+            anchors: None,
+            guard_step: Some(1.0),
+        };
+        let guarded = |key, base, preparation| ToneProxyState {
+            key,
+            wants_anchors: false,
+            ..state(&photo, base, preparation)
+        };
+        let older = guarded(1, &first, 0);
+        let CachedToneProxy::StandIn(look, Some((older_token, _))) =
+            release(&mut session, &older, 1, "older")
+        else {
+            panic!("the first release measures or starts no measurement");
+        };
+        assert_eq!(look, whole);
+        let second = Arc::downgrade(&new_base());
+        let newer = guarded(2, &second, 1);
+        let CachedToneProxy::StandIn(look, Some((newer_token, _))) =
+            release(&mut session, &newer, 2, "newer")
+        else {
+            panic!("the second release measures or starts no measurement");
+        };
+        assert_eq!(look, whole);
+        let cache = session.as_mut().unwrap();
+        assert!(!cache.waits_for(&older_token), "the first one ends");
+        for resubmit in cache.finish(2, &newer_token, Some(MEASURED)) {
+            resubmit();
+        }
+        // `SettledMeasureJob::with_cache` drops it: measured on a base left.
+        assert!(!cache.is_of_base(&first, 0));
+        assert_eq!(*shown.lock().unwrap(), ["newer"]);
+        // Asked again by the editor: its own measures, and the next drag's.
+        let again = release(&mut session, &newer, 2, "again");
+        assert!(matches!(again, CachedToneProxy::Take(m) if m == MEASURED));
+        assert_eq!(session.unwrap().latest(), Some(MEASURED));
+    }
+
+    /// LINREL1: the Crop panel's uncropped photo is rendered on every step of
+    /// a geometry control, whose recipe keeps its tones.
+    #[test]
+    fn the_uncropped_photo_takes_its_tone_states_measures_from_any_base() {
+        let source = new_base();
+        let photo = photo(&source);
+        let mut cache = measured(&photo, &new_base());
+        assert_eq!(cache.of_state(&photo, 1), Some(MEASURED));
+        // Bases change with the geometry, their measures not in yet.
+        for preparation in 1..3 {
+            cache.rebase(Arc::downgrade(&new_base()), preparation);
+            assert_eq!(cache.of_state(&photo, 1), Some(MEASURED));
+        }
+        // GUARDSKIP1: Whites set without a guard step. Each release puts the
+        // whole correction before the state's own measures.
+        let mut session = Some(cache);
+        for preparation in 3..6 {
+            let base = Arc::downgrade(&new_base());
+            let mut uniforms = without_guard();
+            step_without_guard(
+                &mut session,
+                &photo,
+                &base,
+                preparation,
+                false,
+                &mut uniforms,
+            );
+            let cache = session.as_mut().unwrap();
+            assert_eq!(cache.entries[0].0, FULL_STEP_KEY);
+            cache.rebase(base, preparation);
+            let found = cache.of_state(&photo, 1).expect("measured before");
+            assert_eq!(found.anchors, MEASURED.anchors);
+        }
+        let cache = session.unwrap();
+        // Another tone state or photo measures itself.
+        assert_eq!(cache.of_state(&photo, 2), None);
+        let reopened = ToneProxyPhoto { load: 8, ..photo };
+        assert_eq!(cache.of_state(&reopened, 1), None);
     }
 
     #[test]
@@ -7520,12 +7917,9 @@ mod tone_proxy_drag_tests {
         // Even with the recipe, preparation and base of the cached state.
         for other in &others {
             for is_interactive in [true, false] {
-                let found = cached_tone_proxy(
-                    Some(&mut cache),
-                    &state(other, &weak, 0),
-                    is_interactive,
-                    || Some(frame(7, &Arc::default(), "other")),
-                );
+                let found = look(&mut cache, &state(other, &weak, 0), is_interactive, || {
+                    Some(Meanwhile::Again(frame(7, &Arc::default(), "other")))
+                });
                 assert!(matches!(found, CachedToneProxy::Measure(None)));
             }
         }
@@ -7541,8 +7935,8 @@ mod tone_proxy_drag_tests {
         let left = cache.wait_for(2, frame(7, &shown, "left")).unwrap();
         let second = new_base();
         let base = Arc::downgrade(&second);
-        let found = cached_tone_proxy(Some(&mut cache), &state(&photo, &base, 5), false, || {
-            Some(frame(7, &shown, "new"))
+        let found = look(&mut cache, &state(&photo, &base, 5), false, || {
+            Some(Meanwhile::Again(frame(7, &shown, "new")))
         });
         assert!(matches!(found, CachedToneProxy::StandIn(_, Some(_))));
         assert!(!cache.waits_for(&left));
@@ -7562,10 +7956,9 @@ mod tone_proxy_drag_tests {
         loop {
             let base = new_base();
             let base = Arc::downgrade(&base);
-            let found =
-                cached_tone_proxy(Some(&mut cache), &state(&photo, &base, 5), false, || {
-                    Some(frame(7, &Arc::default(), "again"))
-                });
+            let found = look(&mut cache, &state(&photo, &base, 5), false, || {
+                Some(Meanwhile::Again(frame(7, &Arc::default(), "again")))
+            });
             match found {
                 CachedToneProxy::StandIn(_, Some((token, _))) => {
                     assert_eq!(cache.finish(1, &token, Some(MEASURED)).len(), 1);
@@ -7663,6 +8056,84 @@ mod tone_proxy_drag_tests {
         let replaced = new_base();
         let found = take(&photo(&replaced), &new_base(), 5, 1, by(&replaced, false));
         assert!(matches!(found, Remembered::Measure(Some(_))));
+    }
+
+    /// LINREL1: on Linux, with "Direct WGPU Render" off, and for the region
+    /// shown first between Fit and 100 %, a release waited for its measures.
+    #[test]
+    fn every_settled_frame_shows_before_its_measures() {
+        for (pass, native, later) in [
+            (FramePass::Requested, true, MeasuresLater::Native),
+            (FramePass::Requested, false, MeasuresLater::Webview),
+            (FramePass::RegionFirst, true, MeasuresLater::WithAnother),
+            (FramePass::AnalyticsOnly, false, MeasuresLater::WithAnother),
+        ] {
+            assert_eq!(measures_later(false, pass, native), Some(later));
+            assert_eq!(measures_later(true, pass, native), None, "a drag");
+        }
+        assert_eq!(measures_later(true, FramePass::DraftWarmup, false), None);
+    }
+
+    #[test]
+    fn a_region_first_frame_leaves_the_measurement_to_its_whole_frame() {
+        let source = new_base();
+        let (photo, first) = (photo(&source), new_base());
+        // The state released (1) is not the one measured (2).
+        let mut cache = measured(&photo, &first);
+        cache.entries[0].0 = 2;
+        let shown = Arc::default();
+        let released = new_base();
+        for base in [Arc::downgrade(&first), Arc::downgrade(&released)] {
+            let own = state(&photo, &base, 0);
+            let region = look(&mut cache, &own, false, || Some(Meanwhile::WithAnother));
+            assert!(matches!(region, CachedToneProxy::StandIn(m, None) if m == MEASURED));
+            assert!(cache.pending.is_none());
+            let whole = look(&mut cache, &own, false, || {
+                Some(Meanwhile::Again(frame(7, &shown, "whole")))
+            });
+            let CachedToneProxy::StandIn(_, Some((token, _))) = whole else {
+                panic!("nothing measures the whole frame");
+            };
+            // An analytics pass meanwhile leaves the measurement running.
+            cache.show(Some(1), false, || false);
+            let analytics = look(&mut cache, &own, false, || Some(Meanwhile::WithAnother));
+            assert!(matches!(analytics, CachedToneProxy::StandIn(_, None)));
+            assert!(cache.waits_for(&token));
+            cache.pending = None;
+        }
+    }
+
+    /// A webview's frame comes again as a new request: its repeats count by
+    /// geometry and recipe state, so many releases of a geometry control in
+    /// a row all show at once.
+    #[test]
+    fn webview_frames_count_their_repeats_by_what_they_show() {
+        let source = new_base();
+        let (photo, first) = (photo(&source), new_base());
+        let mut cache = measured(&photo, &first);
+        let release = |cache: &mut ToneProxySessionCache, transform: u64| {
+            let base = Arc::downgrade(&new_base());
+            let found = look(cache, &state(&photo, &base, 5), false, || {
+                Some(Meanwhile::Again(WaitingFrame {
+                    identity: FrameIdentity::Transform(transform),
+                    ..frame(7, &Arc::default(), "again")
+                }))
+            });
+            match found {
+                CachedToneProxy::StandIn(_, Some((token, _))) => {
+                    assert_eq!(cache.finish(1, &token, Some(MEASURED)).len(), 1);
+                    true
+                }
+                CachedToneProxy::Measure(None) => false,
+                _ => panic!("neither shown again nor measured"),
+            }
+        };
+        for transform in 0..10 {
+            assert!(release(&mut cache, transform));
+        }
+        // The same frame on ever new bases measures itself in the end.
+        let again = (0..10).take_while(|_| release(&mut cache, 9)).count();
+        assert_eq!(again, 2);
     }
 
     #[test]

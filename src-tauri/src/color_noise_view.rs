@@ -91,7 +91,7 @@ fn enabled_without_pressure() -> bool {
 /// The event telling the editor that the open photograph's render input is in
 /// and its fit frame should be requested again: previews in the webview
 /// (Linux) are answers to the editor's requests, so the render input's frame
-/// cannot be pushed to it (`src/utils/colorNoiseView.ts`).
+/// cannot be pushed to it (`src/utils/settledFrameReady.ts`).
 pub(crate) const READY_EVENT: &str = "color-noise-view-ready";
 
 /// The colour noise settings and the geometry a render input was built for.

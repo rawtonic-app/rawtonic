@@ -16950,6 +16950,13 @@ fn foreground_render(caller_id: &str, output_to_display: bool) -> bool {
 /// Develop view's preview worker between the primary's frames.
 pub const MULTI_VIEW_LIVE_CALLER: &str = "multi_view_live";
 
+/// The Crop panel's uncropped photo in a webview (the app's
+/// `generate_uncropped_preview`): the picture the user watches while a
+/// geometry slider moves. Every step makes a new preview base, announced
+/// ([`prepare_foreground_frame`]) within the pause after the frame before,
+/// so as a background render it waited until the drag was over.
+pub const UNCROPPED_PREVIEW_CALLER: &str = "generate_uncropped_preview";
+
 /// The colour target's measurements at the pick (the app's
 /// `develop_target_block`): the result of the edit the user just made, read
 /// back for its correction and readout. As background renders the first of
@@ -16996,6 +17003,7 @@ fn foreground_turn(caller_id: &str, output_to_display: bool) -> bool {
     foreground_render(caller_id, output_to_display)
         || caller_id == MULTI_VIEW_LIVE_CALLER
         || caller_id == COLOR_TARGET_CALLER
+        || caller_id == UNCROPPED_PREVIEW_CALLER
         || caller_id == SECOND_WINDOW_CALLER
         || caller_id == BROWSER_CELL_LIVE_CALLER
 }
@@ -17013,6 +17021,9 @@ mod foreground_turn_tests {
         // The colour target's measurements: a foreground turn, not the cache.
         assert!(foreground_turn(COLOR_TARGET_CALLER, false));
         assert!(!foreground_render(COLOR_TARGET_CALLER, false));
+        // The Crop panel's photo in a webview: a turn during a drag, too.
+        assert!(foreground_turn(UNCROPPED_PREVIEW_CALLER, false));
+        assert!(!foreground_render(UNCROPPED_PREVIEW_CALLER, false));
         assert!(foreground_turn("apply_adjustments", false));
         // Linux's browser cells following Edit all live: a turn and their
         // own kept source, not the Develop view's cache.
