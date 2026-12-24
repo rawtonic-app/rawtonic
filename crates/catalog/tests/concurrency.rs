@@ -347,3 +347,229 @@ fn a_checksum_batch_cut_short_by_a_busy_library_counts_what_it_recorded() {
     assert_eq!(recorded, 2);
     assert_eq!(hashed(&lib), 3);
 }
+
+/// A library of one photograph with a virtual copy, an album holding it, an
+/// empty album and a group: what the writes below change.
+struct Culled {
+    temp: tempfile::TempDir,
+    lib: Library,
+    id: String,
+    album: String,
+    empty: String,
+    group: String,
+}
+
+const COPY: &str = "a1b2c3";
+
+fn culled() -> Culled {
+    let temp = tempfile::tempdir().unwrap();
+    let photo = temp.path().join("Capture/A.ARW");
+    let lib = Library::create(temp.path(), "Culling", Mode::Session).unwrap();
+    std::fs::write(&photo, "A").unwrap();
+    let id = lib.add_asset(&photo).unwrap().id;
+    lib.save_copy_state(&id, COPY, &json!({"adjustments": {}}))
+        .unwrap();
+    let album = lib.create_collection("Album", None).unwrap().id;
+    lib.add_to_collection(&album, std::slice::from_ref(&id))
+        .unwrap();
+    let empty = lib.create_collection("Empty", None).unwrap().id;
+    let group = lib
+        .create_collection_of_kind("Group", None, "group")
+        .unwrap()
+        .id;
+    Culled {
+        temp,
+        lib,
+        id,
+        album,
+        empty,
+        group,
+    }
+}
+
+type Write = fn(&Culled) -> Result<(), rawtonic_catalog::CatalogError>;
+type Stored = fn(&Culled) -> bool;
+
+/// The photographer's decisions, each with whether it is stored.
+const DECISIONS: &[(&str, Write, Stored)] = &[
+    (
+        "flag of a photograph",
+        |c| {
+            c.lib
+                .set_item_flags(&[(c.id.clone(), None, 1)])
+                .map(|before| assert_eq!(before, [(c.id.clone(), None, 0)]))
+        },
+        |c| c.lib.metadata(&c.id).unwrap().flag == 1,
+    ),
+    (
+        "flag of a virtual copy",
+        |c| {
+            c.lib
+                .set_item_flags(&[(c.id.clone(), Some(COPY.into()), -1)])
+                .map(|_| ())
+        },
+        |c| c.lib.copy_flag(&c.id, COPY).unwrap() == -1,
+    ),
+    (
+        "flags of a selection",
+        |c| c.lib.set_flags(std::slice::from_ref(&c.id), -1),
+        |c| c.lib.metadata(&c.id).unwrap().flag == -1,
+    ),
+    (
+        "text",
+        |c| {
+            let mut metadata = c.lib.metadata(&c.id)?;
+            metadata.title = "Finish line".into();
+            c.lib.set_metadata(&c.id, &metadata)
+        },
+        |c| c.lib.metadata(&c.id).unwrap().title == "Finish line",
+    ),
+    (
+        "keywords",
+        |c| {
+            let mut metadata = c.lib.metadata(&c.id)?;
+            metadata.keywords = vec!["sport".into()];
+            c.lib.set_metadata(&c.id, &metadata)
+        },
+        |c| c.lib.metadata(&c.id).unwrap().keywords == ["sport"],
+    ),
+    (
+        "adding to an album",
+        |c| {
+            c.lib
+                .add_to_collection(&c.empty, std::slice::from_ref(&c.id))
+        },
+        |c| c.lib.collection_assets(&c.empty).unwrap().len() == 1,
+    ),
+    (
+        "removing from an album",
+        |c| {
+            c.lib
+                .remove_from_collection(&c.album, std::slice::from_ref(&c.id))
+        },
+        |c| c.lib.collection_assets(&c.album).unwrap().is_empty(),
+    ),
+    (
+        "moving an album into a group",
+        |c| c.lib.move_collection(&c.album, Some(&c.group), 0),
+        |c| {
+            let albums = c.lib.collections().unwrap();
+            let album = albums.iter().find(|a| a.id == c.album).unwrap();
+            album.parent.as_ref() == Some(&c.group)
+        },
+    ),
+    (
+        "deleting an album",
+        |c| c.lib.delete_collection(&c.album),
+        |c| c.lib.collections().unwrap().iter().all(|a| a.id != c.album),
+    ),
+];
+
+/// A decision taken while another part of the app writes waits for it and
+/// is stored. In a deferred transaction that read first, SQLite refused the
+/// write at once ("database is locked", the busy timeout does not apply)
+/// and flags pressed right after an import were lost (FLAGBUSY1).
+#[test]
+fn a_decision_waits_for_another_writer_instead_of_being_refused() {
+    let mut refused = Vec::new();
+    for (name, write, stored) in DECISIONS {
+        let culled = culled();
+        let db = culled.temp.path().join("session.sqlite");
+        let (locked, wait) = mpsc::channel();
+        let writer = std::thread::spawn(move || {
+            let conn = rusqlite::Connection::open(&db).unwrap();
+            conn.execute_batch("BEGIN IMMEDIATE; UPDATE assets SET missing=missing;")
+                .unwrap();
+            locked.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+            conn.execute_batch("COMMIT").unwrap();
+        });
+        wait.recv().unwrap();
+        let result = write(&culled);
+        writer.join().unwrap();
+        match result {
+            Ok(()) => assert!(stored(&culled), "{name}: not stored"),
+            Err(error) => refused.push(format!("{name}: {error}")),
+        }
+    }
+    assert!(refused.is_empty(), "refused: {refused:#?}");
+}
+
+/// The same without a lock held at the moment of the write: the background
+/// passes commit photo by photo, also between a decision's read and its
+/// write, which made the read snapshot stale (SQLITE_BUSY_SNAPSHOT, never
+/// waited for).
+#[test]
+fn a_decision_beside_short_commits_is_never_refused() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let culled = culled();
+    let db = culled.temp.path().join("session.sqlite");
+    let stop = Arc::new(AtomicBool::new(false));
+    let (started, wait) = mpsc::channel();
+    let writer = {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            let conn = rusqlite::Connection::open(&db).unwrap();
+            conn.busy_timeout(Duration::from_secs(5)).unwrap();
+            let mut commits = 0;
+            while !stop.load(Ordering::Relaxed) {
+                conn.execute_batch("UPDATE assets SET missing=missing")
+                    .unwrap();
+                commits += 1;
+                if commits == 1 {
+                    started.send(()).unwrap();
+                }
+                std::thread::sleep(Duration::from_micros(200));
+            }
+            commits
+        })
+    };
+    wait.recv().unwrap();
+    const PRESSED: usize = 300;
+    let mut refused = Vec::new();
+    for n in 0..PRESSED {
+        let flag = if n % 2 == 0 { 1 } else { -1 };
+        match culled
+            .lib
+            .set_item_flags(&[(culled.id.clone(), None, flag)])
+        {
+            Ok(_) => assert_eq!(culled.lib.metadata(&culled.id).unwrap().flag, flag),
+            Err(error) => refused.push(error.to_string()),
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    let commits = writer.join().unwrap();
+    assert!(commits > 1, "the other writer never got in between");
+    assert!(
+        refused.is_empty(),
+        "{} of {PRESSED} flags refused beside {commits} commits: {}",
+        refused.len(),
+        refused[0]
+    );
+}
+
+/// Reading takes no write lock: a listing beside a writer that holds the
+/// library neither waits nor fails (its snapshot stays deferred).
+#[test]
+fn reading_snapshots_do_not_wait_for_a_writer() {
+    let culled = culled();
+    let photo = culled.lib.asset(&culled.id).unwrap().path;
+    let conn = rusqlite::Connection::open(culled.temp.path().join("session.sqlite")).unwrap();
+    conn.execute_batch("BEGIN IMMEDIATE; UPDATE assets SET missing=missing;")
+        .unwrap();
+    // Asking for the lock would fail after the 5 s busy timeout.
+    assert!(
+        culled
+            .lib
+            .removed_in_listing(std::iter::once(photo.as_path()))
+            .unwrap()
+            .is_empty()
+    );
+    let mut seen = 0;
+    culled
+        .lib
+        .visit_editor_states(&std::iter::once(photo).collect(), |_, _| seen += 1)
+        .unwrap();
+    assert_eq!(seen, 1);
+    conn.execute_batch("ROLLBACK").unwrap();
+}

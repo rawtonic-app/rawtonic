@@ -3,7 +3,14 @@ import { act } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { noteWriteError, registerPhotoReload, resetActivityBridges, startActivityBridges } from './bridges';
+import {
+  noteUnsavedFlags,
+  noteWriteError,
+  registerFlagRetry,
+  registerPhotoReload,
+  resetActivityBridges,
+  startActivityBridges
+} from './bridges';
 import { resetActivityStore, useActivityStore } from '../store/useActivityStore';
 import { useEditorStore } from '../store/useEditorStore';
 import { useProcessStore, type ExportJob } from '../store/useProcessStore';
@@ -322,6 +329,40 @@ it("offers Reload for a save refused because the open photo's file was replaced"
   failed.actions![0].run();
   expect(reload).toHaveBeenCalledWith('/a.dng');
   unregister();
+});
+
+it('presses refused flags again with their own values, until they are saved or the library closes', async () => {
+  const flagWrite = (path: string, saved: boolean) =>
+    submitPhotoWrite([path], () => (saved ? Promise.resolve() : Promise.reject(new Error('database is locked'))), {
+      kind: Invokes.SessionSetFlag
+    }).catch(() => {});
+  const retry = vi.fn();
+  const unregister = registerFlagRetry(retry);
+  for (const [path, flag] of [
+    ['/a.dng', 1],
+    ['/b.dng', -1],
+    ['/c.dng', 1]
+  ] as const) {
+    await flagWrite(path, false);
+    noteUnsavedFlags([path], flag);
+  }
+  await act(async () => {});
+  expect(entry('write:not-saved')).toMatchObject({ status: 'failure', paths: ['/a.dng', '/b.dng', '/c.dng'] });
+  entry('write:not-saved')!.actions![0].run();
+  expect(retry.mock.calls).toEqual([
+    [1, ['/a.dng', '/c.dng']],
+    [-1, ['/b.dng']]
+  ]);
+  // Saved since: only what is still refused is pressed again.
+  await flagWrite('/a.dng', true);
+  await flagWrite('/b.dng', true);
+  await act(async () => {});
+  retry.mockClear();
+  entry('write:not-saved')!.actions![0].run();
+  expect(retry.mock.calls).toEqual([[1, ['/c.dng']]]);
+  // The library closed: the failure stays named, without the button.
+  unregister();
+  expect(entry('write:not-saved')).toMatchObject({ paths: ['/c.dng'], actions: undefined });
 });
 
 it('offers no Reload for other save failures', async () => {

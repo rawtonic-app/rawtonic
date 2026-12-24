@@ -277,6 +277,37 @@ export function registerPhotoReload(reload: (path: string) => unknown): () => vo
   };
 }
 
+/** The flag pressed for each photograph whose flag was not saved. */
+const unsavedFlags = new Map<string, number>();
+let retryFlag: ((flag: number, paths: string[]) => unknown) | null = null;
+
+/** Registers what Try again does for flags that were not saved in the open
+ * library: presses them again. Unregistered when that library closes; its
+ * failures stay listed, without the button. */
+export function registerFlagRetry(retry: (flag: number, paths: string[]) => unknown): () => void {
+  retryFlag = retry;
+  return () => {
+    if (retryFlag !== retry) return;
+    retryFlag = null;
+    unsavedFlags.clear();
+    showUnsavedWrites(false);
+  };
+}
+
+/** The flag a refused write should have set, for Try again. */
+export function noteUnsavedFlags(paths: string[], flag: number) {
+  for (const path of paths) unsavedFlags.set(path, flag);
+  showUnsavedWrites(false);
+}
+
+function retryUnsavedFlags(paths: string[]) {
+  for (const flag of new Set(paths.map((path) => unsavedFlags.get(path)!)))
+    retryFlag?.(
+      flag,
+      paths.filter((path) => unsavedFlags.get(path) === flag)
+    );
+}
+
 /** The reason a failed write gives (the command's own message): for the
  * next failed write, or, with `paths` the write queue already reported, for
  * those photographs at once (a caller that learns why only after the queue
@@ -344,6 +375,9 @@ export function followWriteFailureMoves(move: (path: string) => string) {
     const kind = lastFailedKind.get(path);
     lastFailedKind.delete(path);
     if (kind) lastFailedKind.set(to, kind);
+    const flag = unsavedFlags.get(path);
+    unsavedFlags.delete(path);
+    if (flag !== undefined) unsavedFlags.set(to, flag);
   }
   if (moved) showUnsavedWrites(false);
 }
@@ -364,16 +398,23 @@ function showUnsavedWrites(fresh: boolean) {
     [...unsavedWrites.get(path)!.values()].some((reason) => reason.includes(FILE_REPLACED_MARKER))
   );
   const reload = reloadPhoto;
+  const flags = unsaved.filter(
+    (path) => unsavedFlags.has(path) && unsavedWrites.get(path)!.has(Invokes.SessionSetFlag)
+  );
+  const actions = [
+    ...(replaced.length && reload
+      ? [{ label: i18n.t('ui.errorBoundary.reload'), run: () => replaced.forEach((path) => reload(path)) }]
+      : []),
+    // Saved, they leave the entry (`SUPERSEDING_WRITES`); refused again, they stay.
+    ...(flags.length && retryFlag ? [{ label: i18n.t('activity.tryAgain'), run: () => retryUnsavedFlags(flags) }] : [])
+  ];
   activity.report('failure', {
     id: WRITES_ID,
     source: 'write',
     title: i18n.t('activity.writes.failed', { count: unsaved.length }),
     detail: [names(unsaved), ...reasons.slice(0, 3)].join('\n'),
     paths: unsaved,
-    actions:
-      replaced.length && reload
-        ? [{ label: i18n.t('ui.errorBoundary.reload'), run: () => replaced.forEach((path) => reload(path)) }]
-        : undefined
+    actions: actions.length ? actions : undefined
   });
 }
 
@@ -383,6 +424,8 @@ export function resetActivityBridges() {
   sizeNoticesSeen = null;
   unsavedWrites.clear();
   lastFailedKind.clear();
+  unsavedFlags.clear();
+  retryFlag = null;
   lastWriteError = null;
 }
 

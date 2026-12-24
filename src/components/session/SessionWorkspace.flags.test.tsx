@@ -13,6 +13,8 @@ import { useEditorStore } from '../../store/useEditorStore';
 import { useUIStore } from '../../store/useUIStore';
 import { invoke } from '@tauri-apps/api/core';
 import { notify } from '../../activity/notify';
+import { resetActivityBridges, startActivityBridges } from '../../activity/bridges';
+import { resetActivityStore, useActivityStore } from '../../store/useActivityStore';
 import { menuCommandEnabled } from '../../hooks/useAppMenu';
 import { runAppCommand } from '../../utils/appCommands';
 import { useFlagTargetsInLibrary } from '../../hooks/useFlagTargetsInLibrary';
@@ -207,5 +209,32 @@ describe('flag keys and menu items for photographs outside the open library', ()
         flag: -1
       })
     );
+  });
+
+  it('offers a refused flag again with the value that was pressed', async () => {
+    resetActivityStore();
+    resetActivityBridges();
+    const stop = startActivityBridges();
+    const path = '/jobs/Acme/Capture/test.jpg';
+    const user = await createSession();
+    act(() => useLibraryStore.setState({ multiSelectedPaths: [path] }));
+    const original = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation((command, args) =>
+      command === 'session_set_flag' ? Promise.reject(new Error('database is locked')) : original(command, args)
+    );
+    await user.keyboard('x');
+    const refused = () => useActivityStore.getState().entries.find((entry) => entry.id === 'write:not-saved');
+    await waitFor(() => expect(refused()?.actions).toHaveLength(1));
+    expect(refused()).toMatchObject({ paths: [path] });
+    vi.mocked(invoke).mockImplementation(original);
+    vi.mocked(invoke).mockClear();
+    // Another photograph is selected by now: the refused one is flagged.
+    act(() => useLibraryStore.setState({ multiSelectedPaths: ['/jobs/Acme/Capture/next.jpg'] }));
+    await act(async () => void refused()!.actions![0].run());
+    await waitFor(() => expect(refused()).toBeUndefined());
+    expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'session_set_flag')).toEqual([
+      ['session_set_flag', { directory: summary.directory, paths: [path], flag: -1 }]
+    ]);
+    stop();
   });
 });
