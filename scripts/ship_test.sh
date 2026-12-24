@@ -161,8 +161,10 @@ done
 ship speed1 "$T/main" --no-merge || fail "--no-merge without the speed gate exited $?"
 grep -q "Not measured on" "$T/gh-speed1.body" || fail "missing speed gate not named in the pull request"
 # On a measuring host a failing run stops the merge, a passing one goes into the pull request.
+# shellcheck disable=SC2030  # meant for this run only
 (export SPEED_HOST=yes SPEED_RUN=1; ship speed1 "$T/main") && fail "merged after a failed speed gate"
 expect_last "$T/out" "ship: FAILED during speed gate (exit 1)*"
+# shellcheck disable=SC2031  # as above
 (export SPEED_HOST=yes; ship speed1 "$T/main") || fail "ship after a passed speed gate exited $?"
 expect_last "$T/out" "ship: merged PR #7 as *"
 grep -q "stub pass" "$T/gh-speed1.comment" || fail "speed gate result missing from the pull request"

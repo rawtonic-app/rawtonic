@@ -40,7 +40,6 @@ import {
   X
 } from 'lucide-react';
 import { notify } from '../../activity/notify';
-import { noteUnsavedFlags, registerFlagRetry } from '../../activity/bridges';
 /** A notice's id (`notify`). */
 type NoticeId = ReturnType<typeof notify.success>;
 import { useLibraryStore } from '../../store/useLibraryStore';
@@ -1654,14 +1653,10 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
         await catalogAction(
           'flag',
           async ({ resolvePaths }) => {
-            const targets = resolvePaths(paths);
             const changed = await invokeInOrder<CullingChange[]>(Invokes.SessionSetFlag, {
               directory: session.directory,
-              paths: targets,
+              paths: resolvePaths(paths),
               flag
-            }).catch((e) => {
-              noteUnsavedFlags(targets, flag);
-              throw e;
             });
             if (useLibraryStore.getState().sessionDirectory === session.directory) {
               showCullingChanges(changed);
@@ -1678,14 +1673,6 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
       })();
     },
     [session, refresh, t]
-  );
-  const markRef = useRef(mark);
-  markRef.current = mark;
-  // Per library: a flag refused in one is never pressed again in another.
-  const markedLibrary = session?.directory;
-  useEffect(
-    () => (markedLibrary ? registerFlagRetry((flag, paths) => markRef.current(flag, paths)) : undefined),
-    [markedLibrary]
   );
   const { showContextMenu } = useContextMenu();
   const setCenterSlot = useCallback((center: HTMLDivElement | null) => useSessionBar.getState().set({ center }), []);
