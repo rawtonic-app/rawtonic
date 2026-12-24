@@ -6555,6 +6555,13 @@ pub fn regions_kept() -> bool {
     region_room(SHARED_MEMORY.load(std::sync::atomic::Ordering::Acquire)).is_some()
 }
 
+/// Whether a settled region may be drawn as its visible part and pieces of
+/// its pan margin. Not a recipe of the first render version: its blurs stop
+/// at a tile's edges, so each part would end them elsewhere (a seam).
+pub fn region_drawn_in_parts(adjustments: &crate::image_processing::PreparedAdjustments) -> bool {
+    regions_kept() && adjustments.whole_blur_radius
+}
+
 /// The most a settled region's source, fields and tiles and its drag's may
 /// take together; `None` with 8 GB, a discrete GPU or a memory not known.
 fn region_room(shared_memory: u64) -> Option<usize> {
@@ -15245,7 +15252,15 @@ impl GpuProcessor {
                     let blurs = blur_requirements.iter().filter(|&&wanted| wanted).count()
                         + usize::from(shadows_region.is_some())
                         + usize::from(clarity_field.is_some() && large_colour);
-                    let own = input_width as usize * input_height as usize * 8 * blurs;
+                    // The wide colour grid's two textures (`run_blur`).
+                    let grid = if grid_colour && blur_requirements[3] {
+                        let pad = 2 * ((wide_radius as usize + 4) / 8 + 1);
+                        let side = |input: u32| (input as usize + 7).div_ceil(8) + pad;
+                        2 * side(input_width) * side(input_height) * 8
+                    } else {
+                        0
+                    };
+                    let own = input_width as usize * input_height as usize * 8 * blurs + grid;
                     let budget = kept_tiles(&cache, Some(own));
                     cache.free_tiles(budget);
                 }
@@ -19075,7 +19090,9 @@ fn render_dynamic_image(
                 window: placed_window(frame, margin, photo),
                 settled: request.adjustments.region_frame.is_some(),
             };
-            let window = output_to_display
+            // The first render version's blurs stop at the tiles' edges, which
+            // lie by the window: only its own window draws the same pixels.
+            let window = (output_to_display && request.adjustments.whole_blur_radius)
                 .then(|| {
                     image_cache
                         .lock()

@@ -9371,6 +9371,119 @@ fn regions_are_kept_only_with_memory_to_spare() {
     assert!(region_room(16 << 30) < region_room(24 << 30));
 }
 
+/// SCOPE100: an edit of the first render version, whose wide blurs stop at a
+/// tile's edges, is never drawn in parts nor from the window kept for another
+/// recipe: at a photo large enough for that to show (short side over 3456
+/// pixels) its region is byte for byte what a new session draws.
+#[test]
+#[ignore = "requires a native GPU; a region of an early edit"]
+fn an_early_edit_draws_its_region_as_before() {
+    use crate::image_processing::RegionFrame;
+    let context = context();
+    let (width, height) = (5400, 3700);
+    let photo = ramped_chroma_noise_frame(width, height);
+    let frame = Roi {
+        x: 1203,
+        y: 1010,
+        width: 1400,
+        height: 1000,
+    };
+    let recipe = |json: serde_json::Value| {
+        let mut adjustments = get_all_adjustments_from_json(&json, true, Some(1));
+        adjustments.photo_placement = Some(crate::image_processing::PhotoPlacement {
+            photo_width: width,
+            photo_height: height,
+            x: 0,
+            y: 0,
+        });
+        adjustments
+    };
+    set_shared_memory(24 << 30);
+    let early = recipe(json!({"clarity": 60}));
+    assert!(!early.whole_blur_radius && !region_drawn_in_parts(&early));
+    let mut current = json!({"clarity": 60});
+    for entry in rawtonic_engine::recipe_versions::new_edit_versions(true) {
+        current[entry.key] = entry.current.into();
+    }
+    let current = recipe(current);
+    assert!(region_drawn_in_parts(&current));
+    let wider = recipe(json!({"clarity": 60, "dehaze": 50, "sharpness": 40}));
+
+    let drawn = |memory: u64, recipes: &[&crate::image_processing::PreparedAdjustments]| {
+        set_shared_memory(memory);
+        let slot = ProcessorSlot::new(None);
+        let cache = Mutex::new(None);
+        for recipe in recipes {
+            let mut adjustments = (*recipe).clone();
+            adjustments.region_frame = regions_kept().then_some(RegionFrame {
+                x: frame.x,
+                y: frame.y,
+                width: frame.width,
+                height: frame.height,
+                margin: false,
+            });
+            process_and_get_dynamic_image_inner(
+                &context,
+                &slot,
+                &cache,
+                RenderSource::Image {
+                    image: &photo,
+                    transform_hash: 1,
+                },
+                RenderRequest {
+                    adjustments,
+                    mask_bitmaps: &[],
+                    lut: None,
+                    roi: Some(frame),
+                },
+                "apply_adjustments",
+                RenderOutputPrecision::EightBit,
+                true,
+                None,
+                None,
+                ReadbackShader::Export,
+            )
+            .unwrap();
+            let guard = slot.lock().unwrap();
+            let processor = &guard.as_ref().unwrap().processor;
+            assert!(
+                processor
+                    .wait_for_display_variant(preview_features(recipe))
+                    .is_some()
+            );
+            processor
+                .force_full_display_render
+                .store(true, Ordering::Relaxed);
+        }
+        let guard = slot.lock().unwrap();
+        let targets = guard
+            .as_ref()
+            .unwrap()
+            .processor
+            .display_targets
+            .lock()
+            .unwrap()
+            .clone();
+        let texture = &targets.unwrap().working_texture;
+        let size = texture.size();
+        read_texture_data_roi(
+            &context.device,
+            &context.queue,
+            texture,
+            wgpu::Origin3d::ZERO,
+            size,
+            4,
+        )
+        .unwrap()
+    };
+    // Twice: the second render has the recipe's own variant.
+    let before = drawn(8 << 30, &[&early, &early]);
+    let now = drawn(24 << 30, &[&wider, &early, &early]);
+    set_shared_memory(0);
+    let differing = before.iter().zip(&now).filter(|(a, b)| a != b).count();
+    assert_eq!((before.len(), differing), (now.len(), 0));
+}
+
 /// SCOPE100: Clarity crossing 0 reads less far around a region. That frame
 /// draws from the kept window, and the settled region's fields and tiles are
 /// still there when Clarity leaves 0 again; a margin of the frame before is
