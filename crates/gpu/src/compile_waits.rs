@@ -21,10 +21,11 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 thread_local! {
-    /// This thread does something the photographer asked for.
-    static ASKED: Cell<bool> = const { Cell::new(false) };
-    /// How many turns at the processor this thread holds.
-    static HOLDS: Cell<usize> = const { Cell::new(0) };
+    /// Whether this thread does something the photographer asked for; `None`
+    /// until someone says.
+    static ASKED: Cell<Option<bool>> = const { Cell::new(None) };
+    /// How many times this thread holds each processor (`slot_index`).
+    static HOLDS: Cell<[usize; 2]> = const { Cell::new([0; 2]) };
 }
 
 #[cfg(test)]
@@ -34,25 +35,30 @@ thread_local! {
     pub(super) static ASKED_WAITS: Cell<usize> = const { Cell::new(0) };
 }
 
+/// The viewer's processor and the exports' (`ProcessorSlot::background`).
+fn slot_index(exports: bool) -> usize {
+    usize::from(exports)
+}
+
 struct Waits {
     /// Asked-for work waiting for a compile.
     asked: usize,
-    /// Other work waiting for a compile while it holds the processor.
-    holder: usize,
-    /// Asked-for work waiting for the processor.
-    turns: usize,
+    /// Other work waiting for a compile while it holds a processor.
+    holder: [usize; 2],
+    /// Asked-for work waiting for that processor.
+    turns: [usize; 2],
 }
 
 impl Waits {
     fn awaited(&self) -> bool {
-        self.asked > 0 || (self.holder > 0 && self.turns > 0)
+        self.asked > 0 || (0..2).any(|slot| self.holder[slot] > 0 && self.turns[slot] > 0)
     }
 }
 
 static WAITS: Mutex<Waits> = Mutex::new(Waits {
     asked: 0,
-    holder: 0,
-    turns: 0,
+    holder: [0; 2],
+    turns: [0; 2],
 });
 static CALLBACK: OnceLock<Box<dyn Fn(bool) + Send + Sync>> = OnceLock::new();
 
@@ -84,22 +90,25 @@ fn change(change: impl FnOnce(&mut Waits)) {
 }
 
 /// Runs `work` as something the photographer asked for (`asked`), or as
-/// work nobody waits for.
-pub(super) fn asked_for<T>(asked: bool, work: impl FnOnce() -> T) -> T {
-    struct Restore(bool);
+/// work nobody waits for: then nothing inside it is asked for either (a
+/// hidden frame renders as the viewer's do).
+pub fn asked_for<T>(asked: bool, work: impl FnOnce() -> T) -> T {
+    struct Restore(Option<bool>);
     impl Drop for Restore {
         fn drop(&mut self) {
             ASKED.with(|here| here.set(self.0));
         }
     }
-    let _restore = Restore(ASKED.with(|here| here.replace(asked)));
+    let outer = ASKED.with(Cell::get);
+    let _restore = Restore(outer);
+    ASKED.with(|here| here.set(Some(asked && outer != Some(false))));
     work()
 }
 
 #[derive(Clone, Copy)]
 enum Kind {
     Asked,
-    Holder,
+    Holder([bool; 2]),
     Unseen,
 }
 
@@ -111,10 +120,11 @@ pub(super) struct CompileWait(Kind, Instant);
 
 impl CompileWait {
     pub(super) fn new() -> Self {
-        let kind = if ASKED.with(Cell::get) {
+        let holds = HOLDS.with(Cell::get).map(|held| held > 0);
+        let kind = if ASKED.with(Cell::get) == Some(true) {
             Kind::Asked
-        } else if HOLDS.with(Cell::get) > 0 {
-            Kind::Holder
+        } else if holds.contains(&true) {
+            Kind::Holder(holds)
         } else {
             Kind::Unseen
         };
@@ -124,7 +134,11 @@ impl CompileWait {
                 ASKED_WAITS.with(|waits| waits.set(waits.get() + 1));
                 change(|waits| waits.asked += 1);
             }
-            Kind::Holder => change(|waits| waits.holder += 1),
+            Kind::Holder(holds) => change(|waits| {
+                for (count, held) in waits.holder.iter_mut().zip(holds) {
+                    *count += usize::from(held);
+                }
+            }),
             Kind::Unseen => {}
         }
         Self(kind, Instant::now())
@@ -144,47 +158,60 @@ impl Drop for CompileWait {
                     );
                 }
             }
-            Kind::Holder => change(|waits| waits.holder -= 1),
+            Kind::Holder(holds) => change(|waits| {
+                for (count, held) in waits.holder.iter_mut().zip(holds) {
+                    *count -= usize::from(held);
+                }
+            }),
             Kind::Unseen => {}
         }
     }
 }
 
-/// This thread waits for its turn at the processor while it lives.
-pub(super) struct TurnWait(bool);
+/// This thread waits for a processor while it lives.
+pub(super) struct TurnWait(Option<usize>);
 
 impl TurnWait {
-    pub(super) fn new() -> Self {
-        let asked = ASKED.with(Cell::get);
-        if asked {
-            change(|waits| waits.turns += 1);
+    pub(super) fn new(exports: bool) -> Self {
+        let slot = (ASKED.with(Cell::get) == Some(true)).then(|| slot_index(exports));
+        if let Some(slot) = slot {
+            change(|waits| waits.turns[slot] += 1);
         }
-        Self(asked)
+        Self(slot)
     }
 }
 
 impl Drop for TurnWait {
     fn drop(&mut self) {
-        if self.0 {
-            change(|waits| waits.turns -= 1);
+        if let Some(slot) = self.0 {
+            change(|waits| waits.turns[slot] -= 1);
         }
     }
 }
 
-/// This thread holds the processor the viewer's frames take turns at, while
-/// it lives (also the app's making of a new processor, outside the turns).
-pub(super) struct HoldsProcessor(std::marker::PhantomData<*const ()>);
+/// This thread holds a processor while it lives (also while the app makes
+/// one, outside the turns).
+pub(super) struct HoldsProcessor(usize, std::marker::PhantomData<*const ()>);
+
+fn hold(slot: usize, change: impl FnOnce(usize) -> usize) {
+    HOLDS.with(|holds| {
+        let mut now = holds.get();
+        now[slot] = change(now[slot]);
+        holds.set(now);
+    });
+}
 
 impl HoldsProcessor {
-    pub(super) fn new() -> Self {
-        HOLDS.with(|holds| holds.set(holds.get() + 1));
-        Self(std::marker::PhantomData)
+    pub(super) fn new(exports: bool) -> Self {
+        let slot = slot_index(exports);
+        hold(slot, |held| held + 1);
+        Self(slot, std::marker::PhantomData)
     }
 }
 
 impl Drop for HoldsProcessor {
     fn drop(&mut self) {
-        HOLDS.with(|holds| holds.set(holds.get() - 1));
+        hold(self.0, |held| held - 1);
     }
 }
 
@@ -195,7 +222,8 @@ mod tests {
     fn kind_of(wait: &CompileWait) -> &'static str {
         match wait.0 {
             Kind::Asked => "asked",
-            Kind::Holder => "holder",
+            Kind::Holder([true, false]) => "viewer's holder",
+            Kind::Holder(_) => "exports' holder",
             Kind::Unseen => "unseen",
         }
     }
@@ -207,8 +235,18 @@ mod tests {
             assert_eq!(kind_of(&CompileWait::new()), "asked");
             asked_for(false, || {
                 assert_eq!(kind_of(&CompileWait::new()), "unseen");
-                let _holds = HoldsProcessor::new();
-                assert_eq!(kind_of(&CompileWait::new()), "holder");
+                {
+                    let _holds = HoldsProcessor::new(false);
+                    assert_eq!(kind_of(&CompileWait::new()), "viewer's holder");
+                }
+                // An export run's prewarm (review r1).
+                let _holds = HoldsProcessor::new(true);
+                assert_eq!(kind_of(&CompileWait::new()), "exports' holder");
+                // A hidden frame renders as the viewer's do (Linux's drag
+                // draft made ahead, review r1).
+                asked_for(true, || {
+                    assert_eq!(kind_of(&CompileWait::new()), "exports' holder");
+                });
             });
             assert_eq!(kind_of(&CompileWait::new()), "asked");
             // A compile thread it starts is not what the photographer asked for.
@@ -228,10 +266,12 @@ mod tests {
             }
             .awaited()
         };
-        assert!(!waits(0, 0, 0));
-        assert!(waits(1, 0, 0));
-        assert!(!waits(0, 1, 0), "a tile's compile, nobody waits");
-        assert!(!waits(0, 0, 1), "a turn without a compile");
-        assert!(waits(0, 1, 1), "a frame waits behind a tile's compile");
+        assert!(!waits(0, [0, 0], [0, 0]));
+        assert!(waits(1, [0, 0], [0, 0]));
+        assert!(!waits(0, [1, 0], [0, 0]), "a tile's compile, nobody waits");
+        assert!(!waits(0, [0, 0], [1, 0]), "a turn without a compile");
+        assert!(waits(0, [1, 0], [1, 0]), "a frame behind a tile's compile");
+        assert!(waits(0, [0, 1], [0, 1]), "an export behind its prewarm's");
+        assert!(!waits(0, [0, 1], [1, 0]), "a frame beside that prewarm");
     }
 }

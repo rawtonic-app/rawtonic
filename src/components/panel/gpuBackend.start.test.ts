@@ -81,6 +81,22 @@ describe('Preparing graphics for a later compile', () => {
     expect(compiling()).toBeUndefined();
   });
 
+  it('is not shown after a wait that ended just before its time (review r1)', async () => {
+    vi.useFakeTimers();
+    const activity = createCompileActivity(1500);
+    activity(true);
+    await vi.advanceTimersByTimeAsync(1400);
+    activity(false);
+    await vi.advanceTimersByTimeAsync(150);
+    expect(compiling()).toBeUndefined();
+    // The next frame of the drag waits on: it is time.
+    activity(true);
+    expect(compiling()?.status).toBe('running');
+    activity(false);
+    await vi.advanceTimersByTimeAsync(SAME_WAIT_MS);
+    expect(compiling()).toBeUndefined();
+  });
+
   it('is not shown for short waits apart from each other', async () => {
     vi.useFakeTimers();
     const activity = createCompileActivity(1500);

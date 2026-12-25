@@ -352,7 +352,7 @@ impl ProcessorTurns {
             foreground,
             takes_turn,
             pending,
-            _holds: takes_turn.then(super::compile_waits::HoldsProcessor::new),
+            _holds: super::compile_waits::HoldsProcessor::new(slot.background_only),
         };
         match slot.lock() {
             Ok(guard) => Ok(turn(guard)),
@@ -420,7 +420,7 @@ pub(super) struct TurnGuard<'a, T> {
     /// its result is unknown until the turn has ended.
     pending: Option<&'a AtomicUsize>,
     /// A compile this render waits for keeps the others waiting too.
-    _holds: Option<super::compile_waits::HoldsProcessor>,
+    _holds: super::compile_waits::HoldsProcessor,
 }
 
 impl<T> TurnGuard<'_, T> {

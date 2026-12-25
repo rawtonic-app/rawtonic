@@ -54,7 +54,7 @@ mod clarity_base;
 mod clarity_lower;
 #[path = "compile_waits.rs"]
 mod compile_waits;
-pub use compile_waits::{compile_awaited, on_compile_awaited};
+pub use compile_waits::{asked_for, compile_awaited, on_compile_awaited};
 #[path = "color_noise_view.rs"]
 pub mod color_noise_view;
 #[path = "edge_gate.rs"]
@@ -17088,12 +17088,12 @@ pub fn create_processor(
     max_width: u32,
     max_height: u32,
 ) -> Result<GpuProcessor, String> {
+    // The app also makes one outside the turns (its prewarms), with the slot
+    // locked: a frame or an export waits for that too.
+    let _holds = compile_waits::HoldsProcessor::new(slot.background_only());
     if slot.background_only() {
         GpuProcessor::for_exports(context.clone(), max_width, max_height)
     } else {
-        // The app also makes one outside the turns (its prewarm), with the
-        // slot locked: a frame waits for that too.
-        let _holds = compile_waits::HoldsProcessor::new();
         GpuProcessor::new(context.clone(), max_width, max_height)
     }
 }
@@ -17112,7 +17112,7 @@ fn lock_processor<'a>(
     #[cfg(feature = "performance-profiling")]
     let wait_stage = crate::performance::PerformanceStage::new("gpu_processor_wait");
     let turn = {
-        let _waits = compile_waits::TurnWait::new();
+        let _waits = compile_waits::TurnWait::new(processor_slot.background_only());
         processor_turns::TURNS.lock(processor_slot, foreground)
     };
     let mut processor_lock = match turn {

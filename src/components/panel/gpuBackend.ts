@@ -164,8 +164,11 @@ export function createCompileActivity(shownAfterMs = PREPARING_SHOWN_AFTER_MS) {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let ending: ReturnType<typeof setTimeout> | null = null;
   let shown = false;
+  /** The time came during a pause between two waits: shown once the next goes on. */
+  let due = false;
   const end = () => {
     ending = null;
+    due = false;
     if (timer) clearTimeout(timer);
     timer = null;
     if (!shown) return;
@@ -178,6 +181,11 @@ export function createCompileActivity(shownAfterMs = PREPARING_SHOWN_AFTER_MS) {
       ending = null;
       if (timer || shown) return;
       const show = () => {
+        if (ending) {
+          timer = null;
+          due = true;
+          return;
+        }
         const activity = useActivityStore.getState();
         // The first start's task says it already; looked at again later.
         if (activity.entries.some((e) => e.id === PREPARING_ID && e.status === 'running')) {
@@ -193,7 +201,12 @@ export function createCompileActivity(shownAfterMs = PREPARING_SHOWN_AFTER_MS) {
           detail: i18n.t('gpuBackend.preparingDetail')
         });
       };
-      timer = setTimeout(show, shownAfterMs);
+      if (due) {
+        due = false;
+        show();
+      } else {
+        timer = setTimeout(show, shownAfterMs);
+      }
       return;
     }
     if (!ending && (timer || shown)) ending = setTimeout(end, SAME_WAIT_MS);
