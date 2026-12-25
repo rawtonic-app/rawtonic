@@ -418,7 +418,7 @@ mod tests {
         let mut staged = rawtonic_fs::temp::file_for(path)?;
         encode(staged.as_file_mut())?;
         staged.as_file().sync_all()?;
-        rawtonic_fs::no_clobber::persist_atomic(staged, path)?;
+        rawtonic_fs::no_clobber::persist(staged, path)?;
         rawtonic_fs::sync_dir(path.parent().unwrap_or(Path::new(".")))?;
         Ok(())
     }

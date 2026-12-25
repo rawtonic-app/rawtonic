@@ -13,8 +13,7 @@
 //!   profile), to compare with a screenshot.
 //!
 //! Existing files are never written over: the run fails instead (each
-//! file is published whole in one step, rawtonic-fs `persist_atomic`; a
-//! volume that cannot do that fails cleanly).
+//! file is published whole, rawtonic-fs `no_clobber::persist`).
 //!
 //! On Linux, `--features system-lookup -- --lookup` prints what colord / X11 hold for the display
 //! instead; `-- --x11-set FILE N` publishes FILE as monitor N's X11 profile
@@ -32,7 +31,7 @@ fn publish(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut temp = tempfile::NamedTempFile::new_in(folder)?;
     temp.write_all(bytes)?;
     temp.as_file().sync_all()?;
-    rawtonic_fs::no_clobber::persist_atomic(temp, path)
+    rawtonic_fs::no_clobber::persist(temp, path)
         .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", path.display())))
 }
 

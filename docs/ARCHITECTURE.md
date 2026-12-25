@@ -281,13 +281,16 @@ New Rust workspace crates isolate data and file safety.
 `fs` — the file-safety kernel every crate that writes beside the user's files uses (`rawtonic_fs`): `atomic_write`
 (same-folder temporary file, sync, atomic replace, never through a symlink); `no_clobber::persist` publishes a finished
 temporary file under a new name, never replacing one (export outputs, ingest copies, generated images; tether transfer
-slots use `persist_in_own_folder`), with an O_EXCL copy where the volume has no exclusive rename or hard links
-(exFAT/FAT; the copy's short non-atomic window is documented there); `temp` (recognisable `.rawtonic-tmp-` names and
-their sweep) and `staging` (locked staging folders of jobs, removed only when abandoned). `volume` is the one place that
-asks the system about mounts (`statfs`/`getfsstat`/`getattrlist` on macOS, `/proc/self/mountinfo` and
-`/dev/disk/by-*` on Linux, the Windows volume API): the mount of a path and every mount (`Mount`), `VolumeInfo` (name,
-file system, free space, network), the one list of network file systems, removable media, free space and mount-change
-notifications; the catalog builds volume identity from it, file operations plan moves with it.
+slots use `persist_in_own_folder`), through `rename_no_clobber` (D3, ADR 0021): exclusive rename, else hard link, else a
+rename over an empty placeholder it created itself (exFAT/FAT on macOS). The file is never copied under its final name,
+so that name holds the whole file or nothing; only a crash in the last step leaves the empty placeholder, which the
+catalog (first XMP) and the export queue's recovery do not take for a finished file; `temp` (recognisable
+`.rawtonic-tmp-` names and their sweep) and `staging` (locked staging folders of jobs, removed only when abandoned).
+`volume` is the one place that asks the system about mounts (`statfs`/`getfsstat`/`getattrlist` on macOS,
+`/proc/self/mountinfo` and `/dev/disk/by-*` on Linux, the Windows volume API): the mount of a path and every mount
+(`Mount`), `VolumeInfo` (name, file system, free space, network), the one list of network file systems, removable media,
+free space and mount-change notifications; the catalog builds volume identity from it, file operations plan moves with
+it.
 
 #### `metadata`
 

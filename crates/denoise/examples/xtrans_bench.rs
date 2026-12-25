@@ -81,7 +81,7 @@ fn main() -> Result<()> {
     let mut staged = tempfile::NamedTempFile::new_in(dir)?;
     std::io::Write::write_all(&mut staged, &bytes)?;
     staged.as_file().sync_all()?;
-    rawtonic_fs::no_clobber::persist_atomic(staged, target)
+    rawtonic_fs::no_clobber::persist(staged, target)
         .with_context(|| format!("{} not written", target.display()))?;
     rawtonic_fs::sync_dir(dir)?;
     Ok(())

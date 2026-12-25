@@ -647,10 +647,12 @@ impl ExportQueue {
     }
 
     /// After a restart: running jobs become interrupted; photos whose
-    /// planned output exists are finished; the temporary files of the photos
-    /// that were being written are removed (`rawtonic_fs::temp`; the
-    /// resumed job writes them anew). A job whose every photo is published
-    /// ends as done. Returns the jobs left interrupted.
+    /// planned output exists are finished (an empty file is no output: a
+    /// crash can leave one, `rawtonic_fs::no_clobber`); the temporary files
+    /// of the photos that were being written are removed
+    /// (`rawtonic_fs::temp`; the resumed job writes them anew). A job whose
+    /// every photo is published ends as done. Returns the jobs left
+    /// interrupted.
     pub fn recover(&self) -> Result<Vec<Job>> {
         // Jobs a quit or crash cut short while they were being queued.
         self.conn
@@ -674,7 +676,9 @@ impl ExportQueue {
                         );
                     }
                 }
-                let finished = item.output.as_deref().is_some_and(Path::is_file);
+                let finished = item.output.as_deref().is_some_and(|output| {
+                    std::fs::metadata(output).is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+                });
                 self.conn.execute(
                     "UPDATE items SET state=? WHERE job_id=? AND idx=?",
                     params![
@@ -1330,6 +1334,23 @@ mod tests {
         q.item_began(&job, 1).unwrap();
         assert!(q.item(&job, 1).unwrap().size_limit_misses.is_empty());
         assert!(q.job(&job).unwrap().size_limit_misses.is_empty());
+    }
+
+    /// What a crash can leave on a volume without an exclusive rename: the
+    /// name claimed, the file not there yet.
+    #[test]
+    fn recovery_does_not_take_an_empty_file_for_an_exported_photo() {
+        let (dir, q) = queue();
+        let job = q.enqueue("Export 1", &json!({}), &paths(1)).unwrap();
+        q.start_next().unwrap();
+        let claimed = dir.path().join("0.jpg");
+        std::fs::write(&claimed, "").unwrap();
+        q.item_started(&job, 0, &claimed).unwrap();
+        drop(q);
+        let q = ExportQueue::open(&dir.path().join("export-queue.sqlite")).unwrap();
+        assert_eq!(q.recover().unwrap().len(), 1);
+        assert_eq!(q.items(&job).unwrap()[0].state, ItemState::Pending);
+        assert!(claimed.exists(), "nothing is removed by name");
     }
 
     #[test]

@@ -148,6 +148,9 @@ impl Library {
             // The one it wrote last, or the one it was publishing when a
             // crash cut the write short (taken over by `sync_xmp`).
             Ok(bytes) => {
+                if left_by_a_cut_off_publish(&bytes, hash.as_deref(), publishing.as_deref()) {
+                    return Ok(false);
+                }
                 let here = Some(rawtonic_fs::sha256_hex(&bytes));
                 Ok(here != hash && here != publishing)
             }
@@ -262,6 +265,11 @@ impl Library {
                                     // A publish a crash cut off is the
                                     // library's own write, not a change.
                                     publishing.as_deref() != Some(digest.as_str())
+                                        && !left_by_a_cut_off_publish(
+                                            &bytes,
+                                            hash.as_deref(),
+                                            publishing.as_deref(),
+                                        )
                                 }
                             }
                             Err(e) if e.kind() == std::io::ErrorKind::InvalidData => true,
@@ -333,6 +341,20 @@ impl Library {
         tx.commit()?;
         Ok(marked)
     }
+}
+
+/// Whether the sidecar holding `bytes` is the empty placeholder a crash left
+/// where the library was publishing the photograph's first sidecar (a volume
+/// without an exclusive rename, `rawtonic_fs::no_clobber`): it is empty, the
+/// library had announced a sidecar there and never finished one. It counts
+/// as no sidecar and is written over. Any other empty file stays a change
+/// elsewhere: another program may be about to fill it.
+pub(crate) fn left_by_a_cut_off_publish(
+    bytes: &[u8],
+    hash: Option<&str>,
+    publishing: Option<&str>,
+) -> bool {
+    bytes.is_empty() && hash.is_none() && publishing.is_some()
 }
 
 /// Whether the digest the library keeps for `photo` (a developed image

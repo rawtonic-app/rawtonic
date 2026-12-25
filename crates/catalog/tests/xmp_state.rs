@@ -598,3 +598,101 @@ fn a_library_of_schema_22_takes_the_publishing_digest() {
     let xmp = fs::read_to_string(&sidecar).unwrap();
     assert_eq!(rawtonic_metadata::read_xmp(&xmp).unwrap().0.rating, 5);
 }
+
+#[cfg(target_os = "macos")]
+const ENOTSUP: i32 = 45;
+#[cfg(all(unix, not(target_os = "macos")))]
+const ENOTSUP: i32 = 95;
+
+/// A volume without an exclusive rename and hard links (exFAT on macOS),
+/// for the next sidecar published.
+#[cfg(unix)]
+fn on_exfat() {
+    rawtonic_fs::test_hooks::RENAME.set(Some(ENOTSUP));
+    rawtonic_fs::test_hooks::LINK.set(Some(ENOTSUP));
+}
+
+#[cfg(unix)]
+fn rated(dir: &Path) -> (Library, String, PathBuf) {
+    let (lib, ids, paths) = session(dir, &["A.ARW"]);
+    let mut meta = lib.metadata(&ids[0]).unwrap();
+    meta.rating = 4;
+    lib.set_metadata(&ids[0], &meta).unwrap();
+    (lib, ids[0].clone(), paths[0].with_extension("xmp"))
+}
+
+#[cfg(unix)]
+fn rating_in(xmp: &Path) -> i32 {
+    let packet = fs::read_to_string(xmp).unwrap();
+    i32::from(rawtonic_metadata::read_xmp(&packet).unwrap().0.rating)
+}
+
+/// Versions up to beta.6 could not create an XMP file on exFAT: the
+/// photograph stayed pending with its digest announced. The write at the
+/// next open gives it one.
+#[cfg(unix)]
+#[test]
+fn a_photograph_an_earlier_version_left_pending_on_exfat_gets_its_xmp() {
+    let d = tempfile::tempdir().unwrap();
+    let (lib, id, xmp) = rated(d.path());
+    on_exfat();
+    rawtonic_fs::test_hooks::CLAIM.set(Some(ENOTSUP));
+    assert!(lib.sync_xmp(&id).is_err(), "as the earlier version failed");
+    assert!(!xmp.exists());
+    assert_eq!(lib.summary().unwrap().xmp_pending, 1);
+    let lib = Library::open(&lib.directory).unwrap();
+    on_exfat();
+    assert_eq!(lib.write_pending_xmp().unwrap().written, 1);
+    assert_eq!(lib.summary().unwrap().xmp_pending, 0);
+    assert_eq!(rating_in(&xmp), 4);
+}
+
+/// A crash between claiming the name and the rename leaves an empty XMP
+/// file: it is the library's own, not a change elsewhere.
+#[cfg(unix)]
+#[test]
+fn an_empty_xmp_a_crash_left_is_written_over() {
+    let d = tempfile::tempdir().unwrap();
+    let (lib, id, xmp) = rated(d.path());
+    on_exfat();
+    rawtonic_fs::test_hooks::CLAIM.set(Some(ENOTSUP));
+    assert!(lib.sync_xmp(&id).is_err());
+    // What the crash leaves: the digest announced, the placeholder empty.
+    fs::write(&xmp, "").unwrap();
+    let lib = Library::open(&lib.directory).unwrap();
+    assert_eq!(lib.xmp_unsynced().unwrap()[0].problem, None);
+    assert_eq!(lib.write_pending_xmp().unwrap().written, 1);
+    assert_eq!(lib.summary().unwrap().xmp_pending, 0);
+    assert_eq!(rating_in(&xmp), 4);
+    let check = lib
+        .check_xmp_sidecars(None, &mut SidecarStamps::default())
+        .unwrap();
+    assert_eq!(check.changed, Vec::<String>::new());
+}
+
+/// An empty XMP file the library never announced is somebody else's (being
+/// written, perhaps): left alone until the photographer decides.
+#[cfg(unix)]
+#[test]
+fn an_empty_xmp_of_another_program_is_left_until_the_library_is_kept() {
+    let d = tempfile::tempdir().unwrap();
+    let (lib, id, xmp) = rated(d.path());
+    fs::write(&xmp, "").unwrap();
+    let retry = lib.write_pending_xmp().unwrap();
+    assert_eq!(retry.unsaved[0].problem, XmpProblem::ChangedElsewhere);
+    assert!(lib.sync_xmp(&id).is_err());
+    assert_eq!(fs::read(&xmp).unwrap(), b"");
+    lib.keep_library_xmp(&id).unwrap();
+    assert_eq!(rating_in(&xmp), 4);
+}
+
+/// A photograph beside an empty XMP file is added like one without any.
+#[test]
+fn a_photograph_with_an_empty_xmp_is_added() {
+    let d = tempfile::tempdir().unwrap();
+    let (lib, _, _) = session(d.path(), &[]);
+    let photo = lib.directory.join("Capture/A.ARW");
+    fs::write(&photo, "raw A").unwrap();
+    fs::write(photo.with_extension("xmp"), "").unwrap();
+    assert_eq!(lib.add_files(&[photo]).unwrap().added.len(), 1);
+}

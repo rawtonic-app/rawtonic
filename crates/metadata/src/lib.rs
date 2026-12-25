@@ -883,12 +883,14 @@ fn iptc_elements(
 }
 
 /// Update only the namespaces/properties owned by this model; Adobe develop,
-/// maker namespaces and unmodeled IPTC remain byte-for-byte untouched.
+/// maker namespaces and unmodeled IPTC remain byte-for-byte untouched. An
+/// empty file holds nothing to keep: a new packet is made.
 pub fn merge_xmp(
     existing: Option<&str>,
     metadata: &Metadata,
     recipe: Option<&serde_json::Value>,
 ) -> Result<String, MetadataError> {
+    let existing = existing.filter(|packet| !packet.is_empty());
     Ok(merge_packet(existing, metadata, recipe)?)
 }
 
@@ -1544,6 +1546,25 @@ mod tests {
         });
         assert!(matches!(result, Err(MetadataError::XmpConflict)));
         assert_eq!(fs::read_to_string(path).unwrap(), newer);
+    }
+
+    /// An empty file (what a crash can leave where a new sidecar was being
+    /// published) is written over only by a caller that saw it empty.
+    #[test]
+    fn an_empty_sidecar_gets_a_packet_only_when_it_was_expected_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.xmp");
+        fs::write(&path, "").unwrap();
+        let metadata = Metadata {
+            rating: 3,
+            ..Metadata::default()
+        };
+        let refused = write_xmp(&path, &metadata, None, None);
+        assert!(matches!(refused, Err(MetadataError::XmpConflict)));
+        assert_eq!(fs::read(&path).unwrap(), b"");
+        write_xmp(&path, &metadata, None, Some(&rawtonic_fs::sha256_hex(b""))).unwrap();
+        let packet = fs::read_to_string(&path).unwrap();
+        assert_eq!(read_xmp(&packet).unwrap().0.rating, 3);
     }
 
     #[test]

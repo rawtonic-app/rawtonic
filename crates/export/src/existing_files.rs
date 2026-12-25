@@ -528,7 +528,7 @@ impl ExportRecords {
             conn.close().map_err(|(_, e)| e)?;
             temp.as_file().sync_all()?;
             if missing {
-                match rawtonic_fs::no_clobber::persist_atomic(temp, path) {
+                match rawtonic_fs::no_clobber::persist(temp, path) {
                     Ok(()) => rawtonic_fs::sync_dir(parent)?,
                     Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
                     Err(e) => return Err(e.into()),

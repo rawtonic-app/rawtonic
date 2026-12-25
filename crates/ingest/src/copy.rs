@@ -339,21 +339,12 @@ fn open_without_waiting(path: &Path) -> std::io::Result<File> {
     options.open(path)
 }
 
-/// What every copy must equal.
-enum Content {
-    /// The source's bytes (read once).
-    Bytes(Vec<u8>),
-    /// The source's SHA-256 (streamed).
-    Hash,
-}
-
 /// Copies of a source, written, synced and checked, not yet published.
 pub(crate) struct Verified {
     pub sha256: String,
     pub bytes: u64,
     /// The modification time of the source handle we read and checked.
     pub modified: std::time::SystemTime,
-    content: Content,
     /// Each destination's temporary file (taken when published).
     temps: Vec<Option<(NamedTempFile, PathBuf)>>,
 }
@@ -369,28 +360,10 @@ impl Verified {
             .parent()
             .context("Destination has no parent")?
             .to_path_buf();
-        if let rawtonic_fs::no_clobber::Persisted::Copied(mut copy) =
-            rawtonic_fs::no_clobber::persist(temp, &destination)?
-        {
-            // The volume had no exclusive rename: check the copy through its
-            // handle (the name may already be another file's, so a bad copy
-            // is kept, never removed by name).
-            copy.rewind()?;
-            ensure!(
-                self.matches(&mut copy)?,
-                "Destination verification failed (the bad copy is kept at {})",
-                destination.display()
-            );
-        }
+        // The checked file itself gets the name, on every volume.
+        rawtonic_fs::no_clobber::persist(temp, &destination)?;
         barrier.sync_folder(&parent)?;
         Ok(destination)
-    }
-
-    fn matches(&self, reader: &mut impl Read) -> Result<bool> {
-        Ok(match &self.content {
-            Content::Bytes(bytes) => same_bytes(reader, bytes)?,
-            Content::Hash => sha256_of(reader)? == self.sha256,
-        })
     }
 }
 
@@ -461,14 +434,14 @@ fn copy_verified_from(
         !cancel.load(Ordering::Acquire),
         crate::error::ingest_cancelled()
     );
-    let (sha256, bytes, content) = match read {
+    let (sha256, bytes) = match read {
         Some((buffer, sha256)) => {
             progress(buffer.len() as u64);
-            copy_in_memory(source, buffer, Some(sha256), &mut temps)?
+            copy_in_memory(source, &buffer, Some(sha256), &mut temps)?
         }
         None if before.len() <= in_memory => {
             let buffer = read_all(&mut input, before.len(), cancel, &mut progress)?;
-            copy_in_memory(source, buffer, None, &mut temps)?
+            copy_in_memory(source, &buffer, None, &mut temps)?
         }
         None => copy_streaming(source, &mut input, &mut temps, cancel, &mut progress)?,
     };
@@ -486,7 +459,6 @@ fn copy_verified_from(
         sha256,
         bytes,
         modified,
-        content,
         temps: temps.into_iter().map(Some).collect(),
     })
 }
@@ -550,16 +522,15 @@ fn after_write(paths: &[PathBuf]) {
     });
 }
 
-/// Writes `buffer`, the source's bytes, to each of `temps` and checks
-/// them (`sha256`: the buffer's, when known).
+/// Writes `data`, the source's bytes, to each of `temps` and checks
+/// them (`sha256`: theirs, when known).
 fn copy_in_memory(
     source: &Path,
-    buffer: Vec<u8>,
+    data: &[u8],
     sha256: Option<String>,
     temps: &mut [(NamedTempFile, PathBuf)],
-) -> Result<(String, u64, Content)> {
-    let bytes = buffer.len() as u64;
-    let data = buffer.as_slice();
+) -> Result<(String, u64)> {
+    let bytes = data.len() as u64;
     // Written and synced in parallel while the hash is computed.
     let (sha256, written) = std::thread::scope(|scope| {
         let hash = scope.spawn(|| sha256.unwrap_or_else(|| hex(Sha256::digest(data))));
@@ -612,7 +583,7 @@ fn copy_in_memory(
         "Destination verification failed"
     );
     ensure!(checks.1, "Source changed during verification");
-    Ok((sha256, bytes, Content::Bytes(buffer)))
+    Ok((sha256, bytes))
 }
 
 fn copy_streaming(
@@ -621,7 +592,7 @@ fn copy_streaming(
     temps: &mut [(NamedTempFile, PathBuf)],
     cancel: &AtomicBool,
     progress: &mut impl FnMut(u64),
-) -> Result<(String, u64, Content)> {
+) -> Result<(String, u64)> {
     let mut buffer = vec![0; CHUNK];
     let mut h = Sha256::new();
     let mut bytes = 0;
@@ -676,7 +647,7 @@ fn copy_streaming(
         "Destination SHA-256 verification failed"
     );
     ensure!(checks.1 == sha256, "Source changed during verification");
-    Ok((sha256, bytes, Content::Hash))
+    Ok((sha256, bytes))
 }
 
 /// Whether `reader` holds exactly `expected`.

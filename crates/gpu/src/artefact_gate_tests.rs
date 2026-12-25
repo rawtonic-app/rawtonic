@@ -2336,10 +2336,9 @@ fn measure(
 
 // ---- the gate ---------------------------------------------------------------
 
-/// Writes a diagnostic file through a synced temporary file published in
-/// one atomic step without overwriting (`rawtonic_fs::no_clobber::
-/// persist_atomic`): an existing file of that name is an error, never
-/// replaced; volumes without exclusive rename are refused.
+/// Writes a diagnostic file through a synced temporary file published whole
+/// without overwriting (`rawtonic_fs::no_clobber::persist`): an existing
+/// file of that name is an error, never replaced.
 fn write_new(path: &std::path::Path, bytes: &[u8]) {
     use std::io::Write as _;
     let mut temp =
@@ -2347,7 +2346,7 @@ fn write_new(path: &std::path::Path, bytes: &[u8]) {
     temp.write_all(bytes)
         .and_then(|()| temp.as_file().sync_all())
         .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    rawtonic_fs::no_clobber::persist_atomic(temp, path)
+    rawtonic_fs::no_clobber::persist(temp, path)
         .unwrap_or_else(|e| panic!("{}: {e} (the gate never replaces a file)", path.display()));
 }
 

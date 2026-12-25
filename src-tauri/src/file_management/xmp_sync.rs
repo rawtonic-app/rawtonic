@@ -135,8 +135,10 @@ pub fn sync_metadata_to_xmp(source_path: &Path, metadata: &ImageMetadata, create
         } else {
             None
         };
+        // An empty file (a crash can leave one) holds nothing.
         let (mut meta, recipe) = existing
             .as_deref()
+            .filter(|packet| !packet.is_empty())
             .map(rawtonic_metadata::read_xmp)
             .transpose()?
             .unwrap_or_default();

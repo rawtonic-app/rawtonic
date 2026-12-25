@@ -398,7 +398,7 @@ pub fn write_if_unchanged(path: &Path, expected: Option<&[u8]>, bytes: &[u8]) ->
             Ok(current == expected)
         })
     } else {
-        match no_clobber::persist_atomic(temp, path) {
+        match no_clobber::persist(temp, path) {
             Ok(()) => {
                 sync_dir(
                     path.parent()
@@ -822,6 +822,23 @@ mod tests {
         fs::remove_file(&path).unwrap();
         assert!(!write_if_unchanged(&path, Some(b"new"), b"repair").unwrap());
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    /// A sidecar the photograph does not have yet, on a volume without an
+    /// exclusive rename and hard links (exFAT on macOS).
+    #[cfg(unix)]
+    #[test]
+    fn write_if_unchanged_creates_a_file_without_exclusive_rename_or_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.xmp");
+        for expected in [Ok(true), Ok(false)] {
+            test_hooks::RENAME.set(Some(libc::ENOTSUP));
+            test_hooks::LINK.set(Some(libc::ENOTSUP));
+            let written = write_if_unchanged(&path, None, b"packet");
+            assert_eq!(written.map_err(|e| e.to_string()), expected);
+            assert_eq!(fs::read(&path).unwrap(), b"packet");
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        }
     }
 
     #[test]
