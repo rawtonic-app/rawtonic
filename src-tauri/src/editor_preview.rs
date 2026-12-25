@@ -5819,10 +5819,14 @@ pub(crate) fn start_preview_worker(app_handle: tauri::AppHandle) {
             if rendered && !interactive {
                 let newer = Arc::new(newer_request_waits(&app_handle, newest));
                 let check = Arc::clone(&newer);
-                gpu_processing::supersedable(
-                    move || check(),
-                    || draw_region_margin(&app_handle, &*newer),
-                );
+                // The sharp picture is on screen: nobody waits for a shader
+                // compile of the margin.
+                gpu_processing::asked_for(false, || {
+                    gpu_processing::supersedable(
+                        move || check(),
+                        || draw_region_margin(&app_handle, &*newer),
+                    );
+                });
             }
             if let Some(pass) = analytics_pass.filter(|_| region_sent) {
                 // Once the worker stays idle a moment: a change following
