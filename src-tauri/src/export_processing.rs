@@ -3930,12 +3930,14 @@ fn export_photo(
     // The processor the render takes: made here as the run's prewarm makes
     // it, with its memory, when this photo comes first.
     let source = source.and_then(|source| {
-        make_export_processor(
-            &gpu.export_processor,
-            context,
-            ProcessorMaker::Photo,
-            || cancellation_token.load(Ordering::SeqCst),
-        );
+        rawtonic_gpu::gpu_processing::asked_for(true, || {
+            make_export_processor(
+                &gpu.export_processor,
+                context,
+                ProcessorMaker::Photo,
+                || cancellation_token.load(Ordering::SeqCst),
+            );
+        });
         ensure_export_not_cancelled(cancellation_token)?;
         Ok(source)
     });
