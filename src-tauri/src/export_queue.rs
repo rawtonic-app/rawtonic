@@ -11,7 +11,7 @@ use crate::export_processing::{
 };
 use crate::state::export::ExportState;
 use crate::state::lock::lock_recover;
-use rawtonic_export::queue::{ExportQueue, Item, ItemState, Job, JobState, RunEnd};
+use rawtonic_export::queue::{ExportQueue, Item, ItemState, Job, JobState, RunEnd, photos_to_run};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -1250,11 +1250,7 @@ async fn run_jobs(app: &AppHandle, jobs: &[Job]) {
         } else {
             items
         };
-        let pending: HashSet<usize> = items
-            .iter()
-            .filter(|i| i.state != ItemState::Done)
-            .map(|i| i.index)
-            .collect();
+        let pending = photos_to_run(job, &items);
         let tracking = Tracking {
             job: job.id.clone(),
             already_done: items.len() - pending.len(),

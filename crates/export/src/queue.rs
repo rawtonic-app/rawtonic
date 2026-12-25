@@ -10,6 +10,7 @@ use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -994,6 +995,22 @@ impl ExportQueue {
     }
 }
 
+/// The photos of `items` a run of `job` exports: all that are not done,
+/// without those `ExportQueue::retry` or `recover` left failed because
+/// their planned output is an empty file (`empty_output`).
+pub fn photos_to_run(job: &Job, items: &[Item]) -> HashSet<usize> {
+    let sheet = is_proof_sheet(job);
+    items
+        .iter()
+        .filter(|item| match item.state {
+            ItemState::Done => false,
+            ItemState::Failed => sheet || item.output.as_deref().and_then(empty_output).is_none(),
+            ItemState::Pending | ItemState::Running => true,
+        })
+        .map(|item| item.index)
+        .collect()
+}
+
 /// A proof sheet's outputs are its own staged renders, not files the
 /// photographer could see and remove.
 fn is_proof_sheet(job: &Job) -> bool {
@@ -1406,7 +1423,13 @@ mod tests {
         // Try again exports the other photo; the job does not end as done.
         assert_eq!(q.retry(&job).unwrap(), 1);
         reported(&q);
-        assert_eq!(q.start_next().unwrap().unwrap().id, job);
+        let started = q.start_next().unwrap().unwrap();
+        assert_eq!(started.id, job);
+        assert_eq!(
+            photos_to_run(&started, &q.items(&job).unwrap()),
+            HashSet::from([1]),
+            "the runner never plans the photo of the empty file"
+        );
         q.item_began(&job, 1).unwrap();
         q.item_done(&job, 1).unwrap();
         let ended = q.finish(&job, RunEnd::Completed).unwrap();
@@ -1422,7 +1445,11 @@ mod tests {
         std::fs::remove_file(&claimed).unwrap();
         assert_eq!(q.retry(&job).unwrap(), 1);
         assert_eq!(q.item(&job, 0).unwrap().state, ItemState::Pending);
-        assert_eq!(q.start_next().unwrap().unwrap().id, job);
+        let started = q.start_next().unwrap().unwrap();
+        assert_eq!(
+            photos_to_run(&started, &q.items(&job).unwrap()),
+            HashSet::from([0])
+        );
     }
 
     #[test]
