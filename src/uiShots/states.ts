@@ -190,6 +190,14 @@ export const STATES: UiState[] = [
     await click('button[aria-haspopup=menu]');
   }),
   state('Session', 'import-dialog', () => clickKey('button', 'session.bar.ingest')),
+  // Tokens with a separator between them, on one line, and the counter's fields.
+  ...(['{date}_{orig_base}', '{date}_{job}_{seq:4}'] as const).map((template, i) =>
+    state('Session', i ? 'import-naming-counter' : 'import-naming-date', async () => {
+      await clickKey('button', 'session.bar.ingest');
+      const code = await waitFor(() => find('.naming-code input'), 'the format code');
+      await typeInto(code as HTMLInputElement, template);
+    })
+  ),
   state('Session', 'hot-folder', () => clickKey('button', 'session.bar.hotFolder')),
   state('Session', 'tether-panel', () => clickKey('button', 'session.bar.tether')),
   state('Session', 'new-library', () => command('new_session')),

@@ -209,6 +209,11 @@ export default function NamingEditor({
     }
   };
   const digits = counterDigits(value);
+  // The counter's start and digits only matter with a counter in the name; a
+  // start that is refused stays shown, so it can be corrected.
+  const showCounter =
+    tokens.some((token) => parseToken(token).name === 'seq') ||
+    (!!onSequenceStartChange && !validSequenceStart(sequenceStart));
   const separators = folder ? ['/', '_', '-', ' '] : ['_', '-', ' ', '.'];
   const separatorName = (separator: string) =>
     separator === ' ' ? t('naming.space') : separator === '/' ? t('naming.folderLevel') : separator;
@@ -494,7 +499,7 @@ export default function NamingEditor({
             {invalidMessage || t('naming.invalid')}
           </p>
         )}
-        {!folder && (
+        {!folder && showCounter && (
           <div className="naming-counter-row">
             {onSequenceStartChange && (
               <label className="naming-counter">
@@ -614,7 +619,8 @@ function TokenPicker({
       }
     }
     const position = () => {
-      const rect = anchor.getBoundingClientRect();
+      // The list opens above or below the whole row (field and button).
+      const rect = (anchor.parentElement ?? anchor).getBoundingClientRect();
       let top = 0;
       let bottom = window.innerHeight;
       for (const parent of clippingParents) {

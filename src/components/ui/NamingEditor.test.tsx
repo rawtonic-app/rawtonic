@@ -56,6 +56,16 @@ it('shows tokens as chips with editable free text between them', () => {
   expect(screen.getByText('Shoot_2026-10-11 · 001.x.jpg')).toBeTruthy();
 });
 
+it("shows the counter's start and digits only with a counter in the name, or while its start is refused", () => {
+  const props = { onChange: vi.fn(), mode: 'ingest' as const, label: 'Name', onSequenceStartChange: vi.fn() };
+  const { rerender } = render(<NamingEditor {...props} value="{date}_{orig_base}" sequenceStart={1} />);
+  expect(screen.queryByText('Counter starts at')).toBeNull();
+  rerender(<NamingEditor {...props} value="{date}_{seq:4}" sequenceStart={1} />);
+  expect(screen.getByText('Counter starts at')).toBeTruthy();
+  rerender(<NamingEditor {...props} value="{date}_{orig_base}" sequenceStart={Number.NaN} />);
+  expect(screen.getByText('Counter starts at')).toBeTruthy();
+});
+
 const openTokens = () => fireEvent.click(screen.getByRole('button', { name: 'Add a naming token' }));
 
 it('keeps the full typed name before an imported counter and lets typing continue after it', async () => {
@@ -84,7 +94,7 @@ it.each([
   try {
     render(<Editor initial="{orig_base}_{date}_{seq}_{lens}" />);
     const toggle = screen.getByRole('button', { name: 'Add a naming token' });
-    vi.spyOn(toggle.parentElement!, 'getBoundingClientRect').mockReturnValue(
+    vi.spyOn(toggle.closest('.naming-field-row')!, 'getBoundingClientRect').mockReturnValue(
       DOMRect.fromRect({ y: top, height: bottom - top })
     );
     openTokens();
@@ -101,7 +111,9 @@ it('keeps the token search usable when neither side has room', () => {
   try {
     render(<Editor />);
     const toggle = screen.getByRole('button', { name: 'Add a naming token' });
-    vi.spyOn(toggle.parentElement!, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ y: 0, height: 100 }));
+    vi.spyOn(toggle.closest('.naming-field-row')!, 'getBoundingClientRect').mockReturnValue(
+      DOMRect.fromRect({ y: 0, height: 100 })
+    );
     openTokens();
     const popup = screen.getByRole('dialog', { name: 'Add a naming token' });
     expect(parseFloat(popup.style.maxHeight)).toBeGreaterThanOrEqual(80);
