@@ -6,6 +6,7 @@ import { useAppContextMenus } from './useAppContextMenus';
 import { useEditorStore } from '../store/useEditorStore';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { useScopeReferenceStore } from '../utils/scopeReference';
+import { useSettingsStore } from '../store/useSettingsStore';
 import { useUIStore } from '../store/useUIStore';
 import { ImageFile } from '../components/ui/AppProperties';
 import { setStacks, type WebStack } from '../store/useStackStore';
@@ -228,6 +229,21 @@ it('opens or edits the photograph shown in the viewer with another program', () 
   const options = showContextMenu.mock.lastCall![2];
   expect(pathsOf(options, 'contextMenus.openWith.label')).toEqual([copy]);
   expect(pathsOf(options, 'contextMenus.editWith.label')).toEqual([copy]);
+});
+
+it('shows the photograph in the file manager from the viewer as from a tile', async () => {
+  const { invoke } = await import('@tauri-apps/api/core');
+  useSettingsStore.setState({ osPlatform: 'macos' });
+  useEditorStore.setState({ selectedImage: { path: raw } as never });
+  const { result } = renderHook(() => useAppContextMenus(props));
+  result.current.handleEditorContextMenu(event);
+  const viewer = showContextMenu.mock.lastCall![2] as Option[];
+  for (const options of [viewer, openMenu(raw)]) {
+    vi.mocked(invoke).mockClear();
+    vi.mocked(invoke).mockResolvedValueOnce(undefined);
+    find(options, 'contextMenus.thumbnail.showFinder')!.onClick!();
+    expect(invoke).toHaveBeenCalledWith('show_in_finder', { path: raw });
+  }
 });
 
 it('offers Open With and Edit With in the menu bar for what the photo commands act on', async () => {

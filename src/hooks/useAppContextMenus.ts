@@ -425,6 +425,22 @@ export function useAppContextMenus(props: UseAppContextMenusProps) {
     });
   }, [refreshImageList, showContextMenu, t]);
 
+  /** Show in Finder (Explorer, the file manager) for one photo. */
+  const revealItem = useCallback(
+    (path: string, disabled = false): Option => ({
+      disabled,
+      icon: Folder,
+      label: t(fileManagerLabelKey(useSettingsStore.getState().osPlatform)),
+      shortcut: menuKey('show_in_finder'),
+      onClick: () => {
+        invoke(Invokes.ShowInFinder, { path }).catch((err) =>
+          notify.error(t('contextMenus.toasts.couldNotShowExplorer', { err }))
+        );
+      }
+    }),
+    [t]
+  );
+
   const handleEditorContextMenu = useCallback(
     (event: React.MouseEvent) => {
       event.preventDefault();
@@ -466,6 +482,7 @@ export function useAppContextMenus(props: UseAppContextMenusProps) {
         },
         exportPreviousItem([selectedImage.path]),
         ...openWithItems([selectedImage.path]),
+        revealItem(selectedImage.path),
         { type: OPTION_SEPARATOR },
         {
           label: getUndoLabel(),
@@ -643,6 +660,7 @@ export function useAppContextMenus(props: UseAppContextMenusProps) {
       applyTagDelta,
       showContextMenu,
       openWithItems,
+      revealItem,
       t
     ]
   );
@@ -1276,16 +1294,7 @@ export function useAppContextMenus(props: UseAppContextMenusProps) {
           : []),
         ...(sessionDirectory ? [stackingMenu(path, finalSelection)] : []),
         { type: OPTION_SEPARATOR },
-        {
-          disabled: !isSingleSelection,
-          icon: Folder,
-          label: t(fileManagerLabelKey(useSettingsStore.getState().osPlatform)),
-          onClick: () => {
-            invoke(Invokes.ShowInFinder, { path: finalSelection[0] }).catch((err) =>
-              notify.error(t('contextMenus.toasts.couldNotShowExplorer', { err }))
-            );
-          }
-        },
+        revealItem(finalSelection[0], !isSingleSelection),
         {
           label: resetLabel,
           icon: RotateCcw,
@@ -1339,6 +1348,7 @@ export function useAppContextMenus(props: UseAppContextMenusProps) {
       handleResetAdjustments,
       showContextMenu,
       openWithItems,
+      revealItem,
       props,
       t
     ]
