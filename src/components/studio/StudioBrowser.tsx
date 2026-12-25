@@ -24,6 +24,7 @@ import type { StackMark } from '../../store/useStackStore';
 import { toggleStacks } from '../../utils/stacks';
 import { copyOf, sourceFileName } from '../../entities/photo/photoRef';
 import { dockExtent, wheelThumbnailSize } from '../../utils/filmstripDock';
+import { useGridPinch } from './useGridPinch';
 
 export function visibleRange(count: number, offset: number, viewport: number, extent: number, columns = 1) {
   const start = Math.max(0, (Math.floor(offset / extent) - 1) * columns);
@@ -263,6 +264,7 @@ export default function StudioBrowser({
   onClearSelection,
   onImport,
   size = 190,
+  onSize,
   listing,
   stackMarks,
   dock
@@ -289,6 +291,8 @@ export default function StudioBrowser({
   onClearSelection?(): void;
   onImport?(): void;
   size?: number;
+  /** The Library grid's thumbnail size chosen by a pinch or Ctrl/⌘ + wheel. */
+  onSize?(size: number): void;
 }) {
   const { t } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
@@ -451,6 +455,7 @@ export default function StudioBrowser({
     : horizontal
       ? 112
       : Math.round((box.width / columns) * 0.72) + 62;
+  useGridPinch(ref, { columns, extent, count: files.length, size }, film ? undefined : onSize, setOffset);
   const range = visibleRange(files.length, offset, horizontal ? box.width : box.height, extent, columns);
   // The docked grid comes back where it was left (once the box is measured).
   useLayoutEffect(() => {
