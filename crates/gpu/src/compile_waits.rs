@@ -13,7 +13,7 @@
 //!   [`CompileWait`].
 //! - Work nobody waits for (thumbnails, measurements beside a frame that is
 //!   shown already, compile threads) is not inside it, and its waits count
-//!   only while it holds the processor ([`HoldsProcessor`]) and asked-for
+//!   only while it holds the processor ([`Holds`]) and asked-for
 //!   work waits for that turn ([`TurnWait`]).
 
 use std::cell::Cell;
@@ -24,8 +24,8 @@ thread_local! {
     /// Whether this thread does something the photographer asked for; `None`
     /// until someone says.
     static ASKED: Cell<Option<bool>> = const { Cell::new(None) };
-    /// How many times this thread holds each processor (`slot_index`).
-    static HOLDS: Cell<[usize; 2]> = const { Cell::new([0; 2]) };
+    /// How many times this thread holds each [`Held`].
+    static HOLDS: Cell<[usize; 3]> = const { Cell::new([0; 3]) };
 }
 
 #[cfg(test)]
@@ -35,30 +35,43 @@ thread_local! {
     pub(super) static ASKED_WAITS: Cell<usize> = const { Cell::new(0) };
 }
 
-/// The viewer's processor and the exports' (`ProcessorSlot::background`).
-fn slot_index(exports: bool) -> usize {
-    usize::from(exports)
+/// What one render holds and others wait for.
+#[derive(Clone, Copy)]
+pub(super) enum Held {
+    /// The processor the viewer's frames take turns at.
+    Viewer,
+    /// The exports' (`ProcessorSlot::background`).
+    Exports,
+    /// A foreground turn: exports wait for its end too, at their processor
+    /// and between their tiles.
+    Foreground,
+}
+
+impl Held {
+    pub(super) fn processor(exports: bool) -> Self {
+        if exports { Self::Exports } else { Self::Viewer }
+    }
 }
 
 struct Waits {
     /// Asked-for work waiting for a compile.
     asked: usize,
-    /// Other work waiting for a compile while it holds a processor.
-    holder: [usize; 2],
-    /// Asked-for work waiting for that processor.
-    turns: [usize; 2],
+    /// Other work waiting for a compile while it holds a [`Held`].
+    holder: [usize; 3],
+    /// Asked-for work waiting for that.
+    turns: [usize; 3],
 }
 
 impl Waits {
     fn awaited(&self) -> bool {
-        self.asked > 0 || (0..2).any(|slot| self.holder[slot] > 0 && self.turns[slot] > 0)
+        self.asked > 0 || (0..3).any(|held| self.holder[held] > 0 && self.turns[held] > 0)
     }
 }
 
 static WAITS: Mutex<Waits> = Mutex::new(Waits {
     asked: 0,
-    holder: [0; 2],
-    turns: [0; 2],
+    holder: [0; 3],
+    turns: [0; 3],
 });
 static CALLBACK: OnceLock<Box<dyn Fn(bool) + Send + Sync>> = OnceLock::new();
 
@@ -108,7 +121,7 @@ pub fn asked_for<T>(asked: bool, work: impl FnOnce() -> T) -> T {
 #[derive(Clone, Copy)]
 enum Kind {
     Asked,
-    Holder([bool; 2]),
+    Holder([bool; 3]),
     Unseen,
 }
 
@@ -168,50 +181,71 @@ impl Drop for CompileWait {
     }
 }
 
-/// This thread waits for a processor while it lives.
-pub(super) struct TurnWait(Option<usize>);
+/// This thread waits for a processor or a turn while it lives.
+pub(super) struct TurnWait(bool, &'static [Held]);
 
 impl TurnWait {
+    /// A render waiting for the exports' processor or the viewer's.
     pub(super) fn new(exports: bool) -> Self {
-        let slot = (ASKED.with(Cell::get) == Some(true)).then(|| slot_index(exports));
-        if let Some(slot) = slot {
-            change(|waits| waits.turns[slot] += 1);
+        Self::for_all(if exports {
+            &[Held::Exports, Held::Foreground]
+        } else {
+            &[Held::Viewer]
+        })
+    }
+
+    /// An export pausing between two tiles while foreground renders run.
+    pub(super) fn between_tiles() -> Self {
+        Self::for_all(&[Held::Foreground])
+    }
+
+    fn for_all(held: &'static [Held]) -> Self {
+        let asked = ASKED.with(Cell::get) == Some(true);
+        if asked {
+            change(|waits| {
+                for held in held {
+                    waits.turns[*held as usize] += 1;
+                }
+            });
         }
-        Self(slot)
+        Self(asked, held)
     }
 }
 
 impl Drop for TurnWait {
     fn drop(&mut self) {
-        if let Some(slot) = self.0 {
-            change(|waits| waits.turns[slot] -= 1);
+        if self.0 {
+            change(|waits| {
+                for held in self.1 {
+                    waits.turns[*held as usize] -= 1;
+                }
+            });
         }
     }
 }
 
-/// This thread holds a processor while it lives (also while the app makes
-/// one, outside the turns).
-pub(super) struct HoldsProcessor(usize, std::marker::PhantomData<*const ()>);
+/// This thread holds a processor (also while the app makes one, outside the
+/// turns) or a foreground turn while it lives.
+pub(super) struct Holds(Held, std::marker::PhantomData<*const ()>);
 
-fn hold(slot: usize, change: impl FnOnce(usize) -> usize) {
+fn hold(held: Held, change: impl FnOnce(usize) -> usize) {
     HOLDS.with(|holds| {
         let mut now = holds.get();
-        now[slot] = change(now[slot]);
+        now[held as usize] = change(now[held as usize]);
         holds.set(now);
     });
 }
 
-impl HoldsProcessor {
-    pub(super) fn new(exports: bool) -> Self {
-        let slot = slot_index(exports);
-        hold(slot, |held| held + 1);
-        Self(slot, std::marker::PhantomData)
+impl Holds {
+    pub(super) fn new(held: Held) -> Self {
+        hold(held, |times| times + 1);
+        Self(held, std::marker::PhantomData)
     }
 }
 
-impl Drop for HoldsProcessor {
+impl Drop for Holds {
     fn drop(&mut self) {
-        hold(self.0, |held| held - 1);
+        hold(self.0, |times| times - 1);
     }
 }
 
@@ -222,8 +256,9 @@ mod tests {
     fn kind_of(wait: &CompileWait) -> &'static str {
         match wait.0 {
             Kind::Asked => "asked",
-            Kind::Holder([true, false]) => "viewer's holder",
-            Kind::Holder(_) => "exports' holder",
+            Kind::Holder([true, false, false]) => "viewer's holder",
+            Kind::Holder([false, true, false]) => "exports' holder",
+            Kind::Holder(_) => "a foreground turn's holder",
             Kind::Unseen => "unseen",
         }
     }
@@ -236,11 +271,11 @@ mod tests {
             asked_for(false, || {
                 assert_eq!(kind_of(&CompileWait::new()), "unseen");
                 {
-                    let _holds = HoldsProcessor::new(false);
+                    let _holds = Holds::new(Held::Viewer);
                     assert_eq!(kind_of(&CompileWait::new()), "viewer's holder");
                 }
                 // An export run's prewarm (review r1).
-                let _holds = HoldsProcessor::new(true);
+                let _holds = Holds::new(Held::Exports);
                 assert_eq!(kind_of(&CompileWait::new()), "exports' holder");
                 // A hidden frame renders as the viewer's do (Linux's drag
                 // draft made ahead, review r1).
@@ -266,12 +301,23 @@ mod tests {
             }
             .awaited()
         };
-        assert!(!waits(0, [0, 0], [0, 0]));
-        assert!(waits(1, [0, 0], [0, 0]));
-        assert!(!waits(0, [1, 0], [0, 0]), "a tile's compile, nobody waits");
-        assert!(!waits(0, [0, 0], [1, 0]), "a turn without a compile");
-        assert!(waits(0, [1, 0], [1, 0]), "a frame behind a tile's compile");
-        assert!(waits(0, [0, 1], [0, 1]), "an export behind its prewarm's");
-        assert!(!waits(0, [0, 1], [1, 0]), "a frame beside that prewarm");
+        assert!(!waits(0, [0, 0, 0], [0, 0, 0]));
+        assert!(waits(1, [0, 0, 0], [0, 0, 0]));
+        assert!(!waits(0, [1, 0, 0], [0, 0, 0]), "a tile's, nobody waits");
+        assert!(!waits(0, [0, 0, 0], [1, 0, 0]), "a turn without a compile");
+        assert!(waits(0, [1, 0, 0], [1, 0, 0]), "a frame behind a tile's");
+        assert!(
+            waits(0, [0, 1, 0], [0, 1, 1]),
+            "an export behind its prewarm"
+        );
+        assert!(
+            !waits(0, [0, 1, 0], [1, 0, 0]),
+            "a frame beside that prewarm"
+        );
+        assert!(
+            waits(0, [1, 0, 1], [0, 1, 1]),
+            "an export behind a hidden frame's foreground turn (review r2)"
+        );
+        assert!(!waits(0, [1, 0, 0], [0, 1, 1]), "an export beside a tile's");
     }
 }

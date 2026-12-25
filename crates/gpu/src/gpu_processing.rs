@@ -14945,6 +14945,7 @@ impl GpuProcessor {
                 // The tiles before stay in this processor's textures and
                 // buffers, which no other render uses meanwhile.
                 if self.pauses_for_foreground && !output_to_display {
+                    let _waits = compile_waits::TurnWait::between_tiles();
                     let _paused = processor_turns::TURNS.pause_for_foreground();
                     #[cfg(test)]
                     if _paused {
@@ -17090,7 +17091,7 @@ pub fn create_processor(
 ) -> Result<GpuProcessor, String> {
     // The app also makes one outside the turns (its prewarms), with the slot
     // locked: a frame or an export waits for that too.
-    let _holds = compile_waits::HoldsProcessor::new(slot.background_only());
+    let _holds = compile_waits::Holds::new(compile_waits::Held::processor(slot.background_only()));
     if slot.background_only() {
         GpuProcessor::for_exports(context.clone(), max_width, max_height)
     } else {
