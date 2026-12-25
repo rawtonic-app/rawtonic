@@ -52,6 +52,9 @@ pub mod camera_cover;
 mod clarity_base;
 #[path = "clarity_lower.rs"]
 mod clarity_lower;
+#[path = "compile_waits.rs"]
+mod compile_waits;
+pub use compile_waits::{compile_awaited, on_compile_awaited};
 #[path = "color_noise_view.rs"]
 pub mod color_noise_view;
 #[path = "edge_gate.rs"]
@@ -8220,6 +8223,7 @@ fn validated<T>(
     if idle_compiles::BACKGROUND_COMPILE.with(std::cell::Cell::get) {
         return checked(device, what, create);
     }
+    let _waits = compile_waits::CompileWait::new();
     let weight = weight.here();
     if weight != CompileWeight::Heavy && compile_limited() {
         let _pending = PendingCompile::new();
@@ -8257,19 +8261,9 @@ fn validated<T>(
 }
 
 /// Shader-module and pipeline creations waiting for a compile slot or
-/// running, and who is told when the first starts and the last ends
-/// (`on_compile_activity`).
+/// running, whoever they are for (`compiles_pending`). What the window
+/// shows is `compile_waits`.
 static PENDING_COMPILES: Mutex<usize> = Mutex::new(0);
-static COMPILE_ACTIVITY: std::sync::OnceLock<Box<dyn Fn(bool) + Send + Sync>> =
-    std::sync::OnceLock::new();
-
-/// Calls `callback(true)` when a shader compile starts while none ran and
-/// `callback(false)` when the last one ends, so the window can show that
-/// graphics are being prepared while a photo, an edit or a thumbnail waits
-/// for a compile (minutes on some drivers, WFQ). Set once.
-pub fn on_compile_activity(callback: impl Fn(bool) + Send + Sync + 'static) {
-    let _ = COMPILE_ACTIVITY.set(Box::new(callback));
-}
 
 /// Compiles waiting or running, idle ones included (`CompileWork`), and who
 /// is told when the first starts and the last ends (`on_compile_work`).
@@ -8386,33 +8380,20 @@ pub fn compiling_now() -> bool {
 }
 
 /// One creation counted in `PENDING_COMPILES` (and `COMPILE_WORK`) while it
-/// lives. The callback runs under the count's lock, so its calls never
-/// arrive out of order.
+/// lives.
 struct PendingCompile(#[allow(dead_code)] CompileWork);
 
 impl PendingCompile {
     fn new() -> Self {
         let work = CompileWork::new();
-        let mut pending = PENDING_COMPILES.lock().unwrap_or_else(|e| e.into_inner());
-        *pending += 1;
-        if *pending == 1
-            && let Some(callback) = COMPILE_ACTIVITY.get()
-        {
-            callback(true);
-        }
+        *PENDING_COMPILES.lock().unwrap_or_else(|e| e.into_inner()) += 1;
         Self(work)
     }
 }
 
 impl Drop for PendingCompile {
     fn drop(&mut self) {
-        let mut pending = PENDING_COMPILES.lock().unwrap_or_else(|e| e.into_inner());
-        *pending -= 1;
-        if *pending == 0
-            && let Some(callback) = COMPILE_ACTIVITY.get()
-        {
-            callback(false);
-        }
+        *PENDING_COMPILES.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
     }
 }
 
@@ -8704,7 +8685,10 @@ pub fn wait_for_running_compiles(what: &str) {
     // A compile that waits for a slot is not signalled on `freed` while it
     // waits, so this looks again every 250 ms.
     let mut told = started;
+    let mut waits = None;
     while state.0 > 0 || compiles_pending() || awaits_variant() {
+        waits
+            .get_or_insert_with(|| compile_waits::asked_for(true, compile_waits::CompileWait::new));
         state = COMPILE_LIMIT
             .freed
             .wait_timeout(state, std::time::Duration::from_millis(250))
@@ -8725,6 +8709,7 @@ pub fn wait_for_running_compiles(what: &str) {
     }
     drop(state);
     drop(wants);
+    drop(waits);
     let waited = started.elapsed();
     if waited >= std::time::Duration::from_millis(250) {
         log::info!(
@@ -8922,6 +8907,8 @@ impl BackgroundPipeline {
 
     fn wait(&self) -> Result<&wgpu::ComputePipeline, String> {
         self.gate.open();
+        let missing = self.cell.get().is_none();
+        let _waits = missing.then(compile_waits::CompileWait::new);
         self.cell.wait().as_ref().map_err(Clone::clone)
     }
 
@@ -12075,6 +12062,7 @@ impl GpuProcessor {
         // that covers these features renders (an idle feature changes no
         // pixel). A variant that fails is never set: the general pipeline
         // for the recipe renders then, so this ends.
+        let mut waits = None;
         loop {
             if let Some(pipeline) = self.preview_pipelines[features]
                 .get()
@@ -12126,6 +12114,8 @@ impl GpuProcessor {
             if frame_supersession::superseded() {
                 return Err(FRAME_SUPERSEDED.to_string());
             }
+            // Nothing compiled covers the frame: it waits.
+            waits.get_or_insert_with(compile_waits::CompileWait::new);
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
     }
@@ -12732,6 +12722,7 @@ impl GpuProcessor {
     /// Display variant `features`, compiled here if this processor has none
     /// yet; `None` if it failed to compile.
     fn wait_for_display_variant(&self, features: usize) -> Option<&wgpu::ComputePipeline> {
+        let mut waits = None;
         loop {
             if let Some(pipeline) = self.preview_pipelines[features].get() {
                 return Some(pipeline);
@@ -12740,6 +12731,7 @@ impl GpuProcessor {
                 return None;
             }
             self.compile_preview_variant(features);
+            waits.get_or_insert_with(compile_waits::CompileWait::new);
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
     }
@@ -17008,6 +17000,13 @@ fn foreground_turn(caller_id: &str, output_to_display: bool) -> bool {
         || caller_id == BROWSER_CELL_LIVE_CALLER
 }
 
+/// Whether the photographer waits for a render of `caller_id`
+/// (`compile_waits`): every one but the tiles that fill in beside the
+/// picture, so a caller added later is not silent while it stands still.
+fn asked_render(caller_id: &str) -> bool {
+    !matches!(caller_id, THUMBNAIL_CALLER | PROFILE_THUMBNAIL_CALLER)
+}
+
 #[cfg(test)]
 mod foreground_turn_tests {
     use super::*;
@@ -17092,6 +17091,9 @@ pub fn create_processor(
     if slot.background_only() {
         GpuProcessor::for_exports(context.clone(), max_width, max_height)
     } else {
+        // The app also makes one outside the turns (its prewarm), with the
+        // slot locked: a frame waits for that too.
+        let _holds = compile_waits::HoldsProcessor::new();
         GpuProcessor::new(context.clone(), max_width, max_height)
     }
 }
@@ -17109,7 +17111,11 @@ fn lock_processor<'a>(
     let max_dim = context.limits.max_texture_dimension_2d;
     #[cfg(feature = "performance-profiling")]
     let wait_stage = crate::performance::PerformanceStage::new("gpu_processor_wait");
-    let mut processor_lock = match processor_turns::TURNS.lock(processor_slot, foreground) {
+    let turn = {
+        let _waits = compile_waits::TurnWait::new();
+        processor_turns::TURNS.lock(processor_slot, foreground)
+    };
+    let mut processor_lock = match turn {
         Ok(guard) => guard,
         Err(poisoned) => {
             log::warn!("GPU processor lock was poisoned. Resetting to self-heal.");
@@ -17211,14 +17217,16 @@ pub fn measure_tone_proxy_for_image(
     adjustments: &crate::image_processing::PreparedAdjustments,
     caller_id: &str,
 ) -> Result<crate::image_processing::ToneProxyMeasures, String> {
-    measure_tone_proxy_while(
-        context,
-        processor_slot,
-        images,
-        adjustments,
-        caller_id,
-        &|| true,
-    )
+    compile_waits::asked_for(asked_render(caller_id), || {
+        measure_tone_proxy(
+            context,
+            processor_slot,
+            images,
+            adjustments,
+            caller_id,
+            &|| true,
+        )
+    })
 }
 
 /// A downsampled proxy uploaded as every render input is (f16, rounded
@@ -17256,8 +17264,29 @@ fn still_wanted(wanted: &dyn Fn() -> bool) -> Result<(), String> {
 /// [`measure_tone_proxy_for_image`] in the background: ends with
 /// [`FRAME_SUPERSEDED`] once `wanted` is false, asked before it compiles or
 /// takes the processor, once it holds it, between its probe renders and
-/// before the guard search.
+/// before the guard search. The photo is shown meanwhile or not open at
+/// all, so nobody waits for its compiles (`compile_waits`).
 pub fn measure_tone_proxy_while(
+    context: &GpuContext,
+    processor_slot: &GpuProcessorSlot,
+    images: &crate::tone_proxy::ProxyImages,
+    adjustments: &crate::image_processing::PreparedAdjustments,
+    caller_id: &str,
+    wanted: &dyn Fn() -> bool,
+) -> Result<crate::image_processing::ToneProxyMeasures, String> {
+    compile_waits::asked_for(false, || {
+        measure_tone_proxy(
+            context,
+            processor_slot,
+            images,
+            adjustments,
+            caller_id,
+            wanted,
+        )
+    })
+}
+
+fn measure_tone_proxy(
     context: &GpuContext,
     processor_slot: &GpuProcessorSlot,
     images: &crate::tone_proxy::ProxyImages,
@@ -17388,7 +17417,8 @@ fn wait_for_probe_variant(
     if !compile_limited() || !adjustments.uniforms.needs_tone_proxy() {
         return Ok(());
     }
-    // Shown as a compile the photo waits for.
+    // It counts as a pending compile, and as a wait of whoever asked for
+    // the measures (`compile_waits`).
     let mut pending = None;
     loop {
         let ready = processor_slot.scoped(|| {
@@ -17410,7 +17440,7 @@ fn wait_for_probe_variant(
         if ready {
             return Ok(());
         }
-        pending.get_or_insert_with(PendingCompile::new);
+        pending.get_or_insert_with(|| (PendingCompile::new(), compile_waits::CompileWait::new()));
         still_wanted(wanted)?;
         // A frame that measures itself gives way to a newer request as it
         // does while it waits for its own variant (`preview_pipeline`).
@@ -17702,6 +17732,9 @@ fn measure_tone_proxy_in_turns(
 /// The grid tiles' and Develop placeholders' renders.
 pub const THUMBNAIL_CALLER: &str = "generate_thumbnail_data";
 
+/// The profile browser's tiles.
+pub const PROFILE_THUMBNAIL_CALLER: &str = "profile_thumbnails";
+
 /// The photo whose render measures its tone proxy in turns of its own first
 /// ([`measure_tone_proxy_in_turns`]): a thumbnail's, on the processor the
 /// Develop view's frames wait for. Layer images exported on that processor
@@ -17831,6 +17864,37 @@ pub enum RenderSource<'a> {
 /// readback as its file.
 #[allow(clippy::too_many_arguments)]
 pub fn process_and_get_dynamic_image_inner(
+    context: &GpuContext,
+    processor_slot: &GpuProcessorSlot,
+    image_cache: &Mutex<Option<GpuImageCache>>,
+    source: RenderSource,
+    request: RenderRequest,
+    caller_id: &str,
+    output_precision: RenderOutputPrecision,
+    output_to_display: bool,
+    analytics_config: Option<AnalyticsConfig>,
+    display_identity: Option<DisplayFrameIdentity>,
+    readback_shader: ReadbackShader,
+) -> Result<DynamicImage, String> {
+    compile_waits::asked_for(asked_render(caller_id), || {
+        render_for_caller(
+            context,
+            processor_slot,
+            image_cache,
+            source,
+            request,
+            caller_id,
+            output_precision,
+            output_to_display,
+            analytics_config,
+            display_identity,
+            readback_shader,
+        )
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_for_caller(
     context: &GpuContext,
     processor_slot: &GpuProcessorSlot,
     image_cache: &Mutex<Option<GpuImageCache>>,
@@ -18019,7 +18083,7 @@ pub fn stream_export_image(
     output_precision: RenderOutputPrecision,
     stream: RowStream<'_>,
 ) -> Result<(), String> {
-    processor_slot.scoped(|| {
+    let render = || {
         gpu_scoped(&context.device, || {
             render_dynamic_image(
                 context,
@@ -18038,7 +18102,8 @@ pub fn stream_export_image(
         })
         .and_then(|image| image)
         .map(|_| ())
-    })
+    };
+    compile_waits::asked_for(true, || processor_slot.scoped(render))
 }
 
 /// Renders the analytics of a whole frame for the scopes from `proxy`, a
@@ -18147,7 +18212,7 @@ pub fn process_and_get_dynamic_images(
     outputs: &[RenderOutput],
     streams: &mut [Option<RowStream<'_>>],
 ) -> Result<Vec<DynamicImage>, String> {
-    processor_slot.scoped(|| {
+    let render = || {
         gpu_scoped(&context.device, || {
             render_outputs(
                 context,
@@ -18160,7 +18225,8 @@ pub fn process_and_get_dynamic_images(
             )
         })
         .and_then(|images| images)
-    })
+    };
+    compile_waits::asked_for(true, || processor_slot.scoped(render))
 }
 
 fn render_outputs(

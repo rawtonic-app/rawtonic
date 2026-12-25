@@ -145,19 +145,37 @@ export async function watchGraphicsPreparation(
 export const COMPILING_ID = 'gpu-compiling';
 
 /**
- * Any later shader compile (a new edit's or photo's processing variant, a
- * thumbnail's) as the same running task "Preparing graphics for this
+ * How soon after a wait another one counts as the same: during a drag each
+ * newer frame replaces the one that waits, and the wait goes on.
+ */
+export const SAME_WAIT_MS = 250;
+
+/**
+ * A later wait for a shader compile (the frame of a new edit or photo, Auto,
+ * an export) as the same running task "Preparing graphics for this
  * computer", shown once it lasts longer than `PREPARING_SHOWN_AFTER_MS`:
- * on some drivers one takes 65–90 s, and the Develop panel and thumbnails
- * wait for it (WFQ, Radeon 680M). Fed by `gpu-compiling` (true when the
- * first compile starts, false when the last ends). Not shown while the
- * first start's own task (`watchGraphicsPreparation`) runs.
+ * on some drivers one compile takes 65–90 s (WFQ, Radeon 680M). Fed by
+ * `gpu-compiling` (true when something the photographer asked for starts to
+ * wait, false when nothing does any more); a compile nobody waits for sends
+ * nothing. Not shown while the first start's own task
+ * (`watchGraphicsPreparation`) runs.
  */
 export function createCompileActivity(shownAfterMs = PREPARING_SHOWN_AFTER_MS) {
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let ending: ReturnType<typeof setTimeout> | null = null;
   let shown = false;
+  const end = () => {
+    ending = null;
+    if (timer) clearTimeout(timer);
+    timer = null;
+    if (!shown) return;
+    shown = false;
+    useActivityStore.getState().resolve(COMPILING_ID);
+  };
   return (running: boolean) => {
     if (running) {
+      if (ending) clearTimeout(ending);
+      ending = null;
       if (timer || shown) return;
       const show = () => {
         const activity = useActivityStore.getState();
@@ -178,20 +196,16 @@ export function createCompileActivity(shownAfterMs = PREPARING_SHOWN_AFTER_MS) {
       timer = setTimeout(show, shownAfterMs);
       return;
     }
-    if (timer) clearTimeout(timer);
-    timer = null;
-    if (!shown) return;
-    shown = false;
-    useActivityStore.getState().resolve(COMPILING_ID);
+    if (!ending && (timer || shown)) ending = setTimeout(end, SAME_WAIT_MS);
   };
 }
 
 /**
  * `createCompileActivity` fed by the `gpu-compiling` events (`event`) and,
- * once the window listens, by whether a compile runs already (`ask`,
+ * once the window listens, by whether something waits already (`ask`,
  * `gpu_compiling`). An event that arrives after the question was asked is
- * newer than its answer, which is then dropped: a compile that ended
- * meanwhile would otherwise stay shown.
+ * newer than its answer, which is then dropped: a wait that ended meanwhile
+ * would otherwise stay shown.
  */
 export function followCompiles(
   running: () => Promise<boolean> = () => invoke<boolean>(Invokes.GpuCompiling),

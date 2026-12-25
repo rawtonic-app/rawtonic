@@ -12582,6 +12582,84 @@ fn effect_pass_processor(
     processor
 }
 
+/// The window says "Preparing graphics" while the photographer waits, not
+/// while something compiles: with the all-enabled variant serving the frame,
+/// its own variant compiles beside it unseen (beta.6 showed the notice for
+/// each new combination of edits); a frame nothing covers is announced.
+#[test]
+#[ignore = "requires a native GPU"]
+fn only_a_frame_without_a_covering_pipeline_waits_for_its_compile() {
+    let context = context();
+    let _drain = DrainCompiles;
+    let adjustments = get_all_adjustments_from_json(
+        &json!({"exposure":0.4,"contrast":20,"vibrance":15}),
+        true,
+        Some(3),
+    );
+    let features = preview_features(&adjustments);
+    assert_ne!(features, ALL_PREVIEW_FEATURES);
+    let waits = || compile_waits::ASKED_WAITS.with(std::cell::Cell::get);
+    let frame = |processor: &GpuProcessor| {
+        let before = waits();
+        compile_waits::asked_for(true, || {
+            processor.preview_pipeline(&adjustments, true).map(|_| ())
+        })
+        .unwrap();
+        waits() - before
+    };
+
+    let served = GpuProcessor::for_exports(context.clone(), 64, 64).unwrap();
+    prepare_preview_pipeline(&served, ALL_PREVIEW_FEATURES);
+    assert_eq!(frame(&served), 0, "a superset serves the frame");
+    if !compile_limited() {
+        assert!(
+            served.preview_compilation[features].get().is_some(),
+            "its own variant compiles beside it"
+        );
+    }
+
+    let bare = GpuProcessor::for_exports(context, 64, 64).unwrap();
+    assert!(frame(&bare) > 0, "nothing covers the frame");
+}
+
+/// The same recipe on a processor still to be made: the viewer's render
+/// waits for the compiles, a grid tile's shows nothing.
+#[test]
+#[ignore = "requires a native GPU"]
+fn a_tiles_compiles_are_no_wait_of_the_photographers() {
+    let context = context();
+    let _drain = DrainCompiles;
+    let photo = DynamicImage::ImageRgba32F(ImageBuffer::from_pixel(64, 48, Rgba([0.3; 4])));
+    let waits = |caller: &str| {
+        let before = compile_waits::ASKED_WAITS.with(std::cell::Cell::get);
+        process_and_get_dynamic_image_inner(
+            &context,
+            &GpuProcessorSlot::new(None),
+            &Mutex::new(None),
+            RenderSource::Image {
+                image: &photo,
+                transform_hash: 1,
+            },
+            RenderRequest {
+                adjustments: get_all_adjustments_from_json(&json!({"exposure":0.7}), true, Some(1)),
+                mask_bitmaps: &[],
+                lut: None,
+                roi: None,
+            },
+            caller,
+            RenderOutputPrecision::EightBit,
+            false,
+            None,
+            None,
+            ReadbackShader::Display,
+        )
+        .unwrap();
+        compile_waits::ASKED_WAITS.with(std::cell::Cell::get) - before
+    };
+    assert_eq!(waits(THUMBNAIL_CALLER), 0);
+    assert!(waits("apply_adjustments") > 0);
+}
+
 #[test]
 #[ignore = "requires a native GPU; the effect passes against one pass"]
 fn effect_passes_render_the_one_pass_frames() {

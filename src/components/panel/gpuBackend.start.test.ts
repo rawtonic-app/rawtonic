@@ -9,7 +9,13 @@ import en from '../../i18n/locales/en.json';
 import { Invokes, type AppSettings } from '../ui/AppProperties';
 import { useActivityStore } from '../../store/useActivityStore';
 import { useSettingsStore } from '../../store/useSettingsStore';
-import { createCompileActivity, followCompiles, resetGraphicsAndRetry, watchGraphicsPreparation } from './gpuBackend';
+import {
+  SAME_WAIT_MS,
+  createCompileActivity,
+  followCompiles,
+  resetGraphicsAndRetry,
+  watchGraphicsPreparation
+} from './gpuBackend';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 vi.mock('@tauri-apps/plugin-os', () => ({ platform: () => 'windows' }));
@@ -53,11 +59,38 @@ describe('Preparing graphics for a later compile', () => {
     activity(true);
     expect(useActivityStore.getState().entries.filter((e) => e.id === 'gpu-compiling')).toHaveLength(1);
     activity(false);
+    await vi.advanceTimersByTimeAsync(SAME_WAIT_MS);
     expect(compiling()).toBeUndefined();
     // The next slow compile shows it again.
     activity(true);
     await vi.advanceTimersByTimeAsync(1600);
     expect(compiling()?.status).toBe('running');
+  });
+
+  it('is shown when newer frames of a drag replace the one that waits', async () => {
+    vi.useFakeTimers();
+    const activity = createCompileActivity(1500);
+    for (let waited = 0; waited < 1600; waited += 50) {
+      activity(true);
+      await vi.advanceTimersByTimeAsync(40);
+      activity(false);
+      await vi.advanceTimersByTimeAsync(10);
+    }
+    expect(compiling()?.status).toBe('running');
+    await vi.advanceTimersByTimeAsync(SAME_WAIT_MS);
+    expect(compiling()).toBeUndefined();
+  });
+
+  it('is not shown for short waits apart from each other', async () => {
+    vi.useFakeTimers();
+    const activity = createCompileActivity(1500);
+    for (let wait = 0; wait < 5; wait++) {
+      activity(true);
+      await vi.advanceTimersByTimeAsync(600);
+      activity(false);
+      await vi.advanceTimersByTimeAsync(SAME_WAIT_MS + 50);
+      expect(compiling()).toBeUndefined();
+    }
   });
 
   it('is shown for a compile running before the window listened', async () => {
@@ -67,6 +100,7 @@ describe('Preparing graphics for a later compile', () => {
     await vi.advanceTimersByTimeAsync(1600);
     expect(compiling()?.status).toBe('running');
     compiles.event(false);
+    await vi.advanceTimersByTimeAsync(SAME_WAIT_MS);
     expect(compiling()).toBeUndefined();
   });
 
