@@ -2871,6 +2871,8 @@ struct PreviewJobContext<'a> {
     gpu: &'a crate::state::gpu::GpuState,
     context: &'a gpu_processing::GpuContext,
     settings: &'a crate::app_settings::AppSettings,
+    /// `PreviewJob::visible_roi`.
+    visible_roi: Option<(f32, f32, f32, f32)>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2891,6 +2893,7 @@ fn process_editor_preview_job(
     browser_full_zoom: bool,
     render_generation: usize,
     pass: FramePass,
+    visible_roi: Option<(f32, f32, f32, f32)>,
 ) -> Result<Vec<u8>, CommandError> {
     let gpu = app_handle.state::<crate::state::gpu::GpuState>();
     let context = get_or_init_gpu_context(&gpu, app_handle)?;
@@ -2901,6 +2904,7 @@ fn process_editor_preview_job(
             gpu: &gpu,
             context: &context,
             settings: &settings,
+            visible_roi,
         },
         &state,
         &develop,
@@ -4097,6 +4101,113 @@ fn prepare_native_region(
     Ok(())
 }
 
+/// The most pixels a side of a piece of a pan margin: a drag that begins
+/// while the margin is drawn waits for one, and its textures (12 MiB with
+/// their overlap) fit beside all a 24 MP photo keeps on a 24 GB Mac.
+const REGION_MARGIN_PIECE: u32 = 256;
+
+/// The pan margin of the settled region on screen, still to be drawn
+/// (`draw_region_margin`).
+pub(crate) struct RegionMarginJob {
+    image: Arc<DynamicImage>,
+    transform_hash: u64,
+    adjustments: rawtonic_engine::image_processing::PreparedAdjustments,
+    masks: Vec<Arc<MaskBitmap>>,
+    lut: Option<Arc<lut_processing::Lut>>,
+    path: String,
+    check: Option<gpu_processing::PreviewCheck>,
+    pieces: Vec<gpu_processing::Roi>,
+}
+
+/// Draws `pieces` one after another while no newer request waits; whether all
+/// of them are drawn. A margin with a piece missing is never shown.
+fn draw_margin_pieces<E>(
+    pieces: Vec<gpu_processing::Roi>,
+    newer: &dyn Fn() -> bool,
+    mut draw: impl FnMut(gpu_processing::Roi) -> Result<(), E>,
+) -> Result<bool, E> {
+    for piece in pieces {
+        if newer() {
+            return Ok(false);
+        }
+        draw(piece)?;
+    }
+    Ok(!newer())
+}
+
+/// Draws the pan margin around the settled region on screen, piece by piece
+/// while no newer request waits, and shows it once it is whole. A pan within
+/// it is then sharp at once.
+fn draw_region_margin(app: &tauri::AppHandle, newer: &dyn Fn() -> bool) {
+    let develop = app.state::<DevelopSession>();
+    let Some(job) = develop
+        .region_margin
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+    else {
+        return;
+    };
+    let gpu = app.state::<crate::state::gpu::GpuState>();
+    let Ok(context) = get_or_init_gpu_context(&gpu, app) else {
+        return;
+    };
+    let frames = app
+        .state::<AppState>()
+        .inner()
+        .preview
+        .frame_completions
+        .get_or_init(Default::default);
+    frames.wait_until_finished();
+    let drawn = draw_margin_pieces::<String>(job.pieces, newer, |piece| {
+        crate::image_processing::process_and_get_dynamic_image_with_analytics(
+            &context,
+            &gpu,
+            &develop,
+            &job.image,
+            job.transform_hash,
+            RenderRequest {
+                adjustments: job.adjustments.clone(),
+                mask_bitmaps: &job.masks,
+                lut: job.lut.clone(),
+                roi: Some(piece),
+            },
+            "apply_adjustments",
+            true,
+            None,
+            None,
+            job.check.as_ref(),
+        )?;
+        // One piece on the GPU at a time: a drag never waits for more.
+        frames.after_submission(&context, || {});
+        frames.wait_until_finished();
+        Ok(())
+    });
+    match drawn {
+        Ok(true) => {}
+        Ok(false) => return,
+        Err(error) => {
+            if !gpu_processing::is_superseded(&error) {
+                log::warn!("The pan margin was not drawn: {error}");
+            }
+            return;
+        }
+    }
+    let shown =
+        gpu_processing::show_region_margin(&context, &gpu.processor, &job.path, job.check.as_ref());
+    #[cfg(feature = "performance-profiling")]
+    log::info!(
+        "[PERF] {}",
+        serde_json::json!({
+            "stage": "region_margin", "epoch_ms": crate::performance::epoch_ms(),
+            "shown": matches!(shown, Ok(true))
+        })
+    );
+    if let Err(error) = shown {
+        log::warn!("The pan margin was not shown: {error}");
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn process_preview_job(
     runtime: PreviewJobContext<'_>,
@@ -4125,6 +4236,7 @@ fn process_preview_job(
         gpu,
         context,
         settings,
+        visible_roi,
     } = runtime;
     normalize_editor_recipe(develop, &mut adjustments_json);
     let adjustments_clone = adjustments_json;
@@ -4396,6 +4508,23 @@ fn process_preview_job(
         None
     };
 
+    // What of a settled region is on screen: rendered first, its pan margin
+    // afterwards (`draw_region_margin`).
+    let visible = visible_roi
+        .filter(|_| native_region && !is_interactive && gpu_processing::regions_kept())
+        .and_then(|roi| pixel_region(roi, preview_width, preview_height))
+        .zip(pixel_roi)
+        .map(|(visible, frame)| {
+            let x = visible.x.clamp(frame.x, frame.x + frame.width - 1);
+            let y = visible.y.clamp(frame.y, frame.y + frame.height - 1);
+            gpu_processing::Roi {
+                x,
+                y,
+                width: visible.width.min(frame.x + frame.width - x),
+                height: visible.height.min(frame.y + frame.height - y),
+            }
+        });
+
     #[cfg(feature = "performance-profiling")]
     drop(setup_stage);
     #[cfg(feature = "performance-profiling")]
@@ -4585,6 +4714,7 @@ fn process_preview_job(
                         mask_overlay,
                         crop_edit,
                         region_first: false,
+                        visible_roi,
                         responder,
                     });
                 }),
@@ -4876,11 +5006,25 @@ fn process_preview_job(
                     mask_overlay,
                     crop_edit,
                     region_first: false,
+                    visible_roi,
                     responder,
                 });
             },
         )
     });
+    // An early edit's region takes the way it always took.
+    let visible = visible.filter(|_| gpu_processing::region_drawn_in_parts(&final_adjustments));
+    let margin_adjustments = visible.zip(pixel_roi).map(|(visible, frame)| {
+        final_adjustments.region_frame = Some(rawtonic_engine::image_processing::RegionFrame {
+            x: frame.x,
+            y: frame.y,
+            width: frame.width,
+            height: frame.height,
+            margin: false,
+        });
+        (final_adjustments.clone(), visible, frame)
+    });
+    let margin_lut = lut.clone();
     let final_processed_image_result =
         crate::image_processing::process_and_get_dynamic_image_with_analytics(
             context,
@@ -4892,7 +5036,7 @@ fn process_preview_job(
                 adjustments: final_adjustments,
                 mask_bitmaps: &mask_bitmaps,
                 lut,
-                roi: pixel_roi,
+                roi: visible.or(pixel_roi),
             },
             "apply_adjustments",
             use_wgpu_renderer,
@@ -4916,6 +5060,24 @@ fn process_preview_job(
             return Err(preview_render_error(error));
         }
     };
+    if let Some((mut adjustments, visible, frame)) = margin_adjustments {
+        if let Some(region) = &mut adjustments.region_frame {
+            region.margin = true;
+        }
+        *develop
+            .region_margin
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(RegionMarginJob {
+            image: Arc::clone(&processing_image),
+            transform_hash: render_transform_hash,
+            adjustments,
+            masks: mask_bitmaps.clone(),
+            lut: margin_lut,
+            path: loaded_image.path.clone(),
+            check,
+            pieces: gpu_processing::region_margin_pieces(frame, visible, REGION_MARGIN_PIECE),
+        });
+    }
     // The frame is out: its own tone proxy measures may take the processor.
     drop(settled_measure);
     state.source.rendered_source.mark(&loaded_image.image);
@@ -5469,6 +5631,12 @@ pub(crate) fn start_preview_worker(app_handle: tauri::AppHandle) {
                 continue;
             }
             newest.started(&job);
+            // Of the frame before: never drawn beside another one.
+            *app_handle
+                .state::<DevelopSession>()
+                .region_margin
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = None;
 
             let state = app_handle.state::<AppState>();
             let develop = app_handle.state::<DevelopSession>();
@@ -5556,6 +5724,7 @@ pub(crate) fn start_preview_worker(app_handle: tauri::AppHandle) {
                             job.browser_full_zoom,
                             job.generation,
                             FramePass::RegionFirst,
+                            None,
                         )
                     },
                 );
@@ -5604,6 +5773,7 @@ pub(crate) fn start_preview_worker(app_handle: tauri::AppHandle) {
                             job.browser_full_zoom,
                             job.generation,
                             FramePass::Requested,
+                            job.visible_roi,
                         )
                     },
                 )
@@ -5646,6 +5816,18 @@ pub(crate) fn start_preview_worker(app_handle: tauri::AppHandle) {
                 frames.wait_until_finished();
             }
             drop(frame);
+            if rendered && !interactive {
+                let newer = Arc::new(newer_request_waits(&app_handle, newest));
+                let check = Arc::clone(&newer);
+                // The sharp picture is on screen: nobody waits for a shader
+                // compile of the margin.
+                gpu_processing::asked_for(false, || {
+                    gpu_processing::supersedable(
+                        move || check(),
+                        || draw_region_margin(&app_handle, &*newer),
+                    );
+                });
+            }
             if let Some(pass) = analytics_pass.filter(|_| region_sent) {
                 // Once the worker stays idle a moment: a change following
                 // right after (values typed or stepped one after another, the
@@ -5790,6 +5972,7 @@ fn run_analytics_pass(app_handle: &tauri::AppHandle, pass: AnalyticsPass, newest
             true,
             pass.generation,
             FramePass::AnalyticsOnly,
+            None,
         )
     });
     match &result {
@@ -5909,6 +6092,7 @@ fn warm_draft_source(app_handle: &tauri::AppHandle, warm: DraftWarmup) {
                     false,
                     warm.generation,
                     FramePass::DraftWarmup,
+                    None,
                 )
             })
         })
@@ -6175,6 +6359,7 @@ fn submit_activation_frame(
         mask_overlay: None,
         crop_edit: false,
         region_first: false,
+        visible_roi: None,
         responder: tx,
     });
     // The job presents natively; its answer only matters for errors.
@@ -6880,6 +7065,7 @@ pub(crate) async fn apply_adjustments(
     browser_preview_uri: Option<bool>,
     browser_full_zoom: Option<bool>,
     region_first: Option<bool>,
+    visible_roi: Option<(f32, f32, f32, f32)>,
     grain_drag: Option<bool>,
     state: tauri::State<'_, AppState>,
 ) -> Result<Response, CommandError> {
@@ -6929,6 +7115,7 @@ pub(crate) async fn apply_adjustments(
         mask_overlay,
         crop_edit: crop_edit.unwrap_or(false),
         region_first: region_first.unwrap_or(false),
+        visible_roi,
         responder: tx,
     });
     #[cfg(feature = "performance-profiling")]
@@ -8472,6 +8659,55 @@ mod fringe_draft_tests {
 }
 
 #[cfg(test)]
+mod region_margin_tests {
+    use super::*;
+
+    fn pieces() -> Vec<gpu_processing::Roi> {
+        let roi = |x, y, width, height| gpu_processing::Roi {
+            x,
+            y,
+            width,
+            height,
+        };
+        gpu_processing::region_margin_pieces(
+            roi(100, 100, 1250, 1000),
+            roi(225, 200, 1000, 800),
+            REGION_MARGIN_PIECE,
+        )
+    }
+
+    /// SCOPE100: a drag that begins while the pan margin is drawn waits for
+    /// the piece being drawn, not for the rest, and the margin is not shown.
+    #[test]
+    fn a_newer_request_ends_the_margin_after_the_current_piece() {
+        assert!(pieces().len() > 3);
+        let drawn = std::cell::Cell::new(0);
+        let whole = draw_margin_pieces::<()>(pieces(), &|| drawn.get() == 2, |_| {
+            drawn.set(drawn.get() + 1);
+            Ok(())
+        });
+        assert_eq!((whole, drawn.get()), (Ok(false), 2));
+        // It comes with the last piece: that margin is out of date too.
+        let all = pieces().len();
+        drawn.set(0);
+        let whole = draw_margin_pieces::<()>(pieces(), &|| drawn.get() == all, |_| {
+            drawn.set(drawn.get() + 1);
+            Ok(())
+        });
+        assert_eq!((whole, drawn.get()), (Ok(false), all));
+        // Left alone it is drawn whole; a failed piece is no margin.
+        assert_eq!(
+            draw_margin_pieces::<()>(pieces(), &|| false, |_| Ok(())),
+            Ok(true)
+        );
+        assert_eq!(
+            draw_margin_pieces(pieces(), &|| false, |_| Err("lost")),
+            Err("lost")
+        );
+    }
+}
+
+#[cfg(test)]
 mod preview_memory_tests {
     use super::*;
 
@@ -8507,6 +8743,7 @@ mod preview_memory_tests {
             mask_overlay: None,
             crop_edit: false,
             region_first: false,
+            visible_roi: None,
             responder: tokio::sync::oneshot::channel().0,
         };
         let mut order = PreviewOrder::default();
@@ -8540,6 +8777,7 @@ mod preview_memory_tests {
                 mask_overlay: None,
                 crop_edit,
                 region_first: false,
+                visible_roi: None,
                 responder: tokio::sync::oneshot::channel().0,
             };
         let warm = draft_warmup_of(&job(false, None, false));
@@ -8604,6 +8842,7 @@ mod preview_memory_tests {
             mask_overlay: None,
             crop_edit,
             region_first,
+            visible_roi: None,
             responder: tokio::sync::oneshot::channel().0,
         };
         let zoomed = Some((0.25, 0.25, 0.3, 0.3));
@@ -8638,6 +8877,7 @@ mod preview_memory_tests {
             mask_overlay: None,
             crop_edit: false,
             region_first: false,
+            visible_roi: None,
             responder: tokio::sync::oneshot::channel().0,
         };
         let pass_of = |job: &PreviewJob| analytics_pass_of(job, 7);
@@ -8718,6 +8958,7 @@ mod preview_memory_tests {
                         live_preview_quality: Some(quality.to_owned()),
                         ..Default::default()
                     },
+                    visible_roi: None,
                 },
                 &state,
                 &develop,
@@ -10575,6 +10816,7 @@ mod negative_before_after_tests {
                 gpu: &gpu,
                 context: &context,
                 settings: &settings,
+                visible_roi: None,
             },
             &state,
             &develop,
@@ -10622,6 +10864,7 @@ mod negative_before_after_tests {
                 gpu: &gpu,
                 context: &context,
                 settings: &settings,
+                visible_roi: None,
             },
             &state,
             &develop,

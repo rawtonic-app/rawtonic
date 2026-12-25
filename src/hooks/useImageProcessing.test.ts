@@ -536,6 +536,23 @@ describe('Linux region frames at 100 %', () => {
     expect(useEditorStore.getState().finalRegion).toBeNull();
   });
 
+  it('names what is on screen of a native region with its pan margin, and only there', () => {
+    const args = (index: number) => calls()[index][1] as { roi: number[]; visibleRoi?: number[] };
+    mountZoomed();
+    // Linux: the region is what is on screen.
+    expect(args(0).visibleRoi).toBeUndefined();
+    cleanup();
+    vi.mocked(invoke).mockClear();
+    useSettingsStore.setState({ osPlatform: 'macos' });
+    mountZoomed();
+    const { roi, visibleRoi } = args(0);
+    const [x, y, w, h] = visibleRoi!;
+    expect(roi[0]).toBeCloseTo(x - w / 8);
+    expect(roi[1]).toBeCloseTo(y - h / 8);
+    expect(roi[2]).toBeCloseTo(w * 1.25);
+    expect(roi[3]).toBeCloseTo(h * 1.25);
+  });
+
   it('asks for the visible region again when the viewer grows past it', async () => {
     mountZoomed();
     await act(async () => {

@@ -5455,6 +5455,10 @@ pub struct PreparedAdjustments {
     /// beyond the region as the whole photograph's does. `None`: a placed
     /// region gathers them from its own pixels, without light outside it.
     pub flare_samples: Option<std::sync::Arc<FlareSamples>>,
+    /// The larger region of the photograph a settled display frame of a
+    /// placed region belongs to: what is on screen is rendered first, the
+    /// pan margin around it afterwards in pieces, all from one source.
+    pub region_frame: Option<RegionFrame>,
     /// What a drag's display frame may approximate (G76/GRN3); never set
     /// for an export or a settled frame.
     pub drag_effects: DragEffects,
@@ -5464,6 +5468,18 @@ pub struct PreparedAdjustments {
     /// Shadows times it (gpu `tone_proxy::build_guard_adjustments`). `None`:
     /// not known, every layer at full strength.
     pub layer_opacity: Option<std::sync::Arc<[f32; MAX_MASKS]>>,
+}
+
+/// The region (`x`, `y`, `width`, `height` in the photograph) a settled
+/// display frame is a part of (`PreparedAdjustments::region_frame`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RegionFrame {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+    /// A piece of the pan margin, not the part on screen.
+    pub margin: bool,
 }
 
 /// A render source's place in the photograph it is a region of
@@ -5542,6 +5558,7 @@ impl From<AllAdjustments> for PreparedAdjustments {
             color_noise_measurement: None,
             photo_placement: None,
             flare_samples: None,
+            region_frame: None,
             drag_effects: DragEffects::default(),
             layer_opacity: None,
         }
@@ -7717,6 +7734,7 @@ fn get_all_adjustments_with_locals<'a>(
         color_noise_measurement: None,
         photo_placement: None,
         flare_samples: None,
+        region_frame: None,
         drag_effects: DragEffects::default(),
         layer_opacity: Some(std::sync::Arc::new(layer_opacity)),
         uniforms: Box::new(AllAdjustments {
