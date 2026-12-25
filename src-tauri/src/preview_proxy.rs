@@ -155,7 +155,9 @@ const READ_VERSIONS: [u32; 3] = [1, 2, 3];
 /// 68: RAF decode uses fixed black levels for 22 Fujifilm models (2026-12-12).
 /// 69: Sony YCbCr raws lose the white balance gains the camera put into the
 /// samples (tag 0x7039) instead of the as-shot multipliers (2026-12-21).
-pub const ENGINE_VERSION: u32 = 69;
+/// 70: never-edited RAWs start with Luminance noise reduction 5 instead of 15
+/// (2026-12-25).
+pub const ENGINE_VERSION: u32 = 70;
 /// What a reduced copy (a Standard proxy, a thumbnail's source) keeps of the
 /// photograph's colours. 1: colours beyond sRGB (the working space's negative
 /// channels) survive the reduction, as the export develops them (2026-11-21;

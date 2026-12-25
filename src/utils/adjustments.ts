@@ -1603,9 +1603,9 @@ type StoredSubMask = Stored<SubMask, 'visible' | 'mode' | 'invert' | 'opacity'>;
 export const RAW_DETAIL_DEFAULTS = {
   sharpness: 40,
   colorNoiseReduction: 25,
-  // A light luminance noise reduction: about Camera Raw's and Capture One's
-  // default noise (their pipelines are cleaner before any slider).
-  lumaNoiseReduction: 15
+  // A light luminance noise reduction: takes most of the noise at high ISO
+  // and keeps the fine detail 15 cost (2026-12-25).
+  lumaNoiseReduction: 5
 } as const;
 
 /** The luminance noise reduction a saved RAW recipe without the key renders

@@ -4051,7 +4051,7 @@
      "outWhite": 255
     }
    },
-   "lumaNoiseReduction": 15,
+   "lumaNoiseReduction": 5,
    "lumaNoiseVersion": 3,
    "lutData": null,
    "lutIntensity": 100,
@@ -4844,7 +4844,7 @@
      "outWhite": 255
     }
    },
-   "lumaNoiseReduction": 15,
+   "lumaNoiseReduction": 5,
    "lumaNoiseVersion": 3,
    "lutData": null,
    "lutIntensity": 100,
@@ -6035,7 +6035,7 @@
      "outWhite": 255
     }
    },
-   "lumaNoiseReduction": 15,
+   "lumaNoiseReduction": 5,
    "lumaNoiseVersion": 3,
    "lutData": null,
    "lutIntensity": 100,
@@ -7098,7 +7098,7 @@
      "outWhite": 255
     }
    },
-   "lumaNoiseReduction": 15,
+   "lumaNoiseReduction": 5,
    "lumaNoiseVersion": 3,
    "lutData": null,
    "lutIntensity": 100,

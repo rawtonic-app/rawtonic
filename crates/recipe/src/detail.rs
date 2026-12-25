@@ -22,8 +22,10 @@ pub const RAW_DEFAULT_COLOR_NOISE_REDUCTION: f64 = 25.0;
 pub const RAW_DEFAULT_LUMA_NOISE_REDUCTION: f64 = 15.0;
 /// The luminance noise reduction written into every new edit of a RAW
 /// (`image_processing::start_new_edit`; frontend `RAW_DETAIL_DEFAULTS`, kept
-/// equal by src/contracts/rustContract.test.ts).
-pub const NEW_RAW_EDIT_LUMA_NOISE_REDUCTION: u64 = 15;
+/// equal by src/contracts/rustContract.test.ts). 5 since 2026-12-25: from ISO
+/// 6400 it takes 62 % of the noise (15: 70 %) and keeps 0.97 of the fine
+/// detail (15: 0.90; notes: benchmark-results/startlook1-2026-12-25).
+pub const NEW_RAW_EDIT_LUMA_NOISE_REDUCTION: u64 = 5;
 
 pub const SHARPNESS: Key<f64> = Key::new("sharpness", 0.0, 1);
 pub const SHARPNESS_THRESHOLD: Key<f64> = Key::new("sharpnessThreshold", 15.0, 1);
