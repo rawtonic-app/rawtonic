@@ -3,8 +3,9 @@ import { listenForPinch, wheelAction } from '../../utils/viewerWheel';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { GRID_THUMBNAIL_SIZE } from './useGridThumbnailSize';
 
-/** A pause this long (ms) ends a gesture: the next one takes a new anchor. */
-const GESTURE_PAUSE_MS = 300;
+/** A pause this long (ms) ends a turn of the wheel, which has no end of its
+ * own: the next one takes a new anchor. A pinch keeps its anchor to its end. */
+const WHEEL_PAUSE_MS = 300;
 
 /** The photograph a gesture began on, and where in its row. */
 interface Anchor {
@@ -46,6 +47,7 @@ export function useGridPinch(
   // Unrounded, so that the small steps of a slow pinch add up.
   const exact = useRef(size);
   const anchor = useRef<Anchor | null>(null);
+  const pinching = useRef(false);
   const enabled = Boolean(onSize);
 
   useEffect(() => {
@@ -64,7 +66,7 @@ export function useGridPinch(
       const content = el.firstElementChild;
       if (!content || count === 0) return;
       const now = performance.now();
-      if (anchor.current && now - anchor.current.at <= GESTURE_PAUSE_MS) {
+      if (anchor.current && (pinching.current || now - anchor.current.at <= WHEEL_PAUSE_MS)) {
         anchor.current.at = now;
       } else {
         const rect = content.getBoundingClientRect();
@@ -78,6 +80,13 @@ export function useGridPinch(
       exact.current = Math.max(min, Math.min(max, exact.current * factor));
       onSize?.(Math.round(exact.current));
     };
+    const pinchStart = () => {
+      pinching.current = true;
+      anchor.current = null;
+    };
+    const pinchEnd = () => {
+      pinching.current = false;
+    };
     const wheel = (e: WheelEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.defaultPrevented || !e.cancelable) return;
       e.preventDefault();
@@ -88,6 +97,8 @@ export function useGridPinch(
     };
     el.addEventListener('pointermove', move, { passive: true });
     el.addEventListener('wheel', wheel, { passive: false });
+    el.addEventListener('gesturestart', pinchStart);
+    el.addEventListener('gestureend', pinchEnd);
     // The Controls zoom speed is the photograph's; here the size follows the fingers.
     const stopPinch = listenForPinch(
       el,
@@ -98,6 +109,9 @@ export function useGridPinch(
     return () => {
       el.removeEventListener('pointermove', move);
       el.removeEventListener('wheel', wheel);
+      el.removeEventListener('gesturestart', pinchStart);
+      el.removeEventListener('gestureend', pinchEnd);
+      pinching.current = false;
       stopPinch();
     };
   }, [ref, enabled]);
@@ -106,7 +120,8 @@ export function useGridPinch(
     const el = ref.current;
     const held = anchor.current;
     const content = el?.firstElementChild;
-    if (!el || !content || !held || performance.now() - held.at > GESTURE_PAUSE_MS) return;
+    if (!el || !content || !held) return;
+    if (!pinching.current && performance.now() - held.at > WHEEL_PAUSE_MS) return;
     const y = (Math.floor(held.index / columns) + held.fraction) * extent;
     const before = el.scrollTop;
     el.scrollTop = Math.max(0, before + content.getBoundingClientRect().top + y - held.clientY);

@@ -115,14 +115,30 @@ it('keeps the photograph under the pointer at its height while the columns chang
   }
 });
 
+it('keeps the photograph through a pause in the middle of a pinch', () => {
+  const now = vi.spyOn(performance, 'now').mockReturnValue(1000);
+  const { browser } = grid();
+  browser.scrollTop = 2000;
+  const from = photoAt(700, 300 - TOP + 2000, 800, 4, extentOf(4), files.length);
+  gesture(browser, 'gesturestart');
+  gesture(browser, 'gesturechange', 1.2, 700, 300);
+  now.mockReturnValue(5000);
+  gesture(browser, 'gesturechange', 1.6, 700, 300);
+  const place = (Math.floor(from.index / 2) + from.fraction) * extentOf(2) + TOP - browser.scrollTop;
+  expect(place).toBeCloseTo(300);
+});
+
 it('takes a new photograph for the next gesture', () => {
   const now = vi.spyOn(performance, 'now').mockReturnValue(1000);
   const { browser } = grid();
   browser.scrollTop = 2000;
+  gesture(browser, 'gesturestart');
   gesture(browser, 'gesturechange', 1.2, 500, 300);
+  gesture(browser, 'gestureend', 1.2, 500, 300);
   const top = browser.scrollTop;
-  now.mockReturnValue(2000);
+  now.mockReturnValue(1100);
   const from = photoAt(100, 100 - TOP + top, 800, 3, extentOf(3), files.length);
+  gesture(browser, 'gesturestart');
   gesture(browser, 'gesturechange', 1.6, 100, 100);
   const place = (Math.floor(from.index / 2) + from.fraction) * extentOf(2) + TOP - browser.scrollTop;
   expect(place).toBeCloseTo(100);
