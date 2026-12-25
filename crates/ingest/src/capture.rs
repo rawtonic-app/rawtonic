@@ -234,9 +234,9 @@ fn read_capture_within(path: &Path, most: u64) -> Capture {
 /// `read_capture_within`; `with_xmp` false leaves out the walk to the
 /// file's own XMP packet (rating, source type), which the date does not need.
 fn read_capture_scoped(path: &Path, most: u64, with_xmp: bool) -> Capture {
-    let mut capture = fs::File::open(path)
+    let mut capture = rawtonic_fs::source_reads::open(path)
         .and_then(|file| {
-            let meta = file.metadata()?;
+            let meta = file.file().metadata()?;
             if !meta.is_file() {
                 return Err(std::io::Error::other("not a file"));
             }
@@ -244,7 +244,7 @@ fn read_capture_scoped(path: &Path, most: u64, with_xmp: bool) -> Capture {
         })
         .unwrap_or_default();
     if capture.captured.is_none() {
-        let modified = fs::metadata(path).and_then(|m| m.modified());
+        let modified = rawtonic_fs::source_reads::metadata(path).and_then(|m| m.modified());
         (capture.captured, capture.date_source) = match modified {
             Ok(time) => (Some(local(time)), DateSource::Modified),
             Err(_) => (

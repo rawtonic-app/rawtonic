@@ -317,6 +317,7 @@ fn base_look_for_file(path: &str, decoded_stamp: Option<FileStamp>) -> BaseLook 
     {
         return *value;
     }
+    let failures = rawtonic_fs::source_reads::failures();
     // The facts below each read the whole file: once for all of them.
     let (value, has_source) = crate::capture_info::with_source_kept(path, || {
         let value = if path.to_ascii_lowercase().ends_with(".dng") {
@@ -414,6 +415,8 @@ fn base_look_for_file(path: &str, decoded_stamp: Option<FileStamp>) -> BaseLook 
     });
     if let Some(stamp) = stamp
         && has_source
+        // A look one of whose reads failed is read again.
+        && rawtonic_fs::source_reads::failures() == failures
         && read_stamp() == Some(stamp)
     {
         let mut cache = cache().lock().unwrap_or_else(|e| e.into_inner());
@@ -604,7 +607,7 @@ fn read_image_shape(path: &str) -> Option<(u32, bool)> {
 /// rational in EV).
 fn read_raf_exposure_bias(path: &str) -> Option<f32> {
     use std::io::{Read, Seek, SeekFrom};
-    let mut file = std::fs::File::open(path).ok()?;
+    let mut file = rawtonic_fs::source_reads::open(Path::new(path)).ok()?;
     let mut header = [0u8; 100];
     file.read_exact(&mut header).ok()?;
     if &header[..8] != b"FUJIFILM" {
@@ -1210,6 +1213,29 @@ mod tests {
                 "{photo}"
             );
         }
+    }
+
+    /// One failed read among good ones (EXPSRC1): the look would stay wrong
+    /// for the next export of the unchanged file.
+    #[cfg(unix)]
+    #[test]
+    fn a_look_with_a_failed_read_is_not_kept() {
+        use super::{FileStamp, base_look_for_file, cache};
+        let dir = tempfile::tempdir().unwrap();
+        // A folder: it has a stamp, and reading it fails. Its bytes are held,
+        // as when the whole file was read after the failure.
+        let raw = dir.path().join("photo.raf");
+        std::fs::create_dir(&raw).unwrap();
+        let path = raw.to_str().unwrap();
+        let stamp = FileStamp::read(&raw).unwrap();
+        let bytes = std::sync::Arc::new(vec![0u8; 8]);
+        crate::capture_info::with_held_source(path, bytes, || {
+            assert!(
+                rawtonic_fs::source_reads::complete(|| base_look_for_file(path, Some(stamp)))
+                    .is_err()
+            );
+        });
+        assert!(!cache().lock().unwrap().contains_key(path));
     }
 
     #[test]

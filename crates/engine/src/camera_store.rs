@@ -40,7 +40,7 @@ pub(crate) struct Stamp {
 
 impl Stamp {
     pub(crate) fn of(path: &Path) -> Option<Self> {
-        let metadata = std::fs::metadata(path).ok()?;
+        let metadata = rawtonic_fs::source_reads::metadata(path).ok()?;
         let modified = metadata.modified().ok()?;
         let modified_ns = match modified.duration_since(SystemTime::UNIX_EPOCH) {
             Ok(after) => after.as_nanos() as i128,

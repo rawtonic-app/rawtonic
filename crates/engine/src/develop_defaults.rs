@@ -22,6 +22,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
+use rawtonic_fs::source_reads;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -388,6 +389,7 @@ pub fn camera_of(path: &Path) -> Option<CameraIdentity> {
     {
         return camera.clone();
     }
+    let failures = source_reads::failures();
     let names = camera_store::get(path, &stamp).or_else(|| {
         let names = file_names_of(path)?;
         // Only names read: a file that could not be read now is read again.
@@ -395,6 +397,9 @@ pub fn camera_of(path: &Path) -> Option<CameraIdentity> {
         Some(names)
     });
     let camera = names.and_then(|n| identity(&n.make, &n.model, n.serial.as_deref()));
+    if source_reads::failures() != failures {
+        return camera;
+    }
     let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
     if cache.len() > 4096 {
         cache.clear();
@@ -406,7 +411,7 @@ pub fn camera_of(path: &Path) -> Option<CameraIdentity> {
 fn file_names_of(path: &Path) -> Option<crate::camera_store::FileNames> {
     if crate::formats::is_raw_file(path) {
         // Mapped without read-ahead: only the tags are read.
-        rawler::rawsource::RawSource::new_lazy(path)
+        source_reads::mapped(path, rawler::rawsource::RawSource::new_lazy(path))
             .ok()
             .and_then(|source| raw_names(&source))
     } else {
@@ -437,7 +442,7 @@ fn camera_of_exif(path: &Path) -> Option<CameraIdentity> {
 }
 
 fn exif_names(path: &Path) -> Option<crate::camera_store::FileNames> {
-    let file = std::fs::File::open(path).ok()?;
+    let file = source_reads::open(path).ok()?;
     let exif = exif::Reader::new()
         .read_from_container(&mut std::io::BufReader::new(file))
         .ok()?;

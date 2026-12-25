@@ -25,8 +25,9 @@
 use rawler::formats::bmff::Bmff;
 use rawler::formats::tiff::reader::TiffReader;
 use rawler::formats::tiff::{GenericTiffReader, IFD, Value};
-use std::fs::File;
+use rawtonic_fs::source_reads;
 use std::io::{BufReader, Read, Seek, SeekFrom};
+use std::path::Path;
 
 const EXIF_IFD_POINTER: u16 = 0x8769;
 const MAKER_NOTE: u16 = 0x927c;
@@ -119,7 +120,7 @@ pub fn sony_capture_gain(path: &str) -> Option<u16> {
     if !path.to_ascii_lowercase().ends_with(".arw") {
         return None;
     }
-    let mut file = BufReader::new(File::open(path).ok()?);
+    let mut file = BufReader::new(source_reads::open(Path::new(path)).ok()?);
     let tiff = GenericTiffReader::new(&mut file, 0, 0, None, &[]).ok()?;
     tiff.root_ifd()
         .sub_ifds()
@@ -314,7 +315,7 @@ pub struct PanasonicDistortion {
 
 /// Panasonic's DistortionInfo and the frame it applies to, if readable.
 pub fn panasonic_distortion_info(path: &str) -> Option<PanasonicDistortion> {
-    let mut file = File::open(path).ok()?;
+    let mut file = source_reads::open(Path::new(path)).ok()?;
     let mut data = Vec::new();
     file.by_ref().take(1 << 20).read_to_end(&mut data).ok()?;
     panasonic_distortion_info_from(&data)
@@ -380,7 +381,7 @@ fn panasonic_frame_half_diagonal(root: &SliceIfd) -> Option<f64> {
 /// holds a frame, else the sensor area). Layout in
 /// `embedded_lens::panasonic_chromatic`.
 pub fn panasonic_ca_info(path: &str) -> Option<([i16; 32], f64)> {
-    let mut file = File::open(path).ok()?;
+    let mut file = source_reads::open(Path::new(path)).ok()?;
     let mut data = Vec::new();
     file.by_ref().take(1 << 20).read_to_end(&mut data).ok()?;
     panasonic_ca_info_from(&data)
@@ -527,7 +528,7 @@ pub fn nikon_auto_distortion_control(data: &[u8]) -> Option<bool> {
 /// their own magic numbers): header, IFD0, Exif IFD, tag 0x927c.
 fn maker_note_bytes(path: &str) -> Option<Vec<u8>> {
     use std::io::Read;
-    let mut file = File::open(path).ok()?;
+    let mut file = source_reads::open(Path::new(path)).ok()?;
     let mut data = Vec::new();
     // Maker notes sit in the first megabytes; the raw data is not needed.
     file.by_ref().take(8 << 20).read_to_end(&mut data).ok()?;
@@ -901,13 +902,13 @@ pub fn read_canon(path: &str) -> Option<CanonCapture> {
 pub fn canon_color_data(path: &str) -> Option<Vec<u16>> {
     let lower = path.to_ascii_lowercase();
     if lower.ends_with(".cr3") {
-        let mut file = BufReader::new(File::open(path).ok()?);
+        let mut file = BufReader::new(source_reads::open(Path::new(path)).ok()?);
         let bmff = Bmff::new(&mut file).ok()?;
         let data = read_ctmd_record(&mut file, &bmff, 8)?;
         let tiff = GenericTiffReader::new_with_buffer(data, 0, 0, Some(0)).ok()?;
         colordata_words(tiff.root_ifd())
     } else if lower.ends_with(".cr2") {
-        let mut file = BufReader::new(File::open(path).ok()?);
+        let mut file = BufReader::new(source_reads::open(Path::new(path)).ok()?);
         let tiff = GenericTiffReader::new(&mut file, 0, 0, None, &[]).ok()?;
         let exif = tiff
             .root_ifd()
@@ -940,7 +941,7 @@ fn colordata_words(ifd: &IFD) -> Option<Vec<u16>> {
 }
 
 fn read_cr2(path: &str) -> Option<CanonCapture> {
-    let mut file = BufReader::new(File::open(path).ok()?);
+    let mut file = BufReader::new(source_reads::open(Path::new(path)).ok()?);
     let tiff = GenericTiffReader::new(&mut file, 0, 0, None, &[]).ok()?;
     let exif = tiff
         .root_ifd()
@@ -956,7 +957,7 @@ fn read_cr2(path: &str) -> Option<CanonCapture> {
 }
 
 fn read_cr3(path: &str) -> Option<CanonCapture> {
-    let mut file = BufReader::new(File::open(path).ok()?);
+    let mut file = BufReader::new(source_reads::open(Path::new(path)).ok()?);
     let bmff = Bmff::new(&mut file).ok()?;
     let desc = bmff.filebox.moov.cr3desc.as_ref()?;
     let makernote = desc.cmt3.tiff.root_ifd();
@@ -1204,7 +1205,7 @@ pub fn read_for_metadata(path: &str) -> Option<SharedBuf> {
     }
     #[cfg(feature = "test-support")]
     METADATA_OPENS.with(|count| count.set(count.get() + 1));
-    let bytes: SharedBuf = std::sync::Arc::new(std::fs::read(path).ok()?);
+    let bytes: SharedBuf = std::sync::Arc::new(source_reads::read(Path::new(path)).ok()?);
     if KEEP.with(|keep| keep.borrow().as_deref() == Some(path)) {
         HELD.with(|held| *held.borrow_mut() = Some((path.to_string(), bytes.clone())));
     }

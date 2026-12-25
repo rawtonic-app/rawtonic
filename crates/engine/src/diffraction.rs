@@ -113,6 +113,7 @@ pub(crate) fn sigmas_for_path(path: &str) -> Sigmas {
         v2: None,
         v1: None,
     };
+    let failures = rawtonic_fs::source_reads::failures();
     let sigmas = (|| {
         // This path also serves the import dialog's not-yet-imported RAW:
         // its buffer, else the file read into memory (`open_for_metadata`).
@@ -183,6 +184,10 @@ pub(crate) fn sigmas_for_path(path: &str) -> Sigmas {
         })
     })()
     .unwrap_or(none);
+    // A file that could not be read now is read again.
+    if rawtonic_fs::source_reads::failures() != failures {
+        return sigmas;
+    }
     cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner())

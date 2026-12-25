@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use base64::Engine as _;
+use rawtonic_fs::source_reads;
 use rawtonic_recipe::geometry;
 use serde_json::{Value, json};
 
@@ -79,7 +80,7 @@ pub fn tiff_frames(path: &Path) -> Option<TiffFrames> {
     type Cache = Mutex<HashMap<PathBuf, (u64, std::time::SystemTime, Option<TiffFrames>)>>;
     static CACHE: OnceLock<Cache> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
-    let meta = std::fs::metadata(path).ok()?;
+    let meta = source_reads::metadata(path).ok()?;
     let stamp = (meta.len(), meta.modified().ok()?);
     if let Some((len, modified, found)) = cache
         .lock()
@@ -90,7 +91,11 @@ pub fn tiff_frames(path: &Path) -> Option<TiffFrames> {
     {
         return found;
     }
+    let failures = source_reads::failures();
     let found = read_tiff_frames(path);
+    if source_reads::failures() != failures {
+        return found;
+    }
     cache
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -122,7 +127,7 @@ pub fn pretend_frames(path: &Path, frames: TiffFrames) {
 
 fn read_tiff_frames(path: &Path) -> Option<TiffFrames> {
     let thumbnail = raster_frame(path)?;
-    let source = rawler::rawsource::RawSource::new(path).ok()?;
+    let source = source_reads::mapped(path, rawler::rawsource::RawSource::new(path)).ok()?;
     let full = rawtonic_rawdecode::source_frame::frame(
         &source,
         rawtonic_rawdecode::source_frame::VERSION,
@@ -141,13 +146,13 @@ fn read_tiff_frames(path: &Path) -> Option<TiffFrames> {
 /// before PR #916): its first image, turned by the primary EXIF
 /// orientation.
 fn raster_frame(path: &Path) -> Option<(u32, u32)> {
-    let file = std::fs::File::open(path).ok()?;
+    let file = source_reads::open(path).ok()?;
     let (w, h) = image::ImageReader::new(BufReader::new(file))
         .with_guessed_format()
         .ok()?
         .into_dimensions()
         .ok()?;
-    let file = std::fs::File::open(path).ok()?;
+    let file = source_reads::open(path).ok()?;
     let orientation = exif::Reader::new()
         .read_from_container(&mut BufReader::new(file))
         .ok()

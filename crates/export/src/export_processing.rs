@@ -1245,7 +1245,12 @@ pub type WriteExport<'a> = dyn Fn(&Path, &str, EncodedExport<'_>) -> Result<(), 
 /// is its render unchanged is even rendered as it is written
 /// ([`EncodedExport::streamed_tiff`]). Its bytes are those of
 /// [`encode_with_metadata`].
-pub struct EncodedExport<'a>(Encoded<'a>, Option<crate::size_limit::SizeLimitMiss>);
+pub struct EncodedExport<'a>(
+    Encoded<'a>,
+    Option<crate::size_limit::SizeLimitMiss>,
+    /// The original it was made from ([`Self::of_original`]).
+    Option<&'a crate::original::Original>,
+);
 
 /// Renders a photo into the stream it is given ([`RowStream`]).
 pub type StreamedRender<'a> = Box<dyn FnOnce(RowStream<'_>) -> Result<(), String> + 'a>;
@@ -1295,7 +1300,19 @@ impl<'a> EncodedExport<'a> {
                 metadata,
             },
             None,
+            None,
         )
+    }
+
+    /// Published only while `original` is still the file it was made from
+    /// ([`crate::output::Publish::write_export`]).
+    pub fn of_original(mut self, original: Option<&'a crate::original::Original>) -> Self {
+        self.2 = original;
+        self
+    }
+
+    pub(crate) fn original(&self) -> Option<&'a crate::original::Original> {
+        self.2
     }
 
     /// The file size limit of a JPEG export was not reachable: the smallest
@@ -1371,7 +1388,7 @@ impl<'a> EncodedExport<'a> {
                     Some((&plan, identity)),
                 ),
                 tiff => {
-                    EncodedExport(tiff, None).write_to(file)?;
+                    EncodedExport(tiff, None, None).write_to(file)?;
                     #[cfg(feature = "performance-profiling")]
                     let _stage = crate::performance::PerformanceStage::new("export_provenance");
                     crate::c2pa::sign_tiff(file, &plan, identity)
@@ -1386,7 +1403,7 @@ impl<'a> EncodedExport<'a> {
             Encoded::Bytes(bytes) => Ok(bytes),
             tiff => {
                 let mut file = Cursor::new(Vec::new());
-                EncodedExport(tiff, None).write_to(&mut file)?;
+                EncodedExport(tiff, None, None).write_to(&mut file)?;
                 Ok(file.into_inner())
             }
         }
@@ -1416,6 +1433,10 @@ pub struct ExportOutput<'a> {
     /// library marked it, `Library::has_generated_provenance`): the export
     /// is marked as containing generated content whatever its own recipe.
     pub source_generated: bool,
+    /// The original the export began with: its metadata is read from this
+    /// file or the export fails, and the file is published only while it is
+    /// still the same. None where no original stands behind the pixels.
+    pub original: Option<&'a crate::original::Original>,
 }
 
 /// The source pixels of one export: refuses a RAW shown only through its
@@ -1472,6 +1493,7 @@ pub fn prepare_export_source(
         converted,
         measures,
         library: None,
+        original: None,
     })
 }
 
@@ -1491,11 +1513,17 @@ pub fn save_export_image(
         generated,
         output,
         image.dimensions(),
-    );
+    )?;
     let encoded = encode_export(image, &extension, export_settings, metadata)?;
     #[cfg(feature = "performance-profiling")]
     let _write_stage = crate::performance::PerformanceStage::new("export_write");
-    (output.write)(output.path, &extension, encoded)
+    #[cfg(test)]
+    crate::original::points::reach(crate::original::points::Point::Described);
+    (output.write)(
+        output.path,
+        &extension,
+        encoded.of_original(output.original),
+    )
 }
 
 /// The lower-case extension of an export's file (its format's when the
@@ -1519,32 +1547,38 @@ fn export_file_metadata(
     generated: bool,
     output: &ExportOutput,
     (width, height): (u32, u32),
-) -> Option<crate::exif_processing::ExportMetadata> {
+) -> Result<Option<crate::exif_processing::ExportMetadata>, String> {
+    #[cfg(test)]
+    crate::original::points::reach(crate::original::points::Point::Developed);
     let generated = generated || output.source_generated;
-    let metadata = crate::exif_processing::export_metadata_with(
-        source_path_str,
-        extension,
-        export_settings.color_space,
-        export_settings.keep_metadata,
-        export_settings.strip_gps,
-        export_settings.keep_creator_contact,
-        width,
-        height,
-        generated,
-        output.exif_sidecar,
-        output.catalog,
-    );
-    if export_settings.super_resolution && crate::exif_processing::embeds_metadata(extension) {
-        use crate::exif_processing::{ExportMetadata, SUPER_RESOLUTION_NOTE};
-        match metadata {
-            Some(metadata) => Some(metadata.with_software_note(SUPER_RESOLUTION_NOTE)),
-            None => ExportMetadata::software_note_only(SUPER_RESOLUTION_NOTE)
-                .map_err(|e| log::warn!("{e}"))
-                .ok(),
-        }
-    } else {
-        metadata
-    }
+    let metadata = crate::original::read_of(output.original, || {
+        crate::exif_processing::export_metadata_with(
+            source_path_str,
+            extension,
+            export_settings.color_space,
+            export_settings.keep_metadata,
+            export_settings.strip_gps,
+            export_settings.keep_creator_contact,
+            width,
+            height,
+            generated,
+            output.exif_sidecar,
+            output.catalog,
+        )
+    })?;
+    Ok(
+        if export_settings.super_resolution && crate::exif_processing::embeds_metadata(extension) {
+            use crate::exif_processing::{ExportMetadata, SUPER_RESOLUTION_NOTE};
+            match metadata {
+                Some(metadata) => Some(metadata.with_software_note(SUPER_RESOLUTION_NOTE)),
+                None => ExportMetadata::software_note_only(SUPER_RESOLUTION_NOTE)
+                    .map_err(|e| log::warn!("{e}"))
+                    .ok(),
+            }
+        } else {
+            metadata
+        },
+    )
 }
 
 /// Renders the main export file of a photo and saves it. With separate mask
@@ -1696,7 +1730,7 @@ fn streamed_export<'a>(
         generated,
         output,
         size,
-    );
+    )?;
     let encoded = EncodedExport::streamed_tiff(
         size,
         Box::new(move |stream| {
@@ -1752,7 +1786,13 @@ fn stream_prepared_and_save(
             )
         },
     )?;
-    (output.write)(output.path, &extension, encoded)
+    #[cfg(test)]
+    crate::original::points::reach(crate::original::points::Point::Described);
+    (output.write)(
+        output.path,
+        &extension,
+        encoded.of_original(output.original),
+    )
 }
 
 /// One recipe's render of its main export file.
@@ -1814,7 +1854,7 @@ pub fn save_rendered_export(
         generated,
         output,
         final_image.dimensions(),
-    );
+    )?;
     // A JPEG with a size limit is measured with its signature in: the
     // manifest is part of the file that must fit.
     let limited_jpeg = crate::size_limit::limit_bytes(export_settings.max_file_kb).is_some()
@@ -1825,15 +1865,17 @@ pub fn save_rendered_export(
         None
     };
     let encoded = if let Some(identity) = signer {
-        let plan = provenance_plan(
-            source_path_str,
-            js_adjustments,
-            export_settings,
-            output.exif_sidecar,
-            output.catalog,
-            changes,
-            output.source_generated,
-        );
+        let plan = crate::original::read_of(output.original, || {
+            provenance_plan(
+                source_path_str,
+                js_adjustments,
+                export_settings,
+                output.exif_sidecar,
+                output.catalog,
+                changes,
+                output.source_generated,
+            )
+        })?;
         let sign = |bytes: Vec<u8>| crate::c2pa::sign_jpeg(&bytes, &plan, identity);
         encode_export_signing(
             final_image,
@@ -1856,7 +1898,13 @@ pub fn save_rendered_export(
     };
     #[cfg(feature = "performance-profiling")]
     let _write_stage = crate::performance::PerformanceStage::new("export_write");
-    (output.write)(output.path, &extension, encoded)
+    #[cfg(test)]
+    crate::original::points::reach(crate::original::points::Point::Described);
+    (output.write)(
+        output.path,
+        &extension,
+        encoded.of_original(output.original),
+    )
 }
 
 /// Why an export asking for a provenance manifest cannot sign it.
@@ -1960,16 +2008,18 @@ fn with_provenance<'a>(
     let Some(identity) = provenance_signer(export_settings, output, extension)? else {
         return Ok(encoded);
     };
-    let plan = provenance_plan(
-        source_path_str,
-        js_adjustments,
-        export_settings,
-        output.exif_sidecar,
-        output.catalog,
-        changes,
-        output.source_generated,
-    );
-    let miss = encoded.1;
+    let plan = crate::original::read_of(output.original, || {
+        provenance_plan(
+            source_path_str,
+            js_adjustments,
+            export_settings,
+            output.exif_sidecar,
+            output.catalog,
+            changes,
+            output.source_generated,
+        )
+    })?;
+    let (miss, original) = (encoded.1, encoded.2);
     Ok(EncodedExport(
         match encoded.0 {
             Encoded::Bytes(bytes) if is_tiff(extension) => {
@@ -1995,6 +2045,7 @@ fn with_provenance<'a>(
             },
         },
         miss,
+        original,
     ))
 }
 
@@ -2016,9 +2067,20 @@ pub struct ExportSource {
     /// The library folder the photo belongs to, whose files its recipe names
     /// (a camera profile in `profiles/`); None for a photo of no library.
     pub library: Option<PathBuf>,
+    /// The original it was decoded from, for an export: the rest of what
+    /// the render reads (base look, camera profile, diffraction) comes from
+    /// the same file or the export fails. None for previews and estimates,
+    /// which render on without it.
+    pub original: Option<Arc<crate::original::Original>>,
 }
 
 impl ExportSource {
+    /// The same source, held to the `original` it was decoded from.
+    pub fn of_original(mut self, original: Arc<crate::original::Original>) -> Self {
+        self.original = Some(original);
+        self
+    }
+
     /// The same source as a photo of the library folder `library`.
     pub fn in_library(mut self, library: Option<PathBuf>) -> Self {
         self.library = library;
@@ -2141,16 +2203,19 @@ pub fn prepare_export_render(
     let negative_active = source.converted || rawtonic_engine::negative::is_active(js_adjustments);
     let source_measures = source.measures;
     let source_library = source.library.clone();
-    let mut all_adjustments = export_adjustments(
-        path,
-        js_adjustments,
-        versions,
-        is_raw,
-        tm_override,
-        &mask_definitions,
-        source_measures.as_ref(),
-        source_library.as_deref(),
-    );
+    let original = source.original.clone();
+    let mut all_adjustments = crate::original::read_of(original.as_deref(), || {
+        export_adjustments(
+            path,
+            js_adjustments,
+            versions,
+            is_raw,
+            tm_override,
+            &mask_definitions,
+            source_measures.as_ref(),
+            source_library.as_deref(),
+        )
+    })?;
 
     let lut_path = js_adjustments[effects::LUT_PATH.into_name()].as_str();
     let lut = lut_path.and_then(|p| (env.load_lut)(p));
@@ -2310,16 +2375,18 @@ pub fn prepare_export_render(
     drop(transform_stage);
 
     if let Some(positive_measures) = negative_positive_measures {
-        all_adjustments = export_adjustments(
-            path,
-            js_adjustments,
-            versions,
-            is_raw,
-            tm_override,
-            &mask_definitions,
-            Some(&positive_measures),
-            source_library.as_deref(),
-        );
+        all_adjustments = crate::original::read_of(original.as_deref(), || {
+            export_adjustments(
+                path,
+                js_adjustments,
+                versions,
+                is_raw,
+                tm_override,
+                &mask_definitions,
+                Some(&positive_measures),
+                source_library.as_deref(),
+            )
+        })?;
     }
 
     let warped_image = mask_source
@@ -2848,7 +2915,11 @@ pub fn save_group_rendering(
             Ok(())
         },
     )?;
-    let written = (output.write)(output.path, &output_extension(output), encoded);
+    let written = (output.write)(
+        output.path,
+        &output_extension(output),
+        encoded.of_original(output.original),
+    );
     group_renders_after_write(own, rendered, written, render_all)
 }
 
@@ -2926,10 +2997,11 @@ fn encode_export_signing(
                 metadata,
             },
             None,
+            None,
         ));
     }
     encode_limited(image, extension, export_settings, metadata.as_ref(), finish)
-        .map(|(bytes, miss)| EncodedExport(Encoded::Bytes(bytes), miss))
+        .map(|(bytes, miss)| EncodedExport(Encoded::Bytes(bytes), miss, None))
 }
 
 /// Encodes an export render for `extension` and embeds `metadata` (EXIF and
@@ -4853,6 +4925,7 @@ mod encoding_input_tests {
                 enlarger: None,
                 provenance: None,
                 source_generated: false,
+                original: None,
             };
             save_export_image(
                 DynamicImage::new_rgb8(4, 4),
@@ -4910,6 +4983,7 @@ mod encoding_input_tests {
             enlarger: None,
             provenance: None,
             source_generated: false,
+            original: None,
         };
         save_export_image(
             DynamicImage::new_rgb8(4, 4),
@@ -5054,6 +5128,7 @@ mod encoding_input_tests {
                     enlarger: None,
                     provenance: None,
                     source_generated,
+                    original: None,
                 };
                 save_export_image(
                     DynamicImage::new_rgb8(4, 4),
@@ -5472,6 +5547,7 @@ mod tiff_rows_tests {
                 enlarger: None,
                 provenance: None,
                 source_generated: false,
+                original: None,
             },
         )
         .unwrap();

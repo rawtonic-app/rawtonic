@@ -9697,6 +9697,7 @@ mod face_path_tests {
                     converted: false,
                     measures,
                     library: None,
+                    original: None,
                 },
                 &env(&fit_processor, &fit_cache),
             );
@@ -11161,6 +11162,7 @@ mod negative_before_after_tests {
                 converted: true,
                 measures: None,
                 library: None,
+                original: None,
             };
             let versions = rawtonic_engine::recipe_versions::RecipeVersions::of(&recipe, true);
             let export_proc = rawtonic_gpu::gpu_processing::GpuProcessorSlot::new(None);

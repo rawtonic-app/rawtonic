@@ -1466,6 +1466,14 @@ fn export(args: ExportArgs) -> Result<()> {
     use rawtonic_export::sidecars::{
         export_stem, parse_virtual_path, plan_export_items, sources_with_copies, virtual_path,
     };
+    // Which file each photo was before anything of it was read: another one
+    // put at its path since is not exported with its name and edits.
+    let mut seen = std::collections::HashMap::new();
+    let mut see = |photo: &str| {
+        let path = parse_virtual_path(photo).0;
+        let stamp = rawtonic_fs::FileStamp::followed(&path).ok();
+        seen.insert(path, stamp);
+    };
     // Each photo with its output's own name and whether another name may
     // be chosen for it (a folder export) or not (a file the user named).
     let named: Vec<(String, PathBuf, bool)> = if source.is_dir() {
@@ -1482,6 +1490,7 @@ fn export(args: ExportArgs) -> Result<()> {
             "No supported images in {}",
             source.display()
         );
+        photos.iter().for_each(|photo| see(photo));
         let origin = vec![source.to_string_lossy().into_owned()];
         let total = photos.len();
         plan_export_items(photos)
@@ -1524,7 +1533,9 @@ fn export(args: ExportArgs) -> Result<()> {
             "Output exists; Rawtonic never overwrites: {}",
             output.display()
         );
-        vec![(source.to_string_lossy().into_owned(), output.clone(), false)]
+        let photo = source.to_string_lossy().into_owned();
+        see(&photo);
+        vec![(photo, output.clone(), false)]
     };
     // Skip needs no recipe: the photos whose file exists are passed by
     // before anything is decoded or rendered (no graphics card is even
@@ -1642,9 +1653,13 @@ fn export(args: ExportArgs) -> Result<()> {
         rawtonic_export::file_export::FileExporter::new(&lensfun_db).map_err(anyhow::Error::msg)?;
     // --adjustments overrides every photo; otherwise each photo's own
     // recipe, as the app's export reads it.
+    // Photos whose saved edits could not be read, by their place in `named`:
+    // they fail in their turn instead of being exported without them.
+    let mut unread = std::collections::HashMap::new();
     let recipes: Vec<Option<serde_json::Value>> = named
         .iter()
-        .map(|(photo, _, _)| match &recipe {
+        .enumerate()
+        .map(|(index, (photo, _, _))| match &recipe {
             Some(recipe) => Some(recipe.clone()),
             None => {
                 let (source, sidecar) = parse_virtual_path(photo);
@@ -1659,12 +1674,11 @@ fn export(args: ExportArgs) -> Result<()> {
                         .ok()
                     });
                 Some(state.map(|state| state.adjustments).unwrap_or_else(|| {
-                    rawtonic_export::sidecars::read_sidecar_file(
-                        &sidecar,
-                        library_of(&source).as_deref(),
-                    )
-                    .0
-                    .adjustments
+                    sidecar_recipe(&source, &sidecar, library_of(&source).as_deref())
+                        .unwrap_or_else(|error| {
+                            unread.insert(index, error);
+                            Default::default()
+                        })
                 }))
             }
         })
@@ -1885,6 +1899,9 @@ fn export(args: ExportArgs) -> Result<()> {
         if let Err(error) = rawtonic_export::file_export::require_local_tiff(&source) {
             return Err(serde_json::json!({"source": photo, "error": error}));
         }
+        if let Some(error) = unread.get(&named_index) {
+            return Err(serde_json::json!({"source": photo, "error": error}));
+        }
         let library = library_of(&source);
         if let Some(resource) = recipe
             .as_ref()
@@ -1896,8 +1913,15 @@ fn export(args: ExportArgs) -> Result<()> {
         }
         // A render out of graphics memory (another program holding it) is
         // exported again after a wait, into the same file (app: the same).
-        let catalog = photo_metadata(photo, &source, &sidecar);
-        let capture = corrected_capture(&source);
+        let (catalog, capture) = match edits_read(&source, || {
+            (
+                photo_metadata(photo, &source, &sidecar),
+                corrected_capture(&source),
+            )
+        }) {
+            Ok(read) => read,
+            Err(error) => return Err(serde_json::json!({"source": photo, "error": error})),
+        };
         // A replacement renders only the photo it was planned for: a sync
         // tool that put another file at the photo's path since gets no
         // export over the first photo's file.
@@ -1914,6 +1938,12 @@ fn export(args: ExportArgs) -> Result<()> {
         let mut results = rawtonic_runtime::gpu_memory::retry_out_of_memory(
             &[()],
             |_| {
+                if let Some(error) = rawtonic_export::original::replaced_since(
+                    &source,
+                    seen.get(&source).copied().flatten(),
+                ) {
+                    return vec![((), Err(error))];
+                }
                 let result = exporter.export_written(&rawtonic_export::file_export::FileExport {
                     source: &source,
                     output,
@@ -2127,8 +2157,12 @@ fn proof_sheet(args: ProofSheetArgs) -> Result<()> {
     };
     let recipes: Vec<Option<serde_json::Value>> = photos
         .iter()
-        .map(|photo| Some(editor_recipe(&parse_virtual_path(photo).1)))
-        .collect();
+        .map(|photo| {
+            let (source, sidecar) = parse_virtual_path(photo);
+            editor_recipe(&source, &sidecar).map(Some)
+        })
+        .collect::<Result<_, _>>()
+        .map_err(anyhow::Error::msg)?;
     let exporter =
         rawtonic_export::file_export::FileExporter::new(&lensfun_folder(args.lensfun_db)?)
             .map_err(anyhow::Error::msg)?;
@@ -2151,7 +2185,13 @@ fn proof_sheet(args: ProofSheetArgs) -> Result<()> {
             captions.push(String::new());
             continue;
         }
-        let metadata = photo_metadata(photo, &source, &sidecar);
+        let (metadata, corrected) = edits_read(&source, || {
+            (
+                photo_metadata(photo, &source, &sidecar),
+                corrected_capture(&source),
+            )
+        })
+        .map_err(anyhow::Error::msg)?;
         let date = rawtonic_export::exif_processing::capture_date_with(&source, &|| None);
         let (sequence, last) = settings.filename_counter(index, total);
         let capture = rawtonic_ingest::naming_capture(&source, metadata.as_ref());
@@ -2187,7 +2227,7 @@ fn proof_sheet(args: ProofSheetArgs) -> Result<()> {
             settings: settings.clone(),
             base: rawtonic_engine::image_loader::BaseImageOptions::default(),
             catalog: metadata,
-            capture: corrected_capture(&source),
+            capture: corrected,
             source_generated: generated_provenance(&source),
             library: library.as_deref(),
             publish: rawtonic_export::output::Publish::New,
@@ -2304,7 +2344,10 @@ fn sidecar_path_of(path: &std::path::Path) -> PathBuf {
 /// A photo's recipe as the app's export reads it: the session database's
 /// editor state for a primary photo in a session, else its `.rrdata`
 /// sidecar (a virtual copy always reads its sidecar). Read-only.
-fn editor_recipe(sidecar: &std::path::Path) -> serde_json::Value {
+fn editor_recipe(
+    source: &std::path::Path,
+    sidecar: &std::path::Path,
+) -> Result<serde_json::Value, String> {
     use rawtonic_engine::image_processing::ImageMetadata;
     let from_session = || -> Option<serde_json::Value> {
         // Only a primary photo's recipe lives in the session: a virtual
@@ -2324,11 +2367,33 @@ fn editor_recipe(sidecar: &std::path::Path) -> serde_json::Value {
     if let Some(state) = from_session()
         && let Ok(meta) = serde_json::from_value::<ImageMetadata>(state)
     {
-        return meta.adjustments;
+        return Ok(meta.adjustments);
     }
-    rawtonic_export::sidecars::read_sidecar_file(sidecar, library_of(sidecar).as_deref())
-        .0
-        .adjustments
+    sidecar_recipe(source, sidecar, library_of(sidecar).as_deref())
+}
+/// The recipe in the `sidecar` of `source`; an error when it cannot be read,
+/// or went with the photo's drive: never "no edits".
+fn sidecar_recipe(
+    source: &std::path::Path,
+    sidecar: &std::path::Path,
+    library: Option<&std::path::Path>,
+) -> Result<serde_json::Value, String> {
+    let recipe = edits_read(source, || {
+        rawtonic_export::sidecars::read_sidecar_file(sidecar, library)
+            .0
+            .adjustments
+    })?;
+    rawtonic_export::original::missing(source).map_or(Ok(recipe), Err)
+}
+/// Runs `read`, which reads what the user saved for `source`; an error when
+/// a file of it was there but could not be read.
+fn edits_read<T>(source: &std::path::Path, read: impl FnOnce() -> T) -> Result<T, String> {
+    rawtonic_fs::source_reads::complete(read).map_err(|error| {
+        format!(
+            "{}: the saved edits cannot be read ({error})",
+            source.display()
+        )
+    })
 }
 /// The library (session or catalog) folder holding `path`, whose files a
 /// recipe of the photo names.

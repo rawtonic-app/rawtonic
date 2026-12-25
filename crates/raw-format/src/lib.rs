@@ -59,7 +59,7 @@ pub fn raster_evidence(path: &Path) -> RasterEvidence {
         return RasterEvidence::Unknown;
     }
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let Ok(file) = std::fs::File::open(path) else {
+        let Ok(file) = rawtonic_fs::source_reads::open(path) else {
             return RasterEvidence::Unknown;
         };
         // Read only directory data, without mapping a removable source.
@@ -245,7 +245,7 @@ fn classify_local(path: &Path) -> TiffKind {
     match RawSource::new_lazy(path) {
         Ok(source) => classify_source(&source),
         Err(_) => {
-            if std::fs::File::open(path)
+            if rawtonic_fs::source_reads::open(path)
                 .is_ok_and(|mut file| dng_sensor::read_dng_header(&mut file))
             {
                 TiffKind::Raw
@@ -267,7 +267,7 @@ pub fn classify_cached(path: &Path) -> TiffKind {
         LazyLock::new(|| Mutex::new(HashMap::new()));
     const CAPACITY: usize = 16_384;
 
-    let Ok(meta) = std::fs::metadata(path) else {
+    let Ok(meta) = rawtonic_fs::source_reads::metadata(path) else {
         return TiffKind::Raster;
     };
     // Listing a folder must leave evicted files offline. Do not cache
@@ -282,8 +282,11 @@ pub fn classify_cached(path: &Path) -> TiffKind {
     {
         return kind;
     }
+    let failures = rawtonic_fs::source_reads::failures();
     let kind = classify_local(path);
-    if let Ok(mut cache) = CACHE.lock() {
+    if rawtonic_fs::source_reads::failures() == failures
+        && let Ok(mut cache) = CACHE.lock()
+    {
         if cache.len() >= CAPACITY {
             cache.clear();
         }

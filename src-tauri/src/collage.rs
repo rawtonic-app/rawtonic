@@ -11,6 +11,7 @@ use rawtonic_export::export_processing::{
     ExportSettings, RenderEnv, encode_with_metadata, parse_hex_color, prepare_export_source,
     process_image_for_export,
 };
+use rawtonic_export::original::Original;
 use serde::Deserialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -131,33 +132,39 @@ fn render_and_write(spec: &CollageSpec, app_handle: &tauri::AppHandle) -> Result
         rawtonic_export::file_export::require_local_tiff(&source_path)?;
         let source = source_path.to_string_lossy().to_string();
         let is_raw = is_raw_file(&source);
+        let original = Arc::new(Original::begin(&source_path)?);
         let mut adjustments = cell.adjustments.clone();
         // A written image: never with a lens correction that could not be
         // resolved (as the single-photo export).
-        let normalized = rawtonic_export::normalize::normalize(
-            &mut adjustments,
-            &rawtonic_export::normalize::RecipeSource::file(&source_path),
-            rawtonic_export::normalize::Bitmaps::Queued(&develop.patch_cache),
-            rawtonic_export::normalize::Defaults::Render,
-        );
+        let normalized = original.read(|| {
+            rawtonic_export::normalize::normalize(
+                &mut adjustments,
+                &rawtonic_export::normalize::RecipeSource::file(&source_path),
+                rawtonic_export::normalize::Bitmaps::Queued(&develop.patch_cache),
+                rawtonic_export::normalize::Defaults::Render,
+            )
+        })?;
         let versions = normalized.file_versions();
         normalized.lens?;
         generated |= rawtonic_engine::image_loader::has_generated_areas(&adjustments)
             || crate::session_bridge::generated_provenance(&source_path);
-        let (pristine, measures) = crate::export_processing::load_export_base_image(
-            &app_handle.state::<crate::state::ai::AiState>(),
-            &source,
-            is_raw,
-            &adjustments,
-            &settings,
-            None,
-            // A collage reserves no memory: its decode holds AI Denoise's
-            // first run if the network runs.
-            crate::export_processing::DenoiseAdmission::Standard {
-                first_run_counted: false,
-            },
-        )
-        .map_err(|e| format!("Failed to load {}: {e}", source))?;
+        let (pristine, measures) = original
+            .read(|| {
+                crate::export_processing::load_export_base_image(
+                    &app_handle.state::<crate::state::ai::AiState>(),
+                    &source,
+                    is_raw,
+                    &adjustments,
+                    &settings,
+                    None,
+                    // A collage reserves no memory: its decode holds AI
+                    // Denoise's first run if the network runs.
+                    crate::export_processing::DenoiseAdmission::Standard {
+                        first_run_counted: false,
+                    },
+                )
+            })?
+            .map_err(|e| format!("Failed to load {}: {e}", source))?;
         // Selections of a never-opened photo, as its own export computes
         // them (the collage keeps no recipe of its cells).
         let pristine = Arc::new(pristine);
@@ -186,7 +193,8 @@ fn render_and_write(spec: &CollageSpec, app_handle: &tauri::AppHandle) -> Result
             |context| {
                 let export_source =
                     prepare_export_source(&source, Arc::clone(&pristine), measures, &adjustments)?
-                        .in_library(crate::photo_library::library_of_str(&source));
+                        .in_library(crate::photo_library::library_of_str(&source))
+                        .of_original(Arc::clone(&original));
                 let env = RenderEnv {
                     context,
                     processor: &gpu.processor,

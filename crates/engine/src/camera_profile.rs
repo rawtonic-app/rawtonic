@@ -709,6 +709,7 @@ pub fn image_colour(
     if let Some(found) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
         return found.clone();
     }
+    let failures = rawtonic_fs::source_reads::failures();
     // One whole read for the colour and the camera (`with_source_kept`).
     let colour = crate::capture_info::with_source_kept(image_path, || {
         crate::capture_info::read_for_metadata(image_path)
@@ -721,6 +722,10 @@ pub fn image_colour(
                 colour
             })
     });
+    // A file that could not be read now is read again.
+    if rawtonic_fs::source_reads::failures() != failures {
+        return colour;
+    }
     cache
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -928,9 +933,17 @@ fn prepare(
     {
         return found.clone();
     }
-    let profile = std::fs::read(profile_path)
-        .map_err(|e| e.to_string())
-        .and_then(|bytes| parse(&bytes));
+    let profile = match rawtonic_fs::source_reads::read(profile_path) {
+        Ok(bytes) => parse(&bytes),
+        Err(error) => {
+            // Not kept: a file that could not be read now is read again.
+            log::warn!(
+                "Camera profile {} not applied to {image_path}: {error}",
+                profile_path.display()
+            );
+            return None;
+        }
+    };
     let result = match profile {
         Ok(profile) => {
             let image = image(&profile)?;
@@ -1084,7 +1097,7 @@ pub fn recipe_kelvin_matrices(
         return None;
     }
     let name = recipe.camera_profile.as_deref().filter(|n| !n.is_empty())?;
-    let profile = parse(&std::fs::read(resolve(name, library)?).ok()?).ok()?;
+    let profile = parse(&rawtonic_fs::source_reads::read(&resolve(name, library)?).ok()?).ok()?;
     kelvin_matrices(&profile)
 }
 

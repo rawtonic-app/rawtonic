@@ -3,7 +3,6 @@
 //! as JSON or none. It reads no editor sidecars; kept metadata and the
 //! capture date come from the source file, catalog metadata from the caller.
 
-use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -16,6 +15,7 @@ use crate::export_processing::{
     set_capture_file_times,
 };
 use crate::gpu_processing::{GpuContext, GpuImageCache, GpuProcessorSlot, RenderOutputPrecision};
+use crate::original::Original;
 use crate::render_inputs::RenderInputs;
 use rawtonic_engine::ai_selections::{SelectionDetector, detect_missing};
 use rawtonic_engine::file_io::read_file_mapped;
@@ -25,6 +25,7 @@ use rawtonic_engine::image_loader::{
 };
 use rawtonic_engine::output_color_space::OutputColorSpace;
 use rawtonic_engine::recipe_versions::RecipeVersions;
+use rawtonic_fs::source_reads;
 use rawtonic_rawdecode::mosaic_denoise::MosaicDenoiser;
 
 /// TIFF recipe defaults depend on the file contents. An evicted TIFF must
@@ -91,6 +92,9 @@ pub fn sidecar_capture(source: &Path) -> Option<crate::exif_processing::CaptureF
 /// The EXIF maps of the `.rrdata` beside `source` (its older copy of the
 /// read map, its own overrides) and the file's own EXIF; None without
 /// either in the sidecar, or an unreadable file.
+///
+/// A sidecar or photo that cannot be read is noted (`source_reads`): the
+/// export fails rather than losing the user's changes.
 fn sidecar_exif_maps(
     source: &Path,
 ) -> Option<(
@@ -103,7 +107,7 @@ fn sidecar_exif_maps(
     if state.exif.is_none() && state.exif_overrides.is_none() {
         return None;
     }
-    let bytes = fs::read(source).ok()?;
+    let bytes = source_reads::read(source).ok()?;
     let own = read_exif_data_from_bytes(&source.to_string_lossy(), &bytes);
     Some((state, own))
 }
@@ -222,29 +226,31 @@ impl FileExporter {
 
     /// `job`'s source decoded and prepared for its render, with its recipe
     /// normalized: what [`Self::export`] and [`Self::render_reference`] render.
-    fn develop(&self, job: &FileExport) -> Result<Developed, String> {
-        require_local_tiff(job.source)?;
+    fn develop(&self, job: &FileExport, original: &Arc<Original>) -> Result<Developed, String> {
         let source_path_str = job.source.to_string_lossy().to_string();
 
         let mut js_adjustments = job.recipe.clone().unwrap_or(Value::Null);
-        let normalized = crate::normalize::normalize(
-            &mut js_adjustments,
-            &crate::normalize::RecipeSource::file(job.source),
-            crate::normalize::Bitmaps::Own,
-            crate::normalize::Defaults::Render,
-        );
+        let normalized = original.read(|| {
+            crate::normalize::normalize(
+                &mut js_adjustments,
+                &crate::normalize::RecipeSource::file(job.source),
+                crate::normalize::Bitmaps::Own,
+                crate::normalize::Defaults::Render,
+            )
+        })?;
         let versions = normalized.file_versions();
         normalized.lens?;
         let is_raw = is_raw_file(&source_path_str);
 
         // The recipe's colour noise filter decides the decode-time chroma
         // clean-up (skipped for the multi-scale filter).
-        let mut base = job
-            .base
-            .clone()
-            .for_recipe(&js_adjustments, &source_path_str);
+        let mut base = original.read(|| {
+            job.base
+                .clone()
+                .for_recipe(&js_adjustments, &source_path_str)
+        })?;
         if let Some(ai) = ai_denoise_settings(&js_adjustments).filter(|_| is_raw) {
-            let sensor = ai.sensor_for_source(job.source);
+            let sensor = original.read(|| ai.sensor_for_source(job.source))?;
             base.mosaic_denoise = Some(
                 ai.mosaic_denoise_for(sensor, |model| self.mosaic_denoisers[model].clone())
                     .ok_or_else(|| {
@@ -262,7 +268,7 @@ impl FileExporter {
                 ai_denoise_settings(&js_adjustments).filter(|_| is_raw),
             );
         }
-        let (pristine_source, measures) =
+        let (pristine_source, measures) = original.read(|| {
             rawtonic_engine::image_loader::require_raw_development(&source_path_str, || {
                 match read_file_mapped(job.source) {
                     Ok(mmap) => {
@@ -270,12 +276,15 @@ impl FileExporter {
                             .map_err(|e| format!("Failed to load from mmap: {e}"))
                     }
                     Err(_) => {
-                        let bytes = fs::read(&source_path_str).map_err(|e| e.to_string())?;
+                        let bytes = source_reads::read(job.source).map_err(|e| e.to_string())?;
                         load_base_image_measured(&bytes, &source_path_str, false, &base, None)
                             .map_err(|e| format!("Failed to load from bytes: {e}"))
                     }
                 }
-            })?;
+            })
+        })??;
+        #[cfg(test)]
+        crate::original::points::reach(crate::original::points::Point::Decoded);
         let pristine_source = Arc::new(pristine_source);
         // As the editor computes them when the photo opens (nothing is
         // written back: the CLI never changes a recipe).
@@ -289,7 +298,8 @@ impl FileExporter {
         .map_err(|e| format!("{}: not exported, {e}", job.source.display()))?;
         let source =
             prepare_export_source(&source_path_str, pristine_source, measures, &js_adjustments)?
-                .in_library(job.library.map(Path::to_path_buf));
+                .in_library(job.library.map(Path::to_path_buf))
+                .of_original(Arc::clone(original));
         if let Some(inputs) = &self.render_inputs {
             inputs.source(&source);
         }
@@ -330,7 +340,8 @@ impl FileExporter {
     /// benchmark-results/tpx7-2026-11-17/REPORT.md). Equals a 16-bit sRGB
     /// TIFF export of `job` without output steps (`crates/cli/tests/reference_render.rs`).
     pub fn render_reference(&self, job: &FileExport) -> Result<image::DynamicImage, String> {
-        let developed = self.develop(job)?;
+        require_local_tiff(job.source)?;
+        let developed = self.develop(job, &Arc::new(Original::begin(job.source)?))?;
         self.with_env(|env| {
             process_image_for_export_pipeline(
                 &developed.path,
@@ -361,9 +372,18 @@ impl FileExporter {
         // extraction reads the whole source file (123 MB for an uncompressed
         // 60 MP RAW), which beside the render raised the export's peak
         // (notes: benchmark-results/mem14-2026-11-17).
-        let exif = source_exif(job.source, job.capture.as_ref());
+        require_local_tiff(job.source)?;
+        let original = Arc::new(Original::begin(job.source)?);
+        let exif = original.read(|| source_exif(job.source, job.capture.as_ref()))?;
         let exif_sidecar = || exif.clone();
-        let developed = self.develop(job)?;
+        // For the file's times once it is published: read before, so an
+        // original gone by then changes nothing any more.
+        let captured = job
+            .settings
+            .preserve_timestamps
+            .then(|| original.read(|| capture_date_with(job.source, &exif_sidecar)))
+            .transpose()?;
+        let developed = self.develop(job, &original)?;
         let source_path_str = developed.path.as_str();
         let catalog = || job.catalog.clone();
         let written = std::sync::Mutex::new(None);
@@ -395,12 +415,13 @@ impl FileExporter {
                     enlarger: self.enlarger.as_deref(),
                     provenance: self.provenance.as_deref(),
                     source_generated: job.source_generated,
+                    original: Some(&original),
                 },
                 &|| Ok(()),
             )
         })?;
-        if job.settings.preserve_timestamps {
-            set_capture_file_times(job.output, capture_date_with(job.source, &exif_sidecar));
+        if let Some(captured) = captured {
+            set_capture_file_times(job.output, captured);
         }
         written
             .into_inner()
@@ -413,6 +434,7 @@ impl FileExporter {
 mod tests {
     use super::*;
     use little_exif::{exif_tag::ExifTag, metadata::Metadata};
+    use std::fs;
 
     #[test]
     fn the_cli_export_reads_a_corrected_capture_time_like_the_app() {

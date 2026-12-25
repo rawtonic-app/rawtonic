@@ -14,6 +14,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
+use rawtonic_fs::source_reads;
 use rawtonic_recipe::geometry;
 use serde_json::Value;
 
@@ -41,7 +42,8 @@ pub fn crops_from_raw_file(path: &str) -> Vec<Option<CameraCrop>> {
     // Mapped without read-ahead: the crop tags are a few kilobytes, and
     // `RawSource::new` would read the whole file (on a share, every byte).
     cached(path, stamp(path), || {
-        rawler::rawsource::RawSource::new_lazy(std::path::Path::new(path)).ok()
+        let path = std::path::Path::new(path);
+        source_reads::mapped(path, rawler::rawsource::RawSource::new_lazy(path)).ok()
     })
 }
 
@@ -50,7 +52,7 @@ pub type FileStamp = (u64, std::time::SystemTime);
 
 /// The [`FileStamp`] of the file at `path` now.
 pub fn stamp(path: &str) -> Option<FileStamp> {
-    std::fs::metadata(path)
+    source_reads::metadata(std::path::Path::new(path))
         .ok()
         .and_then(|m| Some((m.len(), m.modified().ok()?)))
 }

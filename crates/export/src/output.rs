@@ -5,6 +5,8 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+use crate::original::Original;
+
 /// The folder a file at `path` is created in (`.` for a bare file name).
 pub fn output_folder(path: &Path) -> Option<&Path> {
     path.parent().map(|parent| {
@@ -32,6 +34,16 @@ pub fn write_new_output_with(
     path: &Path,
     fill: impl FnOnce(&mut fs::File) -> io::Result<()>,
 ) -> io::Result<()> {
+    write_new_output_while(path, fill, &|| Ok(()))
+}
+
+/// [`write_new_output_with`], published only when `still` agrees right
+/// before.
+fn write_new_output_while(
+    path: &Path,
+    fill: impl FnOnce(&mut fs::File) -> io::Result<()>,
+    still: &dyn Fn() -> io::Result<()>,
+) -> io::Result<()> {
     let parent = output_folder(path).ok_or_else(|| io::Error::other("Missing output folder"))?;
     let prefix = rawtonic_fs::temp::prefix_for(path);
     let mut builder = tempfile::Builder::new();
@@ -44,6 +56,7 @@ pub fn write_new_output_with(
     let mut temp = builder.tempfile_in(parent)?;
     fill(temp.as_file_mut())?;
     temp.as_file().sync_all()?;
+    still()?;
     rawtonic_fs::no_clobber::persist(temp, path)?;
     rawtonic_fs::sync_dir(parent)?;
     Ok(())
@@ -56,14 +69,16 @@ pub fn write_new_output_with(
 /// attempt (after that check, however long it took), not have become a
 /// photo since it was planned (`is_original`, the rule planning used:
 /// edited with a sidecar or added to a library while the export rendered);
-/// otherwise, or when `fill` fails, nothing changes at `path` and the
-/// temporary file is gone.
+/// otherwise, when `fill` fails or `still` (asked right before each rename
+/// attempt too) does not agree, nothing changes at `path` and the temporary
+/// file is gone.
 pub fn replace_previous_output_with(
     path: &Path,
     previous: &crate::existing_files::Recorded,
     source: &str,
     is_original: &dyn Fn(&Path) -> bool,
     fill: impl FnOnce(&mut fs::File) -> io::Result<()>,
+    still: &dyn Fn() -> io::Result<()>,
 ) -> io::Result<()> {
     let parent = output_folder(path).ok_or_else(|| io::Error::other("Missing output folder"))?;
     let mut temp = tempfile::Builder::new()
@@ -83,7 +98,7 @@ pub fn replace_previous_output_with(
                     path.display()
                 );
             }
-            Ok(())
+            Ok(still()?)
         },
     )
     .map_err(io::Error::other)
@@ -93,15 +108,16 @@ pub fn replace_previous_output_with(
 /// save panel's Replace; `confirmed` the file as it was then) with the content
 /// `fill` writes into a synced temporary file beside it, in one atomic
 /// rename (`rawtonic_fs::replace_confirmed`). A `protected` path (a photo,
-/// its sidecar), a file changed since it was confirmed, a failing `fill`
-/// or an export `cancelled` before the swap leave `path` as it was,
-/// without a temporary file.
+/// its sidecar), a file changed since it was confirmed, a failing `fill`,
+/// an export `cancelled` before the swap or `still` not agreeing leave
+/// `path` as it was, without a temporary file.
 pub fn replace_confirmed_output_with(
     path: &Path,
     confirmed: &rawtonic_fs::ConfirmedFile,
     protected: &dyn Fn(&Path) -> bool,
     cancelled: &dyn Fn() -> bool,
     fill: impl FnOnce(&mut fs::File) -> io::Result<()>,
+    still: &dyn Fn() -> io::Result<()>,
 ) -> io::Result<()> {
     let parent = output_folder(path).ok_or_else(|| io::Error::other("Missing output folder"))?;
     if path.symlink_metadata().is_ok() && protected(path) {
@@ -117,7 +133,8 @@ pub fn replace_confirmed_output_with(
         .tempfile_in(parent)?;
     fill(temp.as_file_mut())?;
     temp.as_file().sync_all()?;
-    rawtonic_fs::replace_confirmed(temp, path, confirmed, protected, cancelled)
+    let stopped = || cancelled() || still().is_err();
+    rawtonic_fs::replace_confirmed(temp, path, confirmed, protected, &stopped)
         .map_err(io::Error::other)
 }
 
@@ -172,6 +189,26 @@ impl Publish<'_> {
         path: &Path,
         fill: impl FnOnce(&mut fs::File) -> io::Result<()>,
     ) -> io::Result<Written> {
+        self.write_while(path, fill, &|| Ok(()))
+    }
+
+    /// [`Self::write_with`] of a file made from `original`: published only
+    /// when that is still the same file right before.
+    pub fn write_of(
+        self,
+        path: &Path,
+        original: Option<&Original>,
+        fill: impl FnOnce(&mut fs::File) -> io::Result<()>,
+    ) -> Result<Written, String> {
+        while_original(path, original, |still| self.write_while(path, fill, still))
+    }
+
+    fn write_while(
+        self,
+        path: &Path,
+        fill: impl FnOnce(&mut fs::File) -> io::Result<()>,
+        still: &dyn Fn() -> io::Result<()>,
+    ) -> io::Result<Written> {
         let mut written = None;
         let fill = |file: &mut fs::File| {
             fill(file)?;
@@ -179,17 +216,17 @@ impl Publish<'_> {
             Ok(())
         };
         match self {
-            Publish::New => write_new_output_with(path, fill)?,
+            Publish::New => write_new_output_while(path, fill, still)?,
             Publish::Replace {
                 previous,
                 source,
                 is_original,
-            } => replace_previous_output_with(path, previous, source, is_original, fill)?,
+            } => replace_previous_output_with(path, previous, source, is_original, fill, still)?,
             Publish::Confirmed {
                 confirmed,
                 protected,
                 cancelled,
-            } => replace_confirmed_output_with(path, confirmed, protected, cancelled, fill)?,
+            } => replace_confirmed_output_with(path, confirmed, protected, cancelled, fill, still)?,
         }
         written.ok_or_else(|| io::Error::other("Nothing was written"))
     }
@@ -200,11 +237,33 @@ impl Publish<'_> {
         path: &Path,
         encoded: crate::export_processing::EncodedExport,
     ) -> Result<Written, String> {
-        self.write_with(path, |file| {
+        self.write_of(path, encoded.original(), |file| {
             encoded.write_to(file).map_err(io::Error::other)
         })
-        .map_err(|e| format!("Failed to write file to '{}': {}", path.display(), e))
     }
+}
+
+/// Runs `write` with the check it makes right before it publishes: that
+/// `original` is still the file the export was made from. Its error says
+/// what happened to the original, not that the file could not be written.
+fn while_original<T>(
+    path: &Path,
+    original: Option<&Original>,
+    write: impl FnOnce(&dyn Fn() -> io::Result<()>) -> io::Result<T>,
+) -> Result<T, String> {
+    let lost = std::cell::RefCell::new(None);
+    let still = || match original.map_or(Ok(()), Original::check) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            *lost.borrow_mut() = Some(error.clone());
+            Err(io::Error::other(error))
+        }
+    };
+    let written = write(&still);
+    written.map_err(|e| {
+        lost.take()
+            .unwrap_or_else(|| format!("Failed to write file to '{}': {}", path.display(), e))
+    })
 }
 
 /// Writes an export file to a new file at `path` (never over an existing
@@ -213,10 +272,13 @@ pub fn write_new_export(
     path: &Path,
     encoded: crate::export_processing::EncodedExport,
 ) -> Result<(), String> {
-    write_new_output_with(path, |file| {
-        encoded.write_to(file).map_err(io::Error::other)
+    while_original(path, encoded.original(), |still| {
+        write_new_output_while(
+            path,
+            |file| encoded.write_to(file).map_err(io::Error::other),
+            still,
+        )
     })
-    .map_err(|e| format!("Failed to write file to '{}': {}", path.display(), e))
 }
 
 #[cfg(test)]

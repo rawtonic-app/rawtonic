@@ -12,6 +12,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
+use rawtonic_fs::source_reads;
 use serde_json::Value;
 
 pub use rawtonic_rawdecode::source_frame::VERSION;
@@ -70,7 +71,8 @@ pub fn frames(path: &str) -> Option<Vec<u32>> {
     type Cache = Mutex<HashMap<String, (u64, std::time::SystemTime, Vec<u32>)>>;
     static CACHE: OnceLock<Cache> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
-    let stamp = std::fs::metadata(path)
+    let file = std::path::Path::new(path);
+    let stamp = source_reads::metadata(file)
         .ok()
         .and_then(|m| Some((m.len(), m.modified().ok()?)));
     if let Some((len, modified)) = stamp {
@@ -86,9 +88,10 @@ pub fn frames(path: &str) -> Option<Vec<u32>> {
         }
         // Mapped without read-ahead: only the metadata is read (dummy
         // decodes), and `RawSource::new` would read the whole file.
-        if let Some(found) = rawler::rawsource::RawSource::new_lazy(std::path::Path::new(path))
-            .ok()
-            .and_then(|source| rawtonic_rawdecode::source_frame::effective_versions(&source))
+        if let Some(found) =
+            source_reads::mapped(file, rawler::rawsource::RawSource::new_lazy(file))
+                .ok()
+                .and_then(|source| rawtonic_rawdecode::source_frame::effective_versions(&source))
         {
             cache
                 .lock()

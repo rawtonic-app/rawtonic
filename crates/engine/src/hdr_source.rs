@@ -19,7 +19,7 @@
 //! read (none of the measured files carries it); a PQ file brighter than
 //! 1000 cd/m² clips above it.
 
-use rawtonic_fs::FileStamp;
+use rawtonic_fs::{FileStamp, source_reads};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
@@ -151,13 +151,17 @@ pub fn headroom(path: &str) -> Option<f32> {
     if path.is_empty() || !may_be_hdr_file(path) {
         return None;
     }
-    let stamp = FileStamp::read(Path::new(path)).ok()?;
+    let stamp = source_reads::note(Path::new(path), FileStamp::read(Path::new(path))).ok()?;
     if let Some((cached, value)) = cache().lock().unwrap_or_else(|e| e.into_inner()).get(path)
         && *cached == stamp
     {
         return *value;
     }
+    let failures = source_reads::failures();
     let value = read_headroom(Path::new(path));
+    if source_reads::failures() != failures {
+        return value;
+    }
     cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -168,7 +172,7 @@ pub fn headroom(path: &str) -> Option<f32> {
 fn read_headroom(path: &Path) -> Option<f32> {
     use std::io::Read;
     let mut prefix = Vec::new();
-    std::fs::File::open(path)
+    source_reads::open(path)
         .ok()?
         .take(PREFIX)
         .read_to_end(&mut prefix)
@@ -177,7 +181,7 @@ fn read_headroom(path: &Path) -> Option<f32> {
         return headroom_of_bytes(&prefix);
     }
     // The colour lies beyond the prefix (or the file has none): the whole file.
-    headroom_of_bytes(&std::fs::read(path).ok()?)
+    headroom_of_bytes(&source_reads::read(path).ok()?)
 }
 
 #[cfg(test)]

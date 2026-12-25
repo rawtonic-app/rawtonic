@@ -10,6 +10,9 @@ pub mod existing_files;
 pub mod export_processing;
 pub mod file_export;
 pub mod normalize;
+pub mod original;
+#[cfg(test)]
+mod original_tests;
 pub mod output;
 pub mod output_sharpening;
 pub mod proof_sheet;

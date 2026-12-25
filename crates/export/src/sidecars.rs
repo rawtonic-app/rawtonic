@@ -283,7 +283,8 @@ pub fn forget_kept_sidecar(path: &Path) {
     });
 }
 
-/// A `.rrdata` sidecar's metadata (defaults when it is missing or not JSON;
+/// A `.rrdata` sidecar's metadata (defaults when it is missing or not JSON,
+/// the latter noted as a failed read, `rawtonic_fs::source_reads`;
 /// a field of another type or a missing one alone takes its default,
 /// `metadata_fields`) and whether over-long EXIF values were shortened,
 /// which the app writes back. `library`: the library folder the photo
@@ -320,11 +321,17 @@ fn read_sidecar_parsed(
     library: Option<&Path>,
 ) -> (ImageMetadata, bool, SidecarText) {
     let text = read_text(sidecar_path);
+    if let Err(kind) = &text {
+        let _ = rawtonic_fs::source_reads::note::<()>(sidecar_path, Err((*kind).into()));
+    }
     let Ok(Some(content)) = &text else {
         return (ImageMetadata::default(), false, text);
     };
 
-    let mut value = serde_json::from_str::<serde_json::Value>(content).unwrap_or_default();
+    // A damaged sidecar (cut short by a sync) holds edits nobody can read:
+    // for an export that is an error, not "no edits".
+    let parsed = serde_json::from_str::<serde_json::Value>(content).map_err(io::Error::from);
+    let mut value = rawtonic_fs::source_reads::note(sidecar_path, parsed).unwrap_or_default();
     if let Some(root) = library {
         rawtonic_metadata::resources::visit_sidecar_recipes(&mut value, |recipe| {
             rawtonic_metadata::resources::resolve(recipe, root);
@@ -469,6 +476,20 @@ pub fn export_stem(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_damaged_sidecar_is_a_failed_read_and_a_missing_one_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let sidecar = dir.path().join("a.raf.rrdata");
+        let read = || {
+            rawtonic_fs::source_reads::complete(|| read_sidecar_file(&sidecar, None).0.adjustments)
+        };
+        assert_eq!(read(), Ok(Default::default()));
+        std::fs::write(&sidecar, r#"{"adjustments": {"exposure": 1.5}}"#).unwrap();
+        assert_eq!(read().unwrap()["exposure"], 1.5);
+        std::fs::write(&sidecar, r#"{"adjustments": {"expos"#).unwrap();
+        assert!(read().is_err());
+    }
 
     #[test]
     fn virtual_copies_are_found_next_to_their_source() {

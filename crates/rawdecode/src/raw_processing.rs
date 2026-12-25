@@ -1137,7 +1137,7 @@ pub fn sensor_kind_at(path: &std::path::Path) -> SensorKind {
     }
     match RawSource::new_lazy(path) {
         Ok(source) => sensor_kind(&source),
-        Err(_) => std::fs::File::open(path)
+        Err(_) => rawtonic_fs::source_reads::open(path)
             .ok()
             .and_then(|mut file| sensor_kind_read(&mut file, path))
             .unwrap_or(SensorKind::Unknown),
