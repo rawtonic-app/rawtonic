@@ -733,6 +733,14 @@ mod tests {
         assert_eq!(recipe["toneVersion"], json!(17));
         assert_eq!(recipe["developDefaults"], json!(["global", "camera"]));
         assert_eq!(recipe["renderVersion"], before["renderVersion"]);
+        // The user's own luminance noise reduction wins over the new edit's.
+        let mut recipe = before.clone();
+        let global = d.global.as_mut().unwrap();
+        global
+            .settings
+            .insert("lumaNoiseReduction".into(), json!(15));
+        apply_with(&d, &mut recipe, true, || Some(z9(None)));
+        assert_eq!(recipe["lumaNoiseReduction"], json!(15));
     }
 
     #[test]

@@ -1597,8 +1597,8 @@ type StoredSubMask = Stored<SubMask, 'visible' | 'mode' | 'invert' | 'opacity'>;
 
 /**
  * Import defaults for RAW files: Lightroom's capture sharpening and colour
- * noise reduction, plus a light luminance noise reduction (notes: reference/detail.md). The backend applies the same
- * values to RAW recipes without them (`RAW_DEFAULT_*` in image_processing.rs).
+ * noise reduction, plus a light luminance noise reduction (notes: reference/detail.md). The backend starts new
+ * edits with the same values (`NEW_RAW_EDIT_LUMA_NOISE_REDUCTION`, `RAW_DEFAULT_*` in crates/recipe/src/detail.rs).
  */
 export const RAW_DETAIL_DEFAULTS = {
   sharpness: 40,
@@ -1607,6 +1607,19 @@ export const RAW_DETAIL_DEFAULTS = {
   // default noise (their pipelines are cleaner before any slider).
   lumaNoiseReduction: 15
 } as const;
+
+/** The luminance noise reduction a saved RAW recipe without the key renders
+ * with (`RAW_DEFAULT_LUMA_NOISE_REDUCTION` in crates/recipe/src/detail.rs):
+ * new edits state theirs (`RAW_DETAIL_DEFAULTS`), older ones keep this. */
+export const KEYLESS_RAW_LUMA_NOISE_REDUCTION = 15;
+
+/** The luminance noise reduction a saved recipe renders with: its own, a new
+ * recipe's (`isNewRecipe`) a new edit's, else the one pinned for it. */
+const loadedLumaNoiseReduction = (loaded: Partial<Adjustments>, isRaw: boolean): number => {
+  if (loaded.lumaNoiseReduction !== undefined && loaded.lumaNoiseReduction !== null) return loaded.lumaNoiseReduction;
+  if (!isRaw) return INITIAL_ADJUSTMENTS.lumaNoiseReduction;
+  return isNewRecipe(loaded) ? RAW_DETAIL_DEFAULTS.lumaNoiseReduction : KEYLESS_RAW_LUMA_NOISE_REDUCTION;
+};
 
 /** The colour noise reduction new edits start with (notes: reference/detail.md,
  * reference/color-noise-reference.md). */
@@ -2398,8 +2411,7 @@ const loadedLumaNoiseVersion = (loaded: Partial<Adjustments>, isRaw: boolean): n
     return loaded.lumaNoiseVersion;
   }
   if (isNewRecipe(loaded)) return LUMA_NOISE_VERSION;
-  // RAW recipes without an amount reduce at the RAW default (15).
-  const amount = loaded.lumaNoiseReduction ?? (isRaw ? RAW_DETAIL_DEFAULTS.lumaNoiseReduction : 0);
+  const amount = loadedLumaNoiseReduction(loaded, isRaw);
   const layerReduces = (loaded.masks ?? []).some(
     (mask) => ((mask?.adjustments?.lumaNoiseReduction as number | undefined) ?? 0) !== 0
   );
@@ -2995,6 +3007,7 @@ export const normalizeLoadedAdjustments = (loadedAdjustments: Adjustments, isRaw
       // A saved recipe's own grain; without the key 1 where it has grain, else
       // the newest (a new edit's, as `initialAdjustmentsFor`).
       grainVersion: loadedAdjustments.grainVersion ?? ((loadedAdjustments.grainAmount ?? 0) > 0 ? 1 : GRAIN_VERSION),
+      lumaNoiseReduction: loadedLumaNoiseReduction(loadedAdjustments, isRaw),
       lumaNoiseVersion: loadedLumaNoiseVersion(loadedAdjustments, isRaw),
       aiDenoiseVersion: loadedAiDenoiseVersion(loadedAdjustments, isRaw),
       // Saved recipes keep rendering as they were made: no pass unless they

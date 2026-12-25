@@ -5,6 +5,7 @@ use glam::{Mat3, Vec2, Vec3};
 use image::{DynamicImage, GenericImageView, Rgb32FImage};
 use imageproc::geometric_transformations::Projection;
 use nalgebra::{Matrix3 as NaMatrix3, Vector3 as NaVector3};
+use rawtonic_recipe::detail;
 use rawtonic_recipe::effects;
 use rawtonic_recipe::geometry;
 use rawtonic_recipe::masks;
@@ -5988,8 +5989,9 @@ pub fn is_image_edited(
     // stamped with the current versions (a Develop Reset saves one: the
     // initial settings of a new edit) is as unedited as the `{}` a Library
     // Reset saves, not edited for rendering with other versions than a
-    // recipe without them (`{}` reads as version 1).
-    let defaults = serde_json::Value::Object(
+    // recipe without them (`{}` reads as version 1). A RAW recipe that names
+    // its luminance noise reduction is compared to a new edit's.
+    let mut defaults = serde_json::Value::Object(
         adj.as_object()
             .into_iter()
             .flatten()
@@ -5997,6 +5999,10 @@ pub fn is_image_edited(
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect(),
     );
+    let luma_noise = detail::LUMA_NOISE_REDUCTION.name();
+    if is_raw && adj.get(luma_noise).is_some_and(|v| !v.is_null()) {
+        defaults[luma_noise] = serde_json::json!(detail::NEW_RAW_EDIT_LUMA_NOISE_REDUCTION);
+    }
 
     let mut geo = get_geometry_params_from_json(adj);
     // The automatic lateral CA those versions switch on is a default, not an edit.
@@ -7160,7 +7166,9 @@ pub fn apply_render_default(adjustments: &mut serde_json::Value) {
 /// (`recipe_versions::PHOTO_VERSION_KEYS`; a Reset's frame stays,
 /// `apply_render_default`), the camera's lens versions included: they decide
 /// which reading of its data a recipe without a lens mode gets
-/// (`embedded_lens::never_edited_versions`). A batch edit of a never-opened
+/// (`embedded_lens::never_edited_versions`), and a RAW's luminance noise
+/// reduction (`detail::NEW_RAW_EDIT_LUMA_NOISE_REDUCTION`): a saved recipe
+/// without it keeps `RAW_DEFAULT_LUMA_NOISE_REDUCTION`. A batch edit of a never-opened
 /// photo starts from it, so its first save is the edit opening it first
 /// would make and a later version leaves it as it is; a saved recipe keeps
 /// its own versions.
@@ -7173,6 +7181,12 @@ pub fn start_new_edit(adjustments: &mut serde_json::Value, is_raw: bool) {
         for entry in crate::recipe_versions::new_edit_versions(is_raw) {
             map.entry(entry.key)
                 .or_insert(serde_json::json!(entry.current));
+        }
+        if is_raw {
+            map.insert(
+                detail::LUMA_NOISE_REDUCTION.name().to_string(),
+                serde_json::json!(detail::NEW_RAW_EDIT_LUMA_NOISE_REDUCTION),
+            );
         }
     }
 }
@@ -12590,6 +12604,38 @@ mod signed_downscale_tests {
 }
 
 #[cfg(test)]
+mod keyless_luma_noise_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// A saved RAW recipe without `lumaNoiseReduction` (a batch edit of a
+    /// never-opened photo from before new edits named it, an import, a
+    /// sidecar of another program, the CLI's partial recipe) renders with 15
+    /// whatever a new edit starts with, and nothing writes one into it.
+    #[test]
+    fn a_saved_recipe_without_the_amount_renders_with_15() {
+        let amount = |recipe: &serde_json::Value, is_raw| {
+            let uniforms = get_all_adjustments_from_json(recipe, is_raw, None).uniforms;
+            uniforms.global.luma_noise_reduction * SCALES.luma_noise_reduction
+        };
+        for saved in [
+            json!({"exposure": 0.5}),
+            json!({"renderVersion": RENDER_VERSION, "lumaNoiseVersion": LUMA_NOISE_VERSION}),
+        ] {
+            let mut recipe = saved.clone();
+            start_new_edit(&mut recipe, true);
+            assert_eq!(recipe, saved, "a saved recipe is left as it is");
+            assert!((amount(&recipe, true) - 15.0).abs() < 1e-4, "{recipe}");
+            assert_eq!(amount(&recipe, false), 0.0);
+        }
+        let mut new = json!({});
+        start_new_edit(&mut new, true);
+        let start = detail::NEW_RAW_EDIT_LUMA_NOISE_REDUCTION as f32;
+        assert!((amount(&new, true) - start).abs() < 1e-4);
+    }
+}
+
+#[cfg(test)]
 mod reset_recipe_edited_tests {
     use super::*;
     use serde_json::json;
@@ -12637,6 +12683,11 @@ mod reset_recipe_edited_tests {
                 // The initial settings of a new RAW edit.
                 stamped["sharpness"] = json!(40);
                 stamped["colorNoiseReduction"] = json!(25);
+                assert!(!is_image_edited(&stamped, is_raw, None), "no amount");
+                stamped["lumaNoiseReduction"] = json!(detail::NEW_RAW_EDIT_LUMA_NOISE_REDUCTION);
+                let mut moved = stamped.clone();
+                moved["lumaNoiseReduction"] = json!(40);
+                assert!(is_image_edited(&moved, is_raw, None), "another amount");
             }
             assert!(!is_image_edited(&stamped, is_raw, None), "raw {is_raw}");
             let mut edited = stamped.clone();
