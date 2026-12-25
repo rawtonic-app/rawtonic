@@ -5990,7 +5990,9 @@ pub fn is_image_edited(
     // initial settings of a new edit) is as unedited as the `{}` a Library
     // Reset saves, not edited for rendering with other versions than a
     // recipe without them (`{}` reads as version 1). A RAW recipe that names
-    // its luminance noise reduction is compared to a new edit's.
+    // its luminance noise reduction is compared to a new edit's: with that
+    // amount it renders as the photograph without an edit, also where the
+    // amount was set by hand before new edits started with it.
     let mut defaults = serde_json::Value::Object(
         adj.as_object()
             .into_iter()
@@ -12688,6 +12690,18 @@ mod reset_recipe_edited_tests {
                 let mut moved = stamped.clone();
                 moved["lumaNoiseReduction"] = json!(40);
                 assert!(is_image_edited(&moved, is_raw, None), "another amount");
+                // Set to today's start by hand: the picture of a new edit,
+                // so Find Duplicates loses no look by taking either copy.
+                let mut new = json!({});
+                start_new_edit(&mut new, true);
+                let mut by_hand = new.clone();
+                by_hand["lumaNoiseReduction"] = json!(5.0);
+                assert!(!is_image_edited(&by_hand, is_raw, None));
+                let uniforms = |recipe: &serde_json::Value| {
+                    let all = get_all_adjustments_from_json(recipe, true, None);
+                    bytemuck::bytes_of(&*all.uniforms).to_vec()
+                };
+                assert!(uniforms(&by_hand) == uniforms(&new));
             }
             assert!(!is_image_edited(&stamped, is_raw, None), "raw {is_raw}");
             let mut edited = stamped.clone();

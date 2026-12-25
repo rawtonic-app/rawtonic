@@ -4,6 +4,7 @@ import {
   RENDER_VERSION,
   SOURCE_FRAME_VERSION,
   initialAdjustmentsFor,
+  RAW_DETAIL_DEFAULTS,
   sameAdjustmentValue,
   withPortableWhites,
   type Adjustments,
@@ -137,7 +138,9 @@ export function hasImportedPolynomial(adjustments: Adjustments): boolean {
 }
 
 /** The processing versions a new edit gets (`initialAdjustmentsFor`), RAW
- * and other: a photograph never edited is pasted on with these as its own. */
+ * and other: a photograph never edited is pasted on with these as its own.
+ * A RAW's also hold its luminance noise reduction, as the backend's
+ * `start_new_edit` writes it: a recipe without it keeps an older amount. */
 export function newEditResponses(): { raw: Record<string, unknown>; other: Record<string, unknown> } {
   const pick = (isRaw: boolean) => {
     const values = initialAdjustmentsFor(isRaw) as unknown as Record<string, unknown>;
@@ -145,7 +148,7 @@ export function newEditResponses(): { raw: Record<string, unknown>; other: Recor
       RESPONSE_KEYS.filter((key) => values[key] !== undefined).map((key) => [key, values[key]])
     );
   };
-  return { raw: pick(true), other: pick(false) };
+  return { raw: { ...pick(true), lumaNoiseReduction: RAW_DETAIL_DEFAULTS.lumaNoiseReduction }, other: pick(false) };
 }
 
 /** Whether two photograph paths are one file (virtual copies share it). */

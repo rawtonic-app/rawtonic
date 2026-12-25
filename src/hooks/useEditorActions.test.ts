@@ -1861,6 +1861,32 @@ describe('pasted version keys', () => {
 });
 
 describe('pasted version keys onto a never-edited open photo', () => {
+  it("starts a RAW with a new edit's luminance noise reduction, a stored recipe without it keeps 15", async () => {
+    const selected = useEditorStore.getState().selectedImage!;
+    const paste = (saved: object | null) => {
+      const shown = { ...useEditorStore.getState().adjustments, lumaNoiseReduction: saved ? 15 : 5 };
+      useEditorStore.setState({
+        selectedImage: { ...selected, isRaw: true },
+        adjustments: shown,
+        history: [shown],
+        historyIndex: 0
+      });
+      rememberOpenedRecipe('/first.dng', { saved: saved as never, camera: null, width: 4000, height: 3000, shown });
+      const { result } = renderHook(useEditorActions);
+      act(() => {
+        void result.current.applyAdjustmentsToPaths({ exposure: 1 } as never, ['/first.dng'], {
+          pasteFrom: '/other.dng'
+        });
+      });
+      const pasted = useEditorStore.getState().adjustments;
+      expect(pasted.exposure).toBe(1);
+      return pasted.lumaNoiseReduction;
+    };
+    expect(paste(null)).toBe(5);
+    expect(paste({ renderVersion: 11, contrast: 10 })).toBe(15);
+    await act(async () => {});
+  });
+
   it("takes a style's tone version as a never-edited closed photo does", async () => {
     const { result } = renderHook(useEditorActions);
     const shown = { ...useEditorStore.getState().adjustments, toneVersion: 17 };
