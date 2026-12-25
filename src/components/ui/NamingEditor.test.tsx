@@ -1,6 +1,6 @@
 import '../../i18n';
 import { useState } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import NamingEditor from './NamingEditor';
 import type { NamingKind, NamingMode } from '../../utils/namingTemplates';
@@ -101,6 +101,38 @@ it.each([
     const popup = screen.getByRole('dialog', { name: 'Add a naming token' });
     expect(popup.style.top).toBe(above ? '' : 'calc(100% + 4px)');
     expect(popup.style.bottom).toBe(above ? 'calc(100% + 4px)' : '');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('places the open token list again when an added token wraps the field', () => {
+  const observers: { callback: () => void; targets: Element[] }[] = [];
+  vi.stubGlobal('innerHeight', 700);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      targets: Element[] = [];
+      constructor(callback: () => void) {
+        observers.push({ callback, targets: this.targets });
+      }
+      observe(target: Element) {
+        this.targets.push(target);
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  try {
+    render(<Editor />);
+    const row = screen.getByRole('button', { name: 'Add a naming token' }).closest('.naming-field-row')!;
+    const rect = vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ y: 300, height: 30 }));
+    openTokens();
+    const popup = screen.getByRole('dialog', { name: 'Add a naming token' });
+    expect(popup.style.maxHeight).toBe('366px');
+    rect.mockReturnValue(DOMRect.fromRect({ y: 300, height: 60 }));
+    act(() => observers.filter((o) => o.targets.includes(row)).forEach((o) => o.callback()));
+    expect(popup.style.maxHeight).toBe('336px');
   } finally {
     vi.unstubAllGlobals();
   }

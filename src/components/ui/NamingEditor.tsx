@@ -612,6 +612,9 @@ function TokenPicker({
   useLayoutEffect(() => {
     const anchor = root.current;
     if (!open || !anchor) return;
+    // The list opens above or below the whole row (field and button), which
+    // grows when an added token wraps the field.
+    const row = anchor.parentElement ?? anchor;
     const clippingParents: HTMLElement[] = [];
     for (let parent = anchor.parentElement; parent; parent = parent.parentElement) {
       if (/^(auto|scroll|hidden|clip|overlay)$/.test(getComputedStyle(parent).overflowY)) {
@@ -619,8 +622,7 @@ function TokenPicker({
       }
     }
     const position = () => {
-      // The list opens above or below the whole row (field and button).
-      const rect = (anchor.parentElement ?? anchor).getBoundingClientRect();
+      const rect = row.getBoundingClientRect();
       let top = 0;
       let bottom = window.innerHeight;
       for (const parent of clippingParents) {
@@ -640,7 +642,7 @@ function TokenPicker({
     };
     position();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(position);
-    observer?.observe(anchor);
+    observer?.observe(row);
     clippingParents.forEach((parent) => observer?.observe(parent));
     window.addEventListener('resize', position);
     window.addEventListener('scroll', position, true);

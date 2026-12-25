@@ -196,6 +196,9 @@ export const STATES: UiState[] = [
       await clickKey('button', 'session.bar.ingest');
       const code = await waitFor(() => find('.naming-code input'), 'the format code');
       await typeInto(code as HTMLInputElement, template);
+      if (i) return;
+      const tops = [...document.querySelectorAll('.naming-chip')].map((chip) => chip.getBoundingClientRect().top);
+      if (tops.length !== 2 || tops[0] !== tops[1]) throw new Error(`date and name are not on one line (${tops})`);
     })
   ),
   state('Session', 'hot-folder', () => clickKey('button', 'session.bar.hotFolder')),
