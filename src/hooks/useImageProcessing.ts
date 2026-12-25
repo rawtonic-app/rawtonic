@@ -325,6 +325,7 @@ export function useImageProcessing(
       if (!dragging) submittedFullZoom.current = fullZoom;
       const jobId = ++previewJobIdRef.current;
       let roi = cropEdit ? null : calculateROI();
+      let visibleRoi: typeof roi = null;
       if (!dragging && !live && os !== 'linux') {
         nativeRegion.current = null;
         if (fullZoom && roi) {
@@ -335,6 +336,7 @@ export function useImageProcessing(
           const normY = Math.max(0, y - h / 8);
           const normW = Math.min(1, x + w + w / 8) - normX;
           const normH = Math.min(1, y + h + h / 8) - normY;
+          visibleRoi = roi;
           roi = [normX, normY, normW, normH];
           nativeRegion.current = { path: currentPath, normX, normY, normW, normH };
         }
@@ -361,6 +363,7 @@ export function useImageProcessing(
             // frames, final previews and other platforms retain binary replies.
             browserPreviewUri: import.meta.env.VITE_RAWTONIC_PREVIEW_URI !== '0',
             ...(fullZoom ? { browserFullZoom: true } : {}),
+            ...(visibleRoi ? { visibleRoi } : {}),
             ...(regionFirst && roi && !dragging && !live && !cropEdit ? { regionFirst: true } : {}),
             // A grain slider held (from its press): the drag's frames show
             // the grain exactly; other drags render it once per 2 x 2 pixels.

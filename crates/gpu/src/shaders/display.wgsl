@@ -20,6 +20,9 @@ struct Transform {
     // w > 0: side by side, the before pane left of the divider (y) shows the
     // whole before placed like the after, moved left by w screen pixels.
     split: vec4<f32>,
+    // The part of the region's texture that is rendered (x, y, w, h in the
+    // texture's pixels): its pan margin follows the visible part.
+    region_shown: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> transform: Transform;
@@ -217,7 +220,8 @@ fn shade(in: VertexOutput) -> vec4<f32> {
             pixel = own_size_texel(screen);
         }
         let local = pixel - transform.region.xy;
-        if (any(local < vec2<f32>(0.0)) || any(local >= transform.texture_size)) {
+        let shown = transform.region_shown;
+        if (any(local < shown.xy) || any(local >= shown.xy + shown.zw)) {
             if (transform.region.w < 0.5) {
                 return transform.bg_secondary;
             }

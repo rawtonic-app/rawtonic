@@ -1148,6 +1148,7 @@ impl MultiView {
                     region: [0.0; 4],
                     box_rect: [0.0; 4],
                     split: [0.0; 4],
+                    region_shown: [0.0; 4],
                 };
                 queue.write_buffer(&texture.uniforms, 0, bytemuck::bytes_of(&transform));
             }
@@ -1478,6 +1479,7 @@ mod tests {
             region: [0.0; 4],
             box_rect: [0.0; 4],
             split: [0.0; 4],
+            region_shown: [0.0; 4],
         };
         gpu.queue
             .write_buffer(&texture.uniforms, 0, bytemuck::bytes_of(&transform));

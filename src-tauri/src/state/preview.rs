@@ -77,6 +77,9 @@ pub struct PreviewJob {
     /// visible region is rendered and shown first. Below actual pixels the
     /// whole frame follows (native display only).
     pub region_first: bool,
+    /// What of `roi` is on screen, when that holds a pan margin too: it is
+    /// rendered and shown first, the margin follows in pieces.
+    pub visible_roi: Option<(f32, f32, f32, f32)>,
     /// A dropped responder means the job was superseded; `Err` is a real failure.
     pub responder: tokio::sync::oneshot::Sender<Result<Vec<u8>, crate::ipc::CommandError>>,
 }
