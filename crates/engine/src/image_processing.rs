@@ -5990,9 +5990,10 @@ pub fn is_image_edited(
     // initial settings of a new edit) is as unedited as the `{}` a Library
     // Reset saves, not edited for rendering with other versions than a
     // recipe without them (`{}` reads as version 1). A RAW recipe that names
-    // its luminance noise reduction is compared to a new edit's: with that
-    // amount it renders as the photograph without an edit, also where the
-    // amount was set by hand before new edits started with it.
+    // its luminance noise reduction is compared to the amount new edits had:
+    // today's, with which it renders as the photograph without an edit (also
+    // where it was set by hand before); under the noise responses from before
+    // version 3 always `RAW_DEFAULT_LUMA_NOISE_REDUCTION`.
     let mut defaults = serde_json::Value::Object(
         adj.as_object()
             .into_iter()
@@ -6003,7 +6004,13 @@ pub fn is_image_edited(
     );
     let luma_noise = detail::LUMA_NOISE_REDUCTION.name();
     if is_raw && adj.get(luma_noise).is_some_and(|v| !v.is_null()) {
-        defaults[luma_noise] = serde_json::json!(detail::NEW_RAW_EDIT_LUMA_NOISE_REDUCTION);
+        let start =
+            if luma_noise_version(adj) < crate::recipe_versions::BLOCK_LEVEL_LUMA_NOISE_VERSION {
+                detail::RAW_DEFAULT_LUMA_NOISE_REDUCTION
+            } else {
+                detail::NEW_RAW_EDIT_LUMA_NOISE_REDUCTION as f64
+            };
+        defaults[luma_noise] = serde_json::json!(start);
     }
 
     let mut geo = get_geometry_params_from_json(adj);
@@ -12686,7 +12693,13 @@ mod reset_recipe_edited_tests {
                 stamped["sharpness"] = json!(40);
                 stamped["colorNoiseReduction"] = json!(25);
                 assert!(!is_image_edited(&stamped, is_raw, None), "no amount");
-                stamped["lumaNoiseReduction"] = json!(detail::NEW_RAW_EDIT_LUMA_NOISE_REDUCTION);
+                // Its noise response is from when new edits started with 15:
+                // 5 there was set by hand and must not pass for unedited
+                // (Find Duplicates preselects unedited copies for the Trash).
+                stamped["lumaNoiseReduction"] = json!(5);
+                assert!(is_image_edited(&stamped, is_raw, None), "set by hand");
+                stamped["lumaNoiseReduction"] = json!(15);
+                assert!(!is_image_edited(&stamped, is_raw, None), "its start");
                 let mut moved = stamped.clone();
                 moved["lumaNoiseReduction"] = json!(40);
                 assert!(is_image_edited(&moved, is_raw, None), "another amount");

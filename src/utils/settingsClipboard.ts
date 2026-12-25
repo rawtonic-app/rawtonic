@@ -4,6 +4,7 @@ import {
   RENDER_VERSION,
   SOURCE_FRAME_VERSION,
   initialAdjustmentsFor,
+  isNewRecipe,
   RAW_DETAIL_DEFAULTS,
   sameAdjustmentValue,
   withPortableWhites,
@@ -237,11 +238,8 @@ export function pasteInto(
   }
 ): Adjustments | null {
   const out: Record<string, unknown> = { ...(base ?? {}) };
-  if (
-    Object.keys(out).every(
-      (key) => key === 'lensProfileFor' || key === 'sourceFrameVersion' || key === 'developDefaults'
-    )
-  ) {
+  // Also a Reset's with the colour label a library read adds.
+  if (isNewRecipe(out as Partial<Adjustments>)) {
     out.renderVersion = RENDER_VERSION;
     // A Reset's frame stays (`source_frame::reset_recipe`).
     out.sourceFrameVersion ??= SOURCE_FRAME_VERSION;

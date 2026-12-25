@@ -1863,8 +1863,8 @@ describe('pasted version keys', () => {
 describe('pasted version keys onto a never-edited open photo', () => {
   it("starts a RAW with a new edit's luminance noise reduction, a stored recipe without it keeps 15", async () => {
     const selected = useEditorStore.getState().selectedImage!;
-    const paste = (saved: object | null) => {
-      const shown = { ...useEditorStore.getState().adjustments, lumaNoiseReduction: saved ? 15 : 5 };
+    const paste = (saved: object | null, start: number) => {
+      const shown = { ...useEditorStore.getState().adjustments, lumaNoiseReduction: start };
       useEditorStore.setState({
         selectedImage: { ...selected, isRaw: true },
         adjustments: shown,
@@ -1882,8 +1882,13 @@ describe('pasted version keys onto a never-edited open photo', () => {
       expect(pasted.exposure).toBe(1);
       return pasted.lumaNoiseReduction;
     };
-    expect(paste(null)).toBe(5);
-    expect(paste({ renderVersion: 11, contrast: 10 })).toBe(15);
+    expect(paste(null, 5)).toBe(5);
+    // A Reset's recipe, with the label its library adds.
+    expect(paste({ sourceFrameVersion: 3, colorLabel: '' }, 5)).toBe(5);
+    expect(useEditorStore.getState().adjustments.toneVersion).toBe(TONE_VERSION);
+    // The user's develop default, shown on the photo, wins (as on the closed photos).
+    expect(paste(null, 22)).toBe(22);
+    expect(paste({ renderVersion: 11, contrast: 10 }, 15)).toBe(15);
     await act(async () => {});
   });
 
