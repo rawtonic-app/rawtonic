@@ -501,23 +501,22 @@ fn a_decision_waits_for_another_writer_instead_of_being_refused() {
 /// waited for).
 #[test]
 fn a_decision_beside_short_commits_is_never_refused() {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     let culled = culled();
     let db = culled.temp.path().join("session.sqlite");
     let stop = Arc::new(AtomicBool::new(false));
+    let commits = Arc::new(AtomicUsize::new(0));
     let (started, wait) = mpsc::channel();
     let writer = {
-        let stop = stop.clone();
+        let (stop, commits) = (stop.clone(), commits.clone());
         std::thread::spawn(move || {
             let conn = rusqlite::Connection::open(&db).unwrap();
             conn.busy_timeout(Duration::from_secs(5)).unwrap();
-            let mut commits = 0;
             while !stop.load(Ordering::Relaxed) {
                 // A changed value: SQLite may skip writing an identical one.
                 match conn.execute_batch("UPDATE assets SET size=size+1") {
                     Ok(()) => {
-                        commits += 1;
-                        if commits == 1 {
+                        if commits.fetch_add(1, Ordering::Relaxed) == 0 {
                             started.send(()).unwrap();
                         }
                     }
@@ -531,13 +530,20 @@ fn a_decision_beside_short_commits_is_never_refused() {
                 }
                 std::thread::sleep(Duration::from_micros(200));
             }
-            commits
         })
     };
     wait.recv().unwrap();
     const PRESSED: usize = 300;
     let mut refused = Vec::new();
     for n in 0..PRESSED {
+        if n == PRESSED / 2 {
+            // A pause as between two real presses: the writer gets in here
+            // even where it was kept out so far.
+            let before = commits.load(Ordering::Relaxed);
+            while commits.load(Ordering::Relaxed) == before && !writer.is_finished() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
         let flag = if n % 2 == 0 { 1 } else { -1 };
         match culled
             .lib
@@ -548,7 +554,8 @@ fn a_decision_beside_short_commits_is_never_refused() {
         }
     }
     stop.store(true, Ordering::Relaxed);
-    let commits = writer.join().unwrap();
+    writer.join().unwrap();
+    let commits = commits.load(Ordering::Relaxed);
     assert!(commits > 1, "the other writer never got in between");
     assert!(
         refused.is_empty(),
