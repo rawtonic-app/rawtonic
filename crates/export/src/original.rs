@@ -25,6 +25,13 @@ pub fn missing(source: &Path) -> Option<String> {
     })
 }
 
+/// Why the file at `source` cannot be exported with what was read of the
+/// photo there before, when it was `seen` (None: it was not there).
+pub fn replaced_since(source: &Path, seen: Option<FileStamp>) -> Option<String> {
+    let now = FileStamp::followed(source).ok();
+    (now != seen).then(|| missing(source).unwrap_or_else(|| changed(source)))
+}
+
 fn changed(source: &Path) -> String {
     format!(
         "{} was changed or replaced while it was exported, or its drive was disconnected in between: export it again",
@@ -167,7 +174,10 @@ mod tests {
         other.set_modified(time).unwrap();
         drop(other);
         assert_eq!(original.check(), Err(changed(&path)));
+        let seen = FileStamp::followed(&away).ok();
+        assert_eq!(replaced_since(&path, seen), Some(changed(&path)));
         fs::rename(&away, &path).unwrap();
+        assert_eq!(replaced_since(&path, seen), None);
         assert_eq!(original.check(), Ok(()), "the same file is back");
         fs::write(&path, b"longer").unwrap();
         assert_eq!(original.check(), Err(changed(&path)));

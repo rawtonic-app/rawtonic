@@ -1645,6 +1645,12 @@ fn export(args: ExportArgs) -> Result<()> {
     // Photos whose saved edits could not be read, by their place in `named`:
     // they fail in their turn instead of being exported without them.
     let mut unread = std::collections::HashMap::new();
+    // Which file each photo was when its recipe was read: another one put
+    // at its path since is not exported with that recipe.
+    let seen: Vec<Option<rawtonic_fs::FileStamp>> = named
+        .iter()
+        .map(|(photo, _, _)| rawtonic_fs::FileStamp::followed(&parse_virtual_path(photo).0).ok())
+        .collect();
     let recipes: Vec<Option<serde_json::Value>> = named
         .iter()
         .enumerate()
@@ -1911,6 +1917,9 @@ fn export(args: ExportArgs) -> Result<()> {
             Ok(read) => read,
             Err(error) => return Err(serde_json::json!({"source": photo, "error": error})),
         };
+        if let Some(error) = rawtonic_export::original::replaced_since(&source, seen[named_index]) {
+            return Err(serde_json::json!({"source": photo, "error": error}));
+        }
         // A replacement renders only the photo it was planned for: a sync
         // tool that put another file at the photo's path since gets no
         // export over the first photo's file.
