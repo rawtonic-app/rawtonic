@@ -647,27 +647,32 @@ fn a_photograph_an_earlier_version_left_pending_on_exfat_gets_its_xmp() {
     assert_eq!(rating_in(&xmp), 4);
 }
 
-/// A crash between claiming the name and the rename leaves an empty XMP
-/// file: it is the library's own, not a change elsewhere.
+/// A write that failed before it created anything (a full drive) leaves the
+/// digest announced. An empty XMP file found there afterwards can be another
+/// program's, about to be filled: it is left alone until the photographer
+/// decides, as is the placeholder a crash of ours left, which looks the same.
 #[cfg(unix)]
 #[test]
-fn an_empty_xmp_a_crash_left_is_written_over() {
+fn an_empty_xmp_found_after_a_failed_first_write_is_not_replaced() {
     let d = tempfile::tempdir().unwrap();
     let (lib, id, xmp) = rated(d.path());
     on_exfat();
-    rawtonic_fs::test_hooks::CLAIM.set(Some(ENOTSUP));
+    rawtonic_fs::test_hooks::CLAIM.set(Some(28));
     assert!(lib.sync_xmp(&id).is_err());
-    // What the crash leaves: the digest announced, the placeholder empty.
+    assert!(!xmp.exists());
     fs::write(&xmp, "").unwrap();
     let lib = Library::open(&lib.directory).unwrap();
-    assert_eq!(lib.xmp_unsynced().unwrap()[0].problem, None);
-    assert_eq!(lib.write_pending_xmp().unwrap().written, 1);
-    assert_eq!(lib.summary().unwrap().xmp_pending, 0);
+    let retry = lib.write_pending_xmp().unwrap();
+    assert_eq!(retry.written, 0);
+    assert_eq!(retry.unsaved[0].problem, XmpProblem::ChangedElsewhere);
+    assert!(lib.sync_xmp(&id).is_err());
+    assert_eq!(fs::read(&xmp).unwrap(), b"");
+    // Use XMP takes nothing from it; Keep library writes it.
+    assert!(lib.use_xmp(&id).is_err());
+    assert_eq!(lib.metadata(&id).unwrap().rating, 4);
+    lib.keep_library_xmp(&id).unwrap();
     assert_eq!(rating_in(&xmp), 4);
-    let check = lib
-        .check_xmp_sidecars(None, &mut SidecarStamps::default())
-        .unwrap();
-    assert_eq!(check.changed, Vec::<String>::new());
+    assert_eq!(lib.summary().unwrap().xmp_pending, 0);
 }
 
 /// An empty XMP file the library never announced is somebody else's (being

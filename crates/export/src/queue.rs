@@ -647,8 +647,8 @@ impl ExportQueue {
     }
 
     /// After a restart: running jobs become interrupted; photos whose
-    /// planned output exists are finished (an empty file is no output: a
-    /// crash can leave one, `rawtonic_fs::no_clobber`); the temporary files
+    /// planned output exists are finished, but one whose output is an empty
+    /// file failed (`empty_output`); the temporary files
     /// of the photos that were being written are removed
     /// (`rawtonic_fs::temp`; the resumed job writes them anew). A job whose
     /// every photo is published ends as done. Returns the jobs left
@@ -660,6 +660,7 @@ impl ExportQueue {
         let ids: Vec<String> =
             self.ids("SELECT id FROM jobs WHERE state='running' ORDER BY seq")?;
         for id in &ids {
+            let sheet = is_proof_sheet(&self.job(id)?);
             for item in self.items(id)? {
                 if item.state != ItemState::Running {
                     continue;
@@ -676,9 +677,12 @@ impl ExportQueue {
                         );
                     }
                 }
-                let finished = item.output.as_deref().is_some_and(|output| {
-                    std::fs::metadata(output).is_ok_and(|meta| meta.is_file() && meta.len() > 0)
-                });
+                let empty = item.output.as_deref().and_then(empty_output);
+                if let (Some(error), false) = (&empty, sheet) {
+                    self.item_failed(id, item.index, error)?;
+                    continue;
+                }
+                let finished = empty.is_none() && item.output.as_deref().is_some_and(Path::is_file);
                 self.conn.execute(
                     "UPDATE items SET state=? WHERE job_id=? AND idx=?",
                     params![
@@ -698,7 +702,6 @@ impl ExportQueue {
             let job = self.job(id)?;
             // A proof sheet's photos are all rendered before the sheet itself
             // is written: that job stays interrupted, a resume writes the sheet.
-            let sheet = job.request.get("proofSheet").is_some_and(|v| !v.is_null());
             let complete = !sheet && job.total > 0 && job.done == job.total && job.failed == 0;
             self.set_state(
                 id,
@@ -720,7 +723,9 @@ impl ExportQueue {
     }
 
     /// Queues the photos of a failed, cancelled or interrupted job that did
-    /// not export, behind the other jobs. Returns how many.
+    /// not export, behind the other jobs. Returns how many. A photo whose
+    /// planned output is an empty file stays failed until that file is gone
+    /// (`empty_output`); with no other photo left the job is not queued.
     pub fn retry(&self, job: &str) -> Result<usize> {
         let current = self.job(job)?;
         ensure!(
@@ -730,12 +735,31 @@ impl ExportQueue {
             ),
             "Only failed, cancelled or interrupted exports can be resumed"
         );
+        let mut blocked = Vec::new();
+        if !is_proof_sheet(&current) {
+            for item in self.items(job)? {
+                if item.state != ItemState::Done
+                    && let Some(error) = item.output.as_deref().and_then(empty_output)
+                {
+                    blocked.push((item.index, error));
+                }
+            }
+        }
         let tx = self.conn.unchecked_transaction()?;
-        let count = tx.execute(
+        let mut count = tx.execute(
             "UPDATE items SET state='pending', error=NULL, started_ms=NULL, finished_ms=NULL
              WHERE job_id=? AND state!='done'",
             [job],
         )?;
+        for (index, error) in &blocked {
+            self.item_failed(job, *index, error)?;
+            count -= 1;
+        }
+        if count == 0 && !blocked.is_empty() {
+            self.set_state(job, JobState::Failed)?;
+            tx.commit()?;
+            return Ok(0);
+        }
         // To the back of the queue.
         tx.execute(
             "UPDATE jobs SET state='queued', error=NULL, seq=(SELECT max(seq)+1 FROM jobs) WHERE id=?",
@@ -968,6 +992,27 @@ impl ExportQueue {
         )?;
         Ok(())
     }
+}
+
+/// A proof sheet's outputs are its own staged renders, not files the
+/// photographer could see and remove.
+fn is_proof_sheet(job: &Job) -> bool {
+    job.request.get("proofSheet").is_some_and(|v| !v.is_null())
+}
+
+/// Why a photo is not exported again while its planned output is an empty
+/// file. A crash can leave one (`rawtonic_fs::no_clobber`), but nothing
+/// proves it is ours, so it is not removed. Planned again, "Skip" would
+/// take it for the finished export and "Keep both" would write beside it.
+fn empty_output(output: &Path) -> Option<String> {
+    std::fs::symlink_metadata(output)
+        .is_ok_and(|meta| meta.is_file() && meta.len() == 0)
+        .then(|| {
+            format!(
+                "An empty file has this photo's name: {}. Delete it, then try again.",
+                output.display()
+            )
+        })
 }
 
 fn now_ms() -> i64 {
@@ -1337,11 +1382,12 @@ mod tests {
     }
 
     /// What a crash can leave on a volume without an exclusive rename: the
-    /// name claimed, the file not there yet.
+    /// name claimed, the file not there yet. The photo is neither taken for
+    /// exported nor handed to the planner, which would skip or number it.
     #[test]
-    fn recovery_does_not_take_an_empty_file_for_an_exported_photo() {
+    fn an_empty_output_a_crash_left_is_reported_until_it_is_gone() {
         let (dir, q) = queue();
-        let job = q.enqueue("Export 1", &json!({}), &paths(1)).unwrap();
+        let job = q.enqueue("Export 1", &json!({}), &paths(2)).unwrap();
         q.start_next().unwrap();
         let claimed = dir.path().join("0.jpg");
         std::fs::write(&claimed, "").unwrap();
@@ -1349,8 +1395,34 @@ mod tests {
         drop(q);
         let q = ExportQueue::open(&dir.path().join("export-queue.sqlite")).unwrap();
         assert_eq!(q.recover().unwrap().len(), 1);
-        assert_eq!(q.items(&job).unwrap()[0].state, ItemState::Pending);
-        assert!(claimed.exists(), "nothing is removed by name");
+        let reported = |q: &ExportQueue| {
+            let item = q.item(&job, 0).unwrap();
+            assert_eq!(item.state, ItemState::Failed);
+            assert!(item.error.unwrap().contains("0.jpg"));
+            assert_eq!(std::fs::read(&claimed).unwrap(), b"", "left alone");
+        };
+        reported(&q);
+
+        // Try again exports the other photo; the job does not end as done.
+        assert_eq!(q.retry(&job).unwrap(), 1);
+        reported(&q);
+        assert_eq!(q.start_next().unwrap().unwrap().id, job);
+        q.item_began(&job, 1).unwrap();
+        q.item_done(&job, 1).unwrap();
+        let ended = q.finish(&job, RunEnd::Completed).unwrap();
+        assert_eq!((ended.state, ended.done), (JobState::Failed, 1));
+
+        // Only the empty one left: nothing to run.
+        assert_eq!(q.retry(&job).unwrap(), 0);
+        reported(&q);
+        assert_eq!(q.job(&job).unwrap().state, JobState::Failed);
+        assert!(q.start_next().unwrap().is_none());
+
+        // Deleted: the photo is exported under its planned name.
+        std::fs::remove_file(&claimed).unwrap();
+        assert_eq!(q.retry(&job).unwrap(), 1);
+        assert_eq!(q.item(&job, 0).unwrap().state, ItemState::Pending);
+        assert_eq!(q.start_next().unwrap().unwrap().id, job);
     }
 
     #[test]

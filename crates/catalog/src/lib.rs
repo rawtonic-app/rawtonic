@@ -1848,19 +1848,15 @@ impl Library {
         let path = self.writable_sidecar(asset)?;
         // A sidecar a crash left published but not committed is the library's.
         self.settle_xmp_publishing(asset, &path)?;
-        let (hash, publishing): (Option<String>, Option<String>) = self.conn.query_row(
-            "SELECT xmp_hash,xmp_publishing FROM metadata WHERE asset_id=?",
+        let hash: Option<String> = self.conn.query_row(
+            "SELECT xmp_hash FROM metadata WHERE asset_id=?",
             [asset],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| r.get(0),
         )?;
+        // An empty one too: a crash of ours can leave it
+        // (`rawtonic_fs::no_clobber`), but nothing proves it is not another
+        // program's, about to be filled. Keep library writes over it.
         if hash.is_none() && path.exists() {
-            if rawtonic_metadata::read_xmp_bytes(&path).is_ok_and(|bytes| {
-                xmp_state::left_by_a_cut_off_publish(&bytes, None, publishing.as_deref())
-            }) {
-                // Written over only while it is still empty.
-                let empty = rawtonic_fs::sha256_hex(b"");
-                return Ok(self.write_sidecar(asset, &path, Some(&empty))?);
-            }
             self.mark_xmp_conflict(asset)?;
             return Err(
                 anyhow::Error::new(rawtonic_metadata::MetadataError::XmpConflict)
