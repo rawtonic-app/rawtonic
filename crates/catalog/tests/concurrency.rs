@@ -514,10 +514,20 @@ fn a_decision_beside_short_commits_is_never_refused() {
             let mut commits = 0;
             while !stop.load(Ordering::Relaxed) {
                 // A changed value: SQLite may skip writing an identical one.
-                conn.execute_batch("UPDATE assets SET size=size+1").unwrap();
-                commits += 1;
-                if commits == 1 {
-                    started.send(()).unwrap();
+                match conn.execute_batch("UPDATE assets SET size=size+1") {
+                    Ok(()) => {
+                        commits += 1;
+                        if commits == 1 {
+                            started.send(()).unwrap();
+                        }
+                    }
+                    // SQLite's lock has no queue: on a slow disk the presses
+                    // below, one right after the other, can keep this writer
+                    // out for its whole timeout. Only they must not be refused.
+                    Err(error)
+                        if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy) => {
+                    }
+                    Err(error) => panic!("{error}"),
                 }
                 std::thread::sleep(Duration::from_micros(200));
             }
