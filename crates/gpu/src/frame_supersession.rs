@@ -106,6 +106,8 @@ impl<T: Send + Sync + 'static> LazyPass<T> {
         if let Some(value) = self.value.get() {
             return Ok(value);
         }
+        // Also behind another thread that makes it already.
+        let _waits = super::compile_waits::CompileWait::new();
         if !CHECK.with(|check| check.borrow().is_some()) {
             return Ok(self.value.get_or_init(make));
         }

@@ -281,7 +281,7 @@ fn render_tiles(
                 lut,
                 roi: None,
             },
-            "profile_thumbnails",
+            gpu_processing::PROFILE_THUMBNAIL_CALLER,
             None,
         )?;
         let jpeg = crate::file_management::encode_thumbnail(&image, size)

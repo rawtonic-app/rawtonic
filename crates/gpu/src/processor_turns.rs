@@ -16,6 +16,7 @@
 //! turn, so foreground renders never wait for them, and they pause between
 //! their tiles while foreground renders run (notes: parity-gaps/G44).
 
+use super::compile_waits::{Held, Holds};
 use std::cell::Cell;
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -352,6 +353,10 @@ impl ProcessorTurns {
             foreground,
             takes_turn,
             pending,
+            _holds: (
+                Holds::new(Held::processor(slot.background_only)),
+                foreground.then(|| Holds::new(Held::Foreground)),
+            ),
         };
         match slot.lock() {
             Ok(guard) => Ok(turn(guard)),
@@ -418,6 +423,8 @@ pub(super) struct TurnGuard<'a, T> {
     /// Set on a render inside `ProcessorSlot::scoped` of a slot with turns:
     /// its result is unknown until the turn has ended.
     pending: Option<&'a AtomicUsize>,
+    /// A compile this render waits for keeps the others waiting too.
+    _holds: (Holds, Option<Holds>),
 }
 
 impl<T> TurnGuard<'_, T> {

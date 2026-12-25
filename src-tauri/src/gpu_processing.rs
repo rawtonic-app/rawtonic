@@ -312,16 +312,16 @@ pub fn notify_sharpen_view_ready(app_handle: &tauri::AppHandle) {
     });
 }
 
-/// Tells the window when shader compiles start and end (`gpu-compiling`,
-/// true or false), so a photo, an edit or a thumbnail waiting for one shows
-/// "Preparing graphics" instead of a panel that looks dead (WFQ: 65–90 s per
-/// compile on a Radeon 680M). `gpu_compiling` answers a window that starts
-/// listening while one runs.
-pub fn notify_compile_activity(app_handle: &tauri::AppHandle) {
+/// Tells the window when something the photographer asked for (a frame, Auto,
+/// an export) starts and stops waiting for a shader compile (`gpu-compiling`,
+/// true or false), so it shows "Preparing graphics" instead of a panel that
+/// looks dead (WFQ: 65–90 s per compile on a Radeon 680M). `gpu_compiling`
+/// answers a window that starts listening during such a wait.
+pub fn notify_compile_awaited(app_handle: &tauri::AppHandle) {
     let app_handle = app_handle.clone();
-    rawtonic_gpu::gpu_processing::on_compile_activity(move |running| {
+    rawtonic_gpu::gpu_processing::on_compile_awaited(move |waits| {
         use tauri::Emitter;
-        let _ = app_handle.emit("gpu-compiling", running);
+        let _ = app_handle.emit("gpu-compiling", waits);
     });
 }
 
@@ -346,7 +346,7 @@ pub fn hold_ai_checks_during_compiles() {
 
 #[tauri::command]
 pub fn gpu_compiling() -> bool {
-    rawtonic_gpu::gpu_processing::compiles_pending()
+    rawtonic_gpu::gpu_processing::compile_awaited()
 }
 
 /// Presents onto the main window: its surface on the context's adapter, or,

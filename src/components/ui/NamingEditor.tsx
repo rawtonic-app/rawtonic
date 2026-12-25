@@ -209,6 +209,11 @@ export default function NamingEditor({
     }
   };
   const digits = counterDigits(value);
+  // The counter's start and digits only matter with a counter in the name; a
+  // start that is refused stays shown, so it can be corrected.
+  const showCounter =
+    tokens.some((token) => parseToken(token).name === 'seq') ||
+    (!!onSequenceStartChange && !validSequenceStart(sequenceStart));
   const separators = folder ? ['/', '_', '-', ' '] : ['_', '-', ' ', '.'];
   const separatorName = (separator: string) =>
     separator === ' ' ? t('naming.space') : separator === '/' ? t('naming.folderLevel') : separator;
@@ -494,7 +499,7 @@ export default function NamingEditor({
             {invalidMessage || t('naming.invalid')}
           </p>
         )}
-        {!folder && (
+        {!folder && showCounter && (
           <div className="naming-counter-row">
             {onSequenceStartChange && (
               <label className="naming-counter">
@@ -607,6 +612,9 @@ function TokenPicker({
   useLayoutEffect(() => {
     const anchor = root.current;
     if (!open || !anchor) return;
+    // The list opens above or below the whole row (field and button), which
+    // grows when an added token wraps the field.
+    const row = anchor.parentElement ?? anchor;
     const clippingParents: HTMLElement[] = [];
     for (let parent = anchor.parentElement; parent; parent = parent.parentElement) {
       if (/^(auto|scroll|hidden|clip|overlay)$/.test(getComputedStyle(parent).overflowY)) {
@@ -614,7 +622,7 @@ function TokenPicker({
       }
     }
     const position = () => {
-      const rect = anchor.getBoundingClientRect();
+      const rect = row.getBoundingClientRect();
       let top = 0;
       let bottom = window.innerHeight;
       for (const parent of clippingParents) {
@@ -634,7 +642,7 @@ function TokenPicker({
     };
     position();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(position);
-    observer?.observe(anchor);
+    observer?.observe(row);
     clippingParents.forEach((parent) => observer?.observe(parent));
     window.addEventListener('resize', position);
     window.addEventListener('scroll', position, true);
