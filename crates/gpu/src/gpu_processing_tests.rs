@@ -37091,6 +37091,16 @@ fn display_renders_in_short_submission_tiles_keep_their_bytes() {
             "sharpness":40,"lumaNoiseReduction":20,"colorNoiseReduction":25,
             "flareAmount":30,"vignetteAmount":-20,"grainAmount":grain,
             "renderVersion":render_version});
+        let adjustments = get_all_adjustments_from_json(&recipe, true, None);
+        // Both sizes with the recipe's own variant: until it is compiled the
+        // all-enabled or the general one renders, a code apart in a few pixels.
+        slot.lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .processor
+            .wait_for_display_variant(preview_features(&adjustments))
+            .expect("the display variant compiles");
         let started = Instant::now();
         let image = process_and_get_dynamic_image_inner(
             &context,
@@ -37101,7 +37111,7 @@ fn display_renders_in_short_submission_tiles_keep_their_bytes() {
                 transform_hash: 1,
             },
             RenderRequest {
-                adjustments: get_all_adjustments_from_json(&recipe, true, None),
+                adjustments,
                 mask_bitmaps: &[],
                 lut: None,
                 roi,
