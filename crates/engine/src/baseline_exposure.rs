@@ -1220,6 +1220,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_look_with_a_failed_read_is_not_kept() {
+        use super::{FileStamp, base_look_for_file, cache};
         let dir = tempfile::tempdir().unwrap();
         // A folder: it has a stamp, and reading it fails. Its bytes are held,
         // as when the whole file was read after the failure.
