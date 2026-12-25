@@ -1,9 +1,8 @@
 //! A photo another one was put in place of, after its edits were read and
 //! before its turn in the batch, is not exported with those edits.
 //!
-//! The recipe's LUT is a FIFO here: the export reads it while it prepares
-//! the batch, after the recipes, and the test puts the other photo there
-//! before it answers.
+//! A file the export reads while it prepares the batch is a FIFO here: the
+//! test puts the other photo there before it answers.
 #![cfg(unix)]
 
 use std::fs;
@@ -17,8 +16,38 @@ fn photo(path: &Path, value: u8) {
         .unwrap();
 }
 
+/// The LUT is read after the recipes.
 #[test]
 fn a_photo_replaced_before_its_turn_is_not_exported_with_the_others_edits() {
+    fails_when_replaced_at("look.cube", 0);
+}
+
+/// The app's list of libraries is read once before the photos are listed
+/// and once before their library's edits are read.
+#[test]
+fn a_photo_replaced_before_its_edits_are_read_is_not_exported_either() {
+    fails_when_replaced_at("settings.json", 1);
+}
+
+/// The app's data folder under `home`, as the CLI reads it.
+fn app_data_dir(home: &Path) -> std::path::PathBuf {
+    let base = if cfg!(target_os = "macos") {
+        home.join("Library/Application Support")
+    } else {
+        home.join("data")
+    };
+    base.join("cc.rawtonic.editor")
+}
+
+fn make_fifo(path: &Path) {
+    let path = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+    // SAFETY: a NUL-terminated path, as `mkfifo` needs.
+    assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0, "mkfifo");
+}
+
+/// Exports a photo that another one replaces at read number `at` of the
+/// file `asked`.
+fn fails_when_replaced_at(asked: &str, at: usize) {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
     let source = tmp.path().join("photos");
@@ -30,10 +59,17 @@ fn a_photo_replaced_before_its_turn_is_not_exported_with_the_others_edits() {
     let other = tmp.path().join("other.png");
     photo(&other, 180);
 
+    let data = app_data_dir(&home);
+    fs::create_dir_all(&data).unwrap();
     let lut = tmp.path().join("look.cube");
-    let path = std::ffi::CString::new(lut.to_str().unwrap()).unwrap();
-    // SAFETY: a NUL-terminated path, as `mkfifo` needs.
-    assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0, "mkfifo");
+    let cube = "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n";
+    let (fifo, answer) = if asked == "settings.json" {
+        fs::write(&lut, cube).unwrap();
+        (data.join(asked), r#"{"recentLibraries": []}"#)
+    } else {
+        (lut.clone(), cube)
+    };
+    make_fifo(&fifo);
     let recipe = tmp.path().join("recipe.json");
     fs::write(
         &recipe,
@@ -41,17 +77,20 @@ fn a_photo_replaced_before_its_turn_is_not_exported_with_the_others_edits() {
     )
     .unwrap();
 
+    let next = tmp.path().join("next");
     std::thread::spawn(move || {
-        loop {
-            // Blocks until the export asks for the LUT.
-            let Ok(mut asked) = fs::OpenOptions::new().write(true).open(&lut) else {
-                return;
-            };
-            // The first time only: there is one other photo.
-            let _ = fs::rename(&other, &original);
-            let _ = asked.write_all(
-                b"LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n",
-            );
+        for read in 0..=at {
+            // Blocks until the export asks for the file. The next read finds
+            // another file there, so each FIFO answers one read only.
+            let mut asked = fs::OpenOptions::new().write(true).open(&fifo).unwrap();
+            if read == at {
+                fs::write(&next, answer).unwrap();
+                fs::rename(&other, &original).unwrap();
+            } else {
+                make_fifo(&next);
+            }
+            fs::rename(&next, &fifo).unwrap();
+            asked.write_all(answer.as_bytes()).unwrap();
         }
     });
 

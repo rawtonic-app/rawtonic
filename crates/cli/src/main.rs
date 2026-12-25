@@ -1466,6 +1466,14 @@ fn export(args: ExportArgs) -> Result<()> {
     use rawtonic_export::sidecars::{
         export_stem, parse_virtual_path, plan_export_items, sources_with_copies, virtual_path,
     };
+    // Which file each photo was before anything of it was read: another one
+    // put at its path since is not exported with its name and edits.
+    let mut seen = std::collections::HashMap::new();
+    let mut see = |photo: &str| {
+        let path = parse_virtual_path(photo).0;
+        let stamp = rawtonic_fs::FileStamp::followed(&path).ok();
+        seen.insert(path, stamp);
+    };
     // Each photo with its output's own name and whether another name may
     // be chosen for it (a folder export) or not (a file the user named).
     let named: Vec<(String, PathBuf, bool)> = if source.is_dir() {
@@ -1482,6 +1490,7 @@ fn export(args: ExportArgs) -> Result<()> {
             "No supported images in {}",
             source.display()
         );
+        photos.iter().for_each(|photo| see(photo));
         let origin = vec![source.to_string_lossy().into_owned()];
         let total = photos.len();
         plan_export_items(photos)
@@ -1524,7 +1533,9 @@ fn export(args: ExportArgs) -> Result<()> {
             "Output exists; Rawtonic never overwrites: {}",
             output.display()
         );
-        vec![(source.to_string_lossy().into_owned(), output.clone(), false)]
+        let photo = source.to_string_lossy().into_owned();
+        see(&photo);
+        vec![(photo, output.clone(), false)]
     };
     // Skip needs no recipe: the photos whose file exists are passed by
     // before anything is decoded or rendered (no graphics card is even
@@ -1645,12 +1656,6 @@ fn export(args: ExportArgs) -> Result<()> {
     // Photos whose saved edits could not be read, by their place in `named`:
     // they fail in their turn instead of being exported without them.
     let mut unread = std::collections::HashMap::new();
-    // Which file each photo was when its recipe was read: another one put
-    // at its path since is not exported with that recipe.
-    let seen: Vec<Option<rawtonic_fs::FileStamp>> = named
-        .iter()
-        .map(|(photo, _, _)| rawtonic_fs::FileStamp::followed(&parse_virtual_path(photo).0).ok())
-        .collect();
     let recipes: Vec<Option<serde_json::Value>> = named
         .iter()
         .enumerate()
@@ -1917,9 +1922,6 @@ fn export(args: ExportArgs) -> Result<()> {
             Ok(read) => read,
             Err(error) => return Err(serde_json::json!({"source": photo, "error": error})),
         };
-        if let Some(error) = rawtonic_export::original::replaced_since(&source, seen[named_index]) {
-            return Err(serde_json::json!({"source": photo, "error": error}));
-        }
         // A replacement renders only the photo it was planned for: a sync
         // tool that put another file at the photo's path since gets no
         // export over the first photo's file.
@@ -1936,6 +1938,12 @@ fn export(args: ExportArgs) -> Result<()> {
         let mut results = rawtonic_runtime::gpu_memory::retry_out_of_memory(
             &[()],
             |_| {
+                if let Some(error) = rawtonic_export::original::replaced_since(
+                    &source,
+                    seen.get(&source).copied().flatten(),
+                ) {
+                    return vec![((), Err(error))];
+                }
                 let result = exporter.export_written(&rawtonic_export::file_export::FileExport {
                     source: &source,
                     output,
