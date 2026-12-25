@@ -513,22 +513,31 @@ fn a_decision_beside_short_commits_is_never_refused() {
             let conn = rusqlite::Connection::open(&db).unwrap();
             conn.busy_timeout(Duration::from_secs(5)).unwrap();
             while !stop.load(Ordering::Relaxed) {
-                // A changed value: SQLite may skip writing an identical one.
-                match conn.execute_batch("UPDATE assets SET size=size+1") {
+                // SQLite's lock has no queue: whoever waits looks again every
+                // 100 ms at the latest. So this writer leaves the library
+                // free for as long as it held it; with a short fixed pause a
+                // press on a slow disk found it taken for its whole timeout.
+                let mut pause = Duration::from_micros(200);
+                match conn.execute_batch("BEGIN IMMEDIATE") {
                     Ok(()) => {
+                        let held = std::time::Instant::now();
+                        // A changed value: SQLite may skip writing an
+                        // identical one.
+                        conn.execute_batch("UPDATE assets SET size=size+1; COMMIT")
+                            .unwrap();
+                        pause = pause.max(held.elapsed());
                         if commits.fetch_add(1, Ordering::Relaxed) == 0 {
                             started.send(()).unwrap();
                         }
                     }
-                    // SQLite's lock has no queue: on a slow disk the presses
-                    // below, one right after the other, can keep this writer
-                    // out for its whole timeout. Only they must not be refused.
+                    // The presses below, one right after the other, can keep
+                    // this writer out too. Only they must not be refused.
                     Err(error)
                         if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy) => {
                     }
                     Err(error) => panic!("{error}"),
                 }
-                std::thread::sleep(Duration::from_micros(200));
+                std::thread::sleep(pause);
             }
         })
     };
