@@ -170,9 +170,10 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
+  /* No side padding: the texts at both ends are at least 24 px wide. */
+  gap: 2px 0;
   min-height: 34px;
-  padding: 3px 6px;
+  padding: 3px 0;
   background: var(--naming-surface);
   border: 1px solid var(--naming-line);
   border-radius: 4px;
@@ -191,12 +192,13 @@
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
+  gap: 2px 0;
   padding-left: 0;
   max-width: 100%;
 }
 .naming-text-size {
   display: grid;
+  /* The smallest click target (WCAG 2.5.8), also for an empty text. */
   min-width: 24px;
   max-width: 100%;
   font-family: ui-monospace, monospace;
@@ -213,10 +215,19 @@
 }
 .naming-editor .naming-field input.naming-text {
   grid-area: 1 / 1;
+  /* Without its own default width (some 20 characters), which would give
+     every free text a line of its own: the text beside it sets the size. */
+  width: 0;
+  min-width: 100%;
   min-height: 24px;
   padding: 2px 1px;
+  /* A lone separator stands in the middle between its tokens. */
+  text-align: center;
   border: 0;
   background: transparent;
+}
+.naming-field .naming-drop-slot.is-last input.naming-text {
+  text-align: left;
 }
 .naming-editor .naming-field input.naming-text:focus-visible {
   outline: none;
@@ -246,7 +257,10 @@
   width: auto;
 }
 .naming-editor .naming-chip .naming-chip-option {
+  /* As wide as the chosen format, not as the longest one. */
+  field-sizing: content;
   max-width: 100%;
+  padding-left: 0;
   font-size: 11px;
   color: var(--app-text-secondary, var(--studio-accent));
 }
@@ -294,7 +308,7 @@
    types there, also in an empty field or one holding only tokens. */
 .naming-field .naming-drop-slot.is-last {
   flex: 1 1 auto;
-  min-width: 40px;
+  min-width: 24px;
 }
 .naming-field .naming-drop-slot.is-last .naming-text-size {
   flex: 1 1 auto;
@@ -310,10 +324,12 @@
   flex: 1 1 auto;
 }
 .naming-field-row .naming-field {
-  flex: 1 1 auto;
+  /* The whole width: a date, a separator and the name fit on one line. */
+  flex: 1 1 100%;
   min-width: 0;
 }
 .naming-field-row {
+  flex-wrap: wrap;
   /* The picker can use the full row width, even in a narrow settings panel. */
   position: relative;
 }
@@ -326,15 +342,13 @@
   padding: 0;
 }
 .naming-picker {
-  /* Keep the popup anchor as tall as the wrapped field. */
-  align-self: stretch;
   flex: 0 0 auto;
 }
 .naming-editor .naming-add-token {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  min-height: 34px;
+  min-height: 30px;
   white-space: nowrap;
 }
 .naming-popover {

@@ -190,6 +190,17 @@ export const STATES: UiState[] = [
     await click('button[aria-haspopup=menu]');
   }),
   state('Session', 'import-dialog', () => clickKey('button', 'session.bar.ingest')),
+  // Tokens with a separator between them, on one line, and the counter's fields.
+  ...(['{date}_{orig_base}', '{date}_{job}_{seq:4}'] as const).map((template, i) =>
+    state('Session', i ? 'import-naming-counter' : 'import-naming-date', async () => {
+      await clickKey('button', 'session.bar.ingest');
+      const code = await waitFor(() => find('.naming-code input'), 'the format code');
+      await typeInto(code as HTMLInputElement, template);
+      if (i) return;
+      const tops = [...document.querySelectorAll('.naming-chip')].map((chip) => chip.getBoundingClientRect().top);
+      if (tops.length !== 2 || tops[0] !== tops[1]) throw new Error(`date and name are not on one line (${tops})`);
+    })
+  ),
   state('Session', 'hot-folder', () => clickKey('button', 'session.bar.hotFolder')),
   state('Session', 'tether-panel', () => clickKey('button', 'session.bar.tether')),
   state('Session', 'new-library', () => command('new_session')),
@@ -641,6 +652,8 @@ export const SELFTEST: UiState = {
         <button style="position:absolute;left:0;width:120px;height:24px;outline:none">One</button>
         <button style="position:absolute;left:60px;width:120px;height:24px;outline:none">Two</button>
       </div>
+      <div style="height:20px;overflow:auto"><button data-testid="st-scrolled" style="display:block;margin-top:8px;width:120px;height:40px;outline:none">Half scrolled away</button></div>
+      <button data-testid="st-below" style="display:block;width:120px;height:28px;outline:none">Below the scroller</button>
       <div style="width:100px;border:1px solid #888"><span style="display:inline-block;width:300px">sticks out of its box</span></div>
       <div style="position:absolute;right:-60px;top:240px">text that leaves the window</div>
       <p>Save the file to your disk and open it with the program</p>`;
