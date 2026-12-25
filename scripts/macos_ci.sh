@@ -27,6 +27,9 @@
 #   RAWTONIC_MACOS_CI_GUARD    shell command asked right before the work starts,
 #                              under the lock; not 0 = busy (a measurement runs)
 #   RAWTONIC_MACOS_CI_FREE_GB  free disk space needed (default 30)
+#   RAWTONIC_MACOS_CI_DIR      existing folder for the checkout and the build, e.g.
+#                              on an external disk (default TMPDIR). The tests keep
+#                              TMPDIR: some need it on the startup disk.
 #   CARGO_BUILD_JOBS, RUST_TEST_THREADS   limits for the build and the tests
 #   RAWTONIC_REPO              default rawtonic-app/rawtonic
 set -uo pipefail
@@ -120,11 +123,16 @@ if [ -n "${RAWTONIC_MACOS_CI_GUARD:-}" ]; then
   bash -c "$RAWTONIC_MACOS_CI_GUARD" || none "the machine is busy"
 fi
 FREE_GB=${RAWTONIC_MACOS_CI_FREE_GB:-30}
-[ "$(df -Pk "${TMPDIR:-/tmp}" | awk 'NR == 2 { print int($4 / 1048576) }')" -ge "$FREE_GB" ] ||
-  none "less than $FREE_GB GB of disk space free"
+BASE=${RAWTONIC_MACOS_CI_DIR:-${TMPDIR:-/tmp}}
+[ -d "$BASE" ] || none "no folder $BASE"
+has_free() { [ "$(df -Pk "$1" | awk 'NR == 2 { print int($4 / 1048576) }')" -ge "$2" ]; }
+has_free "$BASE" "$FREE_GB" || none "less than $FREE_GB GB of disk space free"
+# With the build elsewhere, room for the tests' own files.
+TESTS_GB=$((FREE_GB < 5 ? FREE_GB : 5))
+has_free "${TMPDIR:-/tmp}" "$TESTS_GB" || none "less than $TESTS_GB GB of disk space free for the tests' files"
 
 # --- the work -----------------------------------------------------------------
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/rawtonic-macos-ci.XXXXXX") || none "no temporary directory"
+WORK=$(mktemp -d "$BASE/rawtonic-macos-ci.XXXXXX") || none "no temporary directory"
 WORK=$(cd "$WORK" && pwd -P)
 # A clone of its own, since tests read git metadata; it borrows the objects.
 git clone -q --shared --no-checkout "$SOURCE" "$WORK/src" || none "could not clone"
