@@ -24,7 +24,7 @@ fn a_photo_is_not_exported_without_its_unreadable_edits() {
         .env("XDG_DATA_HOME", home.join("data"))
         .env("APPDATA", home.join("data"))
         .arg("export")
-        .arg(source.join("photo.jpg"))
+        .arg(&source)
         .arg("--output")
         .arg(&output)
         .output()
