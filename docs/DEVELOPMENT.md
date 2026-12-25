@@ -156,6 +156,7 @@ GitHub does not always have a macOS runner to give, so a maintainer's Mac judges
 | `RAWTONIC_BUILD_LOCK` | command prefix that serialises builds on the machine, optional |
 | `RAWTONIC_MACOS_CI_GUARD` | shell command asked under that lock right before the work starts; an exit code other than 0 means busy (for example while a measurement runs), optional |
 | `RAWTONIC_MACOS_CI_FREE_GB` | free disk space needed, default 30 |
+| `RAWTONIC_MACOS_CI_DIR` | existing folder for the checkout and the build, for example on an external disk; default `TMPDIR`. The tests keep `TMPDIR` for their own files (some need it on the startup disk), 5 GB must be free there |
 | `CARGO_BUILD_JOBS`, `RUST_TEST_THREADS` | limits for the build and the tests |
 
 `.github/workflows/macos.yml` runs the same tests on a GitHub runner weekly and on demand, for information only.

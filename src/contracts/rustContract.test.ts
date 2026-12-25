@@ -6,7 +6,13 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { Invokes } from '../components/ui/AppProperties';
-import { INITIAL_ADJUSTMENTS, INITIAL_MASK_ADJUSTMENTS, initialAdjustmentsFor } from '../utils/adjustments';
+import {
+  INITIAL_ADJUSTMENTS,
+  INITIAL_MASK_ADJUSTMENTS,
+  initialAdjustmentsFor,
+  KEYLESS_RAW_LUMA_NOISE_REDUCTION,
+  RAW_DETAIL_DEFAULTS
+} from '../utils/adjustments';
 import newEditRecipe from '../../crates/engine/tests/fixtures/new-edit-recipe.raw.json';
 
 const read = (path: string): string => readFileSync(path, 'utf8') as string;
@@ -104,5 +110,18 @@ describe('recipe', () => {
 describe('new-edit recipe fixture', () => {
   it('equals initialAdjustmentsFor(true)', () => {
     expect(JSON.parse(JSON.stringify(initialAdjustmentsFor(true)))).toEqual(newEditRecipe);
+  });
+});
+
+describe('RAW detail defaults', () => {
+  it('are the same in TypeScript and Rust', () => {
+    const rust = read('crates/recipe/src/detail.rs');
+    const value = (name: string) => Number(rust.match(new RegExp(`pub const ${name}: \\w+ = ([0-9.]+);`))?.[1]);
+    expect({
+      sharpness: value('RAW_DEFAULT_SHARPNESS'),
+      colorNoiseReduction: value('RAW_DEFAULT_COLOR_NOISE_REDUCTION'),
+      lumaNoiseReduction: value('NEW_RAW_EDIT_LUMA_NOISE_REDUCTION')
+    }).toEqual(RAW_DETAIL_DEFAULTS);
+    expect(value('RAW_DEFAULT_LUMA_NOISE_REDUCTION')).toBe(KEYLESS_RAW_LUMA_NOISE_REDUCTION);
   });
 });

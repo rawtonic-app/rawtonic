@@ -9,7 +9,7 @@ pub mod hdr_panorama;
 pub mod panorama;
 pub mod planes;
 
-use rawtonic_recipe::lens;
+use rawtonic_recipe::{detail, lens};
 use std::path::Path;
 
 /// The develop settings a merged DNG starts with. Lens corrections are
@@ -23,6 +23,9 @@ pub fn initial_adjustments(reference: &Path, lens_applied: bool) -> serde_json::
     } else {
         rawtonic_engine::embedded_lens::apply_default(&mut adjustments, reference);
     }
+    // The merged DNG is a RAW whose edit starts here.
+    adjustments[detail::LUMA_NOISE_REDUCTION.name()] =
+        serde_json::json!(detail::NEW_RAW_EDIT_LUMA_NOISE_REDUCTION);
     adjustments
 }
 
@@ -73,4 +76,23 @@ pub fn apply_auto_settings(
         rawtonic_engine::image_processing::RENDER_VERSION,
     );
     rawtonic_engine::auto_adjust::merge_auto_adjustments(adjustments, &auto);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The merged DNG's edit starts with a new RAW edit's luminance noise
+    /// reduction, not with the amount pinned for recipes without the key.
+    #[test]
+    fn a_merged_dng_starts_with_a_new_edits_luminance_noise_reduction() {
+        for lens_applied in [true, false] {
+            let recipe = initial_adjustments(Path::new("/offline/frame.NEF"), lens_applied);
+            assert_eq!(
+                recipe[detail::LUMA_NOISE_REDUCTION.name()],
+                detail::NEW_RAW_EDIT_LUMA_NOISE_REDUCTION,
+                "lens applied: {lens_applied}"
+            );
+        }
+    }
 }

@@ -6068,26 +6068,29 @@ fn warm_draft_source(app_handle: &tauri::AppHandle, warm: DraftWarmup) {
         let state = app_handle.state::<AppState>();
         let develop = app_handle.state::<DevelopSession>();
         let newer = newer_request_waits(app_handle, PreviewOrder::default());
-        gpu_processing::supersedable(newer, || {
-            process_editor_preview_job(
-                app_handle,
-                state,
-                develop,
-                warm.adjustments,
-                true,
-                false,
-                warm.target_resolution,
-                None,
-                false,
-                false,
-                None,
-                None,
-                false,
-                false,
-                warm.generation,
-                FramePass::DraftWarmup,
-                None,
-            )
+        // Nor does anyone wait for a shader compile of it.
+        gpu_processing::asked_for(false, || {
+            gpu_processing::supersedable(newer, || {
+                process_editor_preview_job(
+                    app_handle,
+                    state,
+                    develop,
+                    warm.adjustments,
+                    true,
+                    false,
+                    warm.target_resolution,
+                    None,
+                    false,
+                    false,
+                    None,
+                    None,
+                    false,
+                    false,
+                    warm.generation,
+                    FramePass::DraftWarmup,
+                    None,
+                )
+            })
         })
     });
     match result {

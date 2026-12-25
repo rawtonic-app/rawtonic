@@ -144,6 +144,9 @@ describe('settings clipboard', () => {
     const { raw, other } = newEditResponses();
     expect(raw.toneVersion).toBeGreaterThan(1);
     expect('fringeVersion' in other).toBe(false);
+    // And a RAW's luminance noise reduction, which a recipe without it would not start with.
+    expect(raw.lumaNoiseReduction).toBe(5);
+    expect('lumaNoiseReduction' in other).toBe(false);
   });
 
   it('finds the groups a photograph changed', () => {

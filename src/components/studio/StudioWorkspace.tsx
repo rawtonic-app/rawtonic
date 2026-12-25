@@ -1903,6 +1903,7 @@ export default function StudioWorkspace(props: Props) {
                 // decision 2026-10-25); E or Space the loupe, to look through.
                 onOpen={onOpen}
                 size={size}
+                onSize={setSizeFromUser}
                 onClearSelection={clearLibrarySelection}
                 onImport={() => runAppCommand('import_photos')}
                 listing={JSON.stringify([

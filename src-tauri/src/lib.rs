@@ -437,7 +437,7 @@ fn start(args: Vec<String>) {
             let carried_over = identity_migration::carry_over(app.handle());
             selection_queue::install(app.handle());
             gpu_processing::notify_sharpen_view_ready(app.handle());
-            gpu_processing::notify_compile_activity(app.handle());
+            gpu_processing::notify_compile_awaited(app.handle());
             gpu_processing::hold_ai_checks_during_compiles();
             // A draw dropped while the window was hidden (the full screen
             // animation) is made when it is visible again (FSZ2).

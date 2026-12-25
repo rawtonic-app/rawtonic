@@ -94,6 +94,25 @@ function clippedAway(el: Element, r: DOMRect): boolean {
   });
 }
 
+/** The part of `el` that its clipping and scrolling ancestors leave in sight. */
+function shownRect(el: Element) {
+  const r = el.getBoundingClientRect();
+  const shown = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+  for (const p of clippingAncestors(el)) {
+    const c = p.getBoundingClientRect();
+    const style = getComputedStyle(p);
+    if (clips(style, 'x')) {
+      shown.left = Math.max(shown.left, c.left);
+      shown.right = Math.min(shown.right, c.right);
+    }
+    if (clips(style, 'y')) {
+      shown.top = Math.max(shown.top, c.top);
+      shown.bottom = Math.min(shown.bottom, c.bottom);
+    }
+  }
+  return shown;
+}
+
 /** Whether another element (not its ancestor or descendant) covers the middle of `el`: a modal's
  * scrim over the page, a menu over the grid. What is behind a layer is not checked. */
 function obscured(el: Element): boolean {
@@ -272,8 +291,9 @@ export function runChecks(
       const b = shown[j];
       if (a.contains(b) || b.contains(a) || layerOf(a) !== layerOf(b)) continue;
       // Controls of one visual group that deliberately share an edge (a native label wraps both).
-      const ra = a.getBoundingClientRect();
-      const rb = b.getBoundingClientRect();
+      // A field half scrolled away does not overlap what stands below its scroller.
+      const ra = shownRect(a);
+      const rb = shownRect(b);
       const w = Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left);
       const h = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top);
       if (w > 3 && h > 3) {

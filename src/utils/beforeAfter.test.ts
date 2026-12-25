@@ -82,6 +82,8 @@ describe('before/after', () => {
     expect(original.colorNoiseReduction).toBe(RAW_DETAIL_DEFAULTS.colorNoiseReduction);
     expect(original.lumaNoiseReduction).toBe(RAW_DETAIL_DEFAULTS.lumaNoiseReduction);
     expect(original.exposure).toBe(INITIAL_ADJUSTMENTS.exposure);
+    // Today's starting picture, also beside an edit from when RAWs started with 15.
+    expect(originalPreviewAdjustments({ ...edited, lumaNoiseReduction: 15 }, null, true).lumaNoiseReduction).toBe(5);
     expect(original.sharpenVersion).toBe(3);
     expect(original.lumaNoiseVersion).toBe(2);
     // A non-RAW has no import detail; a snapshot keeps its own detail.

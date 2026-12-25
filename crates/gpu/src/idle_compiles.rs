@@ -23,7 +23,8 @@
 //!
 //! Idle compiles show nothing (they are not counted in `compiles_pending`):
 //! no photo waits for them. A frame that does wait for the running one
-//! counts as a pending compile for that time (`IdleCompiles::covering`).
+//! counts as a pending compile for that time (`IdleCompiles::covering`),
+//! and the window says so (`compile_waits`).
 //!
 //! They run strictly one at a time and only while the app's memory guard
 //! allows (`set_idle_compile_memory_guard`): one display variant's compile

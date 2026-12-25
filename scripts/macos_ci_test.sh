@@ -11,7 +11,7 @@ trap 'rm -rf "$T"' EXIT
 # Isolated from the user's git configuration and from a real run's settings.
 export GIT_CONFIG_GLOBAL="$T/gitconfig" GIT_CONFIG_NOSYSTEM=1 TMPDIR="$T/tmp" RAWTONIC_MACOS_CI_FREE_GB=0
 export RAWTONIC_MACOS_CI_RETRY_SECONDS=0
-unset RAWTONIC_BUILD_LOCK RAWTONIC_MACOS_CI_GUARD RAWTONIC_MACOS_CI_LOCKED RAWTONIC_REPO RUST_TEST_THREADS
+unset RAWTONIC_MACOS_CI_DIR RAWTONIC_BUILD_LOCK RAWTONIC_MACOS_CI_GUARD RAWTONIC_MACOS_CI_LOCKED RAWTONIC_REPO RUST_TEST_THREADS
 mkdir "$T/bin" "$T/tmp"
 git config --global user.name Test
 git config --global user.email test@example.org
@@ -26,6 +26,7 @@ stub node <<<'echo 24'
 for tool in nasm cmake cc cargo-nextest; do stub "$tool" <<<'exit 0'; done
 stub npm <<'STUB'
 echo "npm $* secret=${SECRET_TOKEN:-none} wrapper=${RUSTC_WRAPPER-unset}" >>"$T/steps"
+echo "in $PWD target $CARGO_TARGET_DIR tmp $TMPDIR" >>"$T/steps"
 git log -1 --format='head %H' >>"$T/steps"
 [ ! -e "$T/fail-$1" ]
 STUB
@@ -109,6 +110,16 @@ RAWTONIC_REPO=someone/fork expect "origin is another repository" 2 nothing
 
 RUST_TEST_THREADS=3 expect "test threads" 0 "$ok"
 grep -q -- '--no-fail-fast --test-threads 3$' "$T/steps" || fail "RUST_TEST_THREADS is not passed on"
+
+# The build on another disk, with a space in its name; the tests keep TMPDIR.
+mkdir "$T/other disk"
+RAWTONIC_MACOS_CI_DIR="$T/other disk" expect "build folder elsewhere" 0 "$ok"
+grep -q "^in $T/other disk/rawtonic-macos-ci\.[^/]*/src target $T/other disk/rawtonic-macos-ci\.[^/]*/target tmp $T/tmp\$" "$T/steps" ||
+  fail "build folder elsewhere: $(grep '^in ' "$T/steps")"
+[ -z "$(ls "$T/other disk")" ] || fail "build folder elsewhere: left files behind"
+RAWTONIC_MACOS_CI_DIR="$T/gone" expect "build folder missing" 2 nothing
+RAWTONIC_MACOS_CI_FREE_GB=99999999 expect "disk full" 2 nothing
+[ ! -e "$T/steps" ] || fail "disk full: built"
 
 touch "$T/fail-nextest"
 expect "failed test" 1 "*state=failure*description=5 tests run: 4 passed, 1 failed, 2 skipped --silent"

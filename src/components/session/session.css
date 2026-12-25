@@ -602,12 +602,13 @@
   padding: 0;
 }
 /* The thumbnails fill the dialog and scroll by themselves; the settings sit in
-   a fixed-width side column that scrolls on its own (Lightroom, Capture One). */
+   a fixed-width side column that scrolls on its own (Lightroom, Capture One),
+   wide enough for a date, a separator and the photo name on one line. */
 .session-ingest-body {
   flex: 1 1 auto;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(320px, 32%, 420px);
+  grid-template-columns: minmax(0, 1fr) clamp(320px, 46%, 420px);
 }
 .session-ingest-form h3 {
   margin: 0 0 14px;

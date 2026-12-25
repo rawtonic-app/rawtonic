@@ -618,9 +618,14 @@ export function pastedOpen(
         // A never-edited (or Reset) photo takes a new edit's versions first,
         // whatever brings the settings (a preset too), as the backend's
         // `start_new_edit` does; carried Whites and Blacks are expressed in them.
-        newEdit: ((newEdit) => (newEdit ? (open.isRaw ? newEdit.raw : newEdit.other) : undefined))(
-          paste?.newEdit ?? (target.isNew ? newEditResponses() : undefined)
-        ),
+        // Its luminance noise reduction is the one shown: the user's develop
+        // default for the camera where one is set, else a new edit's.
+        newEdit: ((newEdit) =>
+          newEdit
+            ? open.isRaw
+              ? { ...newEdit.raw, lumaNoiseReduction: current.lumaNoiseReduction }
+              : newEdit.other
+            : undefined)(paste?.newEdit ?? (target.isNew ? newEditResponses() : undefined)),
         // A new recipe starts with the camera's crop of the frame it shows.
         cameraCrop:
           opened && open.isRaw && newSaved(opened.saved)

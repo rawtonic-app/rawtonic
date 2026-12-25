@@ -87,6 +87,8 @@ if (flag('selftest')) {
   if (results[0].issues.some((i) => i.check === 'tiny-target' && i.where.includes('st-spaced'))) missing.push('a spaced small target (spacing exception)');
   // Two small targets 20 px apart (centres) and 10 px from each other's box: only their circles meet.
   if (!results[0].issues.some((i) => i.check === 'tiny-target' && i.where.includes('st-circle-a'))) missing.push('two small targets whose circles meet');
+  // A button half scrolled away, with another right below its scroller: nothing overlaps in sight.
+  if (results[0].issues.some((i) => i.check === 'overlap' && `${i.where} ${i.detail}`.includes('st-scrolled'))) missing.push('a half scrolled button above another (no overlap)');
   await browser.close();
   await server.close();
   console.log(missing.length ? `ui-shots selftest: FAILED, no issue found for: ${missing.join(', ')}` : `ui-shots selftest: ok (${want.length} kinds of defect found)`);
