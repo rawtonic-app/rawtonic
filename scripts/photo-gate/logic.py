@@ -62,6 +62,9 @@ CHROMA_MEDIAN_DROP = 0.01    # an edit's median growth of that shortfall over it
 NEW_EDIT_RECIPE = Path("crates/engine/tests/fixtures/new-edit-recipe.raw.json")
 # The recipe key whose absence marks a never-edited photo (`lensCorrectionMode`, src/utils/neverEdited.ts).
 LENS_MODE_KEY = "lensCorrectionMode"
+# The amount the references, the baselines and the slider calibration were measured at. New edits may start with
+# another one (NRDEF5); the gate keeps this, so it goes on measuring the same thing.
+GATE_LUMA_NOISE_REDUCTION = 15
 
 
 def gate_recipe(src):
@@ -75,9 +78,10 @@ def gate_recipe(src):
     a never-edited RAW with the same default, Lensfun fallback included (`get_camera_lens_profile` with
     `never_edited`: `embedded_lens::never_edited_lens`, DEVLENS1). With the fixture's `"manual"` mode and
     no lens data the gate rendered without any lens correction while Camera Raw's references correct
-    vignetting: corners up to −1.4 EV (CAMB1, notes benchmark-results/camb1-2026-12-11)."""
+    vignetting: corners up to −1.4 EV (CAMB1, notes benchmark-results/camb1-2026-12-11). The luminance noise reduction is the gate's own (`GATE_LUMA_NOISE_REDUCTION`)."""
     rec = json.loads((Path(src) / NEW_EDIT_RECIPE).read_text())
     rec.pop(LENS_MODE_KEY, None)
+    rec["lumaNoiseReduction"] = GATE_LUMA_NOISE_REDUCTION
     return rec
 
 

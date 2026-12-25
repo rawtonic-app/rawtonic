@@ -237,13 +237,16 @@ def window(base, new, kind="all", ref_clipped=False):
 
 class GateRecipe(unittest.TestCase):
     def test_renders_as_a_never_edited_photo(self):
-        """No lens mode, so the export applies the camera's lens correction as for a new RAW (CAMB1); every
-        other key is the editor's new-edit recipe."""
+        """No lens mode, so the export applies the camera's lens correction as for a new RAW (CAMB1), and the
+        gate's own luminance noise reduction, whatever a new edit starts with (NRDEF5); every other key is the
+        editor's new-edit recipe."""
         repo = logic.HERE.parent.parent
         fixture = json.loads((repo / logic.NEW_EDIT_RECIPE).read_text())
         rec = logic.gate_recipe(repo)
         self.assertNotIn(logic.LENS_MODE_KEY, rec)
         fixture.pop(logic.LENS_MODE_KEY, None)
+        self.assertEqual(rec["lumaNoiseReduction"], 15)
+        fixture["lumaNoiseReduction"] = 15
         self.assertEqual(fixture, rec)
         for edit in logic.load_set()[1]:
             self.assertNotIn(logic.LENS_MODE_KEY, edit["recipe"])

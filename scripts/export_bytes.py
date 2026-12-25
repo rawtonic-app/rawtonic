@@ -10,7 +10,8 @@ Usage: scripts/export_bytes.py [--base REF] [--photos ID,...]
 Photos: $RAWTONIC_PHOTO_GATE_REFS/raws/<id>.*, only read. Both CLIs are release
 builds in this checkout's target directory; the base one is kept in
 target/export-bytes/cli/<commit>. Each side exports with its own new-edit
-recipe, so a changed default shows too.
+recipe as the photo gate takes it (`logic.gate_recipe`: luminance noise
+reduction 15), so any other changed default shows too.
 
 Exit 0: identical, or the branch blesses an intended pixel change
 (scripts/photo-gate/baseline*.json differs from the base; the photo gate then

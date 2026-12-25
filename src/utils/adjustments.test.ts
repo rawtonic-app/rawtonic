@@ -697,6 +697,23 @@ describe('RAW detail defaults', () => {
     expect(load({ lumaNoiseReduction: 30, lumaNoiseVersion: 2 })).toBe(2);
   });
 
+  it('keep the luminance amount a saved recipe rendered with, whatever new edits start with', () => {
+    const load = (recipe: object, isRaw = true) =>
+      normalizeLoadedAdjustments(recipe as unknown as Adjustments, isRaw).lumaNoiseReduction;
+    // Without the key: a batch edit of a never-opened photo, an import, a partial sidecar.
+    expect(load({ exposure: 0.5 })).toBe(15);
+    expect(load({ renderVersion: RENDER_VERSION, lumaNoiseVersion: LUMA_NOISE_VERSION })).toBe(15);
+    expect(load({ exposure: 0.5, lumaNoiseReduction: null })).toBe(15);
+    expect(load({ exposure: 0.5, lumaNoiseReduction: 0 })).toBe(0);
+    expect(load({ exposure: 0.5, lumaNoiseReduction: 15 })).toBe(15);
+    // A new recipe (a Library Reset's) is a new edit.
+    expect(load({})).toBe(RAW_DETAIL_DEFAULTS.lumaNoiseReduction);
+    expect(load({ sourceFrameVersion: 3 })).toBe(RAW_DETAIL_DEFAULTS.lumaNoiseReduction);
+    // Files other than RAWs start and stay at 0.
+    expect(initialAdjustmentsFor(false).lumaNoiseReduction).toBe(0);
+    expect(load({ exposure: 0.5 }, false)).toBe(0);
+  });
+
   it('keep the curves version with the curves', () => {
     // New edits render long curves whole; curves saved before keep no version.
     expect(INITIAL_ADJUSTMENTS.curves.version).toBe(CURVE_VERSION);

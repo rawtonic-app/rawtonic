@@ -375,6 +375,8 @@ mod tests {
                         assert_eq!(recipe.get(key), Some(value), "{given} {defaults:?} {key}");
                     }
                 }
+                let luma = "lumaNoiseReduction";
+                assert_eq!(recipe[luma], new_edit[luma], "{given} {defaults:?}");
             }
         }
         let mut other = json!({});
@@ -395,6 +397,7 @@ mod tests {
             Defaults::Render,
         );
         assert!(saved.get("lumaNoiseVersion").is_none());
+        assert!(saved.get("lumaNoiseReduction").is_none());
         assert!(saved.get("toneVersion").is_none());
         let mut open = json!({});
         normalize(

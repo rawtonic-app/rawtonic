@@ -29,6 +29,7 @@ use rawtonic_interop::{
     Develop, Library as Source, NotRead, Photo, Root, SmartRule, SmartRules, SmartValue,
 };
 use rawtonic_metadata::photo_ref;
+use rawtonic_recipe::detail;
 use rawtonic_recipe::geometry;
 use rawtonic_recipe::lens;
 use rawtonic_recipe::masks;
@@ -1710,6 +1711,13 @@ fn recipe_for_with(
     // edits (VKEY1).
     let mut base = json!({});
     rawtonic_engine::image_processing::start_new_edit(&mut base, is_raw);
+    // The luminance noise reduction is the source's or none: without it the
+    // recipe renders with the amount every import had
+    // (`detail::RAW_DEFAULT_LUMA_NOISE_REDUCTION`), and a repeated import
+    // stays equal to one made before (`edit_digest`).
+    if let Some(base) = base.as_object_mut() {
+        base.remove(detail::LUMA_NOISE_REDUCTION.name());
+    }
     if let (Some(map), Some(base)) = (adjustments.as_object_mut(), base.as_object()) {
         for (key, value) in base {
             map.entry(key.clone()).or_insert_with(|| value.clone());
@@ -3534,6 +3542,38 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// An import whose source does not name a luminance noise reduction keeps
+    /// rendering with 15, whatever a new edit starts with; one that names it
+    /// keeps the source's.
+    #[test]
+    fn an_import_without_a_luminance_amount_keeps_the_pinned_one() {
+        let lightroom = |attrs: &str| {
+            Develop::LightroomXmp(format!(
+                r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:ProcessVersion="15.4" crs:Exposure2012="+0.30" {attrs}/></rdf:RDF></x:xmpmeta>"#
+            ))
+        };
+        let path = Path::new("missing/nrdef5.NEF");
+        let import = |develop: &Develop| {
+            recipe_for_with(develop, &[], path, &|_: &Value, _: &Path| None)
+                .unwrap()
+                .0
+        };
+        let amount = |recipe: &Value| {
+            rawtonic_recipe::normalize(rawtonic_recipe::StoredRef::new(recipe), true)
+                .detail
+                .luma_noise_reduction
+                .get()
+        };
+        for develop in [
+            lightroom(""),
+            Develop::CaptureOne(vec![("Exposure".into(), "0.3".into())]),
+        ] {
+            assert_eq!(amount(&import(&develop)), 15.0, "{develop:?}");
+        }
+        let named = import(&lightroom(r#"crs:LuminanceSmoothing="0""#));
+        assert_eq!(named["lumaNoiseReduction"], 0);
     }
 
     /// Capture One's gradients go through the lens correction of the recipe

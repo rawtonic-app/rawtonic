@@ -404,9 +404,14 @@ mod tests {
                 assert_eq!(raw.get(key), Some(value), "{key}");
             }
         }
+        // And with its luminance noise reduction: without the key it would
+        // render with the amount pinned for older edits.
+        let luma = "lumaNoiseReduction";
+        assert_eq!(raw.get(luma), new_edit.get(luma));
         let mut other = json!({});
         apply_default(&mut other, std::path::Path::new("/offline/scan.png"));
         assert_eq!(other["toneVersion"], new_edit["toneVersion"]);
+        assert!(other.get(luma).is_none(), "0 for files other than RAWs");
         for key in [
             "aiDenoiseVersion",
             "fringeVersion",
