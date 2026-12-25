@@ -3463,8 +3463,19 @@ mod tests {
                         assert_eq!(b.get(key), Some(value), "{name}: {key} in {b}");
                     }
                 }
+                assert_eq!(b["lumaNoiseReduction"], opened["lumaNoiseReduction"]);
                 assert!(render(a.clone()) == render(b), "{name}: renders differ");
             }
+            // A photograph with a stored recipe keeps its own amount: without
+            // the key the one pinned for it, which nothing writes into it.
+            let stored = paste_onto(serde_json::json!({"renderVersion": 11, "exposure": 0.5}));
+            assert!(stored.get("lumaNoiseReduction").is_none(), "{name}");
+            let mut stated = stored.clone();
+            stated["lumaNoiseReduction"] = serde_json::json!(15);
+            assert!(
+                render(stored) == render(stated),
+                "{name}: 15 without the key"
+            );
         }
     }
 

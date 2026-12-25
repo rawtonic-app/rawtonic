@@ -317,7 +317,7 @@
   "lensDistortionParams": null,
   "lensMaker": null,
   "lensModel": null,
-  "lumaNoiseReduction": 15,
+  "lumaNoiseReduction": 5,
   "lutData": null,
   "lutIntensity": 100,
   "lutName": null,
