@@ -66,24 +66,53 @@ trap 'rmdir "$LOGDIR" 2>/dev/null || true' EXIT  # keeps a failed --brief log
 run() { # name command...
   name=$1; shift
   start=$(date +%s)
+  step_status=0
   if [ "$BRIEF" = 1 ]; then
     log="$LOGDIR/$(printf '%s' "$name" | tr -c 'A-Za-z0-9' '_').log"
-    if "$@" >"$log" 2>&1; then
-      printf 'ok   %-45s %4ss\n' "$name" "$(($(date +%s) - start))"
-    else
-      printf 'FAIL %-45s %4ss\n%s\n(full log: %s)\n' \
-        "$name" "$(($(date +%s) - start))" "$(tail -n 40 "$log")" "$log"
-      exit 1
-    fi
+    "$@" >"$log" 2>&1 || step_status=$?
   else
     printf '\n== %s\n' "$name"
-    "$@"
-    printf '   (%ss)\n' "$(($(date +%s) - start))"
+    "$@" || step_status=$?
+  fi
+  seconds=$(($(date +%s) - start))
+  if [ "$step_status" = 0 ]; then
+    if [ "$BRIEF" = 1 ]; then
+      printf 'ok   %-45s %4ss\n' "$name" "$seconds"
+    else
+      printf '   (%ss)\n' "$seconds"
+    fi
+  else
+    if [ "$BRIEF" = 1 ]; then
+      printf 'FAIL %-45s %4ss\n%s\n(full log: %s)\n' \
+        "$name" "$seconds" "$(tail -n 40 "$log")" "$log"
+      step_status=1
+    else
+      printf 'FAIL %-45s %4ss\n' "$name" "$seconds"
+    fi
+    if [ "$collect_failures" = 1 ]; then
+      failed=1
+    else
+      exit "$step_status"
+    fi
   fi
 }
 
+# Join every lane even after a failure. Quick lanes collect every failed step.
+run_parallel() {
+  failed=0
+  pids=''
+  for lane do
+    ( "$lane"; exit "$failed" ) &
+    pids="$pids $!"
+  done
+  for pid in $pids; do
+    wait "$pid" || failed=1
+  done
+  [ "$failed" = 0 ] || exit 1
+}
+
 # Helpers chain with && because `set -e` does not apply inside a function
-# called from `if` (the --brief path).
+# on the left of `||` in run().
 legal() {
   cmp THIRD_PARTY_NOTICES.md src-tauri/resources/licenses/THIRD_PARTY_NOTICES.md &&
     cmp licenses/Adobe-DNG-Specification-Patent-License.txt src-tauri/resources/licenses/Adobe-DNG-Specification-Patent-License.txt &&
@@ -130,11 +159,6 @@ rust_tests() {
   cargo nextest run --workspace --locked --no-fail-fast --no-tests=pass -E "$filter"
 }
 
-# A non-brief run streams output and stops on failure as before.
-PARALLEL=$BRIEF
-run "legal: notices shipped with the app" legal
-run "changelog: entry for user-facing changes" python3 scripts/changelog_gate.py
-
 # Only when the change touches the UI (scripts/ui_scope.py, always against origin/main;
 # RAWTONIC_UI_SHOTS=1 forces it, also with --changed; CI always runs it). The skip is
 # printed, never silent.
@@ -146,23 +170,28 @@ ui_shots_step() {
   fi
 }
 
-frontend_gates() {
+frontend_quick_gates() {
   if [ "$FRONTEND" = 1 ]; then
     run "frontend: formatting" npm run -s format:check
-    run "frontend: typecheck" npm run -s typecheck
     run "frontend: lint (errors only)" npm run -s lint -- --quiet
-    run "frontend: tests" npm test --silent
     run "frontend: i18n" npm run -s i18n:check
   fi
+}
+
+# Type checking runs in its own lane so it can overlap the other frontend checks.
+frontend_typecheck() {
+  [ "$FRONTEND" != 1 ] || run "frontend: typecheck" npm run -s typecheck
+}
+
+frontend_gates() {
+  [ "$FRONTEND" != 1 ] || run "frontend: tests" npm test --silent
   ui_shots_step
   [ "$FRONTEND" != 1 ] || run "frontend: production build" frontend_build
 }
 
 rust_gates() {
   if [ "$RUST" = 1 ]; then
-    run "rust: format" cargo fmt --all --check
     run "rust: clippy" cargo clippy --workspace --all-targets --locked -- -D warnings
-    run "rust: layering" scripts/check_layering.sh
     # The tether helper with camera support links libgphoto2, which only some
     # machines have; CI installs it, so there the step is required.
     if pkg-config --exists libgphoto2 2>/dev/null || [ -n "${GPHOTO2_LIB_DIR:-}" ]; then
@@ -241,6 +270,13 @@ rust_gates() {
     run "recipe: generated TS recipe type is current" \
       cargo run --quiet --locked -p rawtonic-recipe --example ts_type -- --check
   fi
+}
+
+rust_quick_gates() {
+  if [ "$RUST" = 1 ]; then
+    run "rust: format" cargo fmt --all --check
+    run "rust: layering" scripts/check_layering.sh
+  fi
   if [ "$DEPS" = 1 ]; then
     if command -v cargo-deny >/dev/null 2>&1; then
       run "dependencies: licenses, bans, sources" cargo deny check licenses bans sources
@@ -272,43 +308,50 @@ other_gates() {
     run "relay: typecheck" npm --prefix services/relay run -s typecheck
     run "relay: tests" npm --prefix services/relay test --silent
   fi
-  run "scripts: export comparison" python3 scripts/export_bytes_test.py
-  run "scripts: selection of checks" python3 scripts/changed_scope_test.py
+  run "scripts: ship.sh test" sh scripts/ship_test.sh
+  run "scripts: dependency report" node --test scripts/dependency_report.test.mjs
+}
+
+repository_quick_gates() {
+  run "legal: notices shipped with the app" legal
+  run "changelog: entry for user-facing changes" python3 scripts/changelog_gate.py
   run "scripts: changelog gate test" python3 scripts/changelog_gate_test.py
   run "scripts: main CI verdict" python3 scripts/main_ci_test.py
   run "scripts: macOS check of main" bash scripts/macos_ci_test.sh
-  run "scripts: ship.sh test" sh scripts/ship_test.sh
-  run "scripts: compiler cache helper" sh scripts/sccache_env_test.sh
-  run "scripts: UI shots path filter" python3 scripts/tests/test_ui_scope.py
   run "scripts: silent revert guard" python3 scripts/tests/test_ship_reverts.py
-  run "scripts: macOS packaging test" python3 scripts/package_macos_test.py
-  run "scripts: macOS file types test" python3 scripts/macos_file_types_test.py
   run "scripts: verified review input" python3 scripts/review/test_verified_diff.py
   run "scripts: earlier review round" python3 scripts/review/test_earlier_round.py
+  if command -v shellcheck >/dev/null 2>&1; then
+    run "scripts: shellcheck" shellcheck scripts/*.sh scripts/release/*.sh scripts/speed-gate/*.sh scripts/git-hooks/pre-push
+  fi
+}
+
+check_selection() {
+  python3 scripts/changed_scope_test.py && python3 scripts/check_order_test.py
+}
+
+script_quick_gates() {
+  run "scripts: export comparison" python3 scripts/export_bytes_test.py
+  run "scripts: selection of checks" check_selection
+  run "scripts: compiler cache helper" sh scripts/sccache_env_test.sh
+  run "scripts: UI shots path filter" python3 scripts/tests/test_ui_scope.py
+  run "scripts: macOS packaging test" python3 scripts/package_macos_test.py
+  run "scripts: macOS file types test" python3 scripts/macos_file_types_test.py
   run "scripts: release helpers" python3 scripts/release/test_release.py
   run "scripts: docs screenshot list" python3 scripts/docs-shots/test_shots.py
   run "scripts: photo gate decisions and set" python3 scripts/photo-gate/test_logic.py
   run "scripts: speed gate decisions" python3 scripts/speed-gate/test_logic.py
   run "scripts: photo gate render set cleanup" python3 scripts/photo-gate/test_retention.py
   run "scripts: photo gate geometry check (skipped without numpy and OpenCV)" python3 scripts/photo-gate/test_measure.py
-  run "scripts: dependency report" node --test scripts/dependency_report.test.mjs
-  if command -v shellcheck >/dev/null 2>&1; then
-    run "scripts: shellcheck" shellcheck scripts/*.sh scripts/release/*.sh scripts/speed-gate/*.sh scripts/git-hooks/pre-push
-  fi
 }
 
-if [ "$PARALLEL" = 1 ]; then
-  # Cargo stays in one lane, inheriting CARGO_BUILD_JOBS and the caller's
-  # host build lock. Each lane stops on failure. Join every lane before
-  # benchmarks, log cleanup, or writing the full-check stamp.
-  frontend_gates & frontend_pid=$!
-  rust_gates & rust_pid=$!
-  other_gates & other_pid=$!
-  failed=0
-  wait "$frontend_pid" || failed=1
-  wait "$rust_pid" || failed=1
-  wait "$other_pid" || failed=1
-  [ "$failed" = 0 ] || exit 1
+collect_failures=1
+run_parallel frontend_quick_gates frontend_typecheck rust_quick_gates repository_quick_gates script_quick_gates
+
+collect_failures=0
+if [ "$BRIEF" = 1 ]; then
+  # One Cargo lane, inheriting CARGO_BUILD_JOBS and the caller's host build lock.
+  run_parallel frontend_gates rust_gates other_gates
 else
   frontend_gates
   rust_gates
