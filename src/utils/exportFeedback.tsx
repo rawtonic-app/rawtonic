@@ -76,7 +76,7 @@ export function outputFolder(output: string): string {
 }
 
 /** One notification per run, with one reveal action for each output folder. */
-export function notifyExportOutputs(outputs: string[]) {
+export function notifyExportOutputs(outputs: string[], total: number) {
   const folders = new Map<string, string>();
   for (const output of outputs) {
     const folder = outputFolder(output);
@@ -85,7 +85,11 @@ export function notifyExportOutputs(outputs: string[]) {
   if (!folders.size) return;
   notify.success(
     <div>
-      <div>{i18n.t('studio.export.queue.exportedTo')}</div>
+      <div>
+        {outputs.length < total
+          ? i18n.t('studio.export.queue.partlyExportedTo', { written: outputs.length, total })
+          : i18n.t('studio.export.queue.exportedTo')}
+      </div>
       {[...folders].map(([folder, output]) => (
         <div key={folder}>
           <span>{folder}</span>{' '}

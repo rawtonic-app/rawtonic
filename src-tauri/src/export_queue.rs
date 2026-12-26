@@ -1380,14 +1380,22 @@ async fn run_jobs(app: &AppHandle, jobs: &[Job]) {
     lock_recover(&exports.running_jobs).clear();
     // Proof sheets whose photos are all rendered are written now, before
     // their jobs end; one not written fails its job (retry writes it).
-    for (job, sheet, staging) in sheets {
-        let Some((_, tracking)) = trackings.iter().find(|(_, t)| t.job == job) else {
+    let mut outputs = Vec::new();
+    let mut total = 0;
+    for (job, sheet, staging) in &sheets {
+        let Some((_, tracking)) = trackings.iter().find(|(_, t)| &t.job == job) else {
             continue;
         };
         if !tracking.goes_on() || tracking.run.state().settled {
             continue;
         }
-        write_proof_sheet(app, &job, sheet, staging).await;
+        total += usize::from(sheet.sheet.pdf)
+            + usize::from(sheet.sheet.jpeg)
+                * request
+                    .paths
+                    .len()
+                    .div_ceil(sheet.sheet.photos_per_page().max(1));
+        outputs.extend(write_proof_sheet(app, job, sheet.clone(), staging).await);
     }
     // (Cancel in the Export dialog holds the queue itself; a job cancelled
     // in the queue panel lets it go on.)
@@ -1405,26 +1413,23 @@ async fn run_jobs(app: &AppHandle, jobs: &[Job]) {
         };
         with_queue(&exports, |q| q.finish(&tracking.job, end));
     }
-    // Report only outputs written in this run, including a partially successful
-    // run; resumed jobs must not announce their earlier outputs again.
-    let outputs: Vec<_> = trackings
-        .iter()
-        .flat_map(|(_, tracking)| {
-            new_outputs(
-                with_queue(&exports, |q| q.items(&tracking.job)).unwrap_or_default(),
-                &tracking.pending,
-            )
-        })
-        .collect();
-    // A proof sheet's photos all name the sheet: announced once.
-    let mut seen = HashSet::new();
-    // The renders of a sheet not written yet are no output of the user's.
-    let outputs: Vec<PathBuf> = outputs
-        .into_iter()
-        .filter(|o| !crate::proof_sheet::is_staged(app, o) && seen.insert(o.clone()))
-        .collect();
+    // Resumed jobs report the outputs of this attempt. Sheet photos are
+    // staged renders; the files their composition wrote are counted above.
+    for (_, tracking) in &trackings {
+        if sheets.iter().any(|(job, _, _)| job == &tracking.job) {
+            continue;
+        }
+        total += tracking.pending.len() + tracking.blocked.len();
+        outputs.extend(new_outputs(
+            with_queue(&exports, |q| q.items(&tracking.job)).unwrap_or_default(),
+            &tracking.pending,
+        ));
+    }
     if !outputs.is_empty() {
-        let _ = app.emit("export-outputs-written", outputs);
+        let _ = app.emit(
+            "export-outputs-written",
+            serde_json::json!({ "outputs": outputs, "total": total }),
+        );
     }
 }
 
@@ -1440,12 +1445,12 @@ async fn write_proof_sheet(
     app: &AppHandle,
     job: &str,
     sheet: crate::proof_sheet::ProofJob,
-    staging: PathBuf,
-) {
+    staging: &Path,
+) -> Vec<PathBuf> {
     let exports = app.state::<ExportState>();
     let items = with_queue(&exports, |q| q.items(job)).unwrap_or_default();
     if items.is_empty() || items.iter().any(|item| item.state != ItemState::Done) {
-        return;
+        return Vec::new();
     }
     let last = items.iter().map(|item| item.index).max().unwrap_or(0);
     let composed =
@@ -1458,13 +1463,15 @@ async fn write_proof_sheet(
             if let Some(first) = written.first() {
                 with_queue(&exports, |q| q.set_outputs(job, first));
             }
-            crate::proof_sheet::remove_staging(app, &staging);
+            crate::proof_sheet::remove_staging(app, staging);
+            written
         }
         Err(e) => {
             log::error!("Proof sheet not written: {e}");
             with_queue(&exports, |q| {
                 q.item_failed(job, last, &format!("{SHEET_NOT_WRITTEN}: {e}"))
             });
+            Vec::new()
         }
     }
 }

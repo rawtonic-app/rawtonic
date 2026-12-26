@@ -2872,21 +2872,140 @@ impl Extend<std::path::PathBuf> for UsedPaths {
     }
 }
 
-/// Creates the subfolder a recipe's file at `slot` goes into (its naming
-/// template's folders, or the photo's folder beside the original). Not the
-/// export folder itself, nor anything for a file named in Save As.
+/// The part of an export path that names a volume and must already exist.
+fn export_mount_root(folder: &Path) -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "macos")]
+    let root = {
+        let mut parts = folder.strip_prefix("/Volumes").ok()?.components();
+        let std::path::Component::Normal(disk) = parts.next()? else {
+            return None;
+        };
+        Path::new("/Volumes").join(disk)
+    };
+    #[cfg(target_os = "linux")]
+    let root = {
+        let (base, per_user) = if folder.starts_with("/run/media") {
+            (Path::new("/run/media"), true)
+        } else {
+            (Path::new("/media"), false)
+        };
+        let mut parts = folder.strip_prefix(base).ok()?.components();
+        let std::path::Component::Normal(first) = parts.next()? else {
+            return None;
+        };
+        let root = base.join(first);
+        // udisks uses /media/<user>/<disk> or /run/media/<user>/<disk>.
+        // Other mounts can be directly under /media.
+        if per_user || std::env::var_os("USER").as_deref() == Some(first) {
+            let std::path::Component::Normal(disk) = parts.next()? else {
+                return None;
+            };
+            root.join(disk)
+        } else {
+            root
+        }
+    };
+    #[cfg(windows)]
+    let root = {
+        use std::path::{Component, Prefix};
+        if !folder.is_absolute()
+            || !matches!(
+                folder.components().next(),
+                Some(Component::Prefix(p)) if matches!(p.kind(),
+                    Prefix::Disk(_) | Prefix::VerbatimDisk(_) | Prefix::UNC(_, _) | Prefix::VerbatimUNC(_, _))
+            )
+        {
+            return None;
+        }
+        rawtonic_catalog::folders::drive_root(folder)
+    };
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+    return None;
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    Some(root)
+}
+
+fn mount_disconnected(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::NotFound
+        || cfg!(windows)
+            && matches!(
+                error.raw_os_error(),
+                Some(15 | 21 | 53 | 67 | 1167 | 1201 | 1231)
+            )
+}
+
+fn disconnected_export_drive(folder: &Path, drive: &Path) -> Option<String> {
+    let error = drive.metadata().err()?;
+    mount_disconnected(&error).then(|| {
+        format!(
+            "The drive with the export folder is not connected: {}\n{error}",
+            folder.display()
+        )
+    })
+}
+
+/// Create only descendants of a named drive. If it disappears between the
+/// check and a mkdir, the mkdir fails without recreating the drive's name.
+fn create_export_directories(folder: &Path, drive: Option<&Path>) -> std::io::Result<()> {
+    let Some(drive) = drive else {
+        return std::fs::create_dir_all(folder);
+    };
+    let missing: Vec<_> = folder
+        .ancestors()
+        .take_while(|path| *path != drive && !path.is_dir())
+        .collect();
+    for path in missing.into_iter().rev() {
+        match std::fs::create_dir(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && path.is_dir() => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+fn prepare_export_directory(folder: &Path, create: bool) -> Result<(), String> {
+    let drive = export_mount_root(folder);
+    if let Some(message) = drive
+        .as_deref()
+        .and_then(|drive| disconnected_export_drive(folder, drive))
+    {
+        return Err(message);
+    }
+    if create {
+        create_export_directories(folder, drive.as_deref()).map_err(|error| {
+            if let Some(message) = drive
+                .as_deref()
+                .and_then(|drive| disconnected_export_drive(folder, drive))
+            {
+                return message;
+            }
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem
+            ) {
+                format!(
+                    "Failed to create export subdirectory: {}\n{error}",
+                    folder.display()
+                )
+            } else {
+                format!(
+                    "Failed to create export subdirectory '{}': {error}",
+                    folder.display()
+                )
+            }
+        })?;
+    }
+    Ok(())
+}
+
+/// Create recipe subfolders and check the destination drive, also for Save As.
 fn create_export_folder(target: &ExportTarget, slot: &Path) -> Result<(), String> {
     let root = Path::new(&target.output_folder_or_file);
-    match slot.parent() {
-        Some(dir) if slot != root && dir != root => std::fs::create_dir_all(dir).map_err(|e| {
-            format!(
-                "Failed to create export subdirectory '{}': {}",
-                dir.display(),
-                e
-            )
-        }),
-        _ => Ok(()),
+    if let Some(dir) = slot.parent() {
+        prepare_export_directory(dir, slot != root && dir != root)?;
     }
+    Ok(())
 }
 
 /// The turns in which the photos of an export run reserve their files'
@@ -4578,12 +4697,10 @@ pub async fn run_headless_export(
 
     let output_folder = if is_explicit_file_path {
         let parent = output_path.parent().unwrap_or(std::path::Path::new(""));
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("Failed to create output parent directory: {}", e))?;
+        prepare_export_directory(parent, true)?;
         parent
     } else {
-        std::fs::create_dir_all(&session.output)
-            .map_err(|e| format!("Failed to create output directory: {}", e))?;
+        prepare_export_directory(output_path, true)?;
         output_path
     };
     // Recipes choose their own folders (subfolders, the originals' folder);
@@ -5367,6 +5484,86 @@ mod tests {
             true,
         )
         .map(|planned| planned.path().to_path_buf())
+    }
+
+    // macOS also runs this with a real detached disk image. Linux uses its
+    // own mount convention. Windows ACLs are not changed by this test.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn expmsg1_missing_mount_and_permission_are_distinct() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::path::{Path, PathBuf};
+
+        let mounts = if cfg!(target_os = "macos") {
+            "/Volumes"
+        } else {
+            "/media"
+        };
+        let folder = std::env::var_os("RAWTONIC_TEST_DETACHED_EXPORT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| Path::new(mounts).join(uuid::Uuid::new_v4().to_string()));
+        let local = tempfile::tempdir().unwrap();
+        let mut target = ExportTarget {
+            output_folder_or_file: local.path().to_string_lossy().into_owned(),
+            output_format: "jpg".into(),
+            export_settings: serde_json::from_value(
+                serde_json::json!({"jpegQuality": 90, "keepMetadata": false, "stripGps": false}),
+            )
+            .unwrap(),
+            is_explicit_file_path: false,
+            confirmed: None,
+            base_origin_folders: Vec::new(),
+            tracking: None,
+        };
+        std::fs::set_permissions(local.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+        let result = super::create_export_folder(&target, &local.path().join("sub/a.jpg"));
+        std::fs::set_permissions(local.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let error = result.unwrap_err();
+        assert!(
+            error.starts_with("Failed to create export subdirectory:"),
+            "{error}"
+        );
+        assert!(error.contains("Permission denied"), "{error}");
+
+        target.output_folder_or_file = folder.to_string_lossy().into_owned();
+        let error = super::create_export_folder(&target, &folder.join("sub/a.jpg")).unwrap_err();
+        assert!(
+            error.starts_with("The drive with the export folder is not connected"),
+            "{error}"
+        );
+        assert!(error.contains(&*folder.to_string_lossy()));
+        assert!(!folder.exists());
+        let error = super::create_export_folder(&target, &folder.join("a.jpg")).unwrap_err();
+        assert!(
+            error.starts_with("The drive with the export folder is not connected"),
+            "{error}"
+        );
+
+        // A mount can vanish after the check, even in a writable parent.
+        let drive = local.path().join("gone");
+        super::create_export_directories(&drive.join("sub"), Some(&drive)).unwrap_err();
+        assert!(!drive.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn expmsg1_drive_letters_and_shares_are_checked_at_the_root() {
+        use std::path::Path;
+        for (output, drive) in [
+            (r"X:\Export\folder", r"X:\"),
+            (r"\\server\share\Export\folder", r"\\server\share\"),
+        ] {
+            assert_eq!(
+                super::export_mount_root(Path::new(output)).as_deref(),
+                Some(Path::new(drive))
+            );
+        }
+        assert!(super::mount_disconnected(
+            &std::io::Error::from_raw_os_error(53)
+        ));
+        assert!(!super::mount_disconnected(&std::io::Error::from(
+            std::io::ErrorKind::PermissionDenied
+        )));
     }
 
     #[test]

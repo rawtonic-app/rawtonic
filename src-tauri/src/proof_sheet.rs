@@ -287,11 +287,6 @@ pub(crate) fn remove_staging(app: &tauri::AppHandle, staging: &Path) {
     }
 }
 
-/// Whether `path` is a sheet's rendered photo in the app's cache.
-pub(crate) fn is_staged(app: &tauri::AppHandle, path: &Path) -> bool {
-    staging_root(app).is_ok_and(|root| path.starts_with(root))
-}
-
 /// At start-up: removes the rendered photos of sheets no queued job needs
 /// any more (`keep`: the staging folders of the jobs still in the queue).
 pub(crate) fn prune_staging(app: &tauri::AppHandle, keep: &[PathBuf]) {

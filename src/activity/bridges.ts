@@ -10,7 +10,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import i18n from 'i18next';
 import { Invokes } from '../components/ui/AppProperties';
-import { renderErrorMessage } from '../utils/renderErrors';
+import { exportDestinationNotice, renderErrorMessage } from '../utils/renderErrors';
+import { libraryFullNotice } from '../utils/libraryErrors';
 import { describeCompletedExports, describeSizeLimitMisses } from '../utils/exportFeedback';
 import { formatBytes } from '../utils/previews';
 import { useActivityStore } from '../store/useActivityStore';
@@ -183,14 +184,24 @@ export function syncExportJobs(jobs: ExportJob[], held: boolean) {
       const failures = job.failures ?? [];
       const title = i18n.t('activity.export.failed', { count: job.failed, label: job.label });
       const completed = job.failed > 0 ? describeCompletedExports(job) : '';
+      const jobTitle = completed ? `${title} · ${completed}` : title;
+      const destination = exportDestinationNotice(failures[0]?.error ?? '');
+      const sameDestination =
+        destination && failures.every((failure) => exportDestinationNotice(failure.error)?.title === destination.title);
       const missed = undismissedMisses(job);
       activity.report('failure', {
         id,
         source: 'export',
-        title: completed ? `${title} · ${completed}` : title,
+        title: sameDestination ? destination.title : jobTitle,
         detail:
           [
-            ...failures.slice(0, 3).map((failure) => `${fileName(failure.path)}: ${renderErrorMessage(failure.error)}`),
+            ...(sameDestination ? [jobTitle] : []),
+            ...failures.slice(0, 3).map((failure) => {
+              const error = sameDestination
+                ? exportDestinationNotice(failure.error)!.detail
+                : renderErrorMessage(failure.error);
+              return `${fileName(failure.path)}: ${error}`;
+            }),
             ...describeSizeLimitMisses(missed)
           ].join('\n') || undefined,
         paths: failures.map((failure) => failure.path),
@@ -289,7 +300,8 @@ export function noteWriteError(message: string, paths?: string[]) {
   }
   if (paths?.length) {
     // Not a write of the queue: its own entry, so it is never lost.
-    useActivityStore.getState().report('failure', { source: 'write', title: message, paths });
+    const full = libraryFullNotice(message);
+    useActivityStore.getState().report('failure', { source: 'write', title: message, ...full, paths });
     return;
   }
   lastWriteError = message;
@@ -363,12 +375,15 @@ function showUnsavedWrites(fresh: boolean) {
   const replaced = unsaved.filter((path) =>
     [...unsavedWrites.get(path)!.values()].some((reason) => reason.includes(FILE_REPLACED_MARKER))
   );
+  const full = reasons.map(libraryFullNotice).find((notice) => notice !== undefined);
   const reload = reloadPhoto;
   activity.report('failure', {
     id: WRITES_ID,
     source: 'write',
-    title: i18n.t('activity.writes.failed', { count: unsaved.length }),
-    detail: [names(unsaved), ...reasons.slice(0, 3)].join('\n'),
+    title: full?.title ?? i18n.t('activity.writes.failed', { count: unsaved.length }),
+    detail: [names(unsaved), ...reasons.slice(0, 3).map((reason) => libraryFullNotice(reason)?.detail ?? reason)].join(
+      '\n'
+    ),
     paths: unsaved,
     actions:
       replaced.length && reload

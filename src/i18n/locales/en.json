@@ -1792,6 +1792,7 @@
       "openTitle": "Open a Rawtonic session or catalog",
       "restore": "Restore"
     },
+    "driveFull": "The drive with this library is full ({{path}}). Free some space, then open the library again.",
     "drop": {
       "importing": "An import is running; drop more photos when it has finished.",
       "noLibrary": "Open or create a session or catalog first, then drop photos to import them.",
@@ -3830,6 +3831,8 @@
       "errors": {
         "batchFailed": "{{failed}} of {{total}} exports failed",
         "couldNotStart": "This export could not start. Try exporting again.",
+        "driveMissing": "The drive with the export folder is not connected. Folder: {{path}}",
+        "folderPermission": "No permission to write to the export folder: {{path}}",
         "gpuDeviceLost": "This photo could not be rendered on this graphics chip: it stopped responding (out of memory). Quit and reopen Rawtonic, then export this photo again.",
         "gpuMemory": "Not enough graphics memory for this photo. Close other programs that use the graphics card and export this photo again.",
         "gpuTooComplex": "This photo's edits are too complex for this graphics chip's driver to export. Remove some edits (effects, local adjustments) and export it again, or export it on another computer.",
@@ -3973,6 +3976,7 @@
         "holdQueue": "Hold queue",
         "interrupted": "Interrupted ({{done}} of {{total}} exported)",
         "originalFolder": "Original folder",
+        "partlyExportedTo": "{{written}} of {{total}} files exported to:",
         "pause": "Pause",
         "paused": "Paused ({{done}} of {{total}} exported)",
         "pausing": "Pausing after the photos in progress…",

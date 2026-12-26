@@ -1884,6 +1884,7 @@
       "openTitle": "Ouvrir une session ou un catalogue Rawtonic",
       "restore": "Restaurer"
     },
+    "driveFull": "Le disque de cette bibliothèque est plein ({{path}}). Libérez de l’espace, puis rouvrez la bibliothèque.",
     "drop": {
       "importing": "Un import est en cours ; déposez d’autres photos une fois terminé.",
       "noLibrary": "Ouvrez ou créez d’abord une session, puis déposez des photos pour les importer.",
@@ -3994,6 +3995,8 @@
       "errors": {
         "batchFailed": "{{failed}} exportations sur {{total}} ont échoué",
         "couldNotStart": "L’exportation n’a pas pu démarrer. Réessayez d’exporter.",
+        "driveMissing": "Le disque du dossier d’exportation est déconnecté. Dossier : {{path}}",
+        "folderPermission": "Écriture non autorisée dans le dossier d’exportation : {{path}}",
         "gpuDeviceLost": "Cette photo n’a pas pu être rendue sur cette puce graphique : elle ne répond plus (mémoire saturée). Quittez et rouvrez Rawtonic, puis exportez de nouveau cette photo.",
         "gpuMemory": "Mémoire graphique insuffisante pour cette photo. Fermez les autres programmes qui utilisent la carte graphique et exportez de nouveau cette photo.",
         "gpuTooComplex": "Les retouches de cette photo sont trop complexes pour que le pilote de cette puce graphique puisse l’exporter. Supprimez certaines retouches (effets, réglages locaux) et exportez-la à nouveau, ou exportez-la sur un autre ordinateur.",
@@ -4142,6 +4145,7 @@
         "holdQueue": "Suspendre la file",
         "interrupted": "Interrompue ({{done}} sur {{total}} exportées)",
         "originalFolder": "Dossier d’origine",
+        "partlyExportedTo": "{{written}} fichiers exportés sur {{total}} vers :",
         "pause": "Pause",
         "paused": "En pause ({{done}} sur {{total}} exportées)",
         "pausing": "Mise en pause après les photos en cours…",

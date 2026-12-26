@@ -436,6 +436,22 @@ describe('restoring the last session', () => {
     }
   });
 
+  it('shows the full drive and recovery step when the last library cannot reopen', async () => {
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    const detail = 'Read the library database journal mode: unable to open database file';
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === 'session_last') throw `The drive with this library is full: /jobs/Old\n${detail}`;
+      return base(command, args);
+    });
+    const navigate = vi.fn(async () => {});
+    await restoreLastSession(navigate, vi.fn());
+    expect(navigate).not.toHaveBeenCalled();
+    expect(notify.error).toHaveBeenCalledWith(
+      'The drive with this library is full (/jobs/Old). Free some space, then open the library again.',
+      { autoClose: false, detail, toastId: RESTORE_FAILED_NOTICE }
+    );
+  });
+
   it("opens another library and takes the launch's failure notice away (UT3 2026-11-01)", async () => {
     useSettingsStore.setState({ appSettings: { recentLibraries: ['/jobs/Old'] } as AppSettings });
     const beta = { ...summary, directory: '/jobs/Beta', manifest: { ...summary.manifest, name: 'Beta' } };

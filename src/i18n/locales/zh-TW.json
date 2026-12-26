@@ -1738,6 +1738,7 @@
       "openTitle": "開啟 Rawtonic 工作階段或目錄",
       "restore": "還原"
     },
+    "driveFull": "此圖庫所在的磁碟機已滿（{{path}}）。請釋出一些空間，再重新開啟圖庫。",
     "drop": {
       "importing": "正在匯入；完成後再拖放更多照片。",
       "noLibrary": "請先開啟或建立一個工作階段，再拖放照片以匯入。",
@@ -3723,6 +3724,8 @@
       "errors": {
         "batchFailed": "{{total}} 個輸出中有 {{failed}} 個失敗",
         "couldNotStart": "無法開始匯出。請重新匯出。",
+        "driveMissing": "匯出資料夾所在的磁碟機未連線。資料夾：{{path}}",
+        "folderPermission": "沒有寫入匯出資料夾的權限：{{path}}",
         "gpuDeviceLost": "無法在此顯示晶片上算繪這張照片：它已停止回應（記憶體不足）。請結束並重新開啟 Rawtonic，然後重新匯出這張照片。",
         "gpuMemory": "顯示記憶體不足，無法處理這張照片。請關閉其他使用顯示卡的程式，然後重新匯出這張照片。",
         "gpuTooComplex": "這張照片的編輯過於複雜，此顯示晶片的驅動程式無法匯出。請移除部分編輯（效果、局部調整）後重新匯出，或在另一台電腦上匯出。",
@@ -3861,6 +3864,7 @@
         "holdQueue": "暫停佇列",
         "interrupted": "已中斷（已匯出 {{done}}/{{total}}）",
         "originalFolder": "原始資料夾",
+        "partlyExportedTo": "已匯出 {{total}} 個檔案中的 {{written}} 個，位置：",
         "pause": "暫停",
         "paused": "已暫停（已匯出 {{done}} / {{total}}）",
         "pausing": "將在目前照片完成後暫停…",
