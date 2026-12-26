@@ -1,18 +1,22 @@
 //! A photo whose saved edits are there but cannot be read fails, instead of
 //! being exported as if it had none. Decided before anything is decoded or
-//! rendered, so any file stands for the photo.
+//! rendered, so any file stands for the photo. The export looks for a GPU
+//! first all the same: the Windows runner has none, there only the unit test
+//! `edits_that_cannot_be_read_are_an_error` in `main.rs` runs.
 
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 
 #[test]
+#[cfg_attr(windows, ignore = "needs a GPU, which the Windows runner lacks")]
 fn a_photo_is_not_exported_without_its_unreadable_edits() {
     // A folder in the sidecar's place: it exists, and reading it fails.
     fails_with(|sidecar| fs::create_dir(sidecar).unwrap());
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "needs a GPU, which the Windows runner lacks")]
 fn a_photo_is_not_exported_without_its_damaged_edits() {
     fails_with(|sidecar| fs::write(sidecar, r#"{"adjustments": {"expos"#).unwrap());
 }
