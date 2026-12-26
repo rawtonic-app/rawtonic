@@ -105,9 +105,11 @@ impl Barrier {
         }
         #[cfg(target_vendor = "apple")]
         while let Some((_, folder)) = self.pending.last() {
-            // `sync_all` is `F_FULLFSYNC` on Apple platforms: the whole
-            // drive cache, not only this folder's data.
-            File::open(folder)?.sync_all()?;
+            // `F_FULLFSYNC` empties the whole drive cache, not only of this
+            // folder's data. A volume without it (a network share) had all
+            // it can do with the `fsync` of each file and folder, and
+            // another one is what it gets here.
+            rawtonic_fs::sync_dir(folder)?;
             #[cfg(test)]
             FLUSHES.with(|count| count.set(count.get() + 1));
             self.pending.pop();
@@ -128,7 +130,7 @@ fn push(file: &File) -> std::io::Result<()> {
         Ok(())
     }
     #[cfg(not(target_vendor = "apple"))]
-    file.sync_all()
+    rawtonic_fs::sync_file(file)
 }
 
 /// Files of up to this size are read ahead (`ReadAhead`).
@@ -972,6 +974,24 @@ mod tests {
         FAIL_FLUSH.with(|f| f.set(false));
         assert_eq!(barrier.pending.len(), 1);
         barrier.flush().unwrap();
+        assert!(barrier.pending.is_empty());
+    }
+
+    /// A network share cannot empty its drive's cache (ENOTSUP): the plain
+    /// flush counts. A flush that failed keeps the volume pending.
+    #[test]
+    #[cfg(target_vendor = "apple")]
+    fn a_volume_without_a_full_flush_is_flushed_as_far_as_it_can() {
+        use rawtonic_fs::flush_hooks::with_full;
+        let d = tempfile::tempdir().unwrap();
+        let mut barrier = Barrier::default();
+        barrier.sync_folder(d.path()).unwrap();
+        for failure in [libc::EIO, libc::ENOSPC] {
+            let error = with_full(failure, || barrier.flush()).unwrap_err();
+            assert_eq!(error.raw_os_error(), Some(failure));
+            assert_eq!(barrier.pending.len(), 1);
+        }
+        with_full(libc::ENOTSUP, || barrier.flush()).unwrap();
         assert!(barrier.pending.is_empty());
     }
 }

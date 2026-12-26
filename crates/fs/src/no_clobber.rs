@@ -104,7 +104,7 @@ mod tests {
     fn temp_with(dir: &Path, bytes: &[u8]) -> NamedTempFile {
         let mut temp = NamedTempFile::new_in(dir).unwrap();
         temp.write_all(bytes).unwrap();
-        temp.as_file().sync_all().unwrap();
+        crate::sync_file(temp.as_file()).unwrap();
         temp
     }
 

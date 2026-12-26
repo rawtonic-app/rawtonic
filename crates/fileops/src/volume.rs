@@ -365,9 +365,7 @@ pub(crate) fn copy_file_verified(
     if let Ok(modified) = meta.modified() {
         let _ = output.set_modified(modified);
     }
-    output
-        .sync_all()
-        .with_context(|| format!("Cannot sync {}", staged.display()))?;
+    rawtonic_fs::sync_file(&output).with_context(|| format!("Cannot sync {}", staged.display()))?;
     drop(output);
     sync_folder(staged.parent().context("The copy has no folder")?)?;
     ensure!(

@@ -526,7 +526,7 @@ impl ExportRecords {
             let conn = Connection::open(temp.path())?;
             initialize(&conn)?;
             conn.close().map_err(|(_, e)| e)?;
-            temp.as_file().sync_all()?;
+            rawtonic_fs::sync_file(temp.as_file())?;
             if missing {
                 match rawtonic_fs::no_clobber::persist(temp, path) {
                     Ok(()) => rawtonic_fs::sync_dir(parent)?,

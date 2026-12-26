@@ -573,7 +573,7 @@ fn write_cache(path: &Path, values: &[f32]) -> Result<()> {
         bytes.extend_from_slice(&half::f16::from_f32(v).to_le_bytes());
     }
     file.write_all(&bytes)?;
-    file.as_file().sync_all()?;
+    rawtonic_fs::sync_file(file.as_file())?;
     file.persist(path).map_err(|e| e.error)?;
     Ok(())
 }

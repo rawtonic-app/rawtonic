@@ -89,7 +89,7 @@ fn writes_eye_teeth_geometry_of_real_photos() {
             }),
         )
         .unwrap();
-        temp.as_file().sync_all().unwrap();
+        rawtonic_fs::sync_file(temp.as_file()).unwrap();
         if let Err(error) = rawtonic_fs::no_clobber::persist(temp, &path) {
             panic!(
                 "{}: not written ({error}); use an empty FACE_OUT",

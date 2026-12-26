@@ -3076,7 +3076,7 @@ fn publish_new(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     use std::io::Write;
     let mut file = rawtonic_fs::temp::file_for(path)?;
     file.write_all(bytes)?;
-    file.as_file().sync_all()?;
+    rawtonic_fs::sync_file(file.as_file())?;
     rawtonic_fs::no_clobber::persist(file, path)?;
     if let Some(parent) = path.parent() {
         rawtonic_fs::sync_dir(parent)?;

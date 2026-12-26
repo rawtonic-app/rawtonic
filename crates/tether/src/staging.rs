@@ -111,7 +111,7 @@ impl Partial {
     /// Syncs, checks the length and publishes the file under its name
     /// (no-clobber: it fails rather than replace anything).
     pub fn publish(self, expected: u64) -> io::Result<PathBuf> {
-        self.temp.as_file().sync_all()?;
+        rawtonic_fs::sync_file(self.temp.as_file())?;
         let written = self.temp.as_file().metadata()?.len();
         if written != expected {
             return Err(io::Error::other(format!(
@@ -208,7 +208,7 @@ pub fn write_record(root: &Path, path: &Path, record: &serde_json::Value) -> io:
         .prefix(".record")
         .tempfile_in(slot)?;
     temp.write_all(&serde_json::to_vec(record).map_err(io::Error::other)?)?;
-    temp.as_file().sync_all()?;
+    rawtonic_fs::sync_file(temp.as_file())?;
     // The slot's only writer is the session's one ingest.
     match rawtonic_fs::no_clobber::persist_in_own_folder(temp, &slot.join(RECORD)) {
         Ok(_) => rawtonic_fs::sync_dir(slot),

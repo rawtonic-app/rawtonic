@@ -268,7 +268,7 @@ fn write_stage_marker(path: &Path, marker_path: &Path, data: &Marker) -> Result<
     marker_crash_point("partial", temp.as_file())?;
     serde_json::to_writer(&mut temp, data)?;
     temp.flush()?;
-    temp.as_file().sync_all()?;
+    rawtonic_fs::sync_file(temp.as_file())?;
     // A separate open (not try_clone) survives closure of the delete-on-close
     // file object. Until publication, every process-exit path deletes the temp.
     let keeper = OpenOptions::new()
@@ -308,7 +308,7 @@ fn marker_crash_point(phase: &str, file: &File) -> Result<()> {
     if phase == "partial" {
         let mut writer = file;
         writer.write_all(b"{")?;
-        file.sync_all()?;
+        rawtonic_fs::sync_file(file)?;
     }
     println!("RAWTONIC_MARKER_READY");
     std::io::stdout().flush()?;

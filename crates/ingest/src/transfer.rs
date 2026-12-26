@@ -591,7 +591,7 @@ pub(crate) fn flush_staged(path: PathBuf) -> Result<()> {
     let flushed = fs::File::options()
         .write(true)
         .open(&path)
-        .and_then(|file| file.sync_all());
+        .and_then(|file| rawtonic_fs::sync_file(&file));
     if widened {
         fs::set_permissions(&path, kept)
             .with_context(|| format!("Cannot restore the permissions of {}", path.display()))?;
@@ -602,7 +602,7 @@ pub(crate) fn flush_staged(path: PathBuf) -> Result<()> {
 #[cfg(not(windows))]
 pub(crate) fn flush_staged(path: PathBuf) -> Result<()> {
     fs::File::open(&path)
-        .and_then(|file| file.sync_all())
+        .and_then(|file| rawtonic_fs::sync_file(&file))
         .with_context(|| format!("Cannot flush {}", path.display()))
 }
 

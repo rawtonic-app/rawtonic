@@ -285,7 +285,10 @@ slots use `persist_in_own_folder`), through `rename_no_clobber` (D3, ADR 0021): 
 rename over an empty placeholder it created itself (exFAT/FAT on macOS). The file is never copied under its final name,
 so that name holds the whole file or nothing; only a crash in the last step leaves the empty placeholder. Nothing proves
 afterwards whose it is, so it is never replaced unasked: the catalog reports an empty XMP as changed elsewhere (Keep
-library writes it), the export queue keeps the photo failed until the empty file is gone; `temp` (recognisable
+library writes it), the export queue keeps the photo failed until the empty file is gone; `sync_file` and `sync_dir`
+(`flush`) write a file or folder through to the drive with the strongest flush its volume offers: on a Mac
+`F_FULLFSYNC`, and `fsync` only where the volume answers that it has none (network shares); every other error stays an
+error, and clippy refuses `File::sync_all` and `sync_data` elsewhere; `temp` (recognisable
 `.rawtonic-tmp-` names and their sweep) and `staging` (locked staging folders of jobs, removed only when abandoned).
 `volume` is the one place that asks the system about mounts (`statfs`/`getfsstat`/`getattrlist` on macOS,
 `/proc/self/mountinfo` and `/dev/disk/by-*` on Linux, the Windows volume API): the mount of a path and every mount

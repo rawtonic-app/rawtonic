@@ -49,7 +49,7 @@ impl Staging {
             .open(dir.path().join(MARKER))?;
         marker.try_lock().map_err(io::Error::other)?;
         marker.write_all(owner.as_bytes())?;
-        marker.sync_all()?;
+        crate::sync_file(&marker)?;
         Ok(Self {
             dir: Some(dir),
             lock: Some(marker),

@@ -711,7 +711,7 @@ fn keep_sample(folder: &str, name: &str, bytes: &[u8]) {
     let folder = std::path::Path::new(folder);
     let mut temp = tempfile::NamedTempFile::new_in(folder).unwrap();
     temp.write_all(bytes).unwrap();
-    temp.as_file().sync_all().unwrap();
+    rawtonic_fs::sync_file(temp.as_file()).unwrap();
     rawtonic_fs::no_clobber::persist(temp, &folder.join(name))
         .unwrap_or_else(|e| panic!("{name} not kept in {}: {e}", folder.display()));
 }

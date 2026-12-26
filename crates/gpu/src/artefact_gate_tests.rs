@@ -2344,7 +2344,7 @@ fn write_new(path: &std::path::Path, bytes: &[u8]) {
     let mut temp =
         rawtonic_fs::temp::file_for(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     temp.write_all(bytes)
-        .and_then(|()| temp.as_file().sync_all())
+        .and_then(|()| rawtonic_fs::sync_file(temp.as_file()))
         .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     rawtonic_fs::no_clobber::persist(temp, path)
         .unwrap_or_else(|e| panic!("{}: {e} (the gate never replaces a file)", path.display()));

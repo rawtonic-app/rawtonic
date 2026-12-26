@@ -18,7 +18,7 @@ fn write_dump(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     let mut temp = rawtonic_fs::temp::file_for(&path)?;
     temp.write_all(bytes)?;
-    temp.as_file().sync_all()?;
+    rawtonic_fs::sync_file(temp.as_file())?;
     rawtonic_fs::no_clobber::persist(temp, &path)?;
     rawtonic_fs::sync_dir(parent)
 }

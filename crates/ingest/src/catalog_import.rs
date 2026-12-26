@@ -571,7 +571,7 @@ fn write_report(target: &Library, source: &Source, report: &Report) -> Result<Pa
     })?;
     let mut temp = tempfile::NamedTempFile::new_in(&folder)?;
     std::io::Write::write_all(&mut temp, &bytes)?;
-    temp.as_file().sync_all()?;
+    rawtonic_fs::sync_file(temp.as_file())?;
     rawtonic_fs::no_clobber::persist(temp, &file)?;
     Ok(file)
 }

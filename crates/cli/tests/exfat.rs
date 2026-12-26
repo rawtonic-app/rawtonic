@@ -11,6 +11,9 @@
 //! checkout's `src-tauri/lensfun_db` unless RAWTONIC_LENSFUN_DB names one.
 #![cfg(target_os = "macos")]
 
+mod common;
+
+use common::{absent_or_whole, find, leftovers, rawtonic, succeeds};
 use std::ffi::CString;
 use std::fs::{self, File};
 use std::io::Write;
@@ -101,7 +104,7 @@ impl ExfatVolume {
         for _ in 0..(now - free) >> 20 {
             file.write_all(&block).unwrap();
         }
-        file.sync_all().unwrap();
+        rawtonic_fs::sync_file(&file).unwrap();
     }
 
     /// Runs `work` while another program takes all the room left as soon as
@@ -140,71 +143,6 @@ impl Drop for ExfatVolume {
             .args(["detach", "-quiet", "-force", &self.device])
             .status();
     }
-}
-
-fn rawtonic(args: &[&Path]) -> std::process::Output {
-    let lensfun = std::env::var_os("RAWTONIC_LENSFUN_DB")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/lensfun_db")
-        });
-    Command::new(env!("CARGO_BIN_EXE_rawtonic"))
-        .args(args)
-        .env("RAWTONIC_LENSFUN_DB", lensfun)
-        .output()
-        .unwrap()
-}
-
-fn succeeds(args: &[&Path]) -> String {
-    let output = rawtonic(args);
-    assert!(
-        output.status.success(),
-        "rawtonic {args:?} failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).unwrap()
-}
-
-/// `path` is not there, or it is the whole file: never a part of it.
-fn absent_or_whole(path: &Path, whole: &[u8]) {
-    if let Ok(bytes) = fs::read(path) {
-        assert!(
-            bytes == whole,
-            "{} is cut off: {} of {} bytes",
-            path.display(),
-            bytes.len(),
-            whole.len()
-        );
-    }
-}
-
-/// Every file under `dir` named `name`.
-fn find(dir: &Path, name: &std::ffi::OsStr) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    for entry in fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            found.extend(find(&path, name));
-        } else if path.file_name() == Some(name) {
-            found.push(path);
-        }
-    }
-    found
-}
-
-/// Temporary files a failed write left behind.
-fn leftovers(dir: &Path) -> Vec<PathBuf> {
-    let mut left = Vec::new();
-    for entry in fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        if path.is_dir() {
-            left.extend(leftovers(&path));
-        } else if name.contains(rawtonic_fs::temp::TEMP_PREFIX) {
-            left.push(path);
-        }
-    }
-    left
 }
 
 #[test]

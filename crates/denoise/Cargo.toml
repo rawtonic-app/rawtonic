@@ -12,6 +12,7 @@ workspace = true
 half = { workspace = true }
 rawtonic-rawdecode = { path = "../rawdecode", version = "0.1.0" }
 ort = { workspace = true, features = ["std", "ndarray", "load-dynamic", "api-22"] }
+rawtonic-fs = { path = "../fs", version = "0.1.0" }
 rawtonic-onnx = { path = "../onnx", version = "0.1.0" }
 ndarray = { workspace = true }
 anyhow = { workspace = true }
@@ -24,7 +25,6 @@ objc2-core-ml = { version = "0.3.2", features = ["MLModel", "MLMultiArray", "MLF
 
 [dev-dependencies]
 tempfile = { workspace = true }
-rawtonic-fs = { path = "../fs", version = "0.1.0" }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 libc = { workspace = true }

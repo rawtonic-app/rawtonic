@@ -139,6 +139,6 @@ fn dumps_faces_of_real_photos() {
         });
         writeln!(lines, "{line}").unwrap();
     }
-    lines.as_file().sync_all().unwrap();
+    rawtonic_fs::sync_file(lines.as_file()).unwrap();
     rawtonic_fs::no_clobber::persist(lines, &out).unwrap();
 }

@@ -60,7 +60,9 @@ several places that fail together are made again one by one, so a failing
 backup drive never keeps a companion JPEG out of the library
 (`a_failed_backup_of_a_jpeg_leaves_its_library_copy`). On Linux and
 Windows `sync_all` already reaches permanent storage, so nothing changes
-there. `verified_copy` (moves, transfers) keeps its contract: durable when it
+there. A network share has no `F_FULLFSYNC` (2026-12-26, NASSYNC1): the
+`fsync` of each file and folder, which asks the server to write them out, is
+then all the flush can do. `verified_copy` (moves, transfers) keeps its contract: durable when it
 returns.
 
 ## Consequences
