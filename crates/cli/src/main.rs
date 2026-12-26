@@ -2591,6 +2591,28 @@ mod tests {
         );
     }
 
+    /// Without a GPU, so on every platform; the whole export:
+    /// `tests/unreadable_edits.rs`.
+    #[test]
+    fn edits_that_cannot_be_read_are_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let photo = dir.path().join("photo.jpg");
+        let sidecar = dir.path().join("photo.jpg.rrdata");
+        std::fs::write(&photo, b"any").unwrap();
+        assert!(
+            sidecar_recipe(&photo, &sidecar, None).is_ok(),
+            "no edits is no error"
+        );
+        // A folder in the sidecar's place: it exists, and reading it fails.
+        std::fs::create_dir(&sidecar).unwrap();
+        let error = sidecar_recipe(&photo, &sidecar, None).unwrap_err();
+        assert!(error.contains("the saved edits cannot be read"), "{error}");
+        std::fs::remove_dir(&sidecar).unwrap();
+        std::fs::write(&sidecar, r#"{"adjustments": {"expos"#).unwrap();
+        let error = sidecar_recipe(&photo, &sidecar, None).unwrap_err();
+        assert!(error.contains("the saved edits cannot be read"), "{error}");
+    }
+
     #[test]
     fn library_resources_of_photos_outside_any_library_are_named_not_dropped() {
         let dir = tempfile::tempdir().unwrap();
