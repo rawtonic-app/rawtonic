@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Exercise check.sh's scheduling without builds, network access or a GPU."""
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+CHECK = Path(__file__).with_name("check.sh")
+
+# Names captured from the original script with every optional tool present.
+COMMON = """
+legal: notices shipped with the app
+changelog: entry for user-facing changes
+scripts: export comparison
+scripts: selection of checks
+scripts: changelog gate test
+scripts: main CI verdict
+scripts: macOS check of main
+scripts: ship.sh test
+scripts: compiler cache helper
+scripts: UI shots path filter
+scripts: silent revert guard
+scripts: macOS packaging test
+scripts: macOS file types test
+scripts: verified review input
+scripts: earlier review round
+scripts: release helpers
+scripts: docs screenshot list
+scripts: photo gate decisions and set
+scripts: speed gate decisions
+scripts: photo gate render set cleanup
+scripts: photo gate geometry check (skipped without numpy and OpenCV)
+scripts: dependency report
+scripts: shellcheck
+""".strip().splitlines()
+FRONTEND = """
+frontend: formatting
+frontend: typecheck
+frontend: lint (errors only)
+frontend: tests
+frontend: i18n
+frontend: UI shots
+frontend: production build
+recipe: generated TS recipe type is current
+""".strip().splitlines()
+RUST_AND_RELAY = """
+rust: format
+rust: clippy
+rust: layering
+rust: tether helper with libgphoto2
+rust: windows clippy (fs, tether, display-profile)
+rust: windows clippy (metadata, fileops, catalog, ingest, contribute)
+dependencies: licenses, bans, sources
+dependencies: advisories (unmaintained warns)
+dependencies: unused (cargo-shear)
+relay: install
+relay: typecheck
+relay: tests
+""".strip().splitlines()
+RUST_TESTS = ["rust: tests (nextest 0.9.104)", "rust: artefact gate (GPU)"]
+SELECTED = [
+    "gpu: renders under the compile limit",
+    "exports: byte comparison with main",
+    "gpu: tests of the touched modules",
+]
+
+STUB = """#!/bin/sh
+tool=${0##*/}
+case "$tool" in
+  git)
+    case "$*" in
+      "rev-parse HEAD") echo test-head ;;
+      "rev-parse --git-dir") echo .git ;;
+    esac
+    ;;
+  python3)
+    case "$*" in
+      scripts/ui_scope.py) echo 'run: test fixture' ;;
+      'scripts/changed_scope.py --artefact-skip-reason') ;;
+      scripts/changed_scope.py) printf '%s\\n' "$TEST_SCOPE" ;;
+    esac
+    ;;
+  cargo)
+    if [ "$*" = 'nextest --version' ]; then echo 'cargo-nextest 0.9.104'; fi
+    ;;
+  rustup) echo x86_64-pc-windows-gnu ;;
+  uname) echo Darwin ;;
+esac
+case "$tool:$*" in
+  'cargo:clippy '*|'npm:test '*|'npm:run -s build'|'npm:ci '*)
+    printf '%s\\n' "$tool:$*" >> "$HEAVY_CALLS" ;;
+esac
+case ",$FAIL_STEPS," in
+  *",$tool:$*,"*) exit 1 ;;
+esac
+exit 0
+"""
+
+
+class CheckOrderTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for name in ("bin", "scripts", "scripts/bench", ".git"):
+            (self.root / name).mkdir()
+        self.stub = self.root / "stub"
+        self.stub.write_text(STUB)
+        self.stub.chmod(0o755)
+        for tool in ("git", "python3", "node", "cargo", "rustup", "npm", "pkg-config", "cmp",
+                     "cargo-deny", "cargo-shear", "x86_64-w64-mingw32-gcc", "shellcheck", "uname"):
+            (self.root / "bin" / tool).symlink_to(self.stub)
+        for script in ("check_layering.sh", "artefact_gate.sh", "gpu_tests.sh", "bench/ab.sh",
+                       "macos_ci_test.sh", "ship_test.sh", "sccache_env_test.sh"):
+            (self.root / "scripts" / script).symlink_to(self.stub)
+        (self.root / "scripts/sccache_env.sh").touch()
+        shutil.copyfile(CHECK, self.root / "scripts/check.sh")
+
+    def run_check(self, *options, failures="", frontend_only=False, ci=False):
+        scope = (
+            "FRONTEND=1 RUST=0 DEPS=0 RELAY=0 PIXELS=0 GPU_TESTS=''"
+            if frontend_only
+            else "FRONTEND=1 RUST=1 DEPS=1 RELAY=1 PIXELS=1 GPU_TESTS=sample"
+        )
+        return subprocess.run(
+            ["sh", "scripts/check.sh", *options], cwd=self.root, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60,
+            env={**os.environ, "PATH": f"{self.root / 'bin'}:{os.environ['PATH']}",
+                 "TMPDIR": str(self.root), "TEST_SCOPE": scope, "FAIL_STEPS": failures,
+                 "HEAVY_CALLS": str(self.root / "heavy"), "CI": "1" if ci else "",
+                 "CHECK_BASE": "origin/main"},
+        )
+
+    def test_step_names_in_each_mode(self):
+        full = COMMON + FRONTEND + RUST_AND_RELAY + RUST_TESTS
+        for options, frontend_only, ci, names in [
+            (("--brief",), False, False, full),
+            ((), False, False, full),
+            (("--brief", "--quick"), False, False, COMMON + FRONTEND + RUST_AND_RELAY),
+            (("--brief", "--changed"), True, False, COMMON + FRONTEND + RUST_TESTS[1:]),
+            (("--brief", "--selected"), False, False, full + SELECTED),
+            (("--brief", "--bench"), False, True, full + ["benchmarks: A/B against origin/main"]),
+        ]:
+            with self.subTest(options=options):
+                result = self.run_check(*options, frontend_only=frontend_only, ci=ci)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                pattern = r"^ok +(.+?) +\d+s$" if "--brief" in options else r"^== (.+)$"
+                self.assertCountEqual(re.findall(pattern, result.stdout, re.M), names)
+
+    def test_quick_failures_are_all_named_before_heavy_checks(self):
+        formatting = "npm:run -s format:check"
+        lint = "npm:run -s lint -- --quiet"
+        typecheck = "npm:run -s typecheck"
+        for options, failures, names in [
+            (("--brief",), formatting, ["frontend: formatting"]),
+            (("--brief",), f"{formatting},{lint}", ["frontend: formatting", "frontend: lint (errors only)"]),
+            ((), f"{formatting},{typecheck}", ["frontend: formatting", "frontend: typecheck"]),
+        ]:
+            with self.subTest(options=options, failures=failures):
+                (self.root / "heavy").unlink(missing_ok=True)
+                result = self.run_check(*options, failures=failures)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertCountEqual(re.findall(r"^FAIL +(.+?) +\d+s$", result.stdout, re.M), names)
+                self.assertFalse((self.root / "heavy").exists(), result.stdout)
+
+    def test_brief_reports_failures_from_both_heavy_lanes(self):
+        result = self.run_check(
+            "--brief",
+            failures="npm:test --silent,cargo:clippy --workspace --all-targets --locked -- -D warnings",
+        )
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertCountEqual(
+            re.findall(r"^FAIL +(.+?) +\d+s$", result.stdout, re.M),
+            ["frontend: tests", "rust: clippy"],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
