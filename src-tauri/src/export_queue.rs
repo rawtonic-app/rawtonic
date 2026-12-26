@@ -11,7 +11,7 @@ use crate::export_processing::{
 };
 use crate::state::export::ExportState;
 use crate::state::lock::lock_recover;
-use rawtonic_export::queue::{ExportQueue, Item, ItemState, Job, JobState, RunEnd};
+use rawtonic_export::queue::{ExportQueue, Item, ItemState, Job, JobState, RunEnd, run_start};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -403,9 +403,12 @@ fn queued_photos(
 #[derive(Clone)]
 pub struct Tracking {
     pub job: String,
-    /// Indices still to export; the others finished in an earlier run.
+    /// Indices still to export; the others finished in an earlier run or
+    /// are `blocked`.
     pub pending: Arc<HashSet<usize>>,
     pub already_done: usize,
+    /// Why each photo this run leaves out is not exported (`run_start`).
+    pub blocked: Arc<Vec<String>>,
     /// Set when the job was cancelled (on its own, or with its run).
     pub cancelled: Arc<AtomicBool>,
     /// Set by Pause: no further photo starts, those in progress finish.
@@ -1250,15 +1253,12 @@ async fn run_jobs(app: &AppHandle, jobs: &[Job]) {
         } else {
             items
         };
-        let pending: HashSet<usize> = items
-            .iter()
-            .filter(|i| i.state != ItemState::Done)
-            .map(|i| i.index)
-            .collect();
+        let start = run_start(job, &items);
         let tracking = Tracking {
             job: job.id.clone(),
-            already_done: items.len() - pending.len(),
-            pending: Arc::new(pending),
+            already_done: start.already_done,
+            pending: Arc::new(start.pending),
+            blocked: Arc::new(start.blocked),
             cancelled: Arc::new(AtomicBool::new(false)),
             paused: Arc::new(AtomicBool::new(false)),
             run: Arc::default(),

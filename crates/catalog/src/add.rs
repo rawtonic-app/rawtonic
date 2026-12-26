@@ -101,8 +101,10 @@ impl Contents {
     /// there is one, else its XMP sidecar (`<stem>.xmp`), whose rating,
     /// label and keywords also seed an editor state. Reads only; an
     /// unreadable sidecar is an error, so the photograph is not added
-    /// without what it holds. A JPEG beside its RAW never takes the RAW's
-    /// stem sidecar (`rawtonic_metadata::sidecars`).
+    /// without what it holds. An empty XMP file holds nothing (a crash can
+    /// leave one, `rawtonic_fs::no_clobber`) and counts as none. A JPEG
+    /// beside its RAW never takes the RAW's stem sidecar
+    /// (`rawtonic_metadata::sidecars`).
     pub fn read_sidecars(photo: &Path) -> Result<Self, CatalogError> {
         Self::read_sidecars_with(photo, &rawtonic_metadata::sidecars::Sidecars::new())
     }
@@ -123,7 +125,10 @@ impl Contents {
                 ..Self::default()
             });
         }
-        if let Some(xmp) = sidecars.existing(photo).filter(|xmp| xmp.is_file()) {
+        if let Some(xmp) = sidecars
+            .existing(photo)
+            .filter(|xmp| fs::metadata(xmp).is_ok_and(|meta| meta.is_file() && meta.len() > 0))
+        {
             let text = rawtonic_metadata::read_xmp_text(&xmp)
                 .with_context(|| format!("Cannot read {}", xmp.display()))?;
             let (metadata, _) = rawtonic_metadata::read_xmp(&text)

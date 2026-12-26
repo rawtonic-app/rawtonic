@@ -1853,6 +1853,9 @@ impl Library {
             [asset],
             |r| r.get(0),
         )?;
+        // An empty one too: a crash of ours can leave it
+        // (`rawtonic_fs::no_clobber`), but nothing proves it is not another
+        // program's, about to be filled. Keep library writes over it.
         if hash.is_none() && path.exists() {
             self.mark_xmp_conflict(asset)?;
             return Err(

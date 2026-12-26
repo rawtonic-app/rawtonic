@@ -135,8 +135,10 @@ pub fn sync_metadata_to_xmp(source_path: &Path, metadata: &ImageMetadata, create
         } else {
             None
         };
+        // An empty file (a crash can leave one) holds nothing.
         let (mut meta, recipe) = existing
             .as_deref()
+            .filter(|packet| !packet.is_empty())
             .map(rawtonic_metadata::read_xmp)
             .transpose()?
             .unwrap_or_default();
@@ -164,5 +166,28 @@ pub fn sync_metadata_to_xmp(source_path: &Path, metadata: &ImageMetadata, create
     })();
     if let Err(error) = result {
         log::error!("XMP sync failed for {}: {error}", path.display());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An empty XMP file beside a photo outside a library (a crash can leave
+    /// one) gets the rating instead of failing at every write.
+    #[test]
+    fn an_empty_xmp_file_gets_the_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let photo = dir.path().join("A.ARW");
+        std::fs::write(&photo, "raw").unwrap();
+        let xmp = dir.path().join("A.xmp");
+        std::fs::write(&xmp, "").unwrap();
+        let metadata = ImageMetadata {
+            rating: 3,
+            ..ImageMetadata::default()
+        };
+        sync_metadata_to_xmp(&photo, &metadata, false);
+        let packet = std::fs::read_to_string(&xmp).unwrap();
+        assert_eq!(rawtonic_metadata::read_xmp(&packet).unwrap().0.rating, 3);
     }
 }

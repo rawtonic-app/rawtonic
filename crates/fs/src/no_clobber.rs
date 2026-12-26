@@ -1,98 +1,78 @@
 //! Publishing a finished temporary file under a new name, never replacing
-//! a file that is there.
+//! a file that is there and never showing a part of the new one.
 //!
-//! The temporary file is renamed exclusively (`renamex_np(RENAME_EXCL)` on
-//! macOS, `renameat2(RENAME_NOREPLACE)` on Linux, else a hard link, through
-//! `tempfile`). Volumes that support neither — exFAT and FAT on macOS
-//! answer both with ENOTSUP, FAT on Linux refuses hard links with EPERM —
-//! need another way:
-//!
-//! - [`persist`] copies: the destination is created with O_CREAT|O_EXCL
-//!   (`create_new`), so it still fails rather than replace anything, the
-//!   temporary file's bytes are copied into it and synced, then the
-//!   temporary file goes. That copy is not atomic: while it runs, the new
-//!   name shows a growing file, and a crash or power cut during it can
-//!   leave a short file under the new name (never in place of an existing
-//!   file). A copy that fails is kept, never removed by name: by then the
-//!   name may belong to another file (ours moved away, another put there).
-//!   Free space is checked first, so a full volume fails before the copy.
-//!   The copy is handed back open, so a caller that verifies content
-//!   (ingest) reads the very file it wrote.
+//! - [`persist`] renames the temporary file exclusively
+//!   ([`crate::rename_no_clobber`], decision D3). Where the volume has
+//!   neither an exclusive rename nor hard links (exFAT and FAT on macOS), it
+//!   claims the name with an empty placeholder of its own and renames the
+//!   file over that. The bytes are never written a second time: whatever
+//!   fails (a full drive, a pulled one), the final name holds the whole file
+//!   or nothing. A crash or a lost drive between the claim and the rename
+//!   leaves the empty placeholder, never a cut-off file; a reader of files
+//!   published here takes an empty one for a file that was not published.
 //! - [`persist_in_own_folder`], for a folder only one writer uses (made by
 //!   it, like a tether transfer slot), checks that the name is free and
-//!   renames: atomic, and nothing else creates names there to race the
-//!   check.
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read};
+//!   renames: nothing else creates names there to race the check, and not
+//!   even a crash leaves a placeholder a recovery could take for a file.
+use std::fs;
+use std::io;
 use std::path::Path;
 use tempfile::{NamedTempFile, PersistError};
 
-/// How the file was published.
-#[derive(Debug)]
-pub enum Persisted {
-    /// Renamed (or hard-linked) into place: atomic.
-    Renamed,
-    /// The volume has no exclusive rename or hard links: copied into a
-    /// newly created file (see the module notes), open for reading.
-    Copied(File),
-}
-
 /// Publishes `temp` (synced by the caller) at `path`; fails with
-/// `AlreadyExists` if `path` exists. The caller syncs the folder.
-pub fn persist(temp: NamedTempFile, path: &Path) -> io::Result<Persisted> {
-    persist_with(temp, path, exclusive_rename, copy)
-}
-
-/// Publishes a synced temporary file under a new name in one step. Refuses
-/// volumes without exclusive rename or hard links. The caller syncs the folder.
-pub fn persist_atomic(temp: NamedTempFile, path: &Path) -> io::Result<()> {
+/// `AlreadyExists` if `path` exists. On any failure `temp` is removed. The
+/// caller syncs the folder.
+pub fn persist(temp: NamedTempFile, path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        let mut temp = temp;
+        crate::rename_no_clobber(temp.path(), path)?;
+        // Its old name is free again, for whoever takes it.
+        temp.disable_cleanup(true);
+        Ok(())
+    }
+    // Windows renames exclusively everywhere; tempfile also clears the
+    // file's "temporary" attribute.
+    #[cfg(not(unix))]
     exclusive_rename(temp, path).map_err(|e| e.error)
 }
 
 /// [`persist`] for a folder no other writer creates names in: without an
 /// exclusive rename, it checks the name is free and renames (atomic).
-pub fn persist_in_own_folder(temp: NamedTempFile, path: &Path) -> io::Result<Persisted> {
-    persist_with(temp, path, exclusive_rename, rename_if_free)
+pub fn persist_in_own_folder(temp: NamedTempFile, path: &Path) -> io::Result<()> {
+    persist_in_own_folder_with(temp, path, exclusive_rename)
 }
 
 fn exclusive_rename(temp: NamedTempFile, path: &Path) -> Result<(), PersistError> {
     temp.persist_noclobber(path).map(drop)
 }
 
-/// The exclusive rename, then `fallback` where the volume cannot do one
-/// (a test injects such a volume).
-fn persist_with(
+/// `exclusive`, or a checked rename where the volume cannot do one (a test
+/// injects such a volume).
+fn persist_in_own_folder_with(
     temp: NamedTempFile,
     path: &Path,
     exclusive: impl FnOnce(NamedTempFile, &Path) -> Result<(), PersistError>,
-    fallback: impl FnOnce(NamedTempFile, &Path) -> io::Result<Persisted>,
-) -> io::Result<Persisted> {
+) -> io::Result<()> {
     match exclusive(temp, path) {
-        Ok(()) => Ok(Persisted::Renamed),
-        Err(e) if unsupported(&e.error) => fallback(e.file, path),
+        Ok(()) => Ok(()),
+        Err(e) if unsupported(&e.error) => rename_if_free(e.file, path),
         Err(e) => Err(e.error),
     }
 }
 
-fn copy(temp: NamedTempFile, path: &Path) -> io::Result<Persisted> {
-    copy_into_new(temp.as_file(), path).map(Persisted::Copied)
-}
-
-fn rename_if_free(temp: NamedTempFile, path: &Path) -> io::Result<Persisted> {
+fn rename_if_free(temp: NamedTempFile, path: &Path) -> io::Result<()> {
     if fs::symlink_metadata(path).is_ok() {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
             format!("{} already exists", path.display()),
         ));
     }
-    temp.persist(path).map_err(|e| e.error)?;
-    Ok(Persisted::Renamed)
+    temp.persist(path).map(drop).map_err(|e| e.error)
 }
 
 /// An exclusive rename or hard link the volume cannot do (rather than one
 /// refused because the name exists, or for lack of space or permission).
-/// The copy refuses an existing name too, so this only keeps real errors
-/// from being retried as a copy.
 fn unsupported(error: &io::Error) -> bool {
     #[cfg(unix)]
     // A guard, not a pattern: ENOTSUP and EOPNOTSUPP are one value on Linux
@@ -114,72 +94,12 @@ fn unsupported(error: &io::Error) -> bool {
     }
 }
 
-/// Copies `source` into a new file at `path` (never an existing one),
-/// syncs it and returns it open.
-fn copy_into_new(source: &File, path: &Path) -> io::Result<File> {
-    let len = source.metadata()?.len();
-    ensure_space(path, len)?;
-    let mut options = OpenOptions::new();
-    options.read(true).write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        // The mode the rename would have published.
-        options.mode(source.metadata()?.permissions().mode() & 0o7777);
-    }
-    let output = options.open(path)?;
-    let mut input = source.try_clone()?;
-    io::Seek::rewind(&mut input)?;
-    fill(&mut input, len, output, path)
-}
-
-/// Copies `len` bytes of `input` into `output` (the new file at `path`)
-/// and syncs it. A failed copy is kept and named in the error.
-fn fill(input: &mut impl Read, len: u64, mut output: File, path: &Path) -> io::Result<File> {
-    let copied = (|| {
-        if io::copy(input, &mut output)? != len {
-            return Err(io::Error::other("the copy is incomplete"));
-        }
-        output.sync_all()
-    })();
-    match copied {
-        Ok(()) => Ok(output),
-        Err(e) => Err(io::Error::new(
-            e.kind(),
-            format!("{e} (the incomplete copy is kept at {})", path.display()),
-        )),
-    }
-}
-
-/// Fails with `StorageFull` if the volume of `path` has less than `len`
-/// bytes free (where it can tell).
-fn ensure_space(path: &Path, len: u64) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        let folder = match path.parent() {
-            Some(parent) if !parent.as_os_str().is_empty() => parent,
-            _ => Path::new("."),
-        };
-        let Ok(space) = crate::volume::statvfs(folder) else {
-            return Ok(());
-        };
-        let free = space.free;
-        if free < len {
-            return Err(io::Error::new(
-                io::ErrorKind::StorageFull,
-                format!("{len} bytes do not fit on the volume of {}", path.display()),
-            ));
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = (path, len);
-    Ok(())
-}
-
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::test_hooks as hook;
     use std::io::Write;
+    use std::os::unix::fs::MetadataExt;
 
     fn temp_with(dir: &Path, bytes: &[u8]) -> NamedTempFile {
         let mut temp = NamedTempFile::new_in(dir).unwrap();
@@ -188,15 +108,22 @@ mod tests {
         temp
     }
 
-    /// A volume without exclusive rename or hard links (exFAT on macOS).
-    fn no_exclusive_rename(
-        errno: i32,
-    ) -> impl FnOnce(NamedTempFile, &Path) -> Result<(), PersistError> {
-        move |file, _| {
-            Err(PersistError {
-                error: io::Error::from_raw_os_error(errno),
-                file,
-            })
+    /// The next publication meets a volume without an exclusive rename and
+    /// without hard links (exFAT on macOS).
+    fn no_exclusive_rename_nor_links() {
+        hook::RENAME.set(Some(libc::ENOTSUP));
+        hook::LINK.set(Some(libc::ENOTSUP));
+    }
+
+    fn reset() {
+        for answer in [
+            &hook::RENAME,
+            &hook::LINK,
+            &hook::UNLINK,
+            &hook::CLAIM,
+            &hook::OVER,
+        ] {
+            answer.set(None);
         }
     }
 
@@ -210,120 +137,139 @@ mod tests {
     }
 
     #[test]
-    fn a_volume_without_exclusive_rename_gets_a_copy_and_no_leftover() {
-        for errno in [
-            libc::ENOTSUP,
-            libc::EOPNOTSUPP,
-            libc::EINVAL,
-            libc::ENOSYS,
-            libc::EPERM,
-        ] {
+    fn without_exclusive_rename_or_links_the_file_itself_gets_the_name() {
+        reset();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        let temp = temp_with(dir.path(), b"pixels");
+        let before = temp.as_file().metadata().unwrap();
+        no_exclusive_rename_nor_links();
+        persist(temp, &path).unwrap();
+        let after = fs::metadata(&path).unwrap();
+        assert_eq!(after.ino(), before.ino(), "renamed, not written again");
+        assert_eq!(after.mode(), before.mode());
+        assert_eq!(fs::read(&path).unwrap(), b"pixels");
+        assert_eq!(entries(dir.path()), ["photo.jpg"]);
+    }
+
+    #[test]
+    fn a_taken_name_is_refused_on_every_volume() {
+        for exclusive in [true, false] {
+            reset();
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("photo.jpg");
-            let temp = temp_with(dir.path(), b"pixels");
-            let mode = {
-                use std::os::unix::fs::PermissionsExt;
-                temp.as_file().metadata().unwrap().permissions().mode()
-            };
-            let how = persist_with(temp, &path, no_exclusive_rename(errno), copy).unwrap();
-            assert!(matches!(how, Persisted::Copied(_)), "errno {errno}");
-            assert_eq!(fs::read(&path).unwrap(), b"pixels");
+            fs::write(&path, b"the user's").unwrap();
+            let temp = temp_with(dir.path(), b"new");
+            if !exclusive {
+                no_exclusive_rename_nor_links();
+            }
+            let error = persist(temp, &path).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+            assert_eq!(fs::read(&path).unwrap(), b"the user's");
             assert_eq!(entries(dir.path()), ["photo.jpg"]);
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(fs::metadata(&path).unwrap().permissions().mode(), mode);
         }
     }
 
+    /// Whichever step fails: nothing under the final name, no temporary file.
     #[test]
-    fn the_copy_never_replaces_an_existing_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("photo.jpg");
-        fs::write(&path, b"the user's").unwrap();
-        let temp = temp_with(dir.path(), b"new");
-        let error =
-            persist_with(temp, &path, no_exclusive_rename(libc::ENOTSUP), copy).unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
-        assert_eq!(fs::read(&path).unwrap(), b"the user's");
-        assert_eq!(entries(dir.path()), ["photo.jpg"]);
+    fn a_failure_at_any_step_leaves_no_file() {
+        let none = Some(libc::ENOTSUP);
+        // (exclusive rename, link, old name's removal, claim, rename over it)
+        for (rename, link, unlink, claim, over) in [
+            (Some(libc::ENOSPC), None, None, None, None),
+            (none, Some(libc::ENOSPC), None, None, None),
+            (none, None, Some(libc::EIO), None, None),
+            (none, none, None, Some(libc::ENOSPC), None),
+            (none, none, None, none, None),
+            (none, none, None, None, Some(libc::ENOSPC)),
+            (none, none, None, None, Some(libc::EIO)),
+        ] {
+            reset();
+            let dir = tempfile::tempdir().unwrap();
+            let temp = temp_with(dir.path(), b"pixels");
+            hook::RENAME.set(rename);
+            hook::LINK.set(link);
+            hook::UNLINK.set(unlink);
+            hook::CLAIM.set(claim);
+            hook::OVER.set(over);
+            let step = format!("{rename:?} {link:?} {unlink:?} {claim:?} {over:?}");
+            assert!(
+                persist(temp, &dir.path().join("photo.jpg")).is_err(),
+                "{step}"
+            );
+            assert_eq!(entries(dir.path()), Vec::<String>::new(), "{step}");
+        }
+        reset();
     }
 
+    /// Several writers in one folder (an export's workers), each file under
+    /// its own name and all of them after one shared name: every file is
+    /// whole, and the shared name goes to exactly one. `RAWTONIC_FS_TEST_DIR`
+    /// names a folder on another volume (an exFAT disk image).
     #[test]
-    fn other_errors_are_not_retried_as_a_copy() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("photo.jpg");
-        let temp = temp_with(dir.path(), b"new");
-        let error = persist_with(temp, &path, no_exclusive_rename(libc::ENOSPC), copy).unwrap_err();
-        assert_eq!(error.raw_os_error(), Some(libc::ENOSPC));
-        assert!(!path.exists());
-    }
-
-    #[test]
-    fn a_volume_with_exclusive_rename_renames_and_refuses_existing_names() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("photo.jpg");
-        let how = persist(temp_with(dir.path(), b"one"), &path).unwrap();
-        assert!(matches!(how, Persisted::Renamed));
-        let error = persist(temp_with(dir.path(), b"two"), &path).unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
-        assert_eq!(fs::read(&path).unwrap(), b"one");
-        assert_eq!(entries(dir.path()), ["photo.jpg"]);
+    fn writers_side_by_side_publish_whole_files_and_share_no_name() {
+        let base = std::env::var_os("RAWTONIC_FS_TEST_DIR").map(std::path::PathBuf::from);
+        let dir = match &base {
+            Some(base) => tempfile::tempdir_in(base).unwrap(),
+            None => tempfile::tempdir().unwrap(),
+        };
+        let folder = dir.path();
+        let content = |writer: usize, file: usize| vec![(writer * 40 + file) as u8; 20_000];
+        let shared = |file: usize| folder.join(format!("shared {file}.jpg"));
+        let won: Vec<usize> = std::thread::scope(|scope| {
+            let writers: Vec<_> = (0..6)
+                .map(|writer| {
+                    scope.spawn(move || {
+                        let mut won = 0;
+                        for file in 0..20 {
+                            let own = folder.join(format!("{writer} {file}.jpg"));
+                            let temp = temp_with(folder, &content(writer, file));
+                            no_exclusive_rename_nor_links();
+                            persist(temp, &own).unwrap();
+                            let temp = temp_with(folder, &content(writer, file));
+                            no_exclusive_rename_nor_links();
+                            match persist(temp, &shared(file)) {
+                                Ok(()) => won += 1,
+                                Err(e) => assert_eq!(e.kind(), io::ErrorKind::AlreadyExists, "{e}"),
+                            }
+                        }
+                        won
+                    })
+                })
+                .collect();
+            writers.into_iter().map(|w| w.join().unwrap()).collect()
+        });
+        assert_eq!(won.iter().sum::<usize>(), 20, "{won:?}");
+        for file in 0..20 {
+            for writer in 0..6 {
+                let own = fs::read(folder.join(format!("{writer} {file}.jpg"))).unwrap();
+                assert_eq!(own, content(writer, file));
+            }
+            let one = fs::read(shared(file)).unwrap();
+            assert!((0..6).any(|writer| one == content(writer, file)));
+        }
+        let names = entries(folder);
+        let files = names.iter().filter(|name| !name.starts_with("._")).count();
+        assert_eq!(files, 6 * 20 + 20, "{names:?}");
     }
 
     #[test]
     fn in_its_own_folder_a_volume_without_exclusive_rename_gets_a_checked_rename() {
+        let unsupported = |file: NamedTempFile, _: &Path| {
+            Err(PersistError {
+                error: io::Error::from_raw_os_error(libc::ENOTSUP),
+                file,
+            })
+        };
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("DSC00001.ARW");
         let temp = temp_with(dir.path(), b"raw");
-        let how = persist_with(
-            temp,
-            &path,
-            no_exclusive_rename(libc::ENOTSUP),
-            rename_if_free,
-        );
-        assert!(matches!(how.unwrap(), Persisted::Renamed));
+        persist_in_own_folder_with(temp, &path, unsupported).unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"raw");
         let temp = temp_with(dir.path(), b"other");
-        let error = persist_with(
-            temp,
-            &path,
-            no_exclusive_rename(libc::ENOTSUP),
-            rename_if_free,
-        )
-        .unwrap_err();
+        let error = persist_in_own_folder_with(temp, &path, unsupported).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read(&path).unwrap(), b"raw");
         assert_eq!(entries(dir.path()), ["DSC00001.ARW"]);
-    }
-
-    #[test]
-    fn a_failed_copy_never_removes_a_file_that_took_its_name() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("photo.jpg");
-        let output = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .unwrap();
-        // While the copy runs, its file is moved away and another takes the name.
-        struct Interrupted<'a>(&'a Path);
-        impl Read for Interrupted<'_> {
-            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
-                fs::rename(self.0, self.0.with_extension("moved"))?;
-                fs::write(self.0, b"another photo")?;
-                Err(io::Error::other("the card was pulled"))
-            }
-        }
-        let error = fill(&mut Interrupted(&path), 6, output, &path).unwrap_err();
-        assert!(error.to_string().contains("kept at"), "{error}");
-        assert_eq!(fs::read(&path).unwrap(), b"another photo");
-    }
-
-    #[test]
-    fn a_copy_that_cannot_fit_fails_before_making_a_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("photo.jpg");
-        let error = ensure_space(&path, u64::MAX).unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::StorageFull);
-        assert!(ensure_space(&path, 1).is_ok());
     }
 }

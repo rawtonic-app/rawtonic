@@ -31,6 +31,8 @@
 //! recovery then names it in the operation's note and leaves it (a removal
 //! by name could take a file another program put there meanwhile). A crash
 //! after the claim but before the journal recorded it leaves it unnamed.
+//! [`crate::no_clobber::persist`] keeps no journal: whoever reads the files it
+//! publishes takes an empty one for a file that was not published.
 use serde::{Deserialize, Serialize};
 #[cfg(unix)]
 use std::fs;
@@ -391,7 +393,14 @@ mod unix {
                 ),
             ));
         }
-        match fs::rename(from, to) {
+        #[cfg(any(test, feature = "test-support"))]
+        let renamed = match hook::take(&hook::OVER) {
+            Some(code) => Err(io::Error::from_raw_os_error(code)),
+            None => fs::rename(from, to),
+        };
+        #[cfg(not(any(test, feature = "test-support")))]
+        let renamed = fs::rename(from, to);
+        match renamed {
             Ok(()) => Ok(()),
             Err(error) => {
                 remove_placeholder(to, id, folder);
@@ -459,6 +468,8 @@ mod unix {
             pub static LINK: Cell<Option<i32>> = const { Cell::new(None) };
             pub static UNLINK: Cell<Option<i32>> = const { Cell::new(None) };
             pub static CLAIM: Cell<Option<i32>> = const { Cell::new(None) };
+            /// The rename over the placeholder.
+            pub static OVER: Cell<Option<i32>> = const { Cell::new(None) };
             pub static BETWEEN: Cell<Option<fn(&Path)>> = const { Cell::new(None) };
         }
         pub fn take(key: &'static std::thread::LocalKey<Cell<Option<i32>>>) -> Option<i32> {
