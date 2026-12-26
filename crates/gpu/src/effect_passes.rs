@@ -311,7 +311,7 @@ pub(super) fn terms_block_shift(width: u32, height: u32, adjustments: &AllAdjust
                 || m.halation_amount != 0.0
         });
     if width.min(height) >= 1080 && !local_inputs {
-        2
+        MAX_BLOCK_SHIFT
     } else {
         1
     }
@@ -337,7 +337,11 @@ pub(super) fn grain_block_shift(width: u32, height: u32) -> u32 {
     if let Some(shift) = FORCED_GRAIN_SHIFT.with(std::cell::Cell::get) {
         return shift;
     }
-    if width.min(height) < 1080 { 2 } else { 1 }
+    if width.min(height) < 1080 {
+        MAX_BLOCK_SHIFT
+    } else {
+        1
+    }
 }
 
 /// A drag's pass over blocks (G76/GRN3, GRN4): the tile-local `regions`
