@@ -60,10 +60,15 @@ several places that fail together are made again one by one, so a failing
 backup drive never keeps a companion JPEG out of the library
 (`a_failed_backup_of_a_jpeg_leaves_its_library_copy`). On Linux and
 Windows `sync_all` already reaches permanent storage, so nothing changes
-there. A network share has no `F_FULLFSYNC` (2026-12-26, NASSYNC1): the
-`fsync` of each file and folder, which asks the server to write them out, is
-then all the flush can do. `verified_copy` (moves, transfers) keeps its contract: durable when it
-returns.
+there. On a Mac a network share is weaker (2026-12-26, NASSYNC1): each copy
+there gets the strongest flush its file has as it is written (`F_FULLFSYNC`
+on a Time Machine share, else `fsync`, which asks the server to write the file
+out). For a folder an SMB share has no `F_FULLFSYNC`, and `fsync` reports
+success without asking the server for anything, so the copy's new name is as
+safe as the server makes it: a power cut at the server right after an import
+can lose the name of a copy recorded as made. The contents were read back and
+compared before that. `verified_copy` (moves, transfers) keeps its contract: durable when it
+returns, on a share with the same limit.
 
 ## Consequences
 

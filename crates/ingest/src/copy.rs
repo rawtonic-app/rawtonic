@@ -106,9 +106,8 @@ impl Barrier {
         #[cfg(target_vendor = "apple")]
         while let Some((_, folder)) = self.pending.last() {
             // `F_FULLFSYNC` empties the whole drive cache, not only of this
-            // folder's data. A volume without it (a network share) had all
-            // it can do with the `fsync` of each file and folder, and
-            // another one is what it gets here.
+            // folder's data. A network share has none for a folder; its
+            // files had their own strongest flush already (`push`).
             rawtonic_fs::sync_dir(folder)?;
             #[cfg(test)]
             FLUSHES.with(|count| count.set(count.get() + 1));
@@ -118,11 +117,16 @@ impl Barrier {
     }
 }
 
-/// `fsync` without the drive cache flush (`Barrier::flush` does that).
+/// `fsync` without the drive cache flush (`Barrier::flush` does that). On a
+/// network share, where no folder can stand in for the drive, the strongest
+/// flush at once: a Time Machine share has `F_FULLFSYNC` for files only.
 fn push(file: &File) -> std::io::Result<()> {
     #[cfg(target_vendor = "apple")]
     {
         use std::os::fd::AsRawFd;
+        if on_a_share(file) {
+            return rawtonic_fs::sync_file(file);
+        }
         // SAFETY: `fsync` on a descriptor `file` keeps open.
         if unsafe { libc::fsync(file.as_raw_fd()) } != 0 {
             return Err(std::io::Error::last_os_error());
@@ -131,6 +135,25 @@ fn push(file: &File) -> std::io::Result<()> {
     }
     #[cfg(not(target_vendor = "apple"))]
     rawtonic_fs::sync_file(file)
+}
+
+/// Whether `file` is on a volume macOS does not mark local; also when it
+/// does not say.
+#[cfg(target_vendor = "apple")]
+fn on_a_share(file: &File) -> bool {
+    use std::os::fd::AsRawFd;
+    #[cfg(test)]
+    if ON_A_SHARE.with(std::cell::Cell::get) {
+        return true;
+    }
+    let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: a descriptor `file` keeps open and a valid out pointer.
+    if unsafe { libc::fstatfs(file.as_raw_fd(), stat.as_mut_ptr()) } != 0 {
+        return true;
+    }
+    // SAFETY: `fstatfs` succeeded and filled it in.
+    let stat = unsafe { stat.assume_init() };
+    stat.f_flags & libc::MNT_LOCAL as u32 == 0
 }
 
 /// Files of up to this size are read ahead (`ReadAhead`).
@@ -505,6 +528,9 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
     /// Makes `Barrier::flush` fail (a test of what is recorded then).
     pub(crate) static FAIL_FLUSH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Every file counts as on a network share (macOS).
+    #[cfg(target_vendor = "apple")]
+    static ON_A_SHARE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Volumes flushed by `Barrier::flush` (macOS).
     pub(crate) static FLUSHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -993,5 +1019,23 @@ mod tests {
         }
         with_full(libc::ENOTSUP, || barrier.flush()).unwrap();
         assert!(barrier.pending.is_empty());
+    }
+
+    /// A Time Machine share takes `F_FULLFSYNC` for a file, not for the
+    /// folder the barrier asks later: each copy is asked for it itself. A
+    /// local drive is asked once, by the barrier.
+    #[test]
+    #[cfg(target_vendor = "apple")]
+    fn a_copy_on_a_share_gets_the_full_flush_itself() {
+        use rawtonic_fs::flush_hooks::with_full;
+        let d = tempfile::tempdir().unwrap();
+        let file = File::create(d.path().join("DSC.ARW")).unwrap();
+        with_full(libc::EIO, || push(&file)).unwrap();
+        ON_A_SHARE.with(|share| share.set(true));
+        let asked = with_full(libc::EIO, || push(&file));
+        let falls_back = with_full(libc::ENOTSUP, || push(&file));
+        ON_A_SHARE.with(|share| share.set(false));
+        assert_eq!(asked.unwrap_err().raw_os_error(), Some(libc::EIO));
+        falls_back.unwrap();
     }
 }

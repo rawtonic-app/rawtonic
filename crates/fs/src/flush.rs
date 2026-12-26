@@ -6,8 +6,10 @@
 //! On a Mac `File::sync_all` is `F_FULLFSYNC`: the data goes to the drive
 //! and the drive empties its cache. A network share may not know that call
 //! (SMB: ENOTSUP, a Time Machine share only for a folder), which would fail
-//! every safe write there. Such a volume gets `fsync`, the most it can do:
-//! the server is asked to write the file out. Only the answer "I cannot do
+//! every safe write there. Such a volume gets `fsync`, the most it can do: for
+//! a file the server is asked to write it out; for a folder SMB reports success
+//! without asking, so a new name there is only as safe as the server makes
+//! it. Only the answer "I cannot do
 //! that" leads there; a full or disconnected volume and an I/O error stay
 //! errors. Linux (`fsync`) and Windows (`FlushFileBuffers`) have one flush.
 use std::{fs::File, io, path::Path};
