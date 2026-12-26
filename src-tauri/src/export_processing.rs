@@ -2019,7 +2019,13 @@ pub(crate) async fn export_images_impl(
         ) = Some(std::time::Instant::now());
         // Render and encode buffers of the last exports.
         crate::allocator::release_freed_memory();
-        let errors: Vec<String> = results.into_iter().filter_map(Result::err).collect();
+        let errors = run_errors(
+            results,
+            targets
+                .iter()
+                .filter_map(|target| target.tracking.as_ref())
+                .flat_map(|t| t.blocked.iter().cloned()),
+        );
         let error_count = errors.len();
         if cancellation_token.load(Ordering::SeqCst) {
             for tracking in targets.iter().filter_map(|target| target.tracking.as_ref()) {
@@ -2049,17 +2055,11 @@ pub(crate) async fn export_images_impl(
 
             for error in &errors {
                 log::error!("Export error: {}", error);
-                if total_outputs == 1 {
-                    let _ = app_handle.emit("export-error", error.clone());
-                }
             }
 
-            if error_count > 0 && total_outputs > 1 {
-                let _ = app_handle.emit(
-                    "export-error",
-                    format!("{error_count} of {total_outputs} exports failed"),
-                );
-            } else if error_count == 0 {
+            if let Some(message) = failed_run_message(&errors, total_outputs) {
+                let _ = app_handle.emit("export-error", message);
+            } else {
                 let _ = app_handle.emit(
                         "batch-export-progress",
                         serde_json::json!({ "current": total_outputs, "total": total_outputs, "path": "" }),
@@ -2304,6 +2304,30 @@ fn finish_target_results(
             }
         })
         .collect()
+}
+
+/// The failures of a run: those of the photos it exported and the photos it
+/// had to leave out (`Tracking::blocked`), which are missing just the same.
+fn run_errors(
+    results: Vec<Result<(), String>>,
+    blocked: impl IntoIterator<Item = String>,
+) -> Vec<String> {
+    results
+        .into_iter()
+        .filter_map(Result::err)
+        .chain(blocked)
+        .collect()
+}
+
+/// What the Export dialog shows for a run with failures; `None` when every
+/// file is there, only then the export is complete.
+fn failed_run_message(errors: &[String], total_outputs: usize) -> Option<String> {
+    let first = errors.first()?;
+    Some(if total_outputs == 1 {
+        first.clone()
+    } else {
+        format!("{} of {total_outputs} exports failed", errors.len())
+    })
 }
 
 /// Whether a run ended short of its photos without being cancelled as a
@@ -6160,6 +6184,39 @@ mod tests {
         assert_eq!(first.install(thread_priority), below);
         assert_eq!(second.install(thread_priority), below);
         assert_eq!(thread_priority(), normal);
+    }
+
+    /// EXFATPUB1 review r3: a photo left out because an empty file has its
+    /// name is missing, though every photo the run did export succeeded. The
+    /// Export dialog said "Export complete."
+    #[test]
+    fn a_run_that_left_a_photo_out_is_not_complete() {
+        use rawtonic_export::queue::{ExportQueue, run_start};
+        let dir = tempfile::tempdir().unwrap();
+        let q = ExportQueue::open(&dir.path().join("queue.sqlite")).unwrap();
+        let photos = ["/a.nef".to_string(), "/b.nef".to_string()];
+        let job = q
+            .enqueue("Export 1", &serde_json::json!({}), &photos)
+            .unwrap();
+        q.start_next().unwrap();
+        let empty = dir.path().join("a.jpg");
+        std::fs::write(&empty, "").unwrap();
+        q.item_started(&job, 0, &empty).unwrap();
+        q.recover().unwrap();
+        q.retry(&job).unwrap();
+        let started = q.start_next().unwrap().unwrap();
+        let start = run_start(&started, &q.items(&job).unwrap());
+
+        let errors = super::run_errors(vec![Ok(()); start.pending.len()], start.blocked);
+        assert_eq!(
+            super::failed_run_message(&errors, photos.len()).as_deref(),
+            Some("1 of 2 exports failed")
+        );
+        // Nothing else to export: still not complete, and the only photo's
+        // own reason is shown.
+        let message = super::failed_run_message(&errors, 1).unwrap();
+        assert!(message.contains("a.jpg"), "{message}");
+        assert_eq!(super::failed_run_message(&[], 2), None);
     }
 
     #[test]

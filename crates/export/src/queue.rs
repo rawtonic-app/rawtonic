@@ -995,20 +995,37 @@ impl ExportQueue {
     }
 }
 
-/// The photos of `items` a run of `job` exports: all that are not done,
-/// without those `ExportQueue::retry` or `recover` left failed because
-/// their planned output is an empty file (`empty_output`).
-pub fn photos_to_run(job: &Job, items: &[Item]) -> HashSet<usize> {
+/// What a run of a job starts with (`run_start`).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct RunStart {
+    /// The photos it exports.
+    pub pending: HashSet<usize>,
+    /// How many an earlier run exported.
+    pub already_done: usize,
+    /// Why each photo it leaves out is not exported: failures of this run
+    /// too, or it would end as complete with a photo missing.
+    pub blocked: Vec<String>,
+}
+
+/// Sorts `items` for a run of `job`: every photo that is not done is
+/// exported, but those `ExportQueue::retry` or `recover` left failed because
+/// their planned output is an empty file (`empty_output`) are left out.
+pub fn run_start(job: &Job, items: &[Item]) -> RunStart {
     let sheet = is_proof_sheet(job);
-    items
-        .iter()
-        .filter(|item| match item.state {
-            ItemState::Done => false,
-            ItemState::Failed => sheet || item.output.as_deref().and_then(empty_output).is_none(),
-            ItemState::Pending | ItemState::Running => true,
-        })
-        .map(|item| item.index)
-        .collect()
+    let mut start = RunStart::default();
+    for item in items {
+        let blocked = (item.state == ItemState::Failed && !sheet)
+            .then(|| item.output.as_deref().and_then(empty_output))
+            .flatten();
+        if item.state == ItemState::Done {
+            start.already_done += 1;
+        } else if let Some(error) = blocked {
+            start.blocked.push(error);
+        } else {
+            start.pending.insert(item.index);
+        }
+    }
+    start
 }
 
 /// A proof sheet's outputs are its own staged renders, not files the
@@ -1425,11 +1442,15 @@ mod tests {
         reported(&q);
         let started = q.start_next().unwrap().unwrap();
         assert_eq!(started.id, job);
+        let start = run_start(&started, &q.items(&job).unwrap());
         assert_eq!(
-            photos_to_run(&started, &q.items(&job).unwrap()),
+            start.pending,
             HashSet::from([1]),
             "the runner never plans the photo of the empty file"
         );
+        assert_eq!(start.already_done, 0, "it is not exported either");
+        assert_eq!(start.blocked.len(), 1);
+        assert!(start.blocked[0].contains("0.jpg"));
         q.item_began(&job, 1).unwrap();
         q.item_done(&job, 1).unwrap();
         let ended = q.finish(&job, RunEnd::Completed).unwrap();
@@ -1447,8 +1468,12 @@ mod tests {
         assert_eq!(q.item(&job, 0).unwrap().state, ItemState::Pending);
         let started = q.start_next().unwrap().unwrap();
         assert_eq!(
-            photos_to_run(&started, &q.items(&job).unwrap()),
-            HashSet::from([0])
+            run_start(&started, &q.items(&job).unwrap()),
+            RunStart {
+                pending: HashSet::from([0]),
+                already_done: 1,
+                blocked: Vec::new(),
+            }
         );
     }
 
