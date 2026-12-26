@@ -118,6 +118,8 @@ const STEP_TO: f32 = 5.5;
 // near the clip the fine level stays.
 const LIGHT_FROM: f32 = -2.0;
 const LIGHT_TO: f32 = -1.0;
+// gpu_processing.rs TILE_OVERLAP.
+const TILE_OVERLAP: i32 = 128;
 // clarity_levels.wgsl MAX_LEVELS.
 const MAX_LEVELS: u32 = 64u;
 
@@ -143,9 +145,6 @@ fn luma(c: vec3<f32>) -> f32 {
     }
     return max(dot(lin, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0001);
 }
-
-// The surroundings' histogram over the reference levels at the pixel (sum 1).
-var<private> hist: array<f32, MAX_LEVELS>;
 
 fn psi(x: f32) -> f32 {
     let t = x / R_EDGE;
@@ -174,31 +173,43 @@ fn bounded_block(b: vec2<i32>) -> vec2<i32> {
     return clamp(b, vec2<i32>(0), last);
 }
 
-// Every level's field at a photo pixel, bilinear between block centres.
-fn gather(p: vec2<i32>, first: vec2<i32>) {
+// Where the pixel lies among the blocks (`locate`): its first block in
+// `blocks` and the blocks around it, and its share between them.
+var<private> at_start: i32;
+var<private> at_b0: vec2<i32>;
+var<private> at_b1: vec2<i32>;
+var<private> at_t: vec2<f32>;
+
+fn locate(p: vec2<i32>, first: vec2<i32>) {
     let u = block_coord(p);
     let b = floor(u);
-    let t = u - b;
-    let norm = hist_norm();
+    let offset = vec2<i32>(b) - first;
+    at_t = u - b;
+    at_start = offset.y * 3 + offset.x;
+    at_b0 = bounded_block(vec2<i32>(b));
+    at_b1 = bounded_block(vec2<i32>(b) + vec2<i32>(1));
+}
+
+// Far above any share (at most about 1), so it never acts: it keeps Metal's
+// relaxed math from pulling the division into `offsets`' difference, which
+// changed exported pixels.
+const HIST_CAP: f32 = 8.0;
+
+// The surroundings' histogram at the pixel (sum 1 over the reference
+// levels), level `k`: its field, bilinear between block centres. Read where
+// it is used: a pixel needs a few of the levels, and holding all of them in
+// a private array took most of the pass (EXPTONE1).
+fn hist(k: i32) -> f32 {
     if (params.step >= 16u) {
-        let offset = vec2<i32>(b) - first;
-        let start = offset.y * 3 + offset.x;
-        for (var k = 0; k < i32(params.levels); k = k + 1) {
-            let i = 9 * k + start;
-            hist[k] = mix(mix(blocks[i], blocks[i+1], t.x),
-                          mix(blocks[i+3], blocks[i+4], t.x), t.y) / norm;
-        }
-        return;
+        let i = 9 * k + at_start;
+        return min(mix(mix(blocks[i], blocks[i+1], at_t.x),
+                       mix(blocks[i+3], blocks[i+4], at_t.x), at_t.y) / hist_norm(), HIST_CAP);
     }
-    let b0 = bounded_block(vec2<i32>(b));
-    let b1 = bounded_block(vec2<i32>(b) + vec2<i32>(1));
-    for (var k = 0; k < i32(params.levels); k = k + 1) {
-        let v00 = textureLoad(levels_in, b0, k, 0).r;
-        let v10 = textureLoad(levels_in, vec2<i32>(b1.x, b0.y), k, 0).r;
-        let v01 = textureLoad(levels_in, vec2<i32>(b0.x, b1.y), k, 0).r;
-        let v11 = textureLoad(levels_in, b1, k, 0).r;
-        hist[k] = mix(mix(v00, v10, t.x), mix(v01, v11, t.x), t.y) / norm;
-    }
+    let v00 = textureLoad(levels_in, at_b0, k, 0).r;
+    let v10 = textureLoad(levels_in, vec2<i32>(at_b1.x, at_b0.y), k, 0).r;
+    let v01 = textureLoad(levels_in, vec2<i32>(at_b0.x, at_b1.y), k, 0).r;
+    let v11 = textureLoad(levels_in, at_b1, k, 0).r;
+    return min(mix(mix(v00, v10, at_t.x), mix(v01, v11, at_t.x), at_t.y) / hist_norm(), HIST_CAP);
 }
 
 // D: the surroundings' clipped offsets from the level `l`. What a flat
@@ -214,7 +225,7 @@ fn offsets(l: f32) -> f32 {
     for (var k = k0; k <= k1; k = k + 1) {
         let x = params.level_lo + f32(k) * params.level_step - l;
         let u = x / params.edge;
-        d += (hist[k] - exp(-0.5 * u * u) / norm) * psi(x);
+        d += (hist(k) - exp(-0.5 * u * u) / norm) * psi(x);
     }
     return d;
 }
@@ -222,10 +233,12 @@ fn offsets(l: f32) -> f32 {
 // The share of the surroundings darker than the level `l` (each level's
 // share counted linearly across its own step).
 fn share_below(l: f32) -> f32 {
+    // Levels from half a step above `l` count nothing.
+    let top = clamp(i32(ceil((l - params.level_lo) / params.level_step + 0.5)) + 1, 0, i32(params.levels));
     var s = 0.0;
-    for (var k = 0; k < i32(params.levels); k = k + 1) {
+    for (var k = 0; k < top; k = k + 1) {
         let x = (l - params.level_lo) / params.level_step - f32(k);
-        s += hist[k] * clamp(x + 0.5, 0.0, 1.0);
+        s += hist(k) * clamp(x + 0.5, 0.0, 1.0);
     }
     return s;
 }
@@ -238,8 +251,9 @@ fn light_step(l: f32) -> f32 {
     var second = 0.0;
     for (var k = 0; k < i32(params.levels); k = k + 1) {
         let x = max(params.level_lo + f32(k) * params.level_step - l, 0.0);
-        first += hist[k] * x;
-        second += hist[k] * x * x;
+        let h = hist(k);
+        first += h * x;
+        second += h * x * x;
     }
     return second / max(first, 0.000001);
 }
@@ -253,11 +267,26 @@ fn mean_log(s: vec4<f32>) -> f32 {
 @compute @workgroup_size(16, 16, 1)
 fn shadows_level(@builtin(global_invocation_id) id: vec3<u32>,
                  @builtin(local_invocation_id) local: vec3<u32>,
+                 @builtin(workgroup_id) group: vec3<u32>,
                  @builtin(local_invocation_index) lane: u32) {
     let dims = textureDimensions(tile_out);
     let p = vec2<i32>(id.xy) + vec2<i32>(i32(params.tile_x), i32(params.tile_y));
     let lo = vec2<i32>(i32(params.window_x), i32(params.window_y));
     let hi = lo + vec2<i32>(i32(params.window_width), i32(params.window_height)) - vec2<i32>(1);
+    // The main pass reads the level only at its own pixels, in the tile's
+    // overlap only the blur's colour (its neighbourhoods): groups that lie
+    // whole in an overlap skip the level.
+    let tile = vec2<i32>(i32(params.tile_x), i32(params.tile_y));
+    let first_read = select(vec2<i32>(0), vec2<i32>(TILE_OVERLAP), tile > lo);
+    let last_read = vec2<i32>(dims) - vec2<i32>(1)
+        - select(vec2<i32>(0), vec2<i32>(TILE_OVERLAP), tile + vec2<i32>(dims) <= hi);
+    let group_first = vec2<i32>(group.xy) * 16;
+    if (any(group_first + vec2<i32>(15) < first_read) || any(group_first > last_read)) {
+        if (id.x < dims.x && id.y < dims.y) {
+            textureStore(tile_out, id.xy, vec4<f32>(textureLoad(tonal_texture, id.xy, 0).rgb, 0.0));
+        }
+        return;
+    }
     // Populate both neighbourhoods before even the partial edge groups
     // return. Clamp sample positions, never the interpolation weights.
     let corner = p - vec2<i32>(local.xy);
@@ -290,16 +319,34 @@ fn shadows_level(@builtin(global_invocation_id) id: vec3<u32>,
     let larger = wide + max(d, 0.0);
     let fine_level = log2(exp2(larger) + params.floor);
     // The pixel's own level, 5 × 5 binomial ([1 4 6 4 1] each way).
-    let binomial = array<f32, 3>(6.0, 4.0, 1.0);
-    var own_level = 0.0;
-    for (var dy = -2; dy <= 2; dy = dy + 1) {
-        for (var dx = -2; dx <= 2; dx = dx + 1) {
-            let w = binomial[abs(dx)] * binomial[abs(dy)] / 256.0;
-            let i = (i32(local.y) + 2 + dy) * 20 + i32(local.x) + 2 + dx;
-            own_level += w * patch_log[i];
-        }
-    }
-    gather(p, first_block);
+    // Written out: the loops with their weights cost much of the pass.
+    let c = i32(local.y) * 20 + i32(local.x);
+    var own_level = 0.00390625 * patch_log[c];
+    own_level += 0.015625 * patch_log[c + 1];
+    own_level += 0.0234375 * patch_log[c + 2];
+    own_level += 0.015625 * patch_log[c + 3];
+    own_level += 0.00390625 * patch_log[c + 4];
+    own_level += 0.015625 * patch_log[c + 20];
+    own_level += 0.0625 * patch_log[c + 21];
+    own_level += 0.09375 * patch_log[c + 22];
+    own_level += 0.0625 * patch_log[c + 23];
+    own_level += 0.015625 * patch_log[c + 24];
+    own_level += 0.0234375 * patch_log[c + 40];
+    own_level += 0.09375 * patch_log[c + 41];
+    own_level += 0.140625 * patch_log[c + 42];
+    own_level += 0.09375 * patch_log[c + 43];
+    own_level += 0.0234375 * patch_log[c + 44];
+    own_level += 0.015625 * patch_log[c + 60];
+    own_level += 0.0625 * patch_log[c + 61];
+    own_level += 0.09375 * patch_log[c + 62];
+    own_level += 0.0625 * patch_log[c + 63];
+    own_level += 0.015625 * patch_log[c + 64];
+    own_level += 0.00390625 * patch_log[c + 80];
+    own_level += 0.015625 * patch_log[c + 81];
+    own_level += 0.0234375 * patch_log[c + 82];
+    own_level += 0.015625 * patch_log[c + 83];
+    own_level += 0.00390625 * patch_log[c + 84];
+    locate(p, first_block);
     let majority = smoothstep(MAJORITY_FROM, MAJORITY_TO, share_below(own_level + MARGIN));
     // The fine level moves up freely and down (a larger lift) only where a
     // good share of the surroundings is as dark as it: inside thin dark

@@ -572,6 +572,7 @@ fn anchor_v23_levels_are_the_default_curves() {
         ),
         ("HL_V23_FROM_SCENE", constant("HL_V23_FROM")),
         ("SH_V20_TO_SCENE", constant("SH_V20_TO")),
+        ("SH_V20_FROM_SCENE", constant("SH_V20_FROM")),
     ] {
         assert!(
             (constant(scene) - inverse(display)).abs() < 1e-6,
@@ -609,6 +610,7 @@ fn anchor_v23_reads_its_own_curve_segments_without_a_scan() {
             constant("SH_V20_TO"),
             constant("HL_V23_FROM"),
             0.0,
+            constant("SH_V20_FROM"),
         ]
     );
     assert!(shader.contains(&format!(
@@ -17570,6 +17572,16 @@ fn tone_proxy_probe_variants_compiled_apart_are_the_renders_own() {
     }
 }
 
+/// EXPTONE1: the raised Shadows' level skips the tiles' overlap, which only
+/// the blur's colour is read from.
+#[test]
+fn the_shadows_level_knows_the_tile_overlap() {
+    assert!(
+        include_str!("shaders/shadows_level.wgsl")
+            .contains(&format!("const TILE_OVERLAP: i32 = {TILE_OVERLAP};"))
+    );
+}
+
 /// SWITCH2: a thumbnail measures its tone proxy in turns of its own and
 /// searches the guard step with the processor free, and renders the same
 /// bytes as a render that measures while it holds the processor.
@@ -17632,6 +17644,38 @@ fn a_thumbnail_frees_the_processor_between_its_tone_measures() {
             let (whole, searches) = render(MULTI_VIEW_LIVE_CALLER);
             assert_eq!(searches, vec![true; usize::from(guarded)], "{recipe}");
             assert!(in_turns == whole, "{recipe} at {width}x{height}");
+            // EXPTONE1: an export of a kept upload searches with the
+            // processor free too, once for a recipe it renders twice.
+            let (_, tuning) =
+                color_noise_tuning(&raw_look_adjustments(&recipe, (3, 2.0)).uniforms.global);
+            let kept = upload_render_source(&context, &image, 1, Some((true, tuning)))
+                .unwrap()
+                .unwrap()
+                .keep();
+            let slot = GpuProcessorSlot::new(None);
+            for searched in [usize::from(guarded), 0] {
+                let exported = process_and_get_dynamic_image_inner(
+                    &context,
+                    &slot,
+                    &Mutex::new(None),
+                    RenderSource::Kept(&kept),
+                    RenderRequest {
+                        adjustments: raw_look_adjustments(&recipe, (3, 2.0)),
+                        mask_bitmaps: &[],
+                        lut: None,
+                        roi: None,
+                    },
+                    "export",
+                    RenderOutputPrecision::EightBit,
+                    false,
+                    None,
+                    None,
+                    ReadbackShader::Export,
+                )
+                .unwrap();
+                assert_eq!(GUARD_SEARCHES.take(), vec![false; searched], "{recipe}");
+                assert!(exported == whole, "{recipe} at {width}x{height}, kept");
+            }
         }
         assert!(guarded_recipes > 0, "no recipe measures the guard");
     }

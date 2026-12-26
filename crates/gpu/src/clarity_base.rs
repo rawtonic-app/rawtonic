@@ -345,12 +345,18 @@ fn shadows_level_v28_source() -> Result<String, String> {
             ),
             concat!(
                 "    let moved = offsets(fine_level);\n",
-                "    let lowering = smoothstep(0.3, 0.5, share_below(fine_level + MARGIN));\n",
-                "    let from_fine = fine_level + max(moved, 0.0) + lowering * min(moved, 0.0);\n",
+                "    // Each share only where it changes the level.\n",
+                "    var from_fine = fine_level + max(moved, 0.0);\n",
+                "    if (moved < 0.0) {\n",
+                "        from_fine = fine_level + smoothstep(0.3, 0.5, share_below(fine_level + MARGIN)) * moved;\n",
+                "    }\n",
                 "    let first = own_level + offsets(own_level);\n",
                 "    let from_own = first + offsets(first);\n",
-                "    let majority = smoothstep(MAJORITY_FROM, MAJORITY_TO, share_below(from_own + MARGIN));\n",
-                "    let level = from_fine - majority * max(from_fine - from_own, 0.0);\n",
+                "    var level = from_fine;\n",
+                "    if (from_own < from_fine) {\n",
+                "        let majority = smoothstep(MAJORITY_FROM, MAJORITY_TO, share_below(from_own + MARGIN));\n",
+                "        level = from_fine - majority * (from_fine - from_own);\n",
+                "    }\n",
             ),
         ),
     ];
@@ -1244,9 +1250,7 @@ mod tests {
         assert!(form.contains("const MAJORITY_FROM: f32 = 0.21;"));
         assert!(form.contains("const MAJORITY_TO: f32 = 0.35;"));
         assert!(form.contains("share_below(from_own + MARGIN)"));
-        assert!(
-            form.contains("let level = from_fine - majority * max(from_fine - from_own, 0.0);")
-        );
+        assert!(form.contains("level = from_fine - majority * (from_fine - from_own);"));
         assert!(!form.contains("let strong ="));
     }
 
