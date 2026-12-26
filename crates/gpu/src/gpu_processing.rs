@@ -7101,8 +7101,8 @@ fn path_to_white(adjustments: &AllAdjustments) -> bool {
 
 /// Display levels (EV) of tone version 23's anchors, by slot (shader.wgsl
 /// `anchor_v23_level`): SH_V23_FROM, SH_V23_FROM − SH_V23_WIDTH, SH_V20_TO,
-/// HL_V23_FROM, white, SH_V20_FROM.
-const ANCHOR_V23_DISPLAY: [f32; 6] = [-4.5, -6.5, -0.5, -2.5, 0.0, -2.0];
+/// HL_V23_FROM, white.
+const ANCHOR_V23_DISPLAY: [f32; 5] = [-4.5, -6.5, -0.5, -2.5, 0.0];
 /// Profile curve value of slot 0's segment (shader `ANCHOR_V23_SEGMENTS`),
 /// after the curve's 49 values.
 const ANCHOR_V23_SEGMENTS: usize = 49;

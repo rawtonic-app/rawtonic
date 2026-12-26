@@ -572,7 +572,6 @@ fn anchor_v23_levels_are_the_default_curves() {
         ),
         ("HL_V23_FROM_SCENE", constant("HL_V23_FROM")),
         ("SH_V20_TO_SCENE", constant("SH_V20_TO")),
-        ("SH_V20_FROM_SCENE", constant("SH_V20_FROM")),
     ] {
         assert!(
             (constant(scene) - inverse(display)).abs() < 1e-6,
@@ -610,7 +609,6 @@ fn anchor_v23_reads_its_own_curve_segments_without_a_scan() {
             constant("SH_V20_TO"),
             constant("HL_V23_FROM"),
             0.0,
-            constant("SH_V20_FROM"),
         ]
     );
     assert!(shader.contains(&format!(

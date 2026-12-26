@@ -4043,10 +4043,10 @@ fn shadows_v28_gain(level: f32, tonal: f32, pixel: f32, sh: f32, bl: f32, fade: 
         return max(own, at_shadows_0);
     }
     let at_level = log2(max(gain, 1e-9)) - blacks_level;
-    let above = log2(pixel / max(anchor_v23_level(SH_V20_FROM, SH_V20_FROM_SCENE, 5u), 1e-6));
+    let above = log2(pixel / max(cr_curve_level(SH_V20_FROM), 1e-6));
     let q = clamp(above + SH_V20_SOFT, 0.0, 2.0 * SH_V20_SOFT);
     let rise = select(q * q / (4.0 * SH_V20_SOFT), above, above >= SH_V20_SOFT);
-    let bound = min(at_level - (1.0 - SH_V20_KEEP) * rise, log2(max(anchor_v23_level(SH_V20_TO, SH_V20_TO_SCENE, 2u), 1e-6) / pixel) - blacks_tonal);
+    let bound = min(at_level - (1.0 - SH_V20_KEEP) * rise, log2(max(cr_curve_level(SH_V20_TO), 1e-6) / pixel) - blacks_tonal);
     if (bound >= at_level) {
         return max(own, at_shadows_0);
     }
@@ -4102,13 +4102,11 @@ const SH_V23_TO_SCENE: f32 = -5.8157253;
 const HL_V23_FROM_SCENE: f32 = -3.0484676;
 // The same for version 20's second bound (SH_V20_TO).
 const SH_V20_TO_SCENE: f32 = -1.0384731;
-// And for the level above which version 28 bounds a gain (SH_V20_FROM).
-const SH_V20_FROM_SCENE: f32 = -2.6381626;
 
 // Where a file's own curve keeps the segments its anchors lie on: profile
 // curve value ANCHOR_V23_SEGMENTS + `slot` (after the curve's 49 values) is
 // the segment of the anchor `slot` — 0 SH_V23_FROM, 1 SH_V23_FROM −
-// SH_V23_WIDTH, 2 SH_V20_TO, 3 HL_V23_FROM, 4 white, 5 SH_V20_FROM — found once per render
+// SH_V23_WIDTH, 2 SH_V20_TO, 3 HL_V23_FROM, 4 white — found once per render
 // by the CPU (gpu_processing.rs `set_anchor_v23_segments`) as
 // `cr_curve_level`'s table scan finds it. The scan for every pixel made a
 // Shadows drag on such files 5.0 ms slower, Highlights 1.5 ms (Metal; notes:
@@ -4120,7 +4118,7 @@ const ANCHOR_V23_SEGMENTS: u32 = 49u;
 // segment, the same level as the scan's.
 fn anchor_v23_level(display: f32, scene: f32, slot: u32) -> f32 {
     // Slots 3 and 4 are Highlights' (`camera_raw_black_one_to_one`).
-    let black = select(camera_raw_black(), camera_raw_black_one_to_one(), slot == 3u || slot == 4u);
+    let black = select(camera_raw_black(), camera_raw_black_one_to_one(), slot >= 3u);
     let flag = adjustments.global.profile_curve[15].w;
     if ((flag > 0.5 && flag < 1.5) || (flag > 2.5 && flag < 4.5)) {
         let i = min(u32(profile_curve_value(ANCHOR_V23_SEGMENTS + slot)), 47u);
