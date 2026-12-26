@@ -197,8 +197,8 @@ const HIST_CAP: f32 = 8.0;
 
 // The surroundings' histogram at the pixel (sum 1 over the reference
 // levels), level `k`: its field, bilinear between block centres. Read where
-// it is used: a pixel needs a few of the levels, and holding all of them in
-// a private array took most of the pass (EXPTONE1).
+// it is used: a pixel needs only some of the levels, and gathering all of
+// them into a private array first was slower (EXPTONE1).
 fn hist(k: i32) -> f32 {
     if (params.step >= 16u) {
         let i = 9 * k + at_start;
@@ -319,7 +319,7 @@ fn shadows_level(@builtin(global_invocation_id) id: vec3<u32>,
     let larger = wide + max(d, 0.0);
     let fine_level = log2(exp2(larger) + params.floor);
     // The pixel's own level, 5 × 5 binomial ([1 4 6 4 1] each way).
-    // Written out: the loops with their weights cost much of the pass.
+    // Written out: about a tenth of the pass faster than the loops.
     let c = i32(local.y) * 20 + i32(local.x);
     var own_level = 0.00390625 * patch_log[c];
     own_level += 0.015625 * patch_log[c + 1];
