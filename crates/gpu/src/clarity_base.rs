@@ -403,6 +403,14 @@ fn histogram_levels_source() -> Result<String, String> {
     Ok(source)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests: the tile overlap the raised Shadows' level skips in processors
+    /// whose passes are made on this thread (0: it is computed everywhere).
+    pub(super) static FORCED_SKIPPED_OVERLAP: std::cell::Cell<Option<i32>> =
+        const { std::cell::Cell::new(None) };
+}
+
 impl ShadowsPass {
     fn new(device: &wgpu::Device, reduce_bgl: &wgpu::BindGroupLayout) -> Result<Self, String> {
         let module = create_shader(
@@ -410,11 +418,17 @@ impl ShadowsPass {
             "Shadows Level Shader",
             include_str!("shaders/shadows_level.wgsl"),
         )?;
-        let module_v28 = create_shader(
-            device,
-            "Shadows Level V28 Shader",
-            &shadows_level_v28_source()?,
-        )?;
+        let v28_source = shadows_level_v28_source()?;
+        #[cfg(test)]
+        let v28_source = match FORCED_SKIPPED_OVERLAP.with(std::cell::Cell::get) {
+            Some(overlap) => {
+                let line = "const TILE_OVERLAP: i32 = 128;";
+                assert_eq!(v28_source.matches(line).count(), 1);
+                v28_source.replacen(line, &format!("const TILE_OVERLAP: i32 = {overlap};"), 1)
+            }
+            None => v28_source,
+        };
+        let module_v28 = create_shader(device, "Shadows Level V28 Shader", &v28_source)?;
         let reduce_module = create_shader(
             device,
             "Shadows Levels Histogram Shader",

@@ -317,6 +317,9 @@ pub(super) fn terms_block_shift(width: u32, height: u32, adjustments: &AllAdjust
     }
 }
 
+/// The largest shift `terms_block_shift` and `grain_block_shift` give.
+pub(super) const MAX_BLOCK_SHIFT: u32 = 2;
+
 /// The size of the film grain blocks of a drag of another control than a
 /// grain control (`DragEffects::half_grain`), as a shift: 4 x 4 pixels (2)
 /// when the frame's short side is below 1080 pixels, else 2 x 2 (1)

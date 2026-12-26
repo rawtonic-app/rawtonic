@@ -120,6 +120,10 @@ const LIGHT_FROM: f32 = -2.0;
 const LIGHT_TO: f32 = -1.0;
 // gpu_processing.rs TILE_OVERLAP.
 const TILE_OVERLAP: i32 = 128;
+// A drag's largest grain and Glow block (effect_passes.rs `MAX_BLOCK_SHIFT`):
+// the main pass renders a block's first pixel, which can lie in the overlap
+// before the tile (`with_block_starts`).
+const MAX_BLOCK: i32 = 4;
 // clarity_levels.wgsl MAX_LEVELS.
 const MAX_LEVELS: u32 = 64u;
 
@@ -273,11 +277,12 @@ fn shadows_level(@builtin(global_invocation_id) id: vec3<u32>,
     let p = vec2<i32>(id.xy) + vec2<i32>(i32(params.tile_x), i32(params.tile_y));
     let lo = vec2<i32>(i32(params.window_x), i32(params.window_y));
     let hi = lo + vec2<i32>(i32(params.window_width), i32(params.window_height)) - vec2<i32>(1);
-    // The main pass reads the level only at its own pixels, in the tile's
-    // overlap only the blur's colour (its neighbourhoods): groups that lie
-    // whole in an overlap skip the level.
+    // The main pass reads the level only at the pixels it renders (the
+    // tile's and those `MAX_BLOCK` allows for), in the rest of the overlap
+    // only the blur's colour (its neighbourhoods): groups that lie whole
+    // there skip the level.
     let tile = vec2<i32>(i32(params.tile_x), i32(params.tile_y));
-    let first_read = select(vec2<i32>(0), vec2<i32>(TILE_OVERLAP), tile > lo);
+    let first_read = select(vec2<i32>(0), vec2<i32>(TILE_OVERLAP - MAX_BLOCK), tile > lo);
     let last_read = vec2<i32>(dims) - vec2<i32>(1)
         - select(vec2<i32>(0), vec2<i32>(TILE_OVERLAP), tile + vec2<i32>(dims) <= hi);
     let group_first = vec2<i32>(group.xy) * 16;

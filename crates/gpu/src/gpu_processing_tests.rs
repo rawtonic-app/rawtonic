@@ -17572,14 +17572,111 @@ fn tone_proxy_probe_variants_compiled_apart_are_the_renders_own() {
     }
 }
 
-/// EXPTONE1: the raised Shadows' level skips the tiles' overlap, which only
-/// the blur's colour is read from.
+/// EXPTONE1: the raised Shadows' level skips the tiles' overlap but for the
+/// block starts a drag's frame renders there.
 #[test]
-fn the_shadows_level_knows_the_tile_overlap() {
-    assert!(
-        include_str!("shaders/shadows_level.wgsl")
-            .contains(&format!("const TILE_OVERLAP: i32 = {TILE_OVERLAP};"))
-    );
+fn the_shadows_level_knows_the_tile_overlap_and_the_blocks() {
+    let shader = include_str!("shaders/shadows_level.wgsl");
+    assert!(shader.contains(&format!("const TILE_OVERLAP: i32 = {TILE_OVERLAP};")));
+    let block = 1 << effect_passes::MAX_BLOCK_SHIFT;
+    assert!(shader.contains(&format!("const MAX_BLOCK: i32 = {block};")));
+    for size in [600, 1079, 1080, 4000] {
+        assert!(effect_passes::grain_block_shift(size, size) <= effect_passes::MAX_BLOCK_SHIFT);
+        let shift = effect_passes::terms_block_shift(size, size, &AllAdjustments::default());
+        assert!(shift <= effect_passes::MAX_BLOCK_SHIFT);
+    }
+}
+
+/// EXPTONE1 (review): a zoomed drag with film grain whose view starts inside
+/// a grain block reads the block's first pixel from the tile's overlap; it
+/// has the raised Shadows' level there too. The frame is the one with the
+/// level computed everywhere; skipping the whole overlap changes it, so the
+/// scene reaches those pixels.
+#[test]
+#[ignore = "requires a native GPU; raised Shadows and grain in a zoomed drag"]
+fn a_zoomed_drag_with_grain_has_the_shadows_level_at_its_block_starts() {
+    let context = context();
+    let block = 1 << effect_passes::MAX_BLOCK_SHIFT;
+    let whole_overlap = TILE_OVERLAP as i32 + block;
+    for (width, height) in [(1024u32, 682u32), (2048, 1366)] {
+        let data: Vec<f16> = (0..width * height)
+            .flat_map(|i| {
+                let (x, y) = (i % width, i / width);
+                let base = if (x / 90 + y / 70) % 2 == 0 {
+                    0.004
+                } else {
+                    0.3
+                };
+                let v = f16::from_f32(base * (1.0 + ((i * 13) % 257) as f32 / 257.0));
+                [v, v, v, f16::ONE]
+            })
+            .collect();
+        let view = input_from(&context, width, height, &data);
+        for tone_version in [28, 30] {
+            let mut drag = raw_look_adjustments(
+                &json!({"shadows": 90, "toneVersion": tone_version, "grainAmount": 100,
+                    "grainSize": 25, "grainRoughness": 50, "grainVersion": 4}),
+                (3, 2.0),
+            );
+            drag.drag_effects.half_grain = true;
+            let frame = |skipped: Option<i32>| {
+                clarity_base::FORCED_SKIPPED_OVERLAP.with(|overlap| overlap.set(skipped));
+                let processor = effect_pass_processor(&context, width, height, true);
+                prepare_preview_pipeline(&processor, preview_features(&drag));
+                processor
+                    .run(
+                        &view,
+                        width,
+                        height,
+                        RenderRequest {
+                            adjustments: drag.clone(),
+                            mask_bitmaps: &[],
+                            lut: None,
+                            roi: Some(Roi {
+                                x: 303,
+                                y: 159,
+                                width: 397,
+                                height: 241,
+                            }),
+                        },
+                        true,
+                        RenderOutputPrecision::EightBit,
+                    )
+                    .unwrap();
+                clarity_base::FORCED_SKIPPED_OVERLAP.with(|overlap| overlap.set(None));
+                read_texture_data_roi(
+                    &context.device,
+                    &context.queue,
+                    &processor.test_working_texture(),
+                    wgpu::Origin3d {
+                        x: 303,
+                        y: 159,
+                        z: 0,
+                    },
+                    wgpu::Extent3d {
+                        width: 397,
+                        height: 241,
+                        depth_or_array_layers: 1,
+                    },
+                    4,
+                )
+                .unwrap()
+            };
+            let everywhere = frame(Some(0));
+            let differing = |other: Vec<u8>| {
+                everywhere
+                    .iter()
+                    .zip(&other)
+                    .filter(|(a, b)| a != b)
+                    .count()
+            };
+            let case = format!("tone {tone_version} at {width} x {height}");
+            assert_eq!(differing(frame(None)), 0, "{case}");
+            let faulty = differing(frame(Some(whole_overlap)));
+            println!("{case}: {faulty} values differ without the block starts");
+            assert_ne!(faulty, 0, "{case}: the scene does not reach the overlap");
+        }
+    }
 }
 
 /// SWITCH2: a thumbnail measures its tone proxy in turns of its own and
