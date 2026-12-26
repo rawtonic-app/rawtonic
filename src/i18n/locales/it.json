@@ -1884,6 +1884,7 @@
       "openTitle": "Apri una sessione o un catalogo Rawtonic",
       "restore": "Ripristina"
     },
+    "driveFull": "L’unità di questa libreria è piena ({{path}}). Libera spazio, poi riapri la libreria.",
     "drop": {
       "importing": "È in corso un’importazione; trascina altre foto quando è terminata.",
       "noLibrary": "Apri o crea prima una sessione, poi trascina le foto per importarle.",
@@ -3994,6 +3995,8 @@
       "errors": {
         "batchFailed": "{{failed}} esportazioni su {{total}} non riuscite",
         "couldNotStart": "Impossibile avviare l’esportazione. Riprova a esportare.",
+        "driveMissing": "L’unità della cartella di esportazione non è collegata. Cartella: {{path}}",
+        "folderPermission": "Nessun permesso di scrittura nella cartella di esportazione: {{path}}",
         "gpuDeviceLost": "Impossibile elaborare questa foto su questo chip grafico: ha smesso di rispondere (memoria esaurita). Chiudi e riapri Rawtonic, poi esporta di nuovo questa foto.",
         "gpuMemory": "Memoria grafica insufficiente per questa foto. Chiudi gli altri programmi che usano la scheda grafica ed esporta di nuovo questa foto.",
         "gpuTooComplex": "Le modifiche di questa foto sono troppo complesse perché il driver di questo chip grafico possa esportarla. Rimuovi alcune modifiche (effetti, regolazioni locali) ed esportala di nuovo, oppure esportala su un altro computer.",
@@ -4142,6 +4145,7 @@
         "holdQueue": "Ferma la coda",
         "interrupted": "Interrotta ({{done}} di {{total}} esportate)",
         "originalFolder": "Cartella originale",
+        "partlyExportedTo": "Esportati {{written}} file su {{total}} in:",
         "pause": "Pausa",
         "paused": "In pausa ({{done}} di {{total}} esportate)",
         "pausing": "In pausa dopo le foto in corso…",

@@ -40,6 +40,7 @@ import {
   X
 } from 'lucide-react';
 import { notify } from '../../activity/notify';
+import { libraryFullNotice } from '../../utils/libraryErrors';
 /** A notice's id (`notify`). */
 type NoticeId = ReturnType<typeof notify.success>;
 import { useLibraryStore } from '../../store/useLibraryStore';
@@ -552,7 +553,9 @@ export function restoreLastSession(
     })
     .catch((e) => {
       done();
-      notify.error(i18n.t('session.restore.failed', { error: String(e) }), {
+      const full = libraryFullNotice(e);
+      notify.error(full?.title ?? i18n.t('session.restore.failed', { error: String(e) }), {
+        ...(full && { detail: full.detail }),
         toastId: RESTORE_FAILED_NOTICE,
         autoClose: false
       });
@@ -911,8 +914,10 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
       try {
         await navigate(await invoke<SessionSummary>(Invokes.SessionOpen, { directory: libraryToOpen }));
       } catch (e) {
-        setError(String(e));
-        notify.error(String(e));
+        const full = libraryFullNotice(e);
+        setError(full?.title ?? String(e));
+        if (full) notify.error(full.title, { detail: full.detail });
+        else notify.error(String(e));
       }
       return true;
     });
@@ -1668,7 +1673,9 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
           },
           paths
         ).catch((e) => {
-          notify.error(t('session.toasts.flagsFailed', { error: String(e) }));
+          const full = libraryFullNotice(e);
+          if (full) notify.error(full.title, { detail: full.detail });
+          else notify.error(t('session.toasts.flagsFailed', { error: String(e) }));
         });
       })();
     },
@@ -1854,8 +1861,10 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
         navigate(await invoke<SessionSummary>(Invokes.SessionOpen, { directory }))
       );
     } catch (e) {
-      setError(String(e));
-      notify.error(String(e));
+      const full = libraryFullNotice(e);
+      setError(full?.title ?? String(e));
+      if (full) notify.error(full.title, { detail: full.detail });
+      else notify.error(String(e));
     } finally {
       setBusy(false);
     }

@@ -9,7 +9,7 @@ import { openDialog } from '../../utils/fileDialog';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { currentEditForExport, useEditorStore } from '../../store/useEditorStore';
 import { useProcessStore } from '../../store/useProcessStore';
-import { renderErrorMessage } from '../../utils/renderErrors';
+import { exportDestinationNotice, renderErrorMessage } from '../../utils/renderErrors';
 import OperationError from '../ui/OperationError';
 import { formatFileSize } from '../../utils/formatFileSize';
 import { ExportQueueJobs } from './StudioExportQueue';
@@ -100,6 +100,7 @@ export default function StudioExport({ onStarted }: { onStarted?: () => void } =
   const selected = useLibraryStore((s) => s.multiSelectedPaths);
   const image = useEditorStore((s) => s.selectedImage);
   const state = useProcessStore((s) => s.exportState);
+  const destinationError = exportDestinationNotice(state.errorMessage ?? '');
   const paths = selected.length ? selected : image ? [image.path] : [];
   const session = useLibraryStore((s) => s.sessionDirectory);
   const libraryKind = useLibraryStore((s) => s.libraryKind);
@@ -1387,7 +1388,10 @@ export default function StudioExport({ onStarted }: { onStarted?: () => void } =
           )}
           {state.status === Status.Error && (
             <p className="studio-export-error" role="alert">
-              <OperationError detail={renderErrorMessage(state.errorMessage)} />
+              <OperationError
+                title={destinationError?.title}
+                detail={destinationError?.detail ?? renderErrorMessage(state.errorMessage)}
+              />
             </p>
           )}
           {state.status === Status.Success && <p role="status">{t('studio.export.progress.complete')}</p>}

@@ -63,7 +63,7 @@ afterEach(() => {
 });
 
 it('shows one notification for a run with a reveal action for each output folder', () => {
-  notifyExportOutputs(['/delivery/web/a.jpg', '/delivery/web/b.jpg', '/delivery/print/a.tif']);
+  notifyExportOutputs(['/delivery/web/a.jpg', '/delivery/web/b.jpg', '/delivery/print/a.tif'], 3);
   expect(toast.success).toHaveBeenCalledTimes(1);
   const content = vi.mocked(toast.success).mock.calls[0][0];
   render(content as React.ReactElement);
@@ -73,6 +73,16 @@ it('shows one notification for a run with a reveal action for each output folder
   expect(buttons).toHaveLength(2);
   fireEvent.click(buttons[0]);
   expect(invoke).toHaveBeenCalledWith('show_in_finder', { path: '/delivery/web/a.jpg' });
+});
+
+it('shows green only for files actually written and names a partial result', () => {
+  notifyExportOutputs([], 3);
+  expect(toast.success).not.toHaveBeenCalled();
+
+  notifyExportOutputs(['/delivery/a.jpg'], 3);
+  const content = vi.mocked(toast.success).mock.calls[0][0];
+  render(content as React.ReactElement);
+  expect(screen.getByText('1 of 3 files exported to:')).toBeTruthy();
 });
 
 it('handles native output folder roots', () => {

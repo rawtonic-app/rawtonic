@@ -1884,6 +1884,7 @@
       "openTitle": "Obre una sessió o un catàleg del Rawtonic",
       "restore": "Restaura"
     },
+    "driveFull": "La unitat d’aquesta biblioteca és plena ({{path}}). Allibera espai i torna a obrir la biblioteca.",
     "drop": {
       "importing": "Hi ha una importació en curs; deixa anar més fotografies quan acabi.",
       "noLibrary": "Primer obre o crea una sessió i després deixa-hi anar fotografies per importar-les.",
@@ -3994,6 +3995,8 @@
       "errors": {
         "batchFailed": "{{failed}} de {{total}} exportacions han fallat",
         "couldNotStart": "No s’ha pogut iniciar l’exportació. Torna a exportar.",
+        "driveMissing": "La unitat de la carpeta d’exportació no està connectada. Carpeta: {{path}}",
+        "folderPermission": "No tens permís per escriure a la carpeta d’exportació: {{path}}",
         "gpuDeviceLost": "No s’ha pogut processar aquesta foto en aquest xip gràfic: ha deixat de respondre (sense memòria). Tanca i torna a obrir Rawtonic i exporta de nou aquesta foto.",
         "gpuMemory": "No hi ha prou memòria gràfica per a aquesta foto. Tanca altres programes que facin servir la targeta gràfica i torna a exportar aquesta foto.",
         "gpuTooComplex": "Les edicions d’aquesta foto són massa complexes perquè el controlador d’aquest xip gràfic les exporti. Elimina algunes edicions (efectes, ajustos locals) i torna-la a exportar, o exporta-la en un altre ordinador.",
@@ -4142,6 +4145,7 @@
         "holdQueue": "Atura la cua",
         "interrupted": "Interrompuda ({{done}} de {{total}} exportades)",
         "originalFolder": "Carpeta original",
+        "partlyExportedTo": "S’han exportat {{written}} de {{total}} fitxers a:",
         "pause": "Pausa",
         "paused": "En pausa ({{done}} de {{total}} exportades)",
         "pausing": "Es posarà en pausa després de les fotos en curs…",

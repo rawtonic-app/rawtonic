@@ -1884,6 +1884,7 @@
       "openTitle": "Abrir uma sessão ou um catálogo do Rawtonic",
       "restore": "Restaurar"
     },
+    "driveFull": "A unidade desta biblioteca está cheia ({{path}}). Liberte espaço e abra a biblioteca novamente.",
     "drop": {
       "importing": "Está a decorrer uma importação; largue mais fotografias quando terminar.",
       "noLibrary": "Abra ou crie primeiro uma sessão e depois largue fotografias para as importar.",
@@ -3994,6 +3995,8 @@
       "errors": {
         "batchFailed": "{{failed}} de {{total}} exportações falharam",
         "couldNotStart": "Não foi possível iniciar a exportação. Tente exportar novamente.",
+        "driveMissing": "A unidade da pasta de exportação não está ligada. Pasta: {{path}}",
+        "folderPermission": "Sem permissão para escrever na pasta de exportação: {{path}}",
         "gpuDeviceLost": "Não foi possível processar esta foto neste chip gráfico: ele deixou de responder (sem memória). Feche e reabra o Rawtonic e exporte esta foto novamente.",
         "gpuMemory": "Memória gráfica insuficiente para esta foto. Feche outros programas que usam a placa gráfica e exporte esta foto novamente.",
         "gpuTooComplex": "As edições desta foto são demasiado complexas para o controlador deste chip gráfico a exportar. Remova algumas edições (efeitos, ajustes locais) e exporte-a novamente, ou exporte-a noutro computador.",
@@ -4142,6 +4145,7 @@
         "holdQueue": "Suspender a fila",
         "interrupted": "Interrompida ({{done}} de {{total}} exportadas)",
         "originalFolder": "Pasta original",
+        "partlyExportedTo": "{{written}} de {{total}} ficheiros exportados para:",
         "pause": "Pausar",
         "paused": "Pausada ({{done}} de {{total}} exportadas)",
         "pausing": "Pausando após as fotos em andamento…",

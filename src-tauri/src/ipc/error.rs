@@ -213,7 +213,7 @@ fn catalog_code(error: &rawtonic_catalog::CatalogError) -> Option<ErrorCode> {
     match error {
         E::Cancelled(_) => Some(ErrorCode::Cancelled),
         E::UnknownAlbum => Some(ErrorCode::NotFound),
-        E::XmpOffline | E::Sqlite(_) => None,
+        E::XmpOffline | E::Sqlite(_) | E::DriveFull { .. } => None,
         E::Metadata(error) => metadata_code(error),
         E::Io(io) => Some(io_code(io.kind())),
         E::Other(cause) => cause.chain().find_map(cause_code),

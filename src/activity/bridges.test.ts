@@ -251,6 +251,38 @@ it('counts each outcome alongside a partial failure', () => {
   );
 });
 
+it('keeps the missing export drive and retry visible with the technical reason', () => {
+  const error = 'The drive with the export folder is not connected: /Volumes/Delivery/Web\nNo such file or directory';
+  const failures = [{ path: '/source/a.raw', error }];
+  useProcessStore.getState().setExportQueue({ jobs: [job({ state: 'failed', failed: 1, failures })], held: false });
+  expect(entry('export:j1')).toMatchObject({
+    status: 'failure',
+    title: 'The drive with the export folder is not connected. Folder: /Volumes/Delivery/Web',
+    detail: expect.stringContaining('a.raw: No such file or directory'),
+    actions: [expect.objectContaining({ label: 'Try again' })]
+  });
+});
+
+it('shows why the first library write failed and how to recover', async () => {
+  const failure = 'Read the library database journal mode: disk I/O error';
+  const path = '/library/Capture/a.dng';
+  await submitPhotoWrite(
+    [path],
+    async () => {
+      noteWriteError(`Failed to save changes: The drive with this library is full: /library\n${failure}`);
+      return [path];
+    },
+    { kind: 'recipe', failedOf: (failed) => failed }
+  );
+  await act(async () => {});
+  expect(entry('write:not-saved')).toMatchObject({
+    status: 'failure',
+    title: 'The drive with this library is full (/library). Free some space, then open the library again.',
+    detail: `a.dng\n${failure}`,
+    paths: [path]
+  });
+});
+
 it('keeps a failed paste until dismissed: a later paste of other values says nothing about it', async () => {
   await submitPhotoWrite(['/a.dng', '/b.dng'], async () => ['/b.dng'], { kind: 'paste', failedOf: (failed) => failed });
   await act(async () => {});

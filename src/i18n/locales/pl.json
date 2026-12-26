@@ -1976,6 +1976,7 @@
       "openTitle": "Otwórz sesję lub katalog Rawtonic",
       "restore": "Przywróć"
     },
+    "driveFull": "Dysk z tą biblioteką jest pełny ({{path}}). Zwolnij miejsce i ponownie otwórz bibliotekę.",
     "drop": {
       "importing": "Trwa import; upuść kolejne zdjęcia, gdy się zakończy.",
       "noLibrary": "Najpierw otwórz lub utwórz sesję, a potem upuść zdjęcia, aby je zaimportować.",
@@ -4157,6 +4158,8 @@
       "errors": {
         "batchFailed": "Nieudane eksporty: {{failed}} z {{total}}",
         "couldNotStart": "Nie udało się rozpocząć eksportu. Spróbuj wyeksportować ponownie.",
+        "driveMissing": "Dysk z folderem eksportu jest odłączony. Folder: {{path}}",
+        "folderPermission": "Brak uprawnień do zapisu w folderze eksportu: {{path}}",
         "gpuDeviceLost": "Nie udało się wyrenderować tego zdjęcia na tym układzie graficznym: przestał odpowiadać (brak pamięci). Zamknij i ponownie otwórz Rawtonic, a następnie wyeksportuj to zdjęcie jeszcze raz.",
         "gpuMemory": "Za mało pamięci graficznej dla tego zdjęcia. Zamknij inne programy korzystające z karty graficznej i wyeksportuj to zdjęcie ponownie.",
         "gpuTooComplex": "Edycja tego zdjęcia jest zbyt złożona, aby sterownik tego układu graficznego mógł je wyeksportować. Usuń część edycji (efekty, korekty lokalne) i wyeksportuj je ponownie albo wyeksportuj je na innym komputerze.",
@@ -4310,6 +4313,7 @@
         "holdQueue": "Wstrzymaj kolejkę",
         "interrupted": "Przerwano (wyeksportowano {{done}} z {{total}})",
         "originalFolder": "Folder oryginału",
+        "partlyExportedTo": "Wyeksportowano {{written}} z {{total}} plików do:",
         "pause": "Wstrzymaj",
         "paused": "Wstrzymano ({{done}} z {{total}} wyeksportowano)",
         "pausing": "Wstrzymanie po bieżących zdjęciach…",

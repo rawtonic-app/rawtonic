@@ -11,6 +11,20 @@ const TEXTURE_LIMIT =
 const BATCH_FAILED = /^(\d+) of (\d+) exports failed$/;
 const OFFLINE = /^(.+) is offline: exporting needs the RAW file$/;
 const WRITE_FAILED = /^Failed to write file to '(.+)': (.+)$/s;
+const DESTINATION =
+  /^(The drive with the export folder is not connected|Failed to create export subdirectory): ([^\n]+)\n([\s\S]+)$/;
+
+export function exportDestinationNotice(error: string) {
+  const destination = DESTINATION.exec(error);
+  if (!destination) return undefined;
+  const [, reason, path, detail] = destination;
+  const title =
+    reason === 'The drive with the export folder is not connected'
+      ? i18n.t('studio.export.errors.driveMissing', { path })
+      : i18n.t('studio.export.errors.folderPermission', { path });
+  return { title, detail };
+}
+
 const KNOWN: Record<string, () => string> = {
   'Export task terminated unexpectedly': () => i18n.t('studio.export.errors.terminated'),
   // rawtonic_runtime::gpu_memory::GPU_MEMORY_EXHAUSTED: still out of memory after the export's retries.
@@ -53,6 +67,8 @@ export function renderErrorMessage(error: unknown): string {
   }
   const offline = OFFLINE.exec(message);
   if (offline) return i18n.t('studio.export.errors.offline', { file: fileName(offline[1]) });
+  const destination = exportDestinationNotice(message);
+  if (destination) return `${destination.title}\n${destination.detail}`;
   const write = WRITE_FAILED.exec(message);
   if (write) {
     const [, path, reason] = write;

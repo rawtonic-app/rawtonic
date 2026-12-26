@@ -1792,6 +1792,7 @@
       "openTitle": "Rawtonic-Session oder -Katalog öffnen",
       "restore": "Wiederherstellen"
     },
+    "driveFull": "Das Laufwerk mit dieser Bibliothek ist voll ({{path}}). Schaffe Platz und öffne die Bibliothek erneut.",
     "drop": {
       "importing": "Ein Import läuft; ziehe weitere Fotos hierher, wenn er fertig ist.",
       "noLibrary": "Öffne oder erstelle zuerst eine Session oder einen Katalog und ziehe dann Fotos hierher, um sie zu importieren.",
@@ -3830,6 +3831,8 @@
       "errors": {
         "batchFailed": "{{failed}} von {{total}} Exporten fehlgeschlagen",
         "couldNotStart": "Der Export konnte nicht gestartet werden. Versuche es erneut.",
+        "driveMissing": "Das Laufwerk mit dem Exportordner ist nicht angeschlossen. Ordner: {{path}}",
+        "folderPermission": "Keine Schreibrechte für den Exportordner: {{path}}",
         "gpuDeviceLost": "Dieses Foto konnte auf diesem Grafikchip nicht gerendert werden: Er reagiert nicht mehr (Speicher voll). Beende Rawtonic, öffne es erneut und exportiere dieses Foto noch einmal.",
         "gpuMemory": "Nicht genug Grafikspeicher für dieses Foto. Schließe andere Programme, die die Grafikkarte nutzen, und exportiere dieses Foto erneut.",
         "gpuTooComplex": "Die Bearbeitung dieses Fotos ist zu umfangreich, um sie mit dem Treiber dieses Grafikchips zu exportieren. Entferne einige Bearbeitungen (Effekte, lokale Korrekturen) und exportiere erneut, oder exportiere das Foto auf einem anderen Computer.",
@@ -3973,6 +3976,7 @@
         "holdQueue": "Warteschlange anhalten",
         "interrupted": "Unterbrochen ({{done}} von {{total}} exportiert)",
         "originalFolder": "Originalordner",
+        "partlyExportedTo": "{{written}} von {{total}} Dateien exportiert nach:",
         "pause": "Pausieren",
         "paused": "Pausiert ({{done}} von {{total}} exportiert)",
         "pausing": "Pausiert nach den laufenden Fotos…",

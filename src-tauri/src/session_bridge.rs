@@ -92,6 +92,10 @@ pub(crate) fn write_turn() -> std::sync::MutexGuard<'static, ()> {
 fn io_error(e: impl std::fmt::Display) -> io::Error {
     io::Error::other(e.to_string())
 }
+
+fn library_io_error(directory: &Path, e: rawtonic_catalog::CatalogError) -> io::Error {
+    io_error(e.on_library_drive(directory))
+}
 /// The photograph an editor sidecar belongs to. Its file may be missing (an
 /// offline photograph the library still holds); a virtual copy's sidecar
 /// names no registered photograph and stays a plain file.
@@ -670,7 +674,16 @@ pub fn write_editor_sidecar(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> 
         let state: Value = serde_json::from_slice(bytes).map_err(io_error)?;
         let online = source.is_file();
         let asset = if online && !crate::file_management::is_cloud_placeholder(&source) {
-            lib.add_asset(&source).ok()
+            match lib.add_asset(&source) {
+                Ok(asset) => Some(asset),
+                Err(e) => {
+                    let e = e.on_library_drive(&dir);
+                    if matches!(e, rawtonic_catalog::CatalogError::DriveFull { .. }) {
+                        return Err(io_error(e));
+                    }
+                    None
+                }
+            }
         } else {
             lib.asset_at(&source).map_err(io_error)?
         };
@@ -683,7 +696,7 @@ pub fn write_editor_sidecar(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> 
             crate::library_search::announcing_ai_facts(&lib, &asset.id, || {
                 lib.save_copy_state(&asset.id, &copy, &state)
             })
-            .map_err(io_error)?;
+            .map_err(|e| library_io_error(&dir, e))?;
             if !online {
                 return Ok(());
             }
@@ -747,7 +760,7 @@ pub fn write_editor_sidecar(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> 
             return crate::library_search::announcing_ai_facts(&lib, &asset.id, || {
                 lib.save_editor_state(&asset.id, &state)
             })
-            .map_err(io_error);
+            .map_err(|e| library_io_error(&dir, e));
         }
         // A virtual copy's sidecar or an unregistered file: a plain file.
         rawtonic_fs::atomic_write(path, bytes).map_err(io_error)
@@ -763,14 +776,15 @@ pub fn write_editor_sidecar(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> 
                 io::Error::other("original is in the cloud — download it to apply settings")
             })?
         } else {
-            lib.add_asset(&source).map_err(io_error)?
+            lib.add_asset(&source)
+                .map_err(|e| library_io_error(&dir, e))?
         };
         // The first save of a photograph whose sidecar the library has not
         // adopted takes over that sidecar's snapshots (`save_editor_state`).
         crate::library_search::announcing_ai_facts(&lib, &asset.id, || {
             lib.save_editor_state(&asset.id, &state)
         })
-        .map_err(io_error)?;
+        .map_err(|e| library_io_error(&dir, e))?;
         let version = lib
             .primary_version(&asset.id)
             .map_err(io_error)
@@ -1298,7 +1312,7 @@ fn open_workspace_library(directory: &Path) -> Result<Library, String> {
         crate::content_search::MODEL_ID,
         &crate::culling::prompt_set_id(),
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| e.on_library_drive(directory).to_string())?;
     Ok(lib)
 }
 
@@ -1328,14 +1342,18 @@ pub async fn session_open(directory: String, app: tauri::AppHandle) -> Result<Su
         {
             #[cfg(feature = "performance-profiling")]
             let _stage = crate::performance::PerformanceStage::new("session_index");
-            let duplicates = index_folder(&lib).map_err(|e| e.to_string())?;
+            let duplicates = index_folder(&lib).map_err(|e| {
+                rawtonic_catalog::CatalogError::from(e).on_library_drive(&lib.directory).to_string()
+            })?;
             report_skipped_duplicates(&app, &duplicates);
         }
         {
             #[cfg(feature = "performance-profiling")]
             let _stage = crate::performance::PerformanceStage::new("session_verify");
             let _turn = write_turn();
-            check_files(&lib).map_err(|e| e.to_string())?;
+            check_files(&lib).map_err(|e| {
+                rawtonic_catalog::CatalogError::from(e).on_library_drive(&lib.directory).to_string()
+            })?;
         }
         {
             #[cfg(feature = "performance-profiling")]
@@ -2161,7 +2179,9 @@ pub(crate) fn write_flag_values(
         .iter()
         .map(|((id, copy), (_, flag))| (id.clone(), copy.clone(), *flag))
         .collect();
-    let before = lib.set_item_flags(&values).map_err(|e| e.to_string())?;
+    let before = lib
+        .set_item_flags(&values)
+        .map_err(|e| e.on_library_drive(&lib.directory).to_string())?;
     let mut receipts = Vec::new();
     for (id, copy, flag) in before {
         let (path, after) = &items[&(id.clone(), copy.clone())];

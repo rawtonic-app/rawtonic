@@ -457,7 +457,11 @@ impl Library {
 
     pub fn open(directory: &Path) -> Result<Self, CatalogError> {
         let directory = directory.canonical()?;
-        let manifest_path = LibraryLayout::at(&directory)
+        Self::open_canonical(&directory).map_err(|e| e.on_library_drive(&directory))
+    }
+
+    fn open_canonical(directory: &Path) -> Result<Self, CatalogError> {
+        let manifest_path = LibraryLayout::at(directory)
             .context("No Rawtonic session or catalog in this folder")?
             .manifest();
         let manifest: Manifest = serde_json::from_slice(
@@ -480,10 +484,10 @@ impl Library {
         );
         let mut conn =
             Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-        Self::configure(&mut conn)?;
+        Self::configure(&mut conn).map_err(|e| CatalogError::from(e).on_wal_drive(directory))?;
         migrations::upgrade(&conn)?;
         let library = Self {
-            directory,
+            directory: directory.to_path_buf(),
             manifest,
             conn,
             batch_reads: false,

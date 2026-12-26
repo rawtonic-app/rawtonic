@@ -847,8 +847,8 @@ export function useTauriListeners({
           refs.current.handleImageSelect?.(openPhoto, useUIStore.getState().activeView === 'editor');
         void recountAfterFileOperation();
       }),
-      listen<string[]>('export-outputs-written', (event) => {
-        if (isEffectActive) notifyExportOutputs(event.payload);
+      listen<{ outputs: string[]; total: number }>('export-outputs-written', (event) => {
+        if (isEffectActive) notifyExportOutputs(event.payload.outputs, event.payload.total);
       }),
       listen('export-complete', () => {
         if (isEffectActive) useProcessStore.getState().setExportState({ status: Status.Success });
