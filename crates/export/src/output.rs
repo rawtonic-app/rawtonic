@@ -55,7 +55,7 @@ fn write_new_output_while(
     }
     let mut temp = builder.tempfile_in(parent)?;
     fill(temp.as_file_mut())?;
-    temp.as_file().sync_all()?;
+    rawtonic_fs::sync_file(temp.as_file())?;
     still()?;
     rawtonic_fs::no_clobber::persist(temp, path)?;
     rawtonic_fs::sync_dir(parent)?;
@@ -85,7 +85,7 @@ pub fn replace_previous_output_with(
         .prefix(&rawtonic_fs::temp::prefix_for(path))
         .tempfile_in(parent)?;
     fill(temp.as_file_mut())?;
-    temp.as_file().sync_all()?;
+    rawtonic_fs::sync_file(temp.as_file())?;
     rawtonic_fs::replace_existing_while(
         temp,
         path,
@@ -132,7 +132,7 @@ pub fn replace_confirmed_output_with(
         .prefix(&rawtonic_fs::temp::prefix_for(path))
         .tempfile_in(parent)?;
     fill(temp.as_file_mut())?;
-    temp.as_file().sync_all()?;
+    rawtonic_fs::sync_file(temp.as_file())?;
     let stopped = || cancelled() || still().is_err();
     rawtonic_fs::replace_confirmed(temp, path, confirmed, protected, &stopped)
         .map_err(io::Error::other)

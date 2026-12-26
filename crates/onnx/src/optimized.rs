@@ -404,7 +404,7 @@ impl Save {
         let path = entry.manifest_path();
         let mut temp = rawtonic_fs::temp::file_for(&path)?;
         io::Write::write_all(&mut temp, manifest.text().as_bytes())?;
-        temp.as_file().sync_all()?;
+        rawtonic_fs::sync_file(temp.as_file())?;
         match rawtonic_fs::no_clobber::persist(temp, &path) {
             Ok(_) => {
                 rawtonic_fs::sync_dir(&self.dir)?;
@@ -542,7 +542,7 @@ fn digest(path: &Path) -> Result<String> {
 /// Syncs a file to disk (through a handle with write access: Windows'
 /// `FlushFileBuffers` needs one).
 fn sync_file(path: &Path) -> io::Result<()> {
-    fs::OpenOptions::new().write(true).open(path)?.sync_all()
+    rawtonic_fs::sync_file(&fs::OpenOptions::new().write(true).open(path)?)
 }
 
 /// Marks a file used (its modification time) for the cache limit's

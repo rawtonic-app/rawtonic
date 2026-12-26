@@ -264,6 +264,10 @@ hdiutil detach /path/mnt/fat
 
 On Linux the system Trash (trash 5.4.0, patched in `vendor/trash` to move only by rename, never copy + delete) is tested on real second file systems by `scripts/test-linux-trash-drives.sh [--btrfs DIR]`: it mounts tmpfs drives in a private user and mount namespace (no root; needs util-linux `unshare --map-auto` and an `/etc/subuid` range) — one whose top folder the user cannot write, so it has no own Trash, one whose own Trash works, and the home Trash — and runs the ignored `file_operations::tests::foreign_drive` tests as an ordinary user there; `--btrfs DIR` adds a btrfs subvolume below a scratch folder on btrfs (a second file system on the home Trash's mount). It prints SKIP (exit 2, not a pass) where namespaces are not available.
 
+### Network shares and exFAT from a Mac (manual)
+
+`crates/cli/tests/share.rs` (export, replacing an own export, import backup, XMP, a connection that drops during an export) and `crates/cli/tests/exfat.rs` run the command line program on real volumes; what they need is in the head of each file. A share for it can be a throwaway Samba server of your own, reached through an SSH tunnel: closing the tunnel is the dropped connection.
+
 ### GPU tests (manual)
 
 The renderer's GPU tests need a GPU adapter, so they are `#[ignore]`d: CI always runs the artefact gate with software Vulkan. Of the ignored tests, `scripts/check.sh` runs only that gate (on macOS, or where `RAWTONIC_GPU_TESTS=1`). Run them by hand on a machine with a GPU before merging any change to the shaders (`crates/gpu/src/shaders/`), the GPU pipeline or the tone, colour and look code they render:

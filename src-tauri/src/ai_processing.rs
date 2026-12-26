@@ -4472,7 +4472,7 @@ mod tool_tests {
                 .unwrap();
             let mut temp = tempfile::NamedTempFile::new_in(&out).unwrap();
             std::io::Write::write_all(&mut temp, &png).unwrap();
-            temp.as_file().sync_all().unwrap();
+            rawtonic_fs::sync_file(temp.as_file()).unwrap();
             let target = out.join(format!("step{}.png", step + 1));
             rawtonic_fs::no_clobber::persist(temp, &target)
                 .unwrap_or_else(|e| panic!("{}: {e}", target.display()));

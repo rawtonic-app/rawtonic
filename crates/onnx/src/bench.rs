@@ -673,7 +673,7 @@ mod tests {
         let mut temp = rawtonic_fs::temp::file_for(&out).unwrap();
         temp.write_all((lines.join("\n") + "\n").as_bytes())
             .unwrap();
-        temp.as_file().sync_all().unwrap();
+        rawtonic_fs::sync_file(temp.as_file()).unwrap();
         rawtonic_fs::no_clobber::persist(temp, &out)
             .unwrap_or_else(|e| panic!("{}: {e}", out.display()));
     }

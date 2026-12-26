@@ -1488,7 +1488,7 @@ mod tests {
             let path = out.join(format!("eye_{n}.png"));
             let mut temp = tempfile::Builder::new().tempfile_in(out).unwrap();
             std::io::Write::write_all(&mut temp, png.get_ref()).unwrap();
-            temp.as_file().sync_all().unwrap();
+            rawtonic_fs::sync_file(temp.as_file()).unwrap();
             rawtonic_fs::no_clobber::persist(temp, &path)
                 .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         }

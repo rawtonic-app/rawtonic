@@ -996,7 +996,7 @@ mod tests {
                 .as_bytes(),
         )
         .unwrap();
-        temp.as_file().sync_all().unwrap();
+        rawtonic_fs::sync_file(temp.as_file()).unwrap();
         rawtonic_fs::no_clobber::persist(temp, &path)
             .expect("GRADING_TABLES must name a file that does not exist yet");
     }

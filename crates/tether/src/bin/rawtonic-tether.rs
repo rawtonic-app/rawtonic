@@ -479,7 +479,10 @@ fn save_new(path: &Path, bytes: &[u8]) -> String {
         .write(true)
         .create_new(true)
         .open(path)
-        .and_then(|mut file| file.write_all(bytes).and_then(|()| file.sync_all()));
+        .and_then(|mut file| {
+            file.write_all(bytes)
+                .and_then(|()| rawtonic_fs::sync_file(&file))
+        });
     match written {
         Ok(()) => path.display().to_string(),
         Err(e) => format!("not saved: {e}"),

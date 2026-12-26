@@ -361,7 +361,7 @@ fn write_copy(dir: &Path, item: &ImportItem, extension: &str, bytes: &[u8]) -> a
         .unwrap_or("LUT");
     let mut temp = rawtonic_fs::temp::file_for(&folder.join(format!("{stem}.{extension}")))?;
     temp.write_all(bytes)?;
-    temp.as_file().sync_all()?;
+    rawtonic_fs::sync_file(temp.as_file())?;
     for suffix in 0..1000 {
         let name = if suffix == 0 {
             format!("{stem}.{extension}")
@@ -374,15 +374,14 @@ fn write_copy(dir: &Path, item: &ImportItem, extension: &str, bytes: &[u8]) -> a
         }
         match rawtonic_fs::no_clobber::persist(temp, &path) {
             Ok(_) => {
-                #[cfg(unix)]
-                std::fs::File::open(&folder)?.sync_all()?;
+                rawtonic_fs::sync_dir(&folder)?;
                 return Ok(());
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                 // Taken meanwhile; `persist` has used up the temporary file.
                 temp = rawtonic_fs::temp::file_for(&path)?;
                 temp.write_all(bytes)?;
-                temp.as_file().sync_all()?;
+                rawtonic_fs::sync_file(temp.as_file())?;
             }
             Err(error) => return Err(error.into()),
         }

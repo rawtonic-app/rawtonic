@@ -1,11 +1,13 @@
 //! File-safety kernel shared by the core and engine crates: atomic
 //! replacement and no-clobber publication of files, renaming without
-//! replacing, temporary and staging files beside the user's files. It never
+//! replacing, temporary and staging files beside the user's files, and
+//! writing them through to the drive ([`sync_file`], [`sync_dir`]). It never
 //! deletes or replaces a file other than the one a caller names to be
 //! replaced. It also detects volumes ([`volume`]).
 #![warn(clippy::undocumented_unsafe_blocks)]
 #[cfg(any(unix, windows))]
 pub mod anchored;
+mod flush;
 pub mod no_clobber;
 mod rename;
 pub mod source_reads;
@@ -13,6 +15,9 @@ pub mod staging;
 pub mod temp;
 pub mod volume;
 
+#[cfg(all(target_vendor = "apple", any(test, feature = "test-support")))]
+pub use flush::hook as flush_hooks;
+pub use flush::{sync_dir, sync_file};
 #[cfg(all(unix, any(test, feature = "test-support")))]
 pub use rename::test_hooks;
 pub use rename::{
@@ -228,16 +233,6 @@ impl<P: AsRef<Path> + ?Sized> Canonical for P {
     }
 }
 
-/// Syncs a folder's entries (a new, renamed or removed name in it) to the
-/// drive, where folders can be synced (Unix); elsewhere nothing to do.
-pub fn sync_dir(dir: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    fs::File::open(dir)?.sync_all()?;
-    #[cfg(not(unix))]
-    let _ = dir;
-    Ok(())
-}
-
 /// `path` as a NUL-terminated string for a system call.
 #[cfg(unix)]
 pub fn c_path(path: &Path) -> io::Result<std::ffi::CString> {
@@ -340,7 +335,7 @@ impl AtomicWriter {
     /// Syncs the temporary file, keeps a replaced file's permissions and
     /// renames it over `path`, then syncs the folder.
     pub fn commit(self) -> Result<()> {
-        self.file.as_file().sync_all()?;
+        crate::sync_file(self.file.as_file())?;
         let path = self.publish()?;
         sync_dir(path.parent().context("File needs a parent directory")?)?;
         Ok(())
@@ -383,7 +378,7 @@ pub fn read_optional(path: &Path) -> io::Result<Option<Vec<u8>>> {
 pub fn write_if_unchanged(path: &Path, expected: Option<&[u8]>, bytes: &[u8]) -> Result<bool> {
     let mut temp = temp::file_for(path)?;
     temp.write_all(bytes)?;
-    temp.as_file().sync_all()?;
+    crate::sync_file(temp.as_file())?;
     if let Some(expected) = expected {
         replace_matching(temp, path, |path| {
             let file = match fs::File::open(path) {
@@ -849,7 +844,7 @@ mod tests {
         let temp_with = |bytes: &[u8]| {
             let mut temp = temp::file_for(&path).unwrap();
             temp.write_all(bytes).unwrap();
-            temp.as_file().sync_all().unwrap();
+            crate::sync_file(temp.as_file()).unwrap();
             temp
         };
         fs::write(&path, b"someone else's print").unwrap();

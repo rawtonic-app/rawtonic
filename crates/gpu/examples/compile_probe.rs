@@ -821,7 +821,7 @@ fn dump(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
     let mut temp =
         rawtonic_fs::temp::file_for(path).map_err(|e| format!("{}: {e}", path.display()))?;
     temp.write_all(bytes)
-        .and_then(|()| temp.as_file().sync_all())
+        .and_then(|()| rawtonic_fs::sync_file(temp.as_file()))
         .map_err(|e| format!("{}: {e}", path.display()))?;
     rawtonic_fs::no_clobber::persist(temp, path)
         .map(|_| ())
