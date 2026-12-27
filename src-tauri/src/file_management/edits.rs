@@ -3,11 +3,12 @@
 use super::add_to_thumbnail_queue;
 use super::emit_thumbnail_cache_setup_error;
 use super::emit_thumbnail_generated;
-use super::generate_single_thumbnail_and_cache;
 use super::increment_thumbnail_progress;
 use super::parse_virtual_path;
 use super::resolve_thumbnail_cache_dir;
 use super::sync_metadata_to_xmp;
+use super::thumbnails::generate_single_thumbnail_and_publish;
+use super::tile_tickets;
 use super::xmp_sync::load_sidecar_with_xmp;
 use crate::app_state::AppState;
 use crate::batch_journal::{self, BatchKind};
@@ -178,52 +179,6 @@ fn write_editor_save(
     ))
 }
 
-/// The newest save's ticket per recently saved open photo whose thumbnail
-/// renders from the open photo's decode or its full-RAW fallback
-/// (`save_metadata_and_update_thumbnail_blocking`). Bounded so switching
-/// photos never loses an in-flight photo's supersession state or grows
-/// unbounded.
-static OPEN_PHOTO_THUMBNAILS: std::sync::Mutex<Vec<(String, u64)>> =
-    std::sync::Mutex::new(Vec::new());
-static OPEN_PHOTO_THUMBNAIL_TICKETS: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
-/// Serialises the final ticket check, cache/`.latest` write and
-/// `thumbnail-generated` emission of saved open-photo thumbnails so an
-/// already-running older save can never overtake a newer save between check
-/// and publication.
-static OPEN_PHOTO_THUMBNAIL_PUBLISH: std::sync::Mutex<()> = std::sync::Mutex::new(());
-const MAX_TRACKED_OPEN_PHOTO_THUMBNAILS: usize = 16;
-
-/// A new ticket for `path`'s saved thumbnail; it supersedes earlier ones.
-fn open_photo_thumbnail_ticket(path: &str) -> u64 {
-    let ticket = OPEN_PHOTO_THUMBNAIL_TICKETS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-    let mut tracked = crate::state::lock::lock_recover(&OPEN_PHOTO_THUMBNAILS);
-    if let Some(entry) = tracked
-        .iter_mut()
-        .find(|(tracked_path, _)| tracked_path == path)
-    {
-        entry.1 = ticket;
-    } else {
-        if tracked.len() >= MAX_TRACKED_OPEN_PHOTO_THUMBNAILS {
-            tracked.remove(0);
-        }
-        tracked.push((path.to_string(), ticket));
-    }
-    ticket
-}
-
-/// Whether `ticket` is still the newest saved thumbnail of `path` (a save
-/// of another photo since does not supersede it).
-fn is_newest_open_photo_thumbnail(path: &str, ticket: u64) -> bool {
-    match crate::state::lock::lock_recover(&OPEN_PHOTO_THUMBNAILS)
-        .iter()
-        .find(|(tracked_path, _)| tracked_path == path)
-    {
-        Some((_, newest_ticket)) => *newest_ticket == ticket,
-        None => true,
-    }
-}
-
 /// Runs the admission, optional decode reuse, render and gated publication of
 /// one saved-thumbnail worker job. Separated from `AppHandle` so the worker
 /// admission and publish-gate invariants can be tested deterministically
@@ -290,7 +245,7 @@ fn run_saved_thumbnail_job<R>(
                 pixels,
                 &cached_base,
                 needs_full_decode,
-                || !is_newest_open_photo_thumbnail(path, ticket),
+                || !tile_tickets::is_newest(path, ticket),
                 left,
             ) {
                 crate::memory_broker::ThumbnailAdmission::Admitted(reservation, turn) => {
@@ -315,7 +270,7 @@ fn run_saved_thumbnail_job<R>(
         None => None,
     };
 
-    if ticket.is_some_and(|t| !is_newest_open_photo_thumbnail(path, t)) {
+    if ticket.is_some_and(|t| !tile_tickets::is_newest(path, t)) {
         on_done();
         return;
     }
@@ -328,11 +283,10 @@ fn run_saved_thumbnail_job<R>(
     });
 
     let mut publish_gate = |commit: &mut dyn FnMut() -> Option<R>| -> Option<R> {
-        let _publish = crate::state::lock::lock_recover(&OPEN_PHOTO_THUMBNAIL_PUBLISH);
-        if ticket.is_some_and(|t| !is_newest_open_photo_thumbnail(path, t)) {
-            return None;
+        match ticket {
+            Some(ticket) => tile_tickets::publish(path, ticket, commit),
+            None => commit(),
         }
-        commit()
     };
 
     render_and_publish(preloaded_source, &mut publish_gate);
@@ -388,8 +342,8 @@ pub(crate) fn save_metadata_and_update_thumbnail_blocking(
     // match this save (for example right after Negative was toggled or pasted),
     // advance the ticket so any earlier queued job holding the old decode is
     // superseded.
-    let ticket =
-        (is_open_photo || preloaded_option.is_some()).then(|| open_photo_thumbnail_ticket(&path));
+    let written = tile_tickets::take(&path);
+    let ticket = (is_open_photo || preloaded_option.is_some()).then_some(written);
 
     rawtonic_runtime::spawn_render_thread("saved-thumbnail", move || {
         run_saved_thumbnail_job(
@@ -441,7 +395,7 @@ pub(crate) fn save_metadata_and_update_thumbnail_blocking(
                     }
                 };
 
-                super::thumbnails::generate_single_thumbnail_and_publish(
+                generate_single_thumbnail_and_publish(
                     &path_clone,
                     &thumb_cache_dir,
                     gpu_context.as_ref(),
@@ -451,6 +405,11 @@ pub(crate) fn save_metadata_and_update_thumbnail_blocking(
                     &settings,
                     |save| {
                         publish_gate(&mut || {
+                            // Another photo than the open one has no ticket
+                            // to be admitted by, but one to be shown by.
+                            if !tile_tickets::is_newest(&path_clone, written) {
+                                return None;
+                            }
                             let result = save()?;
                             let (small_path, medium_path, rating, is_edited) = &result;
                             emit_thumbnail_generated(
@@ -491,7 +450,13 @@ pub(crate) fn refresh_thumbnails(app_handle: AppHandle, paths: Vec<String>) {
         paths.len(),
         &app_handle,
     );
-    regenerate_thumbnails(app_handle, paths);
+    crate::scope_view::refresh_reference_if_any(&app_handle, &paths);
+    let (sent, written) = std::sync::mpsc::channel();
+    for path in paths {
+        let ticket = tile_tickets::take(&path);
+        let _ = sent.send((path, ticket));
+    }
+    regenerate_thumbnails(app_handle, written);
 }
 
 /// The pool that regenerates thumbnails after recipe writes
@@ -515,20 +480,20 @@ fn regeneration_pool() -> Option<&'static rayon::ThreadPool> {
     .as_ref()
 }
 
-/// Regenerates the thumbnails of `paths` in the background, after their
-/// recipes were written (the thumbnail queue already counts them).
-fn regenerate_thumbnails(app_handle: AppHandle, paths: Vec<String>) {
-    crate::scope_view::refresh_reference_if_any(&app_handle, &paths);
+/// Regenerates in the background the thumbnail of each photo that comes from
+/// `written`, whose recipe was just written, with its ticket
+/// (`tile_tickets`; the thumbnail queue already counts them). Each starts as
+/// it comes: a batch edit writes one recipe after another, and no tile needs
+/// another photo's (notes: benchmark-results/copytile1-2026-12-26).
+fn regenerate_thumbnails(app_handle: AppHandle, written: std::sync::mpsc::Receiver<(String, u64)>) {
     tauri::async_runtime::spawn_blocking(move || {
         let settings = crate::state::settings::current(&app_handle);
         let thumb_cache_dir = match resolve_thumbnail_cache_dir(&app_handle) {
             Ok(dir) => dir,
             Err(e) => {
                 log::warn!("Unable to initialize thumbnail cache directory: {}", e);
-                for path in &paths {
-                    emit_thumbnail_cache_setup_error(&app_handle, path, &e);
-                }
-                for _ in 0..paths.len() {
+                for (path, _) in written {
+                    emit_thumbnail_cache_setup_error(&app_handle, &path, &e);
                     increment_thumbnail_progress(
                         &app_handle.state::<ThumbnailState>(),
                         &app_handle,
@@ -544,35 +509,78 @@ fn regenerate_thumbnails(app_handle: AppHandle, paths: Vec<String>) {
         )
         .ok();
 
-        let regenerate = |path_str: &String| {
-            let result = generate_single_thumbnail_and_cache(
-                path_str,
-                &thumb_cache_dir,
-                gpu_context.as_ref(),
-                None,
-                true,
-                &app_handle,
-                &settings,
-            );
-
-            if let Some((small_path, medium_path, rating, is_edited)) = result {
-                emit_thumbnail_generated(
+        let regenerate = |path: &str, ticket: u64| {
+            // Not drawn for a write another has followed.
+            if tile_tickets::is_newest(path, ticket) {
+                generate_single_thumbnail_and_publish(
+                    path,
+                    &thumb_cache_dir,
+                    gpu_context.as_ref(),
+                    None,
+                    true,
                     &app_handle,
-                    path_str,
-                    &small_path,
-                    &medium_path,
-                    rating,
-                    is_edited,
+                    &settings,
+                    |save| publish_written_tile(&app_handle, path, ticket, save),
                 );
             }
-
             increment_thumbnail_progress(&app_handle.state::<ThumbnailState>(), &app_handle);
         };
         match regeneration_pool() {
-            Some(pool) => pool.install(|| paths.par_iter().for_each(regenerate)),
-            None => paths.iter().for_each(regenerate),
+            Some(pool) => each_in_pool(pool, written, |(path, ticket)| regenerate(&path, ticket)),
+            None => written
+                .iter()
+                .for_each(|(path, ticket)| regenerate(&path, ticket)),
         }
     });
+}
+
+/// Runs `make` on `pool` for each of `items` as it comes, never more at once
+/// than the pool has workers. Handed over all at once, a worker that waits
+/// for the parallel steps of one RAW decode took up the next tile on top of
+/// it: a paste onto 31 photos had up to 30 decodes in memory (COPYTILE1).
+fn each_in_pool<T: Send>(
+    pool: &rayon::ThreadPool,
+    items: std::sync::mpsc::Receiver<T>,
+    make: impl Fn(T) + Sync,
+) {
+    /// Gives its place back also when `make` panics.
+    struct Place(std::sync::mpsc::Sender<()>);
+    impl Drop for Place {
+        fn drop(&mut self) {
+            let _ = self.0.send(());
+        }
+    }
+    let (free, places) = std::sync::mpsc::channel();
+    for _ in 0..pool.current_num_threads() {
+        let _ = free.send(());
+    }
+    pool.in_place_scope(|scope| {
+        let make = &make;
+        for item in items {
+            let _ = places.recv();
+            let place = Place(free.clone());
+            scope.spawn(move |_| {
+                let _place = place;
+                make(item);
+            });
+        }
+    });
+}
+
+/// Stores the tile of the recipe write `ticket` of `path` with `save` and
+/// announces it, unless a newer write has asked for one.
+fn publish_written_tile(
+    app_handle: &AppHandle,
+    path: &str,
+    ticket: u64,
+    save: &mut dyn FnMut() -> Option<super::thumbnails::CachedThumbnails>,
+) -> Option<super::thumbnails::CachedThumbnails> {
+    tile_tickets::publish(path, ticket, || {
+        let made = save()?;
+        let (small, medium, rating, is_edited) = &made;
+        emit_thumbnail_generated(app_handle, path, small, medium, *rating, *is_edited);
+        Some(made)
+    })
 }
 
 /// `Some(create if missing)` when edits are synced to XMP sidecars.
@@ -630,10 +638,77 @@ fn listed_errors(errors: &[(String, String)]) -> String {
     listed.join("; ")
 }
 
-/// Writes the editor sidecar of each of `paths` as `edit` changes its
+/// The photos of a batch edit, and who hears of each as soon as its own
+/// recipe is written or refused.
+pub(crate) trait BatchPhotos: Sync {
+    fn paths(&self) -> &[String];
+    fn written(&self, _path: &str) {}
+}
+
+impl<T: AsRef<[String]> + Sync + ?Sized> BatchPhotos for T {
+    fn paths(&self) -> &[String] {
+        self.as_ref()
+    }
+}
+
+/// The photos of `save_then_regenerate`: each one's thumbnail starts once
+/// its own recipe is written, not after the whole batch.
+pub(crate) struct WrittenBatch {
+    paths: Vec<String>,
+    /// Those not written yet.
+    waiting: std::sync::Mutex<std::collections::HashSet<String>>,
+    tiles: std::sync::mpsc::Sender<(String, u64)>,
+}
+
+impl WrittenBatch {
+    fn new(paths: Vec<String>, tiles: std::sync::mpsc::Sender<(String, u64)>) -> Self {
+        Self {
+            waiting: std::sync::Mutex::new(paths.iter().cloned().collect()),
+            paths,
+            tiles,
+        }
+    }
+
+    /// How many thumbnails are still to come (one for a photo given twice).
+    fn waiting(&self) -> usize {
+        crate::state::lock::lock_recover(&self.waiting).len()
+    }
+
+    /// The thumbnails of the photos no write reported (an edit that ended
+    /// before it wrote them): the queue counts them.
+    fn finish(&self) {
+        for path in &self.paths {
+            self.written(path);
+        }
+    }
+}
+
+impl std::ops::Deref for WrittenBatch {
+    type Target = [String];
+
+    fn deref(&self) -> &[String] {
+        &self.paths
+    }
+}
+
+impl BatchPhotos for WrittenBatch {
+    fn paths(&self) -> &[String] {
+        &self.paths
+    }
+
+    fn written(&self, path: &str) {
+        if crate::state::lock::lock_recover(&self.waiting).remove(path) {
+            let _ = self
+                .tiles
+                .send((path.to_string(), tile_tickets::take(path)));
+        }
+    }
+}
+
+/// Writes the editor sidecar of each of `photos` as `edit` changes its
 /// metadata (in parallel), and its XMP when `xmp` (`xmp_sync`).
 fn edit_sidecars(
-    paths: &[String],
+    photos: &(impl BatchPhotos + ?Sized),
     xmp: Option<bool>,
     edit: impl Fn(&str, &Path, &Path) -> Result<ImageMetadata, String> + Sync,
 ) -> SidecarEdits {
@@ -642,7 +717,8 @@ fn edit_sidecars(
         Failed(String),
         Unwritten(String),
     }
-    let outcomes: Vec<(String, Outcome)> = paths
+    let outcomes: Vec<(String, Outcome)> = photos
+        .paths()
         .par_iter()
         .map(|path| {
             let _turn = sidecar_field_edit();
@@ -673,6 +749,7 @@ fn edit_sidecars(
                     outcome
                 }
             };
+            photos.written(path);
             (path.clone(), outcome)
         })
         .collect();
@@ -700,23 +777,27 @@ fn conformed_frame(source_path: &Path, sidecar_path: &Path) -> Option<ImageMetad
         .then_some(metadata)
 }
 
-/// Runs the blocking `work` (which writes the recipes of `paths`), then
-/// regenerates the thumbnails in the background. The command finishes once
+/// Runs the blocking `work` (which writes the recipes of `paths`) and
+/// regenerates the thumbnails in the background, each from when its own
+/// recipe is written (`WrittenBatch`). The command finishes once
 /// every recipe is written, so the webview reads the new recipes afterwards
 /// and hears about the ones not saved, and (the note) about the ones saved
 /// in their library whose sidecar beside the photo could not be written.
 async fn save_then_regenerate(
     app_handle: AppHandle,
     paths: Vec<String>,
-    work: impl FnOnce(&AppHandle, &[String]) -> SidecarEdits + Send + 'static,
+    work: impl FnOnce(&AppHandle, &WrittenBatch) -> SidecarEdits + Send + 'static,
 ) -> (Result<(), SaveFailure>, Option<String>) {
+    let (tiles, written) = std::sync::mpsc::channel();
+    let batch = std::sync::Arc::new(WrittenBatch::new(paths.clone(), tiles));
     add_to_thumbnail_queue(
         &app_handle.state::<ThumbnailState>(),
-        paths.len(),
+        batch.waiting(),
         &app_handle,
     );
-    let (app, batch) = (app_handle.clone(), paths.clone());
-    let edits = tauri::async_runtime::spawn_blocking(move || work(&app, &batch))
+    regenerate_thumbnails(app_handle.clone(), written);
+    let (app, photos) = (app_handle.clone(), batch.clone());
+    let edits = tauri::async_runtime::spawn_blocking(move || work(&app, &photos))
         .await
         .unwrap_or_else(|e| SidecarEdits {
             failures: paths
@@ -726,7 +807,8 @@ async fn save_then_regenerate(
             unwritten: Vec::new(),
         });
     let total = paths.len();
-    regenerate_thumbnails(app_handle, paths);
+    batch.finish();
+    crate::scope_view::refresh_reference_if_any(&app_handle, &paths);
     let note = edits.unwritten_note(total);
     (SaveFailure::check(total, edits.failures), note)
 }
@@ -799,12 +881,12 @@ fn first_edit_without_camera_crop_from(
 /// `edit_sidecars` that also returns the recipe changes of the photographs
 /// written (read in the same sidecar turn as the edit).
 pub(crate) fn edit_sidecars_recorded(
-    paths: &[String],
+    photos: &(impl BatchPhotos + ?Sized),
     xmp: Option<bool>,
     edit: impl Fn(&str, &Path, &Path) -> Result<ImageMetadata, String> + Sync,
 ) -> (Vec<RecipeChange>, SidecarEdits) {
     let changes = std::sync::Mutex::new(Vec::new());
-    let edits = edit_sidecars(paths, xmp, |path, source_path, sidecar_path| {
+    let edits = edit_sidecars(photos, xmp, |path, source_path, sidecar_path| {
         let before = crate::exif_processing::load_sidecar(sidecar_path).adjustments;
         let metadata = edit(path, source_path, sidecar_path)?;
         changes.lock().unwrap().push(RecipeChange {
@@ -825,7 +907,7 @@ pub(crate) fn edit_sidecars_recorded(
 pub(crate) async fn recorded_batch(
     app_handle: AppHandle,
     paths: Vec<String>,
-    work: impl FnOnce(&AppHandle, &[String]) -> (Vec<RecipeChange>, SidecarEdits) + Send + 'static,
+    work: impl FnOnce(&AppHandle, &WrittenBatch) -> (Vec<RecipeChange>, SidecarEdits) + Send + 'static,
 ) -> RecipeBatch {
     let recorded = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let sink = recorded.clone();
@@ -1890,6 +1972,7 @@ pub async fn apply_auto_adjustments_to_paths(
                     log::warn!("Failed to apply auto adjustments to {}: {}", path, e);
                 }
 
+                let ticket = tile_tickets::take(path);
                 match &thumb_cache_dir {
                     Ok(thumb_cache_dir) => {
                         let preloaded = applied.as_ref().ok().map(|(image, raw_transmission)| {
@@ -1898,7 +1981,7 @@ pub async fn apply_auto_adjustments_to_paths(
                                 raw_transmission: *raw_transmission,
                             }
                         });
-                        let result = generate_single_thumbnail_and_cache(
+                        generate_single_thumbnail_and_publish(
                             path,
                             thumb_cache_dir,
                             gpu_context.as_ref(),
@@ -1906,17 +1989,8 @@ pub async fn apply_auto_adjustments_to_paths(
                             true,
                             &app_handle,
                             &settings,
+                            |save| publish_written_tile(&app_handle, path, ticket, save),
                         );
-                        if let Some((small_path, medium_path, rating, is_edited)) = result {
-                            emit_thumbnail_generated(
-                                &app_handle,
-                                path,
-                                &small_path,
-                                &medium_path,
-                                rating,
-                                is_edited,
-                            );
-                        }
                     }
                     Err(e) => emit_thumbnail_cache_setup_error(&app_handle, path, e),
                 }
@@ -5671,6 +5745,31 @@ mod tests {
         assert_eq!(sum, Ok(523_776));
     }
 
+    /// COPYTILE1: a worker waiting for the parallel steps of one tile must
+    /// not take up all the others on top of it: each holds a RAW decode.
+    #[test]
+    fn no_more_tiles_are_under_way_than_the_pool_has_workers() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(3)
+            .build()
+            .unwrap();
+        let (sent, items) = std::sync::mpsc::channel();
+        (0..40).for_each(|i| sent.send(i).unwrap());
+        drop(sent);
+        let (now, most, made) = <(AtomicUsize, AtomicUsize, AtomicUsize)>::default();
+        each_in_pool(&pool, items, |i: usize| {
+            most.fetch_max(now.fetch_add(1, SeqCst) + 1, SeqCst);
+            (0..12).into_par_iter().for_each(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            });
+            now.fetch_sub(1, SeqCst);
+            made.fetch_add(i + 1, SeqCst);
+        });
+        assert_eq!(made.into_inner(), 40 * 41 / 2);
+        assert!(most.into_inner() <= 3);
+    }
+
     /// Batch edits take the sidecar turn per photo inside their `par_iter`
     /// and batch Auto inside rayon tasks: a worker of one batch that steals
     /// a task of the other while it waits must not stall either.
@@ -6433,11 +6532,74 @@ mod tests {
         assert!(preloaded_source_matches_snapshot(false, None, true));
 
         // A later save for the open photo supersedes an earlier queued ticket.
-        let t1 = open_photo_thumbnail_ticket("/tmp/film-ticket.nef");
-        assert!(is_newest_open_photo_thumbnail("/tmp/film-ticket.nef", t1));
-        let t2 = open_photo_thumbnail_ticket("/tmp/film-ticket.nef");
-        assert!(!is_newest_open_photo_thumbnail("/tmp/film-ticket.nef", t1));
-        assert!(is_newest_open_photo_thumbnail("/tmp/film-ticket.nef", t2));
+        let t1 = tile_tickets::take("/tmp/film-ticket.nef");
+        assert!(tile_tickets::is_newest("/tmp/film-ticket.nef", t1));
+        let t2 = tile_tickets::take("/tmp/film-ticket.nef");
+        assert!(!tile_tickets::is_newest("/tmp/film-ticket.nef", t1));
+        assert!(tile_tickets::is_newest("/tmp/film-ticket.nef", t2));
+    }
+
+    /// COPYTILE1: a batch hands each photo's tile on once its own recipe is
+    /// written, not after the last one's, also where the edit is refused;
+    /// photos no write reported follow at the end, one given twice once. A
+    /// newer batch supersedes the tiles of the one before.
+    #[test]
+    fn a_batch_asks_for_each_tile_after_its_own_write() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut paths: Vec<String> = (0..4)
+            .map(|i| {
+                let source = temp.path().join(format!("tile{i}.nef"));
+                fs::write(&source, "synthetic original").unwrap();
+                source.to_string_lossy().into_owned()
+            })
+            .collect();
+        paths.push(paths[0].clone());
+        let (tiles, written) = std::sync::mpsc::channel();
+        let batch = WrittenBatch::new(paths.clone(), tiles.clone());
+        assert_eq!(batch.waiting(), 4);
+        let written = std::sync::Mutex::new(written);
+        let received = std::sync::Mutex::new(Vec::<(String, u64)>::new());
+        let exposure = |path: &str| {
+            let (_, sidecar) = parse_virtual_path(path);
+            crate::exif_processing::load_sidecar(&sidecar).adjustments["exposure"].clone()
+        };
+        let edits = edit_sidecars(&batch, None, |path, _, sidecar| {
+            let mut received = received.lock().unwrap();
+            // The writes take turns: every one before this has been heard of.
+            received.extend(written.lock().unwrap().try_iter());
+            for (path, _) in received.iter().filter(|(path, _)| *path != paths[3]) {
+                assert_eq!(exposure(path), 0.5, "{path} is asked for before its write");
+            }
+            assert!(received.iter().all(|(earlier, _)| earlier != path) || path == paths[0]);
+            if path == paths[3] {
+                return Err("refused".to_string());
+            }
+            let mut metadata = crate::exif_processing::load_sidecar(sidecar);
+            metadata.adjustments = serde_json::json!({ "exposure": 0.5 });
+            Ok(metadata)
+        });
+        assert_eq!(edits.failures.len(), 1);
+        assert!(
+            received.lock().unwrap().len() >= 3,
+            "tiles waited for the whole batch"
+        );
+        batch.finish();
+        let mut received = received.into_inner().unwrap();
+        received.extend(written.lock().unwrap().try_iter());
+        let mut asked: Vec<_> = received.iter().map(|(path, _)| path.clone()).collect();
+        asked.sort();
+        assert_eq!(asked, paths[..4]);
+
+        // Nothing written: every tile is still made.
+        let undo = WrittenBatch::new(paths[1..3].to_vec(), tiles);
+        undo.finish();
+        assert_eq!(written.lock().unwrap().try_iter().count(), 2);
+        for (path, ticket) in received {
+            assert_eq!(
+                tile_tickets::is_newest(&path, ticket),
+                !paths[1..3].contains(&path)
+            );
+        }
     }
 
     static OPEN_PHOTO_THUMBNAIL_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -6446,7 +6608,7 @@ mod tests {
     fn superseded_open_raw_fallback_thumbnail_job_stops_before_render() {
         let _serial = crate::state::lock::lock_recover(&OPEN_PHOTO_THUMBNAIL_TEST_LOCK);
         let path = "/tmp/ng2-autosave-stop.dng".to_string();
-        let t1 = open_photo_thumbnail_ticket(&path);
+        let t1 = tile_tickets::take(&path);
         let _primary = crate::multi_view_prefetch::PrimaryDecode::start();
         assert!(crate::memory_broker::visible_busy());
 
@@ -6476,10 +6638,10 @@ mod tests {
 
         // Supersede t1 while PrimaryDecode is still active, and also record a
         // save for another photo to verify per-photo supersession is retained.
-        let t2 = open_photo_thumbnail_ticket(&path);
+        let t2 = tile_tickets::take(&path);
         assert!(t2 > t1);
-        let _other = open_photo_thumbnail_ticket("/tmp/ng2-autosave-other.dng");
-        assert!(!is_newest_open_photo_thumbnail(&path, t1));
+        let _other = tile_tickets::take("/tmp/ng2-autosave-other.dng");
+        assert!(!tile_tickets::is_newest(&path, t1));
 
         done_rx
             .recv_timeout(std::time::Duration::from_secs(5))
@@ -6502,7 +6664,7 @@ mod tests {
         fs::create_dir_all(&cache_dir).expect("cache dir");
         let latest_file = cache_dir.join("owner.latest");
 
-        let t1 = open_photo_thumbnail_ticket(&path);
+        let t1 = tile_tickets::take(&path);
         let (entered_tx, entered_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
         let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
@@ -6544,7 +6706,7 @@ mod tests {
             .expect("job 1 enters render");
 
         // A newer save arrives while Job 1 is still rendering.
-        let t2 = open_photo_thumbnail_ticket(&path);
+        let t2 = tile_tickets::take(&path);
         assert!(t2 > t1);
         let matching = std::sync::Arc::new(DynamicImage::new_rgb32f(16, 16));
         let path_2 = path.clone();
@@ -6612,7 +6774,7 @@ mod tests {
         // decode waits; once the matching decode lands and PrimaryDecode clears,
         // it reuses that decode and reserves the standard 42 B/px thumbnail budget.
         let path_reuse = "/tmp/ng2-autosave-reuse.dng".to_string();
-        let t_reuse = open_photo_thumbnail_ticket(&path_reuse);
+        let t_reuse = tile_tickets::take(&path_reuse);
         type PreloadedDecode = (std::sync::Arc<DynamicImage>, Option<bool>);
         let shared_decode: std::sync::Arc<std::sync::Mutex<Option<PreloadedDecode>>> =
             std::sync::Arc::new(std::sync::Mutex::new(None));
@@ -6684,7 +6846,7 @@ mod tests {
         // enters through the broker and reserves the conservative decode+thumbnail
         // estimate (42 + 20 = 62 B/px).
         let path_fallback = "/tmp/ng2-autosave-fallback.dng".to_string();
-        let t_fallback = open_photo_thumbnail_ticket(&path_fallback);
+        let t_fallback = tile_tickets::take(&path_fallback);
         let (fb_tx, fb_rx) = std::sync::mpsc::channel();
         let job_fallback = std::thread::spawn(move || {
             run_saved_thumbnail_job::<()>(

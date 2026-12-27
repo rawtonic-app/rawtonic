@@ -121,6 +121,84 @@ pub type ThumbnailGeometryEntry = (
     Option<(u32, u32)>,
 );
 
+/// The bases kept whatever they take: each may still be needed by a render
+/// of a neighbour's settings, and a machine with 8 GB keeps no more.
+const BASES_ALWAYS: usize = 8;
+
+/// The most bases beyond those take together: about 40 of 1280 x 853 pixels
+/// (13 MB each), more than a grid shows of the default tile size.
+const BASES_LIMIT: u64 = 512 << 20;
+
+/// What the bases of thumbnails may take beyond the first eight, on a
+/// machine with `total` bytes of memory whose app may still grow by
+/// `headroom` for work that can be made again
+/// (`memory_pressure::work_headroom`) and holds `kept` bytes of bases now:
+/// nothing with 8 GB, a 16th of what a machine has beyond that, 512 MiB
+/// from 16 GB on.
+pub fn bases_limit(total: u64, headroom: u64, kept: u64) -> u64 {
+    (total.saturating_sub(8 << 30) / 16)
+        .min(BASES_LIMIT)
+        .min(kept.saturating_add(headroom))
+}
+
+/// Thumbnail bases by photo path, the least recently used leaving first. A
+/// paste onto the photos in view renders each from its base; with eight
+/// bases 25 to 30 of 31 decoded their RAW again (notes:
+/// benchmark-results/copytile1-2026-12-26).
+#[derive(Default)]
+pub struct ThumbnailBases {
+    entries: HashMap<String, (u64, ThumbnailGeometryEntry)>,
+    /// Counts the uses.
+    uses: u64,
+}
+
+impl ThumbnailBases {
+    /// The base of `path` if `usable`; it counts as used then.
+    pub fn get(
+        &mut self,
+        path: &str,
+        usable: impl FnOnce(&ThumbnailGeometryEntry) -> bool,
+    ) -> Option<&ThumbnailGeometryEntry> {
+        self.uses += 1;
+        let (used, entry) = self.entries.get_mut(path)?;
+        if !usable(entry) {
+            return None;
+        }
+        *used = self.uses;
+        Some(entry)
+    }
+
+    /// Keeps `entry` as the base of `path`, and of the others those that
+    /// fit `limit` bytes with it (`bases_limit`), eight at least.
+    pub fn insert(&mut self, path: String, entry: ThumbnailGeometryEntry, limit: u64) {
+        self.uses += 1;
+        self.entries.insert(path, (self.uses, entry));
+        while self.entries.len() > BASES_ALWAYS && self.bytes() > limit {
+            let oldest = self
+                .entries
+                .iter()
+                .min_by_key(|(_, (used, _))| *used)
+                .map(|(path, _)| path.clone());
+            let Some(oldest) = oldest else { return };
+            self.entries.remove(&oldest);
+        }
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.entries
+            .values()
+            .map(|(_, (_, base, _, mask_source, _))| {
+                let mask = mask_source.as_ref().map_or(0, |m| m.image.as_bytes().len());
+                (base.as_bytes().len() + mask) as u64
+            })
+            .sum()
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+}
+
 /// Thumbnail generation's managed state. Locks: `README.md` here.
 pub struct ThumbnailState {
     /// The viewport queue and its workers (shared with the worker threads).
@@ -131,8 +209,7 @@ pub struct ThumbnailState {
     pub cancelled: AtomicBool,
     /// The Library's progress counter.
     pub progress: Mutex<ThumbnailProgressTracker>,
-    /// Thumbnail bases by photo path, at most eight.
-    pub geometry_cache: Mutex<HashMap<String, ThumbnailGeometryEntry>>,
+    pub geometry_cache: Mutex<ThumbnailBases>,
     /// Admits one restoration of a missing cache entry at a time
     /// (`restore_thumbnail`), apart from the viewport queue.
     pub restoration_slot: Arc<tokio::sync::Semaphore>,
@@ -147,7 +224,7 @@ impl Default for ThumbnailState {
                 total: 0,
                 completed: 0,
             }),
-            geometry_cache: Mutex::new(HashMap::new()),
+            geometry_cache: Mutex::default(),
             restoration_slot: Arc::new(tokio::sync::Semaphore::new(1)),
         }
     }
@@ -187,5 +264,44 @@ impl ThumbnailState {
         } else {
             Some((tracker.completed, tracker.total))
         }
+    }
+}
+
+#[cfg(test)]
+mod bases_tests {
+    use super::*;
+
+    fn base(width: u32) -> ThumbnailGeometryEntry {
+        let image = Arc::new(DynamicImage::new_rgb8(width, 1));
+        (1, image, 1.0, None, None)
+    }
+
+    /// COPYTILE1: with room, the bases of all photos of a paste stay; without
+    /// (8 GB, or an app that has no headroom left) eight do, as before, and
+    /// the least recently used one goes.
+    #[test]
+    fn bases_stay_within_the_memory_they_may_take() {
+        let gib = 1u64 << 30;
+        assert_eq!(bases_limit(8 * gib, 4 * gib, 0), 0);
+        assert_eq!(bases_limit(16 * gib, 4 * gib, 0), 512 << 20);
+        assert_eq!(bases_limit(64 * gib, 4 * gib, 0), 512 << 20);
+        assert_eq!(bases_limit(24 * gib, 0, 1000), 1000);
+
+        let mut bases = ThumbnailBases::default();
+        for i in 0..31 {
+            bases.insert(format!("p{i}"), base(100), 31 * 300);
+        }
+        assert_eq!(bases.bytes(), 31 * 300);
+        assert!(bases.get("p0", |_| true).is_some());
+        assert!(bases.get("p1", |entry| entry.0 == 2).is_none());
+        bases.insert("p31".into(), base(100), 31 * 300);
+        assert!(bases.get("p1", |_| true).is_none(), "the oldest use goes");
+        assert!(bases.get("p0", |_| true).is_some());
+        // The same photo again pushes no other out.
+        bases.insert("p31".into(), base(100), 31 * 300);
+        assert_eq!(bases.bytes(), 31 * 300);
+        bases.insert("p32".into(), base(100), 0);
+        assert_eq!(bases.bytes(), 8 * 300);
+        assert!(bases.get("p32", |_| true).is_some());
     }
 }

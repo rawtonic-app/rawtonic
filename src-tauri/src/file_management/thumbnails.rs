@@ -5,6 +5,7 @@ use super::is_cloud_placeholder;
 use super::parse_virtual_path;
 use super::read_file_mapped;
 use super::tile_folders::{self, TileFolders};
+use super::tile_tickets::TileWatch;
 use crate::AppSettings;
 use crate::formats::is_raw_file;
 use crate::gpu_processing;
@@ -71,11 +72,14 @@ pub(crate) fn emit_thumbnail_cache_setup_error(app_handle: &AppHandle, path: &st
 
 /// Runs `f` as one tile job: each sidecar file and each library recipe is
 /// read once for the lookup, the proxy checks and the render of the tile
-/// (`with_sidecars_kept`, `with_recipes_kept`). The library itself is opened
+/// (`with_own_sidecars_kept`, `with_own_recipes_kept`), never from another
+/// tile this thread is in the middle of. The library itself is opened
 /// once for a lookup batch (`with_libraries_kept`); a render does not hold
 /// it, so a long decode never blocks a session move's exclusive probe.
 fn with_tile_job<R>(f: impl FnOnce() -> R) -> R {
-    crate::session_bridge::with_recipes_kept(|| rawtonic_export::sidecars::with_sidecars_kept(f))
+    crate::session_bridge::with_own_recipes_kept(|| {
+        rawtonic_export::sidecars::with_own_sidecars_kept(f)
+    })
 }
 
 /// The editor state for `source`'s thumbnail: its sidecar file, or for an
@@ -1454,8 +1458,7 @@ pub(crate) fn open_photo_thumbnail_cached_base(
         .any(MaskDefinition::requires_warped_image);
     let base_hash = crate::cache_utils::calculate_thumbnail_base_hash(adjustments);
     lock_recover(&app_handle.state::<ThumbnailState>().geometry_cache)
-        .get(path_str)
-        .filter(|entry| {
+        .get(path_str, |entry| {
             base_reusable(
                 entry,
                 base_hash,
@@ -1889,10 +1892,9 @@ fn develop_thumbnail_with_options(
             Option<ParametricMaskSource>,
             Option<(u32, u32)>,
         )> = {
-            let cache = lock_recover(&thumbnails.geometry_cache);
+            let mut cache = lock_recover(&thumbnails.geometry_cache);
             cache
-                .get(cache_key)
-                .filter(|entry| {
+                .get(cache_key, |entry| {
                     base_reusable(
                         entry,
                         base_cache_hash,
@@ -2067,15 +2069,14 @@ fn develop_thumbnail_with_options(
             } else {
                 None
             };
-            let mut cache = lock_recover(&thumbnails.geometry_cache);
-            if cache.len() >= 8 {
-                let key_to_remove = cache.keys().next().cloned();
-                if let Some(key) = key_to_remove {
-                    cache.remove(&key);
-                }
-            }
-
+            let headroom = crate::memory_pressure::work_headroom().unwrap_or(0);
             let base_arc = Arc::new(base);
+            let mut cache = lock_recover(&thumbnails.geometry_cache);
+            let limit = crate::state::thumbnails::bases_limit(
+                crate::memory_pressure::total_memory(),
+                headroom,
+                cache.bytes(),
+            );
             cache.insert(
                 cache_key.to_string(),
                 (
@@ -2085,7 +2086,9 @@ fn develop_thumbnail_with_options(
                     mask_source.clone(),
                     decoded_size,
                 ),
+                limit,
             );
+            drop(cache);
 
             (base_arc, total_scale, mask_source, decoded_size)
         };
@@ -3606,6 +3609,26 @@ impl ThumbnailCacheEntry {
         settings: &AppSettings,
         folders: &TileFolders,
     ) -> Result<()> {
+        self.store(
+            path_str,
+            &encode_tiles(image, settings)?,
+            embedded,
+            settings,
+            folders,
+        )
+    }
+
+    /// Writes the encoded `(small, medium)` tiles. Only file work, nothing
+    /// parallel: it runs while the photograph's publish turn is held
+    /// (`publish_tiles`).
+    fn store(
+        &mut self,
+        path_str: &str,
+        (small, medium): &(Vec<u8>, Vec<u8>),
+        embedded: bool,
+        settings: &AppSettings,
+        folders: &TileFolders,
+    ) -> Result<()> {
         let lut_missing =
             (!embedded && self.lut_missing).then(|| lut_missing_hash(&self.developed_hash));
         let hash = if embedded {
@@ -3613,14 +3636,13 @@ impl ThumbnailCacheEntry {
         } else {
             lut_missing.as_ref().unwrap_or(&self.developed_hash)
         };
-        let (small, medium) = encode_tiles(image, settings)?;
         // If a current-looking proxy could not actually be used (no GPU or
         // damaged payload), lookup may request the developed key. Backfill it
         // from the actual fallback pixels, so subsequent requests still hit.
         let backfill = embedded && !embedded_thumbnail_allowed(path_str, b"null", settings);
         let directory = folders.write(|directory| {
             let write = |hash: &str| -> Result<()> {
-                for (size, bytes) in [("small", &small), ("medium", &medium)] {
+                for (size, bytes) in [("small", small), ("medium", medium)] {
                     let file = directory.join(format!("{hash}_{size}.jpg"));
                     let _use = crate::storage_fs::pin_file(&file);
                     cache_thumbnail(&file, bytes)?;
@@ -3799,6 +3821,9 @@ fn lookup_parts(
     })
 }
 
+/// `path_str`'s tile, from the cache or made and stored there. Not stored
+/// (None) when the photo's recipe was written while it was made: that
+/// write's own tile follows (`tile_tickets`).
 pub(crate) fn generate_single_thumbnail_and_cache(
     path_str: &str,
     thumb_cache_dir: &Path,
@@ -3808,6 +3833,7 @@ pub(crate) fn generate_single_thumbnail_and_cache(
     app_handle: &AppHandle,
     settings: &AppSettings,
 ) -> Option<CachedThumbnails> {
+    let watch = TileWatch::start(path_str);
     generate_single_thumbnail_and_publish(
         path_str,
         thumb_cache_dir,
@@ -3816,7 +3842,7 @@ pub(crate) fn generate_single_thumbnail_and_cache(
         force_regenerate,
         app_handle,
         settings,
-        |save| save(),
+        |save| watch.publish(save),
     )
 }
 
@@ -3884,13 +3910,13 @@ fn cache_or_make_thumbnail(
     }
 
     let mut embedded = false;
-    let mut made = Some(generate_thumbnail_with_source(
+    let made = generate_thumbnail_with_source(
         path_str,
         gpu_context,
         preloaded_image,
         app_handle,
         &mut embedded,
-    ));
+    );
     // The render took the recipe's LUT from the same cache.
     entry.lut_missing = entry.lut.as_deref().is_some_and(|lut| {
         crate::lut_processing::get_or_load_lut(
@@ -3899,11 +3925,9 @@ fn cache_or_make_thumbnail(
         )
         .is_err()
     });
-    publish(&mut || {
-        let made = made
-            .take()
-            .expect("thumbnail publish callback invoked once")
-            .and_then(|image| entry.save(path_str, &image, embedded, settings, &folders));
+    publish_tiles(made, settings, publish, |tiles| {
+        let made =
+            tiles.and_then(|tiles| entry.store(path_str, &tiles, embedded, settings, &folders));
         #[cfg(feature = "performance-profiling")]
         log::info!(
             "[PERF] {}",
@@ -3917,6 +3941,27 @@ fn cache_or_make_thumbnail(
             return None;
         }
         Some(entry.paths())
+    })
+}
+
+/// Encodes the tiles of `made` and hands them to `store` inside `publish`,
+/// which holds the photograph's turn (`tile_tickets::publishing`). The
+/// encoding comes before: its parallel steps may have this worker take up
+/// another tile of its pool while it waits for them, and that tile may need
+/// the same turn, which then never came free (COPYTILE1).
+fn publish_tiles(
+    made: Result<DynamicImage>,
+    settings: &AppSettings,
+    publish: impl FnOnce(&mut dyn FnMut() -> Option<CachedThumbnails>) -> Option<CachedThumbnails>,
+    mut store: impl FnMut(Result<(Vec<u8>, Vec<u8>)>) -> Option<CachedThumbnails>,
+) -> Option<CachedThumbnails> {
+    let mut tiles = Some(made.and_then(|image| encode_tiles(&image, settings)));
+    publish(&mut || {
+        store(
+            tiles
+                .take()
+                .expect("thumbnail publish callback invoked once"),
+        )
     })
 }
 
@@ -4573,6 +4618,44 @@ mod tile_batch_library_tests {
             crate::session_bridge::KEPT_LIBRARY_OPENS.with(std::cell::Cell::get),
             2
         );
+    }
+
+    /// COPYTILE1: a worker in the middle of a paste's tile takes up the tile
+    /// of its undo. That one reads the recipe as it is now, from the library
+    /// and from the sidecar; the first goes on with the one it began with.
+    #[test]
+    fn a_tile_taken_up_inside_another_reads_the_recipe_as_it_is_now() {
+        let temp = tempfile::tempdir().unwrap();
+        let lib = Library::create(&temp.path().join("Job"), "Job", Mode::Session).unwrap();
+        let managed = lib.directory.join("Capture/A.ARW");
+        std::fs::write(&managed, b"raw").unwrap();
+        let asset = lib.add_asset(&managed).unwrap();
+        let loose = temp.path().join("B.ARW");
+        std::fs::write(&loose, b"raw").unwrap();
+        let sidecar = |source: &std::path::Path| {
+            std::path::PathBuf::from(format!("{}.rrdata", source.display()))
+        };
+        let write = |exposure: f64| {
+            let state = serde_json::json!({
+                "version": 1, "rating": 1, "tags": [],
+                "adjustments": { "exposure": exposure }
+            });
+            lib.save_editor_state(&asset.id, &state).unwrap();
+            std::fs::write(sidecar(&loose), state.to_string()).unwrap();
+        };
+        let exposures = || {
+            [&managed, &loose].map(|source| {
+                let tile = super::thumbnail_metadata(source, &sidecar(source)).unwrap();
+                tile.adjustments["exposure"].as_f64().unwrap()
+            })
+        };
+        write(1.5);
+        super::with_tile_job(|| {
+            assert_eq!(exposures(), [1.5, 1.5]);
+            write(0.25);
+            super::with_tile_job(|| assert_eq!(exposures(), [0.25, 0.25]));
+            assert_eq!(exposures(), [1.5, 1.5]);
+        });
     }
 }
 
@@ -6432,6 +6515,51 @@ mod thumbnail_queue_tests {
     /// Without a GPU a new recipe's thumbnail is cut by the same rule as the
     /// GPU render's initial crop: never edited and after a Library Reset
     /// alike, at the frame the recipe asks for; an edit keeps its frame.
+    /// COPYTILE1: a worker that waits for the parallel steps of one tile takes
+    /// up another of its pool, which may need the turn the first one holds.
+    /// Encoded while it was held, the worker waited for itself for good, and
+    /// the grid kept the tiles of the paste before.
+    #[test]
+    fn tiles_published_from_one_pool_all_end() {
+        use crate::file_management::tile_tickets;
+        const TILES: usize = 64;
+        let (done, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(4)
+                .build()
+                .unwrap();
+            let settings = AppSettings::default();
+            let photos = ["/tiles/one-pool-a.nef", "/tiles/one-pool-b.nef"]
+                .map(|path| (path, tile_tickets::take(path)));
+            let stored = std::sync::atomic::AtomicUsize::new(0);
+            pool.in_place_scope(|scope| {
+                for i in 0..TILES {
+                    let (path, ticket) = photos[i % photos.len()];
+                    let (settings, stored) = (&settings, &stored);
+                    scope.spawn(move |_| {
+                        publish_tiles(
+                            Ok(DynamicImage::new_rgb8(1500, 1000)),
+                            settings,
+                            |save| tile_tickets::publish(path, ticket, save),
+                            |tiles| {
+                                let (small, medium) = tiles.unwrap();
+                                assert!(small.len() < medium.len());
+                                stored.fetch_add(1, Ordering::SeqCst);
+                                None
+                            },
+                        );
+                    });
+                }
+            });
+            let _ = done.send(stored.into_inner());
+        });
+        assert_eq!(
+            ended.recv_timeout(std::time::Duration::from_secs(60)),
+            Ok(TILES)
+        );
+    }
+
     #[test]
     fn the_cpu_thumbnail_of_a_new_recipe_is_cut_to_the_camera_crop() {
         use rawtonic_engine::source_facts::{SourceFacts, VERSION, register};

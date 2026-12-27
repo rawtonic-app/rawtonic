@@ -17776,6 +17776,70 @@ fn a_thumbnail_frees_the_processor_between_its_tone_measures() {
     }
 }
 
+/// COPYTILE1: the steps of one grid tile (anchors, the guard's two passes,
+/// the render) make the level fields of each input once: a tile no larger
+/// than the proxies has one input, a larger one a proxy for the anchors and
+/// one for the guard. The next tile makes its own, and the bytes are those
+/// of a render that makes them in every step.
+#[test]
+#[ignore = "requires a native GPU; the level fields kept between a tile's steps"]
+fn a_tile_makes_the_level_fields_of_each_input_once() {
+    let context = context();
+    let version = rawtonic_engine::image_processing::RENDER_VERSION;
+    let recipe = |exposure: f64| json!({ "renderVersion": version, "toneVersion": 30, "exposure": exposure, "contrast": 10, "highlights": -40, "shadows": 30, "whites": 15, "blacks": -10, "clarity": 10, "clarityVersion": 5, "vibrance": 15 });
+    let slot = GpuProcessorSlot::new(None);
+    for ((width, height), inputs) in [((480u32, 320u32), 1), ((1280, 853), 3)] {
+        for photo in 0..2u32 {
+            let pixels: Vec<f32> = (0..width * height)
+                .flat_map(|i| {
+                    let (x, y) = (i % width + 40 * photo, i / width);
+                    let level = (2.0f32).powf(-7.0 + 8.0 * (x as f32 / width as f32))
+                        * if (y / 30) % 2 == 0 { 1.0 } else { 0.5 };
+                    [level, level * 0.9, level * 1.1]
+                })
+                .collect();
+            let image = DynamicImage::ImageRgb32F(
+                image::Rgb32FImage::from_raw(width, height, pixels).unwrap(),
+            );
+            let adjustments = raw_look_adjustments(&recipe(0.8), (3, 2.0));
+            assert!(adjustments.uniforms.needs_highlights_shadows_guard());
+            let render = |caller: &str| {
+                clarity_base::LEVEL_FIELDS_MADE.take();
+                let rendered = process_and_get_dynamic_image_inner(
+                    &context,
+                    &slot,
+                    &Mutex::new(None),
+                    RenderSource::Image {
+                        image: &image,
+                        transform_hash: 1,
+                    },
+                    RenderRequest {
+                        adjustments: raw_look_adjustments(&recipe(0.8), (3, 2.0)),
+                        mask_bitmaps: &[],
+                        lut: None,
+                        roi: None,
+                    },
+                    caller,
+                    RenderOutputPrecision::EightBit,
+                    false,
+                    None,
+                    None,
+                    ReadbackShader::Display,
+                )
+                .unwrap();
+                (rendered, clarity_base::LEVEL_FIELDS_MADE.take())
+            };
+            let (tile, made) = render(THUMBNAIL_CALLER);
+            // Measured while it holds the processor: every step its own.
+            let (whole, made_apart) = render(MULTI_VIEW_LIVE_CALLER);
+            let case = format!("{width} x {height}, photo {photo}");
+            // Clarity's and the raised Shadows'.
+            assert_eq!((made, made_apart), (2 * inputs, 2 * 4), "{case}");
+            assert!(tile == whole, "{case}");
+        }
+    }
+}
+
 /// Tone version 30's guard probe reads the edit before the correction: its
 /// first pass is version 29's render of the edit with the default L* as
 /// alpha, its second the correction the render takes; a guard step of 0
@@ -17857,6 +17921,7 @@ fn hlsh_v30_guard_probe_reads_the_edit_before_the_correction() {
                 width,
                 height,
                 crate::tone_proxy::build_guard_adjustments(&adjustments, pass),
+                None,
                 None,
             )
             .unwrap()
@@ -25224,6 +25289,7 @@ fn one_render_for_several_outputs_matches_their_own_renders() {
                 &render_outputs,
                 &mut [],
                 false,
+                None,
                 None,
             )
             .unwrap();
@@ -33425,6 +33491,7 @@ fn clipping_warnings_stay_out_of_the_analytics_image() {
                     &[],
                     &mut [],
                     true,
+                    None,
                     None,
                 )
                 .unwrap();

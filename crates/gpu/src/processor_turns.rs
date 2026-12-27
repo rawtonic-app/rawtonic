@@ -5,9 +5,12 @@
 //! photo's render. A Develop frame that queued behind them waited for
 //! several, up to 1.9 s during a batch export (notes: parity-gaps/G44). Now
 //! a background render does not take the processor while a foreground render
-//! waits for it, nor within [`FOREGROUND_PAUSE`] after one ends, so a drag
-//! keeps the processor until it stops; a background render already running
-//! still finishes first.
+//! waits for it, nor, while frames follow one another, within
+//! [`FOREGROUND_PAUSE`] after one ends, so a drag keeps the processor until
+//! it stops; a background render already running still finishes first. After
+//! a single frame it goes on at once: the open photo's one frame after a
+//! paste held every grid tile back for the pause (notes:
+//! benchmark-results/copytile1-2026-12-26).
 //!
 //! A background render that already runs kept the processor for the whole
 //! photo: on an M4 Pro a 45 MP export render takes ~0.9 s on the GPU, and
@@ -24,10 +27,15 @@ use std::sync::{Condvar, LockResult, Mutex, MutexGuard, PoisonError};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
-/// How long background renders wait after a foreground render ends: longer
-/// than the gap between two frames of a drag, so that no export render
-/// starts between them.
+/// How long background renders wait after a foreground render of a run of
+/// them ([`FRAMES_FOLLOW`]) ends: longer than the gap between two frames of
+/// a drag, so that no export render starts between them.
 pub(super) const FOREGROUND_PAUSE: Duration = Duration::from_millis(250);
+
+/// A foreground render asked for within this time after the one before
+/// ended follows it (a drag, the frames of a photo switch): more are likely
+/// to come.
+const FRAMES_FOLLOW: Duration = Duration::from_millis(500);
 
 /// How long background renders wait at most for a foreground frame being
 /// prepared ([`ProcessorTurns::prepare`]). The preparation may itself wait
@@ -59,8 +67,17 @@ struct State {
     /// Foreground frames being prepared, and when the latest began.
     preparing: usize,
     prepares_since: Option<Instant>,
-    /// When the last foreground render ended.
+    /// When the last foreground render or preparation ended.
     ended: Option<Instant>,
+    /// When the last foreground render ended.
+    frame_ended: Option<Instant>,
+    /// The foreground render under way, or the last one, followed another.
+    follows: bool,
+    /// A frame was prepared and has not ended yet: its preparation decided
+    /// `follows` (it may take longer than `FRAMES_FOLLOW`).
+    prepared: bool,
+    /// Background renders wait the pause after `ended`.
+    pauses: bool,
     /// Background renders blocked in `wait_for_foreground`; lets tests
     /// release a foreground render only once a waiter is really waiting.
     #[cfg(test)]
@@ -68,6 +85,30 @@ struct State {
 }
 
 impl State {
+    /// A foreground render is asked for, or its preparation begins.
+    fn frame_begins(&mut self) {
+        if !self.prepared {
+            self.follows = self.foreground_runs
+                || self.waiting > 0
+                || self
+                    .frame_ended
+                    .is_some_and(|ended| ended.elapsed() < FRAMES_FOLLOW);
+        }
+    }
+
+    fn frame_ends(&mut self) {
+        let now = Some(Instant::now());
+        (self.ended, self.frame_ended) = (now, now);
+        self.prepared = false;
+        self.pauses = self.follows;
+    }
+
+    /// The prepared frame is still to come: the pause holds until it does.
+    fn preparation_ends(&mut self) {
+        self.ended = Some(Instant::now());
+        self.pauses = true;
+    }
+
     /// How long a foreground frame's preparation still holds background
     /// renders back.
     fn preparation_left(&self) -> Duration {
@@ -278,6 +319,10 @@ impl ProcessorTurns {
                 preparing: 0,
                 prepares_since: None,
                 ended: None,
+                frame_ended: None,
+                follows: false,
+                prepared: false,
+                pauses: false,
                 #[cfg(test)]
                 background_waiting: 0,
             }),
@@ -291,7 +336,7 @@ impl ProcessorTurns {
 
     /// Locks `slot` in turn: a foreground render once no render holds a
     /// turn, a background render once, besides, no foreground render waits,
-    /// is prepared or has ended within [`FOREGROUND_PAUSE`]. Every waiter
+    /// is prepared or has ended as one of a run within [`FOREGROUND_PAUSE`]. Every waiter
     /// checks again when a turn ends, so one queued earlier gets no
     /// precedence. A render on a background-only slot takes no turn: it
     /// waits only for the foreground renders, and for the slot.
@@ -306,6 +351,7 @@ impl ProcessorTurns {
         );
         let mut state = self.state();
         if foreground {
+            state.frame_begins();
             state.waiting += 1;
             while state.taken {
                 state = self
@@ -365,7 +411,7 @@ impl ProcessorTurns {
     }
 
     /// Waits until no foreground render runs, waits, is prepared
-    /// ([`Self::prepare`]) or has ended within
+    /// ([`Self::prepare`]) or has ended as one of a run within
     /// [`FOREGROUND_PAUSE`] (and, with `for_turn`, no render holds a turn);
     /// true if it had to.
     fn wait_for_foreground<'a>(
@@ -378,6 +424,7 @@ impl ProcessorTurns {
         loop {
             let pause = state
                 .ended
+                .filter(|_| state.pauses)
                 .map_or(Duration::ZERO, |ended| {
                     FOREGROUND_PAUSE.saturating_sub(ended.elapsed())
                 })
@@ -449,6 +496,8 @@ impl ProcessorTurns {
     /// it, for [`PREPARATION_LIMIT`] at most, nor between it and the frame.
     pub(super) fn prepare(&self) -> Preparation<'_> {
         let mut state = self.state();
+        state.frame_begins();
+        state.prepared = true;
         state.preparing += 1;
         state.prepares_since = Some(Instant::now());
         Preparation(self)
@@ -462,7 +511,7 @@ impl Drop for Preparation<'_> {
     fn drop(&mut self) {
         let mut state = self.0.state();
         state.preparing -= 1;
-        state.ended = Some(Instant::now());
+        state.preparation_ends();
         drop(state);
         self.0.changed.notify_all();
     }
@@ -510,7 +559,7 @@ impl<T> Drop for TurnGuard<'_, T> {
         state.taken = false;
         state.foreground_runs = false;
         if self.foreground {
-            state.ended = Some(Instant::now());
+            state.frame_ends();
         }
         drop(state);
         self.turns.changed.notify_all();
@@ -615,6 +664,7 @@ mod tests {
     fn a_background_render_queued_during_a_foreground_render_waits_out_the_pause() {
         let turns = turns();
         let slot: &'static ProcessorSlot<()> = Box::leak(Box::new(ProcessorSlot::new(())));
+        drop(turns.lock(slot, true).unwrap());
         let frame = turns.lock(slot, true).unwrap();
         let (sent, taken) = channel();
         let background = std::thread::spawn(move || {
@@ -631,12 +681,15 @@ mod tests {
     }
 
     /// A drag's next frame arrives after its previous one ended: background
-    /// renders wait the pause after a foreground render, then go on.
+    /// renders wait the pause after a foreground render that followed
+    /// another, then go on.
     #[test]
     fn background_renders_wait_out_the_pause_after_a_foreground_render() {
         let turns = turns();
         let slot = Arc::new(ProcessorSlot::new(()));
-        drop(turns.lock(&slot, true).unwrap());
+        for _ in 0..2 {
+            drop(turns.lock(&slot, true).unwrap());
+        }
         let ended = Instant::now();
         drop(turns.lock(&slot, false).unwrap());
         assert!(ended.elapsed() >= FOREGROUND_PAUSE);
@@ -644,6 +697,39 @@ mod tests {
         let start = Instant::now();
         drop(turns.lock(&slot, false).unwrap());
         assert!(start.elapsed() < FOREGROUND_PAUSE);
+    }
+
+    /// COPYTILE1: the open photo's one frame after a paste, its base
+    /// prepared or not, holds no tile back once it has ended.
+    #[test]
+    fn a_background_render_goes_on_at_once_after_a_single_foreground_render() {
+        for prepared in [false, true] {
+            let turns = turns();
+            let slot = ProcessorSlot::new(());
+            if prepared {
+                drop(turns.prepare());
+            }
+            drop(turns.lock(&slot, true).unwrap());
+            let ended = Instant::now();
+            drop(turns.lock(&slot, false).unwrap());
+            assert!(ended.elapsed() < FOREGROUND_PAUSE / 2, "{prepared}");
+        }
+    }
+
+    /// A frame whose base takes long to prepare still follows the one
+    /// before its preparation.
+    #[test]
+    fn a_frame_prepared_for_long_still_follows_the_one_before() {
+        let turns = turns();
+        let slot = ProcessorSlot::new(());
+        drop(turns.lock(&slot, true).unwrap());
+        let base = turns.prepare();
+        std::thread::sleep(FRAMES_FOLLOW);
+        drop(base);
+        drop(turns.lock(&slot, true).unwrap());
+        let ended = Instant::now();
+        drop(turns.lock(&slot, false).unwrap());
+        assert!(ended.elapsed() >= FOREGROUND_PAUSE);
     }
 
     /// The warp of a new preview base runs before its frame asks for a turn:
@@ -665,7 +751,7 @@ mod tests {
         drop(preparation);
         assert!(done.recv_timeout(FOREGROUND_PAUSE / 2).is_err());
         drop(turns.lock(slot, true).unwrap());
-        assert!(done.recv_timeout(FOREGROUND_PAUSE / 2).is_err());
+        // It was a single frame: the thumbnail goes on.
         done.recv_timeout(Duration::from_secs(5)).unwrap();
         thumbnail.join().unwrap();
     }
@@ -768,6 +854,7 @@ mod tests {
         let shared: &'static ProcessorSlot<()> = Box::leak(Box::new(ProcessorSlot::new(())));
         let exports: &'static ProcessorSlot<()> =
             Box::leak(Box::new(ProcessorSlot::background(())));
+        drop(turns.lock(shared, true).unwrap());
         let frame = turns.lock(shared, true).unwrap();
         let (sent, resumed) = channel();
         let export = std::thread::spawn(move || {

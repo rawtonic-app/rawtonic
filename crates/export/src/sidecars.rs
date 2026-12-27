@@ -117,6 +117,21 @@ pub fn with_sidecars_kept<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
+/// Like `with_sidecars_kept`, but `f` shares nothing with a scope around it,
+/// which goes on with what it kept afterwards: a worker that waits for a
+/// parallel step of one tile may take up another tile meanwhile, of a recipe
+/// written since (COPYTILE1).
+pub fn with_own_sidecars_kept<R>(f: impl FnOnce() -> R) -> R {
+    struct Outer(Option<HashMap<PathBuf, SidecarText>>);
+    impl Drop for Outer {
+        fn drop(&mut self) {
+            KEPT.with(|kept| *kept.borrow_mut() = self.0.take());
+        }
+    }
+    let _outer = Outer(KEPT.with(|kept| kept.borrow_mut().replace(HashMap::new())));
+    f()
+}
+
 thread_local! {
     /// Inside `with_sidecars_read_fresh`: sidecars are read from their file
     /// and kept for the scopes that follow.
