@@ -1455,8 +1455,7 @@ pub(crate) fn open_photo_thumbnail_cached_base(
         .any(MaskDefinition::requires_warped_image);
     let base_hash = crate::cache_utils::calculate_thumbnail_base_hash(adjustments);
     lock_recover(&app_handle.state::<ThumbnailState>().geometry_cache)
-        .get(path_str)
-        .filter(|entry| {
+        .get(path_str, |entry| {
             base_reusable(
                 entry,
                 base_hash,
@@ -1890,10 +1889,9 @@ fn develop_thumbnail_with_options(
             Option<ParametricMaskSource>,
             Option<(u32, u32)>,
         )> = {
-            let cache = lock_recover(&thumbnails.geometry_cache);
+            let mut cache = lock_recover(&thumbnails.geometry_cache);
             cache
-                .get(cache_key)
-                .filter(|entry| {
+                .get(cache_key, |entry| {
                     base_reusable(
                         entry,
                         base_cache_hash,
@@ -2068,15 +2066,14 @@ fn develop_thumbnail_with_options(
             } else {
                 None
             };
-            let mut cache = lock_recover(&thumbnails.geometry_cache);
-            if cache.len() >= 8 {
-                let key_to_remove = cache.keys().next().cloned();
-                if let Some(key) = key_to_remove {
-                    cache.remove(&key);
-                }
-            }
-
+            let headroom = crate::memory_pressure::work_headroom().unwrap_or(0);
             let base_arc = Arc::new(base);
+            let mut cache = lock_recover(&thumbnails.geometry_cache);
+            let limit = crate::state::thumbnails::bases_limit(
+                crate::memory_pressure::total_memory(),
+                headroom,
+                cache.bytes(),
+            );
             cache.insert(
                 cache_key.to_string(),
                 (
@@ -2086,7 +2083,9 @@ fn develop_thumbnail_with_options(
                     mask_source.clone(),
                     decoded_size,
                 ),
+                limit,
             );
+            drop(cache);
 
             (base_arc, total_scale, mask_source, decoded_size)
         };
