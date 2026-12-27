@@ -526,15 +526,43 @@ fn regenerate_thumbnails(app_handle: AppHandle, written: std::sync::mpsc::Receiv
             increment_thumbnail_progress(&app_handle.state::<ThumbnailState>(), &app_handle);
         };
         match regeneration_pool() {
-            Some(pool) => pool.in_place_scope(|scope| {
-                let regenerate = &regenerate;
-                for (path, ticket) in written {
-                    scope.spawn(move |_| regenerate(&path, ticket));
-                }
-            }),
+            Some(pool) => each_in_pool(pool, written, |(path, ticket)| regenerate(&path, ticket)),
             None => written
                 .iter()
                 .for_each(|(path, ticket)| regenerate(&path, ticket)),
+        }
+    });
+}
+
+/// Runs `make` on `pool` for each of `items` as it comes, never more at once
+/// than the pool has workers. Handed over all at once, a worker that waits
+/// for the parallel steps of one RAW decode took up the next tile on top of
+/// it: a paste onto 31 photos had up to 30 decodes in memory (COPYTILE1).
+fn each_in_pool<T: Send>(
+    pool: &rayon::ThreadPool,
+    items: std::sync::mpsc::Receiver<T>,
+    make: impl Fn(T) + Sync,
+) {
+    /// Gives its place back also when `make` panics.
+    struct Place(std::sync::mpsc::Sender<()>);
+    impl Drop for Place {
+        fn drop(&mut self) {
+            let _ = self.0.send(());
+        }
+    }
+    let (free, places) = std::sync::mpsc::channel();
+    for _ in 0..pool.current_num_threads() {
+        let _ = free.send(());
+    }
+    pool.in_place_scope(|scope| {
+        let make = &make;
+        for item in items {
+            let _ = places.recv();
+            let place = Place(free.clone());
+            scope.spawn(move |_| {
+                let _place = place;
+                make(item);
+            });
         }
     });
 }
@@ -5715,6 +5743,31 @@ mod tests {
         let sum = finished.recv_timeout(Duration::from_secs(5));
         held.store(false, Ordering::SeqCst);
         assert_eq!(sum, Ok(523_776));
+    }
+
+    /// COPYTILE1: a worker waiting for the parallel steps of one tile must
+    /// not take up all the others on top of it: each holds a RAW decode.
+    #[test]
+    fn no_more_tiles_are_under_way_than_the_pool_has_workers() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(3)
+            .build()
+            .unwrap();
+        let (sent, items) = std::sync::mpsc::channel();
+        (0..40).for_each(|i| sent.send(i).unwrap());
+        drop(sent);
+        let (now, most, made) = <(AtomicUsize, AtomicUsize, AtomicUsize)>::default();
+        each_in_pool(&pool, items, |i: usize| {
+            most.fetch_max(now.fetch_add(1, SeqCst) + 1, SeqCst);
+            (0..12).into_par_iter().for_each(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            });
+            now.fetch_sub(1, SeqCst);
+            made.fetch_add(i + 1, SeqCst);
+        });
+        assert_eq!(made.into_inner(), 40 * 41 / 2);
+        assert!(most.into_inner() <= 3);
     }
 
     /// Batch edits take the sidecar turn per photo inside their `par_iter`
