@@ -162,7 +162,7 @@ export function useImageLoader(cachedEditStateRef: React.RefObject<ImageCacheEnt
           // loading does not depend on decoding, so do both in the same round.
           // (null: a failed restore of its never-edited recipe.)
           let unsavedAdjustments: Adjustments | null | undefined;
-          const readMetadata = () => {
+          const readMetadata = (again = false) => {
             const read = () => invoke<ImageMetadata>(Invokes.LoadMetadata, { path: selectedImage.path });
             // The writes it includes: those submitted before it.
             const lastWrite = lastPhotoWrite(selectedImage.path);
@@ -177,6 +177,9 @@ export function useImageLoader(cachedEditStateRef: React.RefObject<ImageCacheEnt
                 : read()
             ).catch((err) => {
               console.error('Failed to load metadata:', err);
+              // What was read or decoded before is known to be outdated: shown,
+              // the next edit would save it over the newer recipe.
+              if (again) throw err;
               return null;
             });
             return { request, lastWrite };
@@ -354,7 +357,7 @@ export function useImageLoader(cachedEditStateRef: React.RefObject<ImageCacheEnt
                 publish(recipe, metadata);
                 return;
               }
-              if (used === reading) reading = readMetadata();
+              if (used === reading) reading = readMetadata(true);
             }
           };
           const publishSource = (
@@ -421,25 +424,31 @@ export function useImageLoader(cachedEditStateRef: React.RefObject<ImageCacheEnt
               .catch(() => null)
               .finally(() => mark('loader_proxy_answer')),
             metadataRequest.finally(() => mark('loader_metadata_answer'))
-          ]).then(async ([proxy]) => {
-            if (!proxy || !stillCurrent() || useEditorStore.getState().selectedImage?.isDecoded) return;
-            await withCurrentRecipe(
-              proxy,
-              null,
-              () => !stillCurrent() || Boolean(useEditorStore.getState().selectedImage?.isDecoded),
-              (recipe, metadata) => {
-                mark('loader_proxy_recipe');
-                published.proxy = { width: proxy.width, height: proxy.height };
-                // Editable at once; the decode then only sharpens the frame.
-                publishSource(recipe, proxy.width, proxy.height, {
-                  isRaw: proxy.isRaw,
-                  isPreviewReady: true,
-                  isReady: true,
-                  metadata
-                });
-              }
-            );
-          });
+          ])
+            .then(async ([proxy]) => {
+              if (!proxy || !stillCurrent() || useEditorStore.getState().selectedImage?.isDecoded) return;
+              await withCurrentRecipe(
+                proxy,
+                null,
+                () => !stillCurrent() || Boolean(useEditorStore.getState().selectedImage?.isDecoded),
+                (recipe, metadata) => {
+                  mark('loader_proxy_recipe');
+                  published.proxy = { width: proxy.width, height: proxy.height };
+                  // Editable at once; the decode then only sharpens the frame.
+                  publishSource(recipe, proxy.width, proxy.height, {
+                    isRaw: proxy.isRaw,
+                    isPreviewReady: true,
+                    isReady: true,
+                    metadata
+                  });
+                }
+              );
+            })
+            .catch((err) => {
+              // Its recipe could not be read again: the decode's part, which waits
+              // for the same read, fails the load.
+              console.error('Showing the preview proxy failed:', err);
+            });
           // With a stored proxy its developed frame comes first: the full
           // decode, started at the same time, takes the cores the proxy frame
           // needs (on a busy M5 Pro a 46 MP NEF's first frame came at 183 ms

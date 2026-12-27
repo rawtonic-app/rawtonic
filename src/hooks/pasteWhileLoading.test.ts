@@ -42,6 +42,8 @@ let decodes: Map<string, { resolve(value: unknown): void; reject(error: unknown)
 let writeGate: Promise<void> | null;
 let writeFailure: string | null;
 let saveFails = false;
+let readFails = false;
+let proxy: unknown = null;
 let run = 0;
 
 const exposures = () => photos.map((path) => sidecars.get(path)?.exposure);
@@ -65,7 +67,10 @@ async function backend(command: string, args: Record<string, never>): Promise<un
     })
   });
   switch (command) {
+    case Invokes.LoadImageProxy:
+      return proxy;
     case Invokes.LoadMetadata:
+      if (readFails) throw new Error('disk gone');
       return { adjustments: structuredClone(sidecars.get(path) ?? null), exif: {} };
     case Invokes.LoadImage:
       return new Promise((resolve, reject) => decodes.set(path, { resolve, reject }));
@@ -133,6 +138,8 @@ beforeEach(() => {
   writeGate = null;
   writeFailure = null;
   saveFails = false;
+  readFails = false;
+  proxy = null;
   vi.mocked(invoke).mockImplementation(backend as never);
   useEditorStore.setState({
     selectedImage: null,
@@ -296,6 +303,31 @@ it('pastes onto an edit no save could write yet, and shows both', async () => {
   await decoded('/c.dng');
   expect(useEditorStore.getState().adjustments).toMatchObject({ exposure: 2, contrast: 40 });
 });
+
+it.each(['decode', 'proxy'] as const)(
+  'never opens with the recipe from before the paste when it cannot be read again (%s)',
+  async (kind) => {
+    const actions = await start();
+    let release!: () => void;
+    writeGate = new Promise((done) => (release = done));
+    if (kind === 'proxy') {
+      // Selected again with a stored proxy: ready to be shown before the decode.
+      proxy = { width: 4000, height: 3000, isRaw: true };
+      act(() => useEditorStore.setState({ selectedImage: null }));
+      act(() => useEditorStore.setState({ selectedImage: loading('/c.dng') as never }));
+    }
+    act(() => actions.current.handlePasteAdjustments());
+    await settle();
+    readFails = true;
+    await act(async () => release());
+    if (kind === 'proxy') await vi.waitFor(() => expect(decodes.has('/c.dng')).toBe(true));
+    await act(async () => new Promise((done) => setTimeout(done, kind === 'proxy' ? 450 : 0)));
+    await decoded('/c.dng');
+    expect(useEditorStore.getState().selectedImage?.isReady).toBe(false);
+    expect(useProcessStore.getState().imageErrors['/c.dng']).toContain('disk gone');
+    expect(exposures()).toEqual([2, 2, 2]);
+  }
+);
 
 it('keeps the History of a photograph loading again, with the paste as its last step', async () => {
   const actions = await start();
