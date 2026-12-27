@@ -49,6 +49,37 @@ Pasted settings show in the Library within about a second, after a slower first 
 - Coming back in Develop to a large RAW left right after an edit reuses its tone measurement when Rawtonic has finished it in the background meanwhile, instead of always measuring again. Before that, the switch still waits for it once. While the grid tile of the photo edited before is measured, the next photo can take its turn between the steps.
 - Moving another slider while the grid tile of the last edit is still being drawn no longer waits for that tile's measurements. Measured on a Mac at Fit for Shadows to Contrast and Rotation to Offset X: at most 7 ms slower than in beta.4, before up to 87 ms.
 
+### Changes to existing edits
+
+Photos you have already edited keep their look. RAW photos you have never edited now start with Luminance noise reduction 5 instead of 15, so they show and export with a little more grain and fine detail. A preset or Develop default that stores only changed settings, saved while Luminance was still at its old starting value of 15, does not contain that value: on a new RAW photo it now gives 5. After this update, thumbnails of developed RAW photos are made once more.
+
+### Known gaps
+
+- On Linux with an NVIDIA card, the picture can stop for minutes the first time you use the tone sliders after an update, while the graphics driver prepares them. On one RTX 3080 with beta.6, the first use of Shadows stopped it for about two and a half minutes, and a first export took almost eight. Other slider combinations can need this once more. After that they respond normally. We have not measured this again for beta.7.
+- On Windows with AMD graphics, the first slider change or export after an update can take over a minute and needs about 8 GB of memory (measured on one Radeon 680M laptop). After that it is quick.
+- The first time you paste settings onto many photos after starting Rawtonic, it takes about 4 to 5 seconds until every photo shows the new look (31 photos on a Mac mini M4 Pro). Later pastes take about a second. The final thumbnails follow a few seconds later.
+- Exports with raised Shadows are still slower than in earlier betas, by about a fifth against beta.1 in our tests on a Mac mini M4 Pro.
+- In a large window, the geometry and lens sliders redraw the photo only a few times per second, and the sharp picture follows up to about a second after you let go.
+- Dragging a slider at 100 % is not smooth yet in a large window. With 8 GB of memory or a separate graphics card, the sharp picture at 100 % can still follow about a second after you let go. If you move the photo right after letting go, a strip at the edge can briefly show the old brightness.
+- On Linux, after you let go of a geometry or lens slider, the photo takes about half a second to appear (measured on one RTX 3080).
+- Right after you let go of a slider, the next photo can take a moment to appear, most of all with files around 60 megapixels.
+- If the drive with your originals is disconnected while Rawtonic is reading a photo from it, the app can quit.
+- On an M1 Mac, changing Exposure on dark photos could turn the preview into black blocks. We have yet to confirm the fix on an M1.
+- After raising Exposure by two stops, lowering Highlights may still leave bright areas too light. Check for small shifts in brightness across a series.
+- Check bright edges and small spots where masks overlap. With strong Highlights and Shadows adjustments, the preview can be slower when the whole photo fits on screen.
+- Highlights at −100 can leave a milky veil. Ease the slider back if you see it.
+- Deep blue stage lights can look greenish. Strong adjustments can leave blue fringes around lights.
+- Raising Shadows all the way can leave a halo around bright lights.
+- Relight can leave a grey patch on a cheek. Turn Original light all the way up.
+- On one Windows laptop at 200% scaling, the second window could stay black. Compare photos in the main window.
+- On slower Windows laptops, selecting a subject can take time. Select objects before starting an export.
+- Batch edits from alpha.12 or earlier can keep older noise settings in deep blues. Reset noise reduction to update them.
+- Convert HE and HE\*, X3F, GPR, pixel-shift ARQ, some lossy DNGs and some action camera RAWs first.
+- Imported HDR settings are kept. You see and export photos in standard dynamic range.
+- For prints that need a printer or paper profile, export to your print software.
+- Some PCs with Intel graphics have trouble starting on Windows or Linux. Editing on older Intel graphics on Linux has had limited testing.
+- The Intel Mac version is experimental. It has only been tested under Rosetta.
+
 ## 0.1.0-beta.6 — 2026-12-23
 
 Raising Shadows works again on Windows PCs with AMD graphics that use Vulkan. In beta.5 it could stop the preview and every export with a "too complex" message. Sliders, letting go of a slider, starting the next one and switching photos are also quicker than in beta.5 in most of the cases we measured on a Mac.
