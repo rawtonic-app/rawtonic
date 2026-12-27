@@ -141,6 +141,13 @@ pub fn bases_limit(total: u64, headroom: u64, kept: u64) -> u64 {
         .min(kept.saturating_add(headroom))
 }
 
+/// How many bases of `edge` pixels on their long side can be kept at once
+/// (`limit`: `bases_limit`), taking them as 4:3.
+pub fn bases_kept(edge: u32, limit: u64) -> usize {
+    let base = u64::from(edge) * u64::from(edge) * 3 / 4 * 12;
+    BASES_ALWAYS.max((limit / base.max(1)) as usize)
+}
+
 /// Thumbnail bases by photo path, the least recently used leaving first. A
 /// paste onto the photos in view renders each from its base; with eight
 /// bases 25 to 30 of 31 decoded their RAW again (notes:
@@ -286,6 +293,10 @@ mod bases_tests {
         assert_eq!(bases_limit(16 * gib, 4 * gib, 0), 512 << 20);
         assert_eq!(bases_limit(64 * gib, 4 * gib, 0), 512 << 20);
         assert_eq!(bases_limit(24 * gib, 0, 1000), 1000);
+
+        // 31 tiles in view fit; with 8 GB eight.
+        assert!((31..=40).contains(&bases_kept(1280, 512 << 20)));
+        assert_eq!(bases_kept(1280, 0), 8);
 
         let mut bases = ThumbnailBases::default();
         for i in 0..31 {

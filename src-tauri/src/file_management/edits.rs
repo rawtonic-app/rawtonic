@@ -5,6 +5,7 @@ use super::emit_thumbnail_cache_setup_error;
 use super::emit_thumbnail_generated;
 use super::increment_thumbnail_progress;
 use super::parse_virtual_path;
+use super::quick_tiles;
 use super::resolve_thumbnail_cache_dir;
 use super::sync_metadata_to_xmp;
 use super::thumbnails::generate_single_thumbnail_and_publish;
@@ -456,7 +457,7 @@ pub(crate) fn refresh_thumbnails(app_handle: AppHandle, paths: Vec<String>) {
         let ticket = tile_tickets::take(&path);
         let _ = sent.send((path, ticket));
     }
-    regenerate_thumbnails(app_handle, written);
+    regenerate_thumbnails(app_handle, written, None);
 }
 
 /// The pool that regenerates thumbnails after recipe writes
@@ -484,8 +485,13 @@ fn regeneration_pool() -> Option<&'static rayon::ThreadPool> {
 /// `written`, whose recipe was just written, with its ticket
 /// (`tile_tickets`; the thumbnail queue already counts them). Each starts as
 /// it comes: a batch edit writes one recipe after another, and no tile needs
-/// another photo's (notes: benchmark-results/copytile1-2026-12-26).
-fn regenerate_thumbnails(app_handle: AppHandle, written: std::sync::mpsc::Receiver<(String, u64)>) {
+/// another photo's (notes: benchmark-results/copytile1-2026-12-26). The
+/// photos of `quick` get a quick tile first (`quick_tiles`).
+fn regenerate_thumbnails(
+    app_handle: AppHandle,
+    written: std::sync::mpsc::Receiver<(String, u64)>,
+    quick: Option<quick_tiles::Stage>,
+) {
     tauri::async_runtime::spawn_blocking(move || {
         let settings = crate::state::settings::current(&app_handle);
         let thumb_cache_dir = match resolve_thumbnail_cache_dir(&app_handle) {
@@ -525,12 +531,33 @@ fn regenerate_thumbnails(app_handle: AppHandle, written: std::sync::mpsc::Receiv
             }
             increment_thumbnail_progress(&app_handle.state::<ThumbnailState>(), &app_handle);
         };
-        match regeneration_pool() {
-            Some(pool) => each_in_pool(pool, written, |(path, ticket)| regenerate(&path, ticket)),
-            None => written
+        let Some(pool) = regeneration_pool() else {
+            drop(quick);
+            written
                 .iter()
-                .for_each(|(path, ticket)| regenerate(&path, ticket)),
-        }
+                .for_each(|(path, ticket)| regenerate(&path, ticket));
+            return;
+        };
+        let after_quick = match (quick, &gpu_context) {
+            (Some(stage), Some(gpu)) => stage.run(&written, |photos| {
+                each_in_pool(pool, photos, |(path, ticket): (String, u64)| {
+                    if tile_tickets::is_newest(&path, ticket)
+                        && let Some(tile) = super::thumbnails::quick_tile(&path, gpu, &app_handle)
+                    {
+                        tile_tickets::publish_quick(&path, ticket, || {
+                            super::thumbnails::emit_quick_thumbnail(&app_handle, &path, &tile);
+                        });
+                    }
+                });
+            }),
+            _ => Vec::new(),
+        };
+        // Handed over by this thread, which may wait: never a pool worker.
+        let exact = after_quick
+            .into_iter()
+            .chain(written)
+            .inspect(|_| quick_tiles::wait_until_out());
+        each_in_pool(pool, exact, |(path, ticket)| regenerate(&path, ticket));
     });
 }
 
@@ -540,7 +567,7 @@ fn regenerate_thumbnails(app_handle: AppHandle, written: std::sync::mpsc::Receiv
 /// it: a paste onto 31 photos had up to 30 decodes in memory (COPYTILE1).
 fn each_in_pool<T: Send>(
     pool: &rayon::ThreadPool,
-    items: std::sync::mpsc::Receiver<T>,
+    items: impl IntoIterator<Item = T>,
     make: impl Fn(T) + Sync,
 ) {
     /// Gives its place back also when `make` panics.
@@ -783,9 +810,11 @@ fn conformed_frame(source_path: &Path, sidecar_path: &Path) -> Option<ImageMetad
 /// every recipe is written, so the webview reads the new recipes afterwards
 /// and hears about the ones not saved, and (the note) about the ones saved
 /// in their library whose sidecar beside the photo could not be written.
+/// Those of `in_view` (the grid's tiles) show a quick tile first.
 async fn save_then_regenerate(
     app_handle: AppHandle,
     paths: Vec<String>,
+    in_view: Vec<String>,
     work: impl FnOnce(&AppHandle, &WrittenBatch) -> SidecarEdits + Send + 'static,
 ) -> (Result<(), SaveFailure>, Option<String>) {
     let (tiles, written) = std::sync::mpsc::channel();
@@ -795,7 +824,8 @@ async fn save_then_regenerate(
         batch.waiting(),
         &app_handle,
     );
-    regenerate_thumbnails(app_handle.clone(), written);
+    let quick = quick_tiles::Stage::of(&app_handle, &paths, in_view);
+    regenerate_thumbnails(app_handle.clone(), written, quick);
     let (app, photos) = (app_handle.clone(), batch.clone());
     let edits = tauri::async_runtime::spawn_blocking(move || work(&app, &photos))
         .await
@@ -909,14 +939,27 @@ pub(crate) async fn recorded_batch(
     paths: Vec<String>,
     work: impl FnOnce(&AppHandle, &WrittenBatch) -> (Vec<RecipeChange>, SidecarEdits) + Send + 'static,
 ) -> RecipeBatch {
+    recorded_batch_in_view(app_handle, paths, None, work).await
+}
+
+/// `recorded_batch` whose photographs among `in_view`, the tiles the grid
+/// shows, get a quick tile first (`quick_tiles`).
+async fn recorded_batch_in_view(
+    app_handle: AppHandle,
+    paths: Vec<String>,
+    in_view: Option<Vec<String>>,
+    work: impl FnOnce(&AppHandle, &WrittenBatch) -> (Vec<RecipeChange>, SidecarEdits) + Send + 'static,
+) -> RecipeBatch {
+    let in_view = in_view.unwrap_or_default();
     let recorded = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let sink = recorded.clone();
-    let (result, unwritten) = save_then_regenerate(app_handle, paths, move |app_handle, paths| {
-        let (changes, edits) = work(app_handle, paths);
-        *sink.lock().unwrap() = changes;
-        edits
-    })
-    .await;
+    let (result, unwritten) =
+        save_then_regenerate(app_handle, paths, in_view, move |app_handle, paths| {
+            let (changes, edits) = work(app_handle, paths);
+            *sink.lock().unwrap() = changes;
+            edits
+        })
+        .await;
     let changes = std::mem::take(&mut *recorded.lock().unwrap());
     RecipeBatch {
         crop_missing: missing_camera_crops(&changes),
@@ -971,6 +1014,7 @@ pub struct StyleOp {
 /// waiting for their own photograph); otherwise (presets) they replace them.
 /// With `style`, each photograph's last applied style is taken back first
 /// and the style recorded with that photograph's own values before it.
+/// `in_view`: the photographs the grid shows now (`quick_tiles`).
 #[tauri::command]
 pub async fn apply_adjustments_to_paths(
     paths: Vec<String>,
@@ -979,9 +1023,10 @@ pub async fn apply_adjustments_to_paths(
     paste: Option<PasteFrom>,
     style: Option<StyleOp>,
     open: Option<String>,
+    in_view: Option<Vec<String>>,
     app_handle: AppHandle,
 ) -> Result<RecipeBatch, String> {
-    let batch = recorded_batch(app_handle, paths, move |app_handle, paths| {
+    let batch = recorded_batch_in_view(app_handle, paths, in_view, move |app_handle, paths| {
         // A kill before every photograph is written is offered at the next
         // open (crate::batch_journal).
         let batch = if negative_highlights.is_some() {
@@ -1619,6 +1664,7 @@ pub struct RecipeReplacement {
 #[tauri::command]
 pub async fn replace_recipes(
     changes: Vec<RecipeReplacement>,
+    in_view: Option<Vec<String>>,
     app_handle: AppHandle,
 ) -> Result<RecipeBatch, String> {
     let paths: Vec<String> = changes.iter().map(|c| c.path.clone()).collect();
@@ -1626,7 +1672,7 @@ pub async fn replace_recipes(
         .into_iter()
         .map(|c| (c.path, c.adjustments))
         .collect();
-    let batch = recorded_batch(app_handle, paths, move |app_handle, paths| {
+    let batch = recorded_batch_in_view(app_handle, paths, in_view, move |app_handle, paths| {
         edit_sidecars_recorded(paths, xmp_sync(app_handle), |path, _, sidecar_path| {
             let mut metadata = crate::exif_processing::load_sidecar(sidecar_path);
             let mut replacement = by_path.get(path).ok_or("no recipe")?.clone();
@@ -1741,23 +1787,24 @@ pub async fn set_recipe_values(
         changes.into_iter().map(|c| (c.path, c.values)).collect();
     let before = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let written = before.clone();
-    let (result, unwritten) = save_then_regenerate(app_handle, paths, move |app_handle, paths| {
-        edit_sidecars(
-            paths,
-            xmp_sync(app_handle),
-            |path, source_path, sidecar_path| {
-                let values = by_path.get(path).ok_or("no values")?;
-                let mut metadata = crate::exif_processing::load_sidecar(sidecar_path);
-                let old = set_photo_values(&mut metadata.adjustments, source_path, values)?;
-                written.lock().unwrap().push(RecipeValues {
-                    path: path.to_string(),
-                    values: old,
-                });
-                Ok(metadata)
-            },
-        )
-    })
-    .await;
+    let (result, unwritten) =
+        save_then_regenerate(app_handle, paths, Vec::new(), move |app_handle, paths| {
+            edit_sidecars(
+                paths,
+                xmp_sync(app_handle),
+                |path, source_path, sidecar_path| {
+                    let values = by_path.get(path).ok_or("no values")?;
+                    let mut metadata = crate::exif_processing::load_sidecar(sidecar_path);
+                    let old = set_photo_values(&mut metadata.adjustments, source_path, values)?;
+                    written.lock().unwrap().push(RecipeValues {
+                        path: path.to_string(),
+                        values: old,
+                    });
+                    Ok(metadata)
+                },
+            )
+        })
+        .await;
     let mut before = std::mem::take(&mut *before.lock().unwrap());
     let failure = result.err();
     // A photo whose edit succeeded but whose save failed was not written.

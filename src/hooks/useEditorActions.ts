@@ -104,6 +104,7 @@ import {
 import { editUndoOrder, historyOrders, nextUndoOrder, setHistoryOrders } from '../utils/undoOrder';
 import { withSourceFrameOf } from '../utils/sourceFrame';
 import { withFrameSize } from '../utils/frameSize';
+import { quickTilesFor } from '../utils/gridInView';
 import { errorCode } from '../shared/ipc/errors';
 import {
   allPhotoWritesSettled,
@@ -1164,7 +1165,11 @@ async function replaceRecipes(
   const { changes, failed } = await recipeWrite(
     paths,
     () =>
-      recordedBatch(invoke<RecipeBatch>(Invokes.ReplaceRecipes, { changes: recipes }), paths, 'restore adjustments'),
+      recordedBatch(
+        invoke<RecipeBatch>(Invokes.ReplaceRecipes, { changes: recipes, ...quickTilesFor(paths) }),
+        paths,
+        'restore adjustments'
+      ),
     { kind: 'restore', failedOf: recordedFailed, preserveUnsaved: false, step: shown.order }
   );
   const written = changes.map((change) => change.path);
@@ -2055,7 +2060,8 @@ export function useEditorActions() {
                 ...(style ? { style } : {}),
                 // Recorded with the batch a crash may cut short (the editor
                 // writes its own part).
-                ...(pastedOntoOpen ? { open: open!.path } : {})
+                ...(pastedOntoOpen ? { open: open!.path } : {}),
+                ...quickTilesFor(others)
               }),
               others,
               'paste adjustments',

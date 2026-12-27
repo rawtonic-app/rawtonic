@@ -1367,6 +1367,59 @@ fn generate_thumbnail_with_source(
     )
 }
 
+/// The long side of a quick tile: what the grid's tiles are shown at.
+const QUICK_EDGE: u32 = 480;
+
+/// A quick tile of `path_str` as its recipe is now (`quick_tiles`), as the
+/// data URL of a JPEG: from the base its exact tile is made from, which is
+/// kept for that one. Stored nowhere. None for a photograph without a
+/// recipe (its tile is the camera's picture), one whose original or sidecar
+/// is only in the cloud, and one that does not render.
+pub(super) fn quick_tile(
+    path_str: &str,
+    gpu_context: &GpuContext,
+    app_handle: &AppHandle,
+) -> Option<String> {
+    use base64::Engine;
+    #[cfg(feature = "performance-profiling")]
+    let started = std::time::Instant::now();
+    let jpeg = with_tile_job(|| {
+        let (source_path, sidecar_path) = parse_virtual_path(path_str);
+        if is_cloud_placeholder(&source_path) || is_cloud_placeholder(&sidecar_path) {
+            return None;
+        }
+        let metadata =
+            thumbnail_metadata(&source_path, &sidecar_path).filter(|m| !m.adjustments.is_null())?;
+        let small = crate::state::settings::current(app_handle)
+            .small_thumbnail_resolution
+            .unwrap_or(QUICK_EDGE);
+        develop_thumbnail_with_options(
+            path_str,
+            path_str,
+            Some(metadata),
+            Some(gpu_context),
+            None,
+            app_handle,
+            &mut false,
+            DevelopOptions {
+                quick_edge: Some(small.min(QUICK_EDGE)),
+                ..DevelopOptions::default()
+            },
+        )
+        .and_then(|image| encode_tile(&image))
+        .inspect_err(|e| log::warn!("Quick tile of {path_str} not made: {e:#}"))
+        .ok()
+    })?;
+    #[cfg(feature = "performance-profiling")]
+    crate::performance::record_stage(
+        "quick_tile",
+        started,
+        serde_json::json!({"path": path_str, "bytes": jpeg.len()}),
+    );
+    let jpeg = base64::engine::general_purpose::STANDARD.encode(jpeg);
+    Some(format!("data:image/jpeg;base64,{jpeg}"))
+}
+
 /// The open photograph's colour noise render input its thumbnail renders
 /// from (with the stored preview proxy, in place of the full decode), when
 /// one was built for `adjustments` (`color_noise_view::for_thumbnail`).
@@ -1581,6 +1634,9 @@ struct DevelopOptions {
     proof_warning: bool,
     allow_embedded_raw: bool,
     mosaic_denoise: Option<rawtonic_rawdecode::mosaic_denoise::MosaicDenoise>,
+    /// A quick tile (`quick_tile`): rendered with this long side from the
+    /// base of the exact one, without noise reduction.
+    quick_edge: Option<u32>,
 }
 
 impl Default for DevelopOptions {
@@ -1592,6 +1648,7 @@ impl Default for DevelopOptions {
             proof_warning: false,
             allow_embedded_raw: true,
             mosaic_denoise: None,
+            quick_edge: None,
         }
     }
 }
@@ -1656,6 +1713,7 @@ pub(crate) fn develop_scope_frame(
             proof_warning,
             allow_embedded_raw: false,
             mosaic_denoise,
+            quick_edge: None,
         },
     )?;
     // CPU fallback (no GPU) may return a full-size sRGB image: cap to scope
@@ -2126,7 +2184,21 @@ fn develop_thumbnail_with_options(
             serde_json::Value::Null
         };
 
-        let cropped_preview = apply_crop(rotated_image, &scaled_crop_json);
+        let mut cropped_preview = apply_crop(rotated_image, &scaled_crop_json);
+        // The rendered pixels' scale to the photograph.
+        let mut render_scale = total_scale;
+        if let Some(edge) = options.quick_edge {
+            let long = cropped_preview.width().max(cropped_preview.height());
+            if long > edge {
+                let small = crate::image_processing::resample_f32_image(
+                    cropped_preview.as_ref(),
+                    edge,
+                    edge,
+                );
+                render_scale *= small.width().max(small.height()) as f32 / long as f32;
+                cropped_preview = Cow::Owned(small);
+            }
+        }
         let (preview_w, preview_h) = cropped_preview.dimensions();
         let unscaled_crop_offset = crop_data.map_or((0.0, 0.0), |c| (c.x as f32, c.y as f32));
 
@@ -2159,10 +2231,10 @@ fn develop_thumbnail_with_options(
                     def,
                     preview_w,
                     preview_h,
-                    total_scale,
+                    render_scale,
                     (
-                        unscaled_crop_offset.0 * total_scale,
-                        unscaled_crop_offset.1 * total_scale,
+                        unscaled_crop_offset.0 * render_scale,
+                        unscaled_crop_offset.1 * render_scale,
                     ),
                     &mask_geometry,
                     mask_source.as_ref(),
@@ -2189,7 +2261,14 @@ fn develop_thumbnail_with_options(
             measures.as_ref(),
             crate::photo_library::library_of_str(&source_path_str).as_deref(),
         );
-        gpu_adjustments.global.detail_scale = total_scale;
+        gpu_adjustments.global.detail_scale = render_scale;
+        if options.quick_edge.is_some() {
+            // It works in pixels of the small picture and takes real colour
+            // with it: without it the quick tile is nearer to the export
+            // (notes: benchmark-results/copytile1-2026-12-26/PART4.md).
+            gpu_adjustments.global.luma_noise_reduction = 0.0;
+            gpu_adjustments.global.color_noise_reduction = 0.0;
+        }
         if color_noise.is_some() {
             gpu_adjustments.global.color_noise_reduction = 0.0;
         }
@@ -2232,6 +2311,7 @@ fn develop_thumbnail_with_options(
         options.output_space.hash(&mut hasher);
         options.proof_space.hash(&mut hasher);
         options.proof_warning.hash(&mut hasher);
+        options.quick_edge.hash(&mut hasher);
         let unique_hash = hasher.finish();
 
         // Thumbnails follow every edit and share the editor's GPU lock. The
@@ -2253,6 +2333,9 @@ fn develop_thumbnail_with_options(
                 check,
             )
         };
+        if options.quick_edge.is_some() {
+            return render(gpu_adjustments, None).map_err(anyhow::Error::msg);
+        }
         // A save may race the asynchronous scope check. Verify these
         // pixels before the cache sees them, including a save from a proxy.
         if options.output_space.is_none()
@@ -4306,6 +4389,16 @@ pub(crate) fn announced_medium_thumbnail(path_str: &str) -> Option<PathBuf> {
     }
     crate::storage_fs::mark_used(&path);
     Some(path)
+}
+
+/// Hands the grid the quick tile of `path` (`quick_tile`). An event of its
+/// own: nothing but the grid takes it, and neither its files nor
+/// `announced_medium_thumbnail` know of it.
+pub(super) fn emit_quick_thumbnail(app_handle: &AppHandle, path: &str, data: &str) {
+    let _ = app_handle.emit(
+        "thumbnail-quick",
+        serde_json::json!({ "path": path, "data": data }),
+    );
 }
 
 pub(crate) fn emit_thumbnail_generated(

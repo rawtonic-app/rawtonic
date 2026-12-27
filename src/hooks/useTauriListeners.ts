@@ -127,6 +127,8 @@ interface TauriListenerProps {
   ) => void | Promise<void>;
   refreshImageList: () => void;
   markGenerated: (path: string) => void;
+  /** A tile that could not be made: asked for again with the next viewport. */
+  markOutdated?: (path: string) => void;
   /** Whether a tile in view asked for this photograph's thumbnail: those are
    * revealed first. */
   isInView?: (path: string) => boolean;
@@ -251,6 +253,7 @@ export function useTauriListeners({
   handleSelectSubfolder,
   refreshImageList,
   markGenerated,
+  markOutdated,
   isInView,
   handleImageSelect
 }: TauriListenerProps) {
@@ -259,6 +262,7 @@ export function useTauriListeners({
     handleSelectSubfolder,
     refreshImageList,
     markGenerated,
+    markOutdated,
     isInView,
     handleImageSelect
   });
@@ -270,6 +274,7 @@ export function useTauriListeners({
       handleSelectSubfolder,
       refreshImageList,
       markGenerated,
+      markOutdated,
       isInView,
       handleImageSelect
     };
@@ -277,6 +282,8 @@ export function useTauriListeners({
 
   const thumbnailBuffer = useRef<Record<string, string>>({});
   const mediumThumbnailBuffer = useRef<Record<string, string>>({});
+  /** Quick tiles to show, or with null to take away. */
+  const quickBuffer = useRef<Record<string, string | null>>({});
   const ratingBuffer = useRef<Record<string, number>>({});
   const editStatusBuffer = useRef<Record<string, boolean>>({});
   const flushHandle = useRef<number | null>(null);
@@ -376,6 +383,8 @@ export function useTauriListeners({
         delete thumbnailBuffer.current[path];
         delete mediumThumbnailBuffer.current[path];
       }
+      const pendingQuick = quickBuffer.current;
+      quickBuffer.current = {};
       const pendingRatings = ratingBuffer.current;
       const pendingEdits = editStatusBuffer.current;
 
@@ -404,6 +413,20 @@ export function useTauriListeners({
         });
       }
 
+      // After the exact tiles that take a quick one's place.
+      if (Object.keys(pendingQuick).length > 0) {
+        useProcessStore.getState().setProcess((state) => {
+          const quickThumbnails = { ...state.quickThumbnails };
+          for (const [path, url] of Object.entries(pendingQuick)) {
+            // An exact tile still waiting for its frame keeps the quick one
+            // until it is taken in.
+            if (url) quickThumbnails[path] = url;
+            else if (thumbnailBuffer.current[path]) quickBuffer.current[path] = null;
+            else delete quickThumbnails[path];
+          }
+          return { quickThumbnails };
+        });
+      }
       if (Object.keys(pendingRatings).length > 0 || Object.keys(pendingEdits).length > 0) {
         useLibraryStore.getState().setLibrary((state) => {
           const indices = libraryImageIndex(state.imageList);
@@ -445,6 +468,14 @@ export function useTauriListeners({
       flushHandle.current = requestAnimationFrame(flushThumbnailBatch);
     };
 
+    /** A quick tile, or with null its end: the exact one takes its place. The
+     * last word counts, they come in order (`tile_tickets.rs`). */
+    const acceptQuick = (path: string, url: string | null) => {
+      if (!url && !quickBuffer.current[path] && !useProcessStore.getState().quickThumbnails[path]) return;
+      quickBuffer.current[path] = url;
+      scheduleFlush();
+    };
+
     const acceptThumbnail = (payload: ThumbnailGeneratedPayload) => {
       const { path: emittedPath, thumbnailPath, previewPath, rating, is_edited, data } = payload;
       useProcessStore.getState().setProcess((state) => ({
@@ -464,6 +495,7 @@ export function useTauriListeners({
         mediumThumbnailBuffer.current[path] = data;
         refs.current.markGenerated(path);
       }
+      if (thumbnailPath || data) acceptQuick(path, null);
       if (rating != null) {
         ratingBuffer.current[path] = rating;
       }
@@ -614,12 +646,20 @@ export function useTauriListeners({
         useProcessStore.getState().setProcess((state) => ({
           imageErrors: { ...state.imageErrors, [payload.path]: loadErrorText(payload.reason, payload.path) }
         }));
+        // No exact tile follows: the quick one does not stand for it.
+        const path = libraryImagePath(useLibraryStore.getState().imageList, payload.path);
+        acceptQuick(path, null);
+        refs.current.markOutdated?.(path);
       }),
       listen('thumbnail-generation-complete', () => {
         if (isEffectActive) useProcessStore.getState().setProcess({ thumbnailProgress: { current: 0, total: 0 } });
       }),
       listen<ThumbnailGeneratedPayload>('thumbnail-generated', (event) => {
         if (isEffectActive) acceptThumbnail(event.payload);
+      }),
+      listen<{ path: string; data: string }>('thumbnail-quick', ({ payload }) => {
+        if (!isEffectActive) return;
+        acceptQuick(libraryImagePath(useLibraryStore.getState().imageList, payload.path), payload.data);
       }),
       // A viewport's cached thumbnails come as one event.
       listen<ThumbnailGeneratedPayload[]>('thumbnails-generated', (event) => {

@@ -144,6 +144,10 @@ interface ProcessState {
   thumbnails: Record<string, string>;
   imageErrors: Record<string, string>;
   mediumThumbnails: Record<string, string>;
+  /** Quick tiles after a batch edit (`quick_tiles.rs`), as data URLs: what
+   * the Library grid shows in place of `thumbnails` until the exact tile of
+   * the new recipe comes, and nothing else reads. */
+  quickThumbnails: Record<string, string>;
   thumbnailProgress: Progress;
   aiModelDownloadStatus: string | null;
   copiedFilePaths: Array<string>;
@@ -187,6 +191,7 @@ export const useProcessStore = create<ProcessState>((set, get) => ({
   thumbnails: {},
   imageErrors: {},
   mediumThumbnails: {},
+  quickThumbnails: {},
   thumbnailProgress: { current: 0, total: 0 },
   aiModelDownloadStatus: null,
   copiedFilePaths: [],

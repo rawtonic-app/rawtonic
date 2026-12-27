@@ -17,6 +17,7 @@ mod folders;
 mod listing;
 mod operations;
 mod presets;
+mod quick_tiles;
 pub mod rename_plan;
 mod thumbnails;
 pub(crate) mod tile_folders;

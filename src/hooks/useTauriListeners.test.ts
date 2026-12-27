@@ -960,3 +960,86 @@ it('marks the open source stale when its decode preferences change', async () =>
   send(rawAndNonRaw);
   expect(useEditorStore.getState().selectedImage).toBeNull();
 });
+
+it('shows a quick tile only in the grid until the exact one comes, and never after it', () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('requestAnimationFrame', (fn: () => void) => setTimeout(fn, 16));
+  vi.stubGlobal('cancelAnimationFrame', clearTimeout);
+  useLibraryStore.getState().setLibrary({ imageList: [], imageRatings: {} });
+  const old = { '/a.nef': 'old-a', '/b.nef': 'old-b' };
+  useProcessStore
+    .getState()
+    .setProcess({ thumbnails: old, mediumThumbnails: old, quickThumbnails: {}, imageErrors: {} });
+  const markGenerated = vi.fn();
+  const markOutdated = vi.fn();
+  renderHook(() =>
+    useTauriListeners({
+      refreshAllFolderTrees: vi.fn(),
+      handleSelectSubfolder: vi.fn(),
+      refreshImageList: vi.fn(),
+      markGenerated,
+      markOutdated
+    })
+  );
+  const send = (event: string, payload: unknown) => callbacks.get(event)!({ payload });
+  const frame = () => act(() => vi.advanceTimersByTime(20));
+  const exact = (path: string, name: string) =>
+    send('thumbnail-generated', { path, thumbnailPath: `/${name}.jpg`, previewPath: `/${name}-medium.jpg` });
+  const quick = () => useProcessStore.getState().quickThumbnails;
+  const small = () => useProcessStore.getState().thumbnails;
+
+  send('thumbnail-quick', { path: '/a.nef', data: 'data:a1' });
+  send('thumbnail-quick', { path: '/b.nef', data: 'data:b1' });
+  frame();
+  expect(quick()).toEqual({ '/a.nef': 'data:a1', '/b.nef': 'data:b1' });
+  // Nothing else that shows tiles takes it, and it is no made tile.
+  expect(small()).toEqual(old);
+  expect(useProcessStore.getState().mediumThumbnails).toEqual(old);
+  expect(markGenerated).not.toHaveBeenCalled();
+
+  // The exact tile, then a newer paste's quick one within the same frame.
+  exact('/a.nef', 'a1');
+  send('thumbnail-quick', { path: '/a.nef', data: 'data:a2' });
+  frame();
+  expect(quick()['/a.nef']).toBe('data:a2');
+  exact('/a.nef', 'a2');
+  frame();
+  expect(quick()).toEqual({ '/b.nef': 'data:b1' });
+  expect(small()['/a.nef']).toBe('asset:///a2.jpg');
+
+  // The exact one fails: the quick one does not stand for it.
+  send('thumbnail-generation-error', { path: '/b.nef', reason: 'disk full' });
+  frame();
+  expect(quick()).toEqual({});
+  expect(markOutdated).toHaveBeenCalledWith('/b.nef');
+});
+
+it('keeps each quick tile until its exact one is revealed', () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('requestAnimationFrame', (fn: () => void) => setTimeout(fn, 16));
+  vi.stubGlobal('cancelAnimationFrame', clearTimeout);
+  useLibraryStore.getState().setLibrary({ imageList: [], imageRatings: {} });
+  const paths = Array.from({ length: 30 }, (_, i) => `/p${i}.nef`);
+  useProcessStore.getState().setProcess({
+    thumbnails: {},
+    mediumThumbnails: {},
+    quickThumbnails: Object.fromEntries(paths.map((path) => [path, 'data:quick']))
+  });
+  renderHook(() =>
+    useTauriListeners({
+      refreshAllFolderTrees: vi.fn(),
+      handleSelectSubfolder: vi.fn(),
+      refreshImageList: vi.fn(),
+      markGenerated: vi.fn()
+    })
+  );
+  callbacks.get('thumbnails-generated')!({
+    payload: paths.map((path) => ({ path, thumbnailPath: '/s.jpg', previewPath: '/m.jpg' }))
+  });
+  for (const left of [18, 6, 0]) {
+    act(() => vi.advanceTimersByTime(16));
+    const { quickThumbnails, thumbnails } = useProcessStore.getState();
+    expect(Object.keys(quickThumbnails)).toHaveLength(left);
+    expect(paths.every((path) => quickThumbnails[path] || thumbnails[path])).toBe(true);
+  }
+});

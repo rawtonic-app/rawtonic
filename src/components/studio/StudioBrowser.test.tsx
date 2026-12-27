@@ -7,6 +7,7 @@ import StudioBrowser, { isEmptySpace } from './StudioBrowser';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useUIStore } from '../../store/useUIStore';
 import type { ImageFile } from '../ui/AppProperties';
+import { quickTilesFor } from '../../utils/gridInView';
 import { clearLibrarySelection, reselectForDevelop } from './workspaceInteractions';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), convertFileSrc: (path: string) => `asset://${path}` }));
@@ -58,7 +59,7 @@ const click = (target: Element, x: number, y: number, up: { x: number; y: number
 };
 
 beforeEach(() => {
-  useProcessStore.setState({ thumbnails: {}, mediumThumbnails: {}, imageErrors: {} });
+  useProcessStore.setState({ thumbnails: {}, mediumThumbnails: {}, quickThumbnails: {}, imageErrors: {} });
   vi.mocked(invoke).mockReset();
   vi.stubGlobal(
     'ResizeObserver',
@@ -378,4 +379,24 @@ it('badges a JPEG under a RAW suffix with its detected content type', () => {
   grid(vi.fn(), false, [{ ...file('/s/renamed.NEF'), is_raw: false, content_type: 'JPEG' }]);
   expect(screen.getByText('JPEG')).toBeTruthy();
   expect(screen.queryByText('RAW')).toBeNull();
+});
+
+it('shows quick tiles in the grid only, and says which photographs are in view only while the grid shows', () => {
+  const paths = files.map(({ path }) => path);
+  useProcessStore.setState({
+    thumbnails: { '/s/a.NEF': 'asset:///a.jpg', '/s/b.NEF': 'asset:///b.jpg' },
+    quickThumbnails: { '/s/a.NEF': 'data:image/jpeg;base64,YQ==' }
+  });
+  const sources = (container: HTMLElement) => [...container.querySelectorAll('img')].map((img) => img.src);
+  const strip = grid(vi.fn(), true);
+  expect(sources(strip.container)).toEqual(['asset:///a.jpg', 'asset:///b.jpg']);
+  expect(quickTilesFor(paths)).toEqual({});
+  strip.unmount();
+  const library = grid();
+  expect(sources(library.container)).toEqual(['data:image/jpeg;base64,YQ==', 'asset:///b.jpg']);
+  expect(quickTilesFor(paths)).toEqual({ inView: paths });
+  act(() => useProcessStore.setState({ quickThumbnails: {} }));
+  expect(sources(library.container)).toEqual(['asset:///a.jpg', 'asset:///b.jpg']);
+  library.unmount();
+  expect(quickTilesFor(paths)).toEqual({});
 });

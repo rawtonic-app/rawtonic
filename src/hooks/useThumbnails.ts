@@ -41,6 +41,10 @@ export function createThumbnailQueue(send: (paths: string[]) => Promise<unknown>
     markGenerated(path: string) {
       generated.add(path);
     },
+    /** Its tile could not be made for its recipe: the next viewport asks. */
+    markOutdated(path: string) {
+      generated.delete(path);
+    },
     /** Whether the viewport asked for this path last (a tile in view). */
     isInView(path: string) {
       return inView.has(path);
@@ -59,8 +63,9 @@ export function useThumbnails() {
   const queue = useMemo(() => createThumbnailQueue((paths) => invoke(Invokes.UpdateThumbnailQueue, { paths })), []);
   const requestThumbnails = useCallback((paths: string[]) => queue.request(paths), [queue]);
   const markGenerated = useCallback((path: string) => queue.markGenerated(path), [queue]);
+  const markOutdated = useCallback((path: string) => queue.markOutdated(path), [queue]);
   const clearThumbnailQueue = useCallback(() => queue.clear(), [queue]);
   const isInView = useCallback((path: string) => queue.isInView(path), [queue]);
   useEffect(() => () => queue.clear(), [queue]);
-  return { requestThumbnails, clearThumbnailQueue, markGenerated, isInView };
+  return { requestThumbnails, clearThumbnailQueue, markGenerated, markOutdated, isInView };
 }

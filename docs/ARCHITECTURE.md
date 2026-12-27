@@ -1007,6 +1007,13 @@ applies to the app's folder and, on its own, to the open library's; Storage coun
 `performance-profiling` log lines `thumbnail_lookup` and `thumbnail_made` name each lookup's key parts: compare a miss
 with the photo's last hit to find what changed.
 
+After a batch edit written from the Library (a paste onto several photographs, its undo) each photograph the grid shows
+gets a quick tile first (`file_management::quick_tiles`): 480 pixels, from the base its exact tile is made from, without
+noise reduction, as a data URL in the event `thumbnail-quick`. The exact tiles start when the last quick one is out. The
+quick tile is in no cache and only the grid reads it (`quickThumbnails` in `useProcessStore`), so a photograph whose exact
+tile fails, or whose app closes first, still has an outdated tile. `tile_tickets` keeps the order: `publish_quick` drops
+one that a newer write or an exact tile has overtaken.
+
 For a never-edited RAW without a proxy or defaults, `file_management::thumbnails::scaled_camera_preview`
 decodes the large camera JPEG from the same mapping used for the camera crop. Unlike import, the Library
 keeps the full preview track on CR3. Scaled DCT decoding retains at least 5/8 of each dimension and at

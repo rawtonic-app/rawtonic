@@ -407,7 +407,7 @@ export function useAppNavigation({ clearThumbnailQueue, refs }: AppNavigationPro
         if (load.signal.aborted) return;
         clearThumbnailQueue();
         setLibrary({ isViewLoading: true, activeAlbumId: null, libraryScrollTop: 0 });
-        setProcess({ thumbnails: {} });
+        setProcess({ thumbnails: {}, quickThumbnails: {} });
         globalImageCache.clear();
         setUI({ activeView: 'library' });
       } else {

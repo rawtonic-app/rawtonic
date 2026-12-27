@@ -25,6 +25,7 @@ import { toggleStacks } from '../../utils/stacks';
 import { copyOf, sourceFileName } from '../../entities/photo/photoRef';
 import { dockExtent, wheelThumbnailSize } from '../../utils/filmstripDock';
 import { useGridPinch } from './useGridPinch';
+import { setGridInView } from '../../utils/gridInView';
 
 export function visibleRange(count: number, offset: number, viewport: number, extent: number, columns = 1) {
   const start = Math.max(0, (Math.floor(offset / extent) - 1) * columns);
@@ -75,7 +76,7 @@ const Tile = memo(function Tile({
 }) {
   const { t } = useTranslation();
   const imageError = useProcessStore((s) => s.imageErrors[file.path]);
-  const url = useProcessStore((s) => s.thumbnails[file.path]);
+  const url = useProcessStore((s) => (film ? undefined : s.quickThumbnails[file.path]) ?? s.thumbnails[file.path]);
   const firstLoad = useRef({
     started: performanceDiagnosticsEnabled ? performance.now() : 0,
     cached: Boolean(url),
@@ -477,8 +478,11 @@ export default function StudioBrowser({
     reportForcedLayout('grid_layout', { tiles: mountedTiles });
   }, [film, mountedTiles]);
   useEffect(() => {
-    requestThumbnails(files.slice(range.start, range.end).map((f) => f.path));
-  }, [files, range.start, range.end, requestThumbnails]);
+    const paths = files.slice(range.start, range.end).map((f) => f.path);
+    requestThumbnails(paths);
+    if (!film) setGridInView(paths);
+  }, [files, film, range.start, range.end, requestThumbnails]);
+  useEffect(() => (film ? undefined : () => setGridInView([])), [film]);
   useEffect(() => {
     if (!horizontal || !revealPath || !ref.current) return;
     const index = files.findIndex((f) => f.path === revealPath);
