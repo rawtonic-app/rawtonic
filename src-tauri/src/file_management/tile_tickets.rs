@@ -45,7 +45,6 @@ pub(crate) fn is_newest(path: &str, ticket: u64) -> bool {
 /// Held for the last check of a ticket, the tile's store and its event, so
 /// that an older tile cannot overtake a newer one between them. Per
 /// photograph (they share a few locks): tiles of others are stored beside.
-#[must_use]
 pub(crate) fn publishing(path: &str) -> MutexGuard<'static, ()> {
     static TURNS: [Mutex<()>; 64] = [const { Mutex::new(()) }; 64];
     let turn = blake3::hash(path.as_bytes()).as_bytes()[0];

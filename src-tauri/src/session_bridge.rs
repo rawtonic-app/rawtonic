@@ -208,7 +208,7 @@ pub(crate) fn with_libraries_kept<R>(f: impl FnOnce() -> R) -> R {
 }
 
 thread_local! {
-    /// Inside `with_recipes_kept`: the recipe `read_editor_sidecar` found
+    /// Inside `with_own_recipes_kept`: the recipe `read_editor_sidecar` found
     /// for each sidecar on this thread (None: no scope).
     static KEPT_RECIPES: RefCell<Option<HashMap<PathBuf, Option<Value>>>> =
         const { RefCell::new(None) };
@@ -223,25 +223,17 @@ thread_local! {
 /// Runs `f` with each library recipe read once on this thread: one tile
 /// job (its lookup, the cache key's proxy check, its render) reads the same
 /// photo's recipe several times and must see one snapshot of it, also when
-/// an edit lands meanwhile (G53). Nested scopes share the outer one.
-pub(crate) fn with_recipes_kept<R>(f: impl FnOnce() -> R) -> R {
-    struct Scope(bool);
-    impl Drop for Scope {
+/// an edit lands meanwhile (G53). A scope inside another shares nothing with
+/// it, and the outer one goes on with its own afterwards: it is another tile,
+/// taken up while this one waits for a parallel step (COPYTILE1).
+pub(crate) fn with_own_recipes_kept<R>(f: impl FnOnce() -> R) -> R {
+    struct Outer(Option<HashMap<PathBuf, Option<Value>>>);
+    impl Drop for Outer {
         fn drop(&mut self) {
-            if self.0 {
-                KEPT_RECIPES.with(|kept| *kept.borrow_mut() = None);
-            }
+            KEPT_RECIPES.with(|kept| *kept.borrow_mut() = self.0.take());
         }
     }
-    let outer = KEPT_RECIPES.with(|kept| {
-        let mut kept = kept.borrow_mut();
-        let outer = kept.is_none();
-        if outer {
-            *kept = Some(HashMap::new());
-        }
-        outer
-    });
-    let _scope = Scope(outer);
+    let _outer = Outer(KEPT_RECIPES.with(|kept| kept.borrow_mut().replace(HashMap::new())));
     f()
 }
 

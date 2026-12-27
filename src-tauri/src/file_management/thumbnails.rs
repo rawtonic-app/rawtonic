@@ -72,11 +72,14 @@ pub(crate) fn emit_thumbnail_cache_setup_error(app_handle: &AppHandle, path: &st
 
 /// Runs `f` as one tile job: each sidecar file and each library recipe is
 /// read once for the lookup, the proxy checks and the render of the tile
-/// (`with_sidecars_kept`, `with_recipes_kept`). The library itself is opened
+/// (`with_own_sidecars_kept`, `with_own_recipes_kept`), never from another
+/// tile this thread is in the middle of. The library itself is opened
 /// once for a lookup batch (`with_libraries_kept`); a render does not hold
 /// it, so a long decode never blocks a session move's exclusive probe.
 fn with_tile_job<R>(f: impl FnOnce() -> R) -> R {
-    crate::session_bridge::with_recipes_kept(|| rawtonic_export::sidecars::with_sidecars_kept(f))
+    crate::session_bridge::with_own_recipes_kept(|| {
+        rawtonic_export::sidecars::with_own_sidecars_kept(f)
+    })
 }
 
 /// The editor state for `source`'s thumbnail: its sidecar file, or for an
@@ -4615,6 +4618,44 @@ mod tile_batch_library_tests {
             crate::session_bridge::KEPT_LIBRARY_OPENS.with(std::cell::Cell::get),
             2
         );
+    }
+
+    /// COPYTILE1: a worker in the middle of a paste's tile takes up the tile
+    /// of its undo. That one reads the recipe as it is now, from the library
+    /// and from the sidecar; the first goes on with the one it began with.
+    #[test]
+    fn a_tile_taken_up_inside_another_reads_the_recipe_as_it_is_now() {
+        let temp = tempfile::tempdir().unwrap();
+        let lib = Library::create(&temp.path().join("Job"), "Job", Mode::Session).unwrap();
+        let managed = lib.directory.join("Capture/A.ARW");
+        std::fs::write(&managed, b"raw").unwrap();
+        let asset = lib.add_asset(&managed).unwrap();
+        let loose = temp.path().join("B.ARW");
+        std::fs::write(&loose, b"raw").unwrap();
+        let sidecar = |source: &std::path::Path| {
+            std::path::PathBuf::from(format!("{}.rrdata", source.display()))
+        };
+        let write = |exposure: f64| {
+            let state = serde_json::json!({
+                "version": 1, "rating": 1, "tags": [],
+                "adjustments": { "exposure": exposure }
+            });
+            lib.save_editor_state(&asset.id, &state).unwrap();
+            std::fs::write(sidecar(&loose), state.to_string()).unwrap();
+        };
+        let exposures = || {
+            [&managed, &loose].map(|source| {
+                let tile = super::thumbnail_metadata(source, &sidecar(source)).unwrap();
+                tile.adjustments["exposure"].as_f64().unwrap()
+            })
+        };
+        write(1.5);
+        super::with_tile_job(|| {
+            assert_eq!(exposures(), [1.5, 1.5]);
+            write(0.25);
+            super::with_tile_job(|| assert_eq!(exposures(), [0.25, 0.25]));
+            assert_eq!(exposures(), [1.5, 1.5]);
+        });
     }
 }
 
