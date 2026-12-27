@@ -304,6 +304,22 @@ it('pastes onto an edit no save could write yet, and shows both', async () => {
   expect(useEditorStore.getState().adjustments).toMatchObject({ exposure: 2, contrast: 40 });
 });
 
+it('never opens a photograph selected while a paste is written with the recipe from before it', async () => {
+  const actions = await start();
+  await decoded('/c.dng');
+  let release!: () => void;
+  writeGate = new Promise((done) => (release = done));
+  act(() => actions.current.handlePasteAdjustments());
+  await open('/a.dng');
+  await decoded('/a.dng');
+  readFails = true;
+  await act(async () => release());
+  await settle();
+  expect(sidecars.get('/a.dng')?.exposure).toBe(2);
+  expect(useEditorStore.getState().selectedImage).toMatchObject({ path: '/a.dng', isReady: false });
+  expect(useProcessStore.getState().imageErrors['/a.dng']).toContain('disk gone');
+});
+
 it.each(['decode', 'proxy'] as const)(
   'never opens with the recipe from before the paste when it cannot be read again (%s)',
   async (kind) => {

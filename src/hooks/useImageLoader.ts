@@ -177,9 +177,10 @@ export function useImageLoader(cachedEditStateRef: React.RefObject<ImageCacheEnt
                 : read()
             ).catch((err) => {
               console.error('Failed to load metadata:', err);
-              // What was read or decoded before is known to be outdated: shown,
-              // the next edit would save it over the newer recipe.
-              if (again) throw err;
+              // What was read or decoded before a write it waited for is
+              // outdated: shown, the next edit would save it over that write.
+              // (An edit no save could write is newer than both: shown.)
+              if ((again || pendingSave) && unsavedAdjustments === undefined) throw err;
               return null;
             });
             return { request, lastWrite };
