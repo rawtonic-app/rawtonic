@@ -103,7 +103,8 @@ export function followPathMoves(pathMoves: PathMove[]): { openPhoto: string | nu
   });
   useProcessStore.getState().setProcess((state) => ({
     thumbnails: remapPathKeys(state.thumbnails, moves),
-    mediumThumbnails: remapPathKeys(state.mediumThumbnails, moves)
+    mediumThumbnails: remapPathKeys(state.mediumThumbnails, moves),
+    quickThumbnails: remapPathKeys(state.quickThumbnails, moves)
   }));
   // Pinned and root folders are kept in the settings.
   const { appSettings, handleSettingsChange } = useSettingsStore.getState();

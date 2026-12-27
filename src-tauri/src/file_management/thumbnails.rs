@@ -1367,6 +1367,69 @@ fn generate_thumbnail_with_source(
     )
 }
 
+/// The long side of a quick tile: what the grid's tiles are shown at.
+pub(super) const QUICK_EDGE: u32 = 480;
+
+/// A quick tile of `path_str` as its recipe is now (`quick_tiles`), as the
+/// data URL of a JPEG: from the base its exact tile is made from, which is
+/// kept for that one; of a photograph without a recipe (a paste undone) the
+/// camera's picture, as its exact tile. In the colours the Library's tiles
+/// are served in. Stored nowhere. None for one whose original or sidecar is
+/// only in the cloud, one that does not render, and unless `may_decode` one
+/// that would have to be decoded.
+pub(super) fn quick_tile(
+    path_str: &str,
+    gpu_context: &GpuContext,
+    may_decode: bool,
+    app_handle: &AppHandle,
+) -> Option<String> {
+    use base64::Engine;
+    #[cfg(feature = "performance-profiling")]
+    let started = std::time::Instant::now();
+    let jpeg = with_tile_job(|| {
+        let (source_path, sidecar_path) = parse_virtual_path(path_str);
+        if is_cloud_placeholder(&source_path) || is_cloud_placeholder(&sidecar_path) {
+            return None;
+        }
+        let metadata = thumbnail_metadata(&source_path, &sidecar_path);
+        let edge = crate::state::settings::current(app_handle)
+            .small_thumbnail_resolution
+            .unwrap_or(QUICK_EDGE)
+            .min(QUICK_EDGE);
+        develop_thumbnail_with_options(
+            path_str,
+            path_str,
+            metadata,
+            Some(gpu_context),
+            None,
+            app_handle,
+            &mut false,
+            DevelopOptions {
+                quick_edge: Some(edge),
+                never_decode: !may_decode,
+                ..DevelopOptions::default()
+            },
+        )
+        .and_then(|image| {
+            // The camera's picture comes in its own size.
+            encode_tile(&crate::image_processing::resample_display_image(
+                &image, edge, edge,
+            ))
+        })
+        .inspect_err(|e| log::info!("Quick tile of {path_str} not made: {e:#}"))
+        .ok()
+    })?;
+    let jpeg = crate::browser_colour::uncached_thumbnail(jpeg);
+    #[cfg(feature = "performance-profiling")]
+    crate::performance::record_stage(
+        "quick_tile",
+        started,
+        serde_json::json!({"path": path_str, "bytes": jpeg.len()}),
+    );
+    let jpeg = base64::engine::general_purpose::STANDARD.encode(jpeg);
+    Some(format!("data:image/jpeg;base64,{jpeg}"))
+}
+
 /// The open photograph's colour noise render input its thumbnail renders
 /// from (with the stored preview proxy, in place of the full decode), when
 /// one was built for `adjustments` (`color_noise_view::for_thumbnail`).
@@ -1581,6 +1644,14 @@ struct DevelopOptions {
     proof_warning: bool,
     allow_embedded_raw: bool,
     mosaic_denoise: Option<rawtonic_rawdecode::mosaic_denoise::MosaicDenoise>,
+    /// A quick tile (`quick_tile`): rendered with this long side from the
+    /// base of the exact one, without noise reduction.
+    quick_edge: Option<u32>,
+    /// Fail rather than decode the photograph: only from a kept base, the
+    /// stored preview or the open photograph's render input. A base made
+    /// from those is not kept: the exact tile that follows may have the full
+    /// decode, and would take the kept one for its own.
+    never_decode: bool,
 }
 
 impl Default for DevelopOptions {
@@ -1592,6 +1663,8 @@ impl Default for DevelopOptions {
             proof_warning: false,
             allow_embedded_raw: true,
             mosaic_denoise: None,
+            quick_edge: None,
+            never_decode: false,
         }
     }
 }
@@ -1656,6 +1729,8 @@ pub(crate) fn develop_scope_frame(
             proof_warning,
             allow_embedded_raw: false,
             mosaic_denoise,
+            quick_edge: None,
+            never_decode: false,
         },
     )?;
     // CPU fallback (no GPU) may return a full-size sRGB image: cap to scope
@@ -1920,6 +1995,8 @@ fn develop_thumbnail_with_options(
             } else if let Some(proxy) = &proxy {
                 raw_scale_factor = proxy.image.width() as f32 / proxy.full_width.max(1) as f32;
                 Cow::Borrowed(&proxy.image)
+            } else if options.never_decode {
+                anyhow::bail!("no base without a decode");
             } else {
                 let vec_guard;
                 let mapped = rawtonic_engine::file_io::read_file_mapped_with_metadata(&source_path)
@@ -2069,26 +2146,27 @@ fn develop_thumbnail_with_options(
             } else {
                 None
             };
-            let headroom = crate::memory_pressure::work_headroom().unwrap_or(0);
             let base_arc = Arc::new(base);
-            let mut cache = lock_recover(&thumbnails.geometry_cache);
-            let limit = crate::state::thumbnails::bases_limit(
-                crate::memory_pressure::total_memory(),
-                headroom,
-                cache.bytes(),
-            );
-            cache.insert(
-                cache_key.to_string(),
-                (
-                    base_cache_hash,
-                    Arc::clone(&base_arc),
-                    total_scale,
-                    mask_source.clone(),
-                    decoded_size,
-                ),
-                limit,
-            );
-            drop(cache);
+            if !options.never_decode {
+                let headroom = crate::memory_pressure::work_headroom().unwrap_or(0);
+                let mut cache = lock_recover(&thumbnails.geometry_cache);
+                let limit = crate::state::thumbnails::bases_limit(
+                    crate::memory_pressure::total_memory(),
+                    headroom,
+                    cache.bytes(),
+                );
+                cache.insert(
+                    cache_key.to_string(),
+                    (
+                        base_cache_hash,
+                        Arc::clone(&base_arc),
+                        total_scale,
+                        mask_source.clone(),
+                        decoded_size,
+                    ),
+                    limit,
+                );
+            }
 
             (base_arc, total_scale, mask_source, decoded_size)
         };
@@ -2103,30 +2181,66 @@ fn develop_thumbnail_with_options(
             .as_bool()
             .unwrap_or(false);
 
-        let flipped_image = apply_flip(
-            Cow::Borrowed(&*processing_base_arc),
-            flip_horizontal,
-            flip_vertical,
-        );
-        let rotated_image = apply_rotation(
-            flipped_image,
-            rotation_degrees,
-            rawtonic_engine::recipe_versions::RenderVersion::of(&meta.adjustments).keeps_negative(),
-        );
-
-        let scaled_crop_json = if let Some(c) = &crop_data {
-            serde_json::to_value(Crop {
-                x: c.x * total_scale as f64,
-                y: c.y * total_scale as f64,
-                width: c.width * total_scale as f64,
-                height: c.height * total_scale as f64,
-            })
-            .unwrap_or(serde_json::Value::Null)
+        let keeps_negative =
+            rawtonic_engine::recipe_versions::RenderVersion::of(&meta.adjustments).keeps_negative();
+        // A quick tile's picture is reduced from the frame once and kept with
+        // the base: reducing 31 at once slows the renders beside it.
+        let small_frame = options.quick_edge.map(|edge| {
+            let mut hasher = DefaultHasher::new();
+            (edge, base_cache_hash, flip_horizontal, flip_vertical).hash(&mut hasher);
+            (rotation_degrees.to_bits(), keeps_negative).hash(&mut hasher);
+            meta.adjustments[geometry::CROP.name()]
+                .to_string()
+                .hash(&mut hasher);
+            (edge, hasher.finish())
+        });
+        let kept_small = small_frame.and_then(|(_, frame)| {
+            lock_recover(&thumbnails.geometry_cache).small(cache_key, frame)
+        });
+        // The rendered pixels and their scale to the photograph.
+        let (cropped_preview, render_scale) = if let Some((_, small, scale)) = &kept_small {
+            (Cow::Borrowed(&**small), *scale)
         } else {
-            serde_json::Value::Null
-        };
+            let flipped_image = apply_flip(
+                Cow::Borrowed(&*processing_base_arc),
+                flip_horizontal,
+                flip_vertical,
+            );
+            let rotated_image = apply_rotation(flipped_image, rotation_degrees, keeps_negative);
 
-        let cropped_preview = apply_crop(rotated_image, &scaled_crop_json);
+            let scaled_crop_json = if let Some(c) = &crop_data {
+                serde_json::to_value(Crop {
+                    x: c.x * total_scale as f64,
+                    y: c.y * total_scale as f64,
+                    width: c.width * total_scale as f64,
+                    height: c.height * total_scale as f64,
+                })
+                .unwrap_or(serde_json::Value::Null)
+            } else {
+                serde_json::Value::Null
+            };
+
+            let cropped = apply_crop(rotated_image, &scaled_crop_json);
+            match small_frame {
+                Some((edge, frame)) => {
+                    let long = cropped.width().max(cropped.height());
+                    let small = Arc::new(crate::image_processing::resample_f32_image(
+                        cropped.as_ref(),
+                        edge,
+                        edge,
+                    ));
+                    let scale =
+                        total_scale * small.width().max(small.height()) as f32 / long.max(1) as f32;
+                    lock_recover(&thumbnails.geometry_cache).keep_small(
+                        cache_key,
+                        &processing_base_arc,
+                        (frame, Arc::clone(&small), scale),
+                    );
+                    (Cow::Owned(Arc::unwrap_or_clone(small)), scale)
+                }
+                None => (cropped, total_scale),
+            }
+        };
         let (preview_w, preview_h) = cropped_preview.dimensions();
         let unscaled_crop_offset = crop_data.map_or((0.0, 0.0), |c| (c.x as f32, c.y as f32));
 
@@ -2159,10 +2273,10 @@ fn develop_thumbnail_with_options(
                     def,
                     preview_w,
                     preview_h,
-                    total_scale,
+                    render_scale,
                     (
-                        unscaled_crop_offset.0 * total_scale,
-                        unscaled_crop_offset.1 * total_scale,
+                        unscaled_crop_offset.0 * render_scale,
+                        unscaled_crop_offset.1 * render_scale,
                     ),
                     &mask_geometry,
                     mask_source.as_ref(),
@@ -2189,7 +2303,14 @@ fn develop_thumbnail_with_options(
             measures.as_ref(),
             crate::photo_library::library_of_str(&source_path_str).as_deref(),
         );
-        gpu_adjustments.global.detail_scale = total_scale;
+        gpu_adjustments.global.detail_scale = render_scale;
+        if options.quick_edge.is_some() {
+            // It works in pixels of the small picture and takes real colour
+            // with it: without it the quick tile is nearer to the export
+            // (notes: benchmark-results/copytile1-2026-12-26/PART4.md).
+            gpu_adjustments.global.luma_noise_reduction = 0.0;
+            gpu_adjustments.global.color_noise_reduction = 0.0;
+        }
         if color_noise.is_some() {
             gpu_adjustments.global.color_noise_reduction = 0.0;
         }
@@ -2232,6 +2353,7 @@ fn develop_thumbnail_with_options(
         options.output_space.hash(&mut hasher);
         options.proof_space.hash(&mut hasher);
         options.proof_warning.hash(&mut hasher);
+        options.quick_edge.hash(&mut hasher);
         let unique_hash = hasher.finish();
 
         // Thumbnails follow every edit and share the editor's GPU lock. The
@@ -2253,6 +2375,9 @@ fn develop_thumbnail_with_options(
                 check,
             )
         };
+        if options.quick_edge.is_some() {
+            return render(gpu_adjustments, None).map_err(anyhow::Error::msg);
+        }
         // A save may race the asynchronous scope check. Verify these
         // pixels before the cache sees them, including a save from a proxy.
         if options.output_space.is_none()
@@ -2284,6 +2409,13 @@ fn develop_thumbnail_with_options(
         }
     }
 
+    // Nothing of this decode would be kept for the exact tile, which needs no
+    // render after it. Measured on 31 RAWs (Always Decode RAW, a paste undone):
+    // decoding here as well showed the last one up to 1 s sooner at best, and
+    // had the exact tiles 2.5 s later.
+    if options.never_decode || (options.quick_edge.is_some() && is_raw) {
+        anyhow::bail!("no camera picture without a decode");
+    }
     let mut final_image = if let Some(img) = preloaded_image {
         rawtonic_engine::image_loader::composite_patches_on_source(img, &adjustments, is_raw)?
     } else {
@@ -4306,6 +4438,16 @@ pub(crate) fn announced_medium_thumbnail(path_str: &str) -> Option<PathBuf> {
     }
     crate::storage_fs::mark_used(&path);
     Some(path)
+}
+
+/// Hands the grid the quick tile of `path` (`quick_tile`). An event of its
+/// own: nothing but the grid takes it, and neither its files nor
+/// `announced_medium_thumbnail` know of it.
+pub(super) fn emit_quick_thumbnail(app_handle: &AppHandle, path: &str, data: &str) {
+    let _ = app_handle.emit(
+        "thumbnail-quick",
+        serde_json::json!({ "path": path, "data": data }),
+    );
 }
 
 pub(crate) fn emit_thumbnail_generated(
