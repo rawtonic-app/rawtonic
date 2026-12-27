@@ -4,7 +4,7 @@
 
 ## 0.1.0-beta.7 — 2026-12-27
 
-Pasted settings show in the Library within about a second, after a slower first paste. Dragging sliders in a large window is smoother, and the sharp picture at 100 % comes back sooner on Macs with Apple silicon and more than 8 GB of memory. Exports now work on network drives from a Mac, and when the original can no longer be read, the photo is reported as failed instead of being written wrong. New RAW photos start with less noise reduction.
+Pasted settings show in the Library within about a second, after a slower first paste. Dragging sliders in a large window is smoother, and the sharp picture at 100 % comes back sooner on Macs with Apple silicon and more than 8 GB of memory. Exports now work on network drives from a Mac, and an original whose drive goes away during an export no longer leads to a wrong picture that counts as exported. New RAW photos start with less noise reduction.
 
 ### Highlights
 
@@ -19,7 +19,7 @@ Pasted settings show in the Library within about a second, after a slower first 
 - The Library shows pasted settings on many photos within about a second. After a paste onto several photos, or its undo, each photo in view first gets a quick picture without noise reduction (not when an undo brings back unedited RAW photos and Always Decode RAW is on); the exact one takes its place shortly after. On an M4 Pro, with 31 photos in view and pasted before, the last quick picture was on the screen after 0.8 to 1.0 s, with two recipes. The last exact picture was made after 4.5 to 4.8 instead of 5.4 to 5.8 s with one recipe and after 2.8 to 3.0 instead of 3.8 s with the other. With more than 8 GB of memory the app keeps the decoded photos in view ready. The exact pictures were identical byte for byte in the cases compared (31 photos with each of two recipes, without and with radial gradients). The first paste after the start still has to decode the photos: its quick pictures were complete after 3.5 to 4.8 s, its exact ones after 7.4 to 8.7 s, up to about 2 s later than before.
 - Pasting again or undoing a paste while the Library is still making the pictures of the first one no longer leaves some of them with the earlier settings.
 
-- On a Mac, a drive formatted as exFAT that filled up during an export or an import could keep a cut-off file under the final name, and Try again put the good one beside it as "_1". When such a drive fills up, a photo is now there complete or not at all, and Try again uses the planned name (for a drive that is disconnected see Known gaps). Files are no longer written twice on such drives, so exports and imports also need less free space there.
+- On a Mac, a drive formatted as exFAT that filled up during an export or an import could keep a cut-off file under the final name, and Try again put the good one beside it as "_1". When such a drive fills up, a photo is now there complete or not at all, and Try again in the export queue uses the planned name (for a drive that is disconnected see Known gaps). Files are no longer written twice on such drives, so exports and imports also need less free space there.
 - On a Mac, photos on an exFAT drive that had no XMP file yet never got one and stayed at "XMP not updated". They get it now, and photos an earlier version left that way get theirs the next time the library is opened.
 
 - Fixed export notices to count the files actually written in a partial export and identify disconnected destination drives. When a library drive fills up, Rawtonic now names the library and explains how to reopen it.
@@ -64,7 +64,7 @@ Photos you have already edited keep their look. RAW photos you have never edited
 - On Linux, after you let go of a geometry or lens slider, the photo takes about half a second to appear (measured on one RTX 3080).
 - Right after you let go of a slider, the next photo can take a moment to appear, most of all with files around 60 megapixels.
 - If the drive with your originals is disconnected at the moment Rawtonic is reading a photo from it, the app can quit. With mask export on, the finished photo can stay in the folder while its masks are reported as failed.
-- If an exFAT or network drive is disconnected, or the app quits, just as a file gets its final name, an empty file can stay behind. The photo is listed as failed with the file's path. Delete the empty file, then click Try again.
+- If an exFAT or network drive is disconnected, or the app quits, just as an export or an import gives a file its final name, an empty file can stay behind. In the export queue the photo is listed as failed with the file's path: delete the empty file, then click Try again. An import that goes on afterwards can put the photo beside the empty file, with a number added to its name.
 - On an M1 Mac, changing Exposure on dark photos could turn the preview into black blocks. We have yet to confirm the fix on an M1.
 - After raising Exposure by two stops, lowering Highlights may still leave bright areas too light. Check for small shifts in brightness across a series.
 - Check bright edges and small spots where masks overlap. With strong Highlights and Shadows adjustments, the preview can be slower when the whole photo fits on screen.
