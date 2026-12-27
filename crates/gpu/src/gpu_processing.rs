@@ -4598,6 +4598,7 @@ fn upload_pool() -> &'static rayon::ThreadPool {
         rayon::ThreadPoolBuilder::new()
             .num_threads(threads)
             .thread_name(|i| format!("gpu-upload-{i}"))
+            .start_handler(|_| mark_private_pool_thread())
             .build()
             .expect("GPU upload thread pool")
     })
@@ -4618,8 +4619,8 @@ thread_local! {
 }
 
 /// Marks the calling thread as one of a rayon pool none of whose jobs waits
-/// for the GPU processor (an export worker's own pool, which runs one photo
-/// at a time): its renders keep their parallel work in it. Call it from the
+/// for the GPU processor (the upload pool; an export worker's own pool, which
+/// runs one photo at a time): its renders keep their parallel work in it. Call it from the
 /// pool's start handler.
 pub fn mark_private_pool_thread() {
     PRIVATE_POOL.set(true);
@@ -4634,14 +4635,23 @@ fn in_shared_pool() -> bool {
 }
 
 /// Runs `work`, which holds the GPU processor lock and may use rayon (the
-/// colour noise pyramid), off the global pool for callers outside rayon:
-/// its threads may all be waiting for that lock (thumbnail batches), so its
-/// parallel work would never run. A worker of a shared pool runs it in
-/// place, as before; so does an export worker's own pool, at the export's
-/// lower priority: in the upload pool the Develop view's frames waited
-/// behind it (notes: parity-gaps/G44).
+/// colour noise pyramid, a 16-bit mask's upload), in the upload pool: the
+/// global pool's threads may all be waiting for that lock (thumbnail
+/// batches), so its parallel work would never run. A worker of a shared pool
+/// (a grid tile's) must not wait for it as rayon does, by running another
+/// job of its pool: the next tile waits for the lock this one holds. So it
+/// waits as a plain thread. An export worker's own pool runs `work` in
+/// place, at the export's lower priority: in the upload pool the Develop
+/// view's frames waited behind it (notes: parity-gaps/G44).
 fn off_global_pool<R: Send>(work: impl FnOnce() -> R + Send) -> R {
-    if rayon::current_thread_index().is_some() {
+    if in_shared_pool() {
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| upload_pool().install(work))
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        })
+    } else if rayon::current_thread_index().is_some() {
         work()
     } else {
         upload_pool().install(work)
@@ -5966,7 +5976,7 @@ fn mask_halves(mask: &MaskBitmap, range: std::ops::Range<usize>) -> Vec<u16> {
                     .map(|v| f16::from_f32(v as f32 / 65535.0).to_bits())
                     .collect()
             });
-            wide[range].par_iter().map(|v| table[*v as usize]).collect()
+            off_global_pool(|| wide[range].par_iter().map(|v| table[*v as usize]).collect())
         }
         None => {
             let table = FROM_BYTE.get_or_init(|| {
@@ -20611,5 +20621,51 @@ mod hlsl_tests {
             }
         }
         assert!(failures.is_empty(), "{failures:#?}");
+    }
+}
+
+#[cfg(test)]
+mod mask_upload_pool_tests {
+    use super::*;
+    use std::sync::{Mutex, mpsc};
+    use std::time::Duration;
+
+    const TILES: usize = 200;
+
+    /// Runs `batch` with a tile that holds the processor while its 16-bit
+    /// mask is converted. A worker that takes up the next tile meanwhile
+    /// waits for the lock it holds, or one waiting for its work holds:
+    /// `batch` never ends (a gradient pasted onto a series, COPYTILE1).
+    fn ends(batch: impl FnOnce(&rayon::ThreadPool, &(dyn Fn() + Sync)) + Send + 'static) {
+        let (done, ended) = mpsc::channel();
+        std::thread::spawn(move || {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(4)
+                .build()
+                .unwrap();
+            let mask = MaskBitmap::from_coverage(1024, 1024, &vec![0.4; 1024 * 1024]);
+            let processor = Mutex::new(());
+            batch(&pool, &|| {
+                let _held = processor.lock().unwrap();
+                assert_eq!(mask_halves(&mask, 0..1024 * 1024).len(), 1024 * 1024);
+            });
+            let _ = done.send(());
+        });
+        assert!(
+            ended.recv_timeout(Duration::from_secs(60)).is_ok(),
+            "a tile took up another one while it held the processor"
+        );
+    }
+
+    #[test]
+    fn tiles_of_a_batch_upload_their_masks() {
+        ends(|pool, tile| pool.install(|| (0..TILES).into_par_iter().for_each(|_| tile())));
+    }
+
+    #[test]
+    fn tiles_taken_up_as_they_come_upload_their_masks() {
+        ends(|pool, tile| {
+            pool.in_place_scope(|scope| (0..TILES).for_each(|_| scope.spawn(|_| tile())));
+        });
     }
 }
