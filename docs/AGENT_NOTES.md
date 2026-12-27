@@ -76,6 +76,8 @@ The tone sliders place their tables by `camera_raw_black()`, which from tone ver
 
 ## Library and metadata
 
+**A photo still loading may be written to.** A click in the Library loads the photo in the background; a paste, style or undo writes it like the others, never waits for it or skips it. `useImageLoader` publishes a recipe only when no write was submitted after it was read (`lastPhotoWrite`, `withCurrentRecipe`) and otherwise reads it again, so every recipe write must go through `submitPhotoWrite`. Tests: `src/hooks/pasteWhileLoading.test.ts`.
+
 On macOS, a library on a full volume can fail at `PRAGMA journal_mode` with `SQLITE_CANTOPEN` before SQLite can create its WAL or shared-memory file. The catalog only uses this code as evidence of a full drive during WAL setup and with zero free bytes on that volume. To reproduce, use a disposable disk image with a closed library, then fill the image before reopening it.
 
 Session root browsing and its folder count share `session_root_exclusion` in `src-tauri/src/file_management/folders.rs`. Resolve the configured and former Output paths once per scan with `Library::output_exclusion`, which shares its matching rule with `Library::in_output_folder`. If the library cannot open, browsing still works and uses the default Output exclusion.
