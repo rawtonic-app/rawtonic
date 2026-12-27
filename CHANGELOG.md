@@ -2,6 +2,53 @@
 
 ## Unreleased
 
+## 0.1.0-beta.7 — 2026-12-27
+
+Pasted settings show in the Library within about a second, after a slower first paste. Dragging sliders in a large window is smoother, and the sharp picture at 100 % comes back sooner on Macs with Apple silicon and more than 8 GB of memory. Exports now work on network drives from a Mac, and they fail with a clear message when the original cannot be read, instead of writing a wrong file. New RAW photos start with less noise reduction.
+
+### Highlights
+
+- In the Library grid you can now change the size of the thumbnails with two fingers on the trackpad, not only with the slider. The photo under the pointer stays at its height while the columns change. Ctrl or ⌘ with the mouse wheel does the same, as in the docked filmstrip.
+
+- New RAW photos now start with a lighter Luminance noise reduction (5 instead of 15) and keep a little more grain and fine detail, mostly from ISO 6400. Photos you have already edited or imported with their edits stay exactly as they are. Before and Reset show the new starting point. If you prefer the smoother one, save Luminance 15 as your Develop default.
+
+### Fixes
+
+- Dragging a slider in the fitted view of a large window follows the hand more closely. Rawtonic no longer queues pictures behind a slow one, so the newest slider value is always the next one shown. Where the graphics chip is too slow for smooth full pictures, the photo is slightly softer while you drag and sharp again right after you let go. In scripted drags on an M5 Pro (24- and 61-megapixel RAW, preview 2304 px), the first change showed after about 50 to 80 ms instead of 90 to 115 ms, with 54 to 59 pictures per second for tone and colour sliders and for noise reduction, which had 34 to 36. The Live Preview Quality setting "Full" keeps every pixel while dragging.
+
+- The Library shows pasted settings on many photos within about a second. After a paste onto several photos, or its undo, each photo in view first gets a quick picture without noise reduction; the exact one takes its place shortly after. On an M4 Pro, with 31 photos in view and pasted before, the last quick picture was on the screen after 0.8 to 1.0 s, with two recipes. The last exact picture was made after 4.5 to 4.8 instead of 5.4 to 5.8 s with one recipe and after 2.8 to 3.0 instead of 3.8 s with the other. With more than 8 GB of memory the app keeps the decoded photos in view ready. The exact pictures were identical byte for byte in the cases compared (31 photos with each of two recipes, without and with radial gradients). The first paste after the start still has to decode the photos: its quick pictures were complete after 3.5 to 4.8 s, its exact ones after 7.4 to 8.7 s, up to about 2 s later than before.
+- Pasting again or undoing a paste while the Library is still making the pictures of the first one no longer leaves some of them with the earlier settings.
+
+- On a Mac, a drive formatted as exFAT that filled up during an export or an import could keep a cut-off file under the final name, and Try again put the good one beside it as "_1". A photo is now there complete or not at all, and Try again uses the planned name. Files are no longer written twice on such drives, so exports and imports also need less free space there.
+- On a Mac, photos on an exFAT drive that had no XMP file yet never got one and stayed at "XMP not updated". They get it now, and photos an earlier version left that way get theirs the next time the library is opened.
+
+- Fixed export notices to count the files actually written in a partial export and identify disconnected destination drives. When a library drive fills up, Rawtonic now names the library and explains how to reopen it.
+
+- If the drive with the originals is disconnected during an export, photos already in progress are no longer written without their camera data or at another brightness and counted as exported. They fail with the message that the original cannot be found, no file is left behind, and Try again exports them once the drive is back. The same holds for an original that is replaced by another file during its export.
+- A photo whose saved edits are there but damaged or unreadable now fails to export with a message, instead of being exported as if it had no edits. This applies to the app and the command line.
+
+- Exporting photos with raised Shadows or lowered Highlights takes 7 to 11 % less time. In tests on an M4 Pro, 7 NEFs (TIFF) went from 8.7 to 8.1 s and 10 Sony ARWs (JPEG) from 12.7 to 11.2 s. The exported pictures do not change: 240 test files on a Mac were identical byte for byte.
+
+- Flags set while Rawtonic is still reading newly added photos were sometimes refused with "database is locked" and lost. They now wait for the other work and are saved. The same goes for text fields such as title and copyright, and for adding photos to albums, removing them, and moving or deleting albums. If the library stays busy for more than five seconds, Rawtonic still reports that the change was not saved.
+
+- "Preparing graphics for this computer" now shows only while the photo, Auto or an export really waits for the graphics driver, no longer while Rawtonic prepares something beside a picture that keeps responding.
+
+- On RAW edits with lowered Highlights or raised Shadows, Rawtonic measured the photo after each edit to keep halos and spots away, also where that measurement changed nothing in our tests. It now measures only when Highlights are lowered together with a raised Exposure or a changed white balance or camera profile. The other edits skip that wait: on one 24-megapixel RAW on an M5 Pro, the final picture came 11 instead of 55 ms after letting go of Highlights and 12 instead of 89 ms after Shadows.
+
+- On Linux, and on macOS and Windows with Direct WGPU Render off, a new RAW edit no longer has to measure the photo's tones before its preview is rendered after you let go of a tone, geometry or lens slider. The preview first keeps the tones of the drag, and the measurement follows in the background.
+- The first time you lower Highlights or raise Shadows on a photo, the preview is rendered before that measurement too. The first typed value of Whites or Blacks still waits for it.
+- With the Crop panel open on Linux, or with Direct WGPU Render off, geometry and lens sliders no longer measure the photo's tones again on every step of a drag.
+
+- In the naming field for import, export and renaming, separators no longer take a line of their own. In the import window a date, a separator and the photo name now fit on one line, unless you make the window very narrow. The start and number of digits of the counter show only when the name holds a counter.
+- Show in Finder (Explorer on Windows, the file manager on Linux) is now also in the menu you get by right-clicking the photo in Develop.
+
+- On a Mac, photos can now be exported to a network drive (NAS). Until now every export there failed with "Operation not supported", XMP files beside photos on a network drive stayed at "XMP not updated", and a network drive could not hold the backup copy of an import.
+
+- At 100 %, the sharp picture comes back sooner after you let go of a slider. In scripted drags of Exposure, Highlights, Clarity and Luminance noise reduction on one 24-megapixel RAW in a large window on a Mac mini M4 Pro with 24 GB, it took about 0.2 instead of 0.7 seconds. The area just outside the window, which keeps a short pan sharp, follows about half a second later. Until then a pan can show a strip at the edge in the brightness from before the edit. This applies to Apple silicon Macs and computers with integrated graphics and more than 8 GB of memory, and was measured on that Mac only. The preview keeps more in graphics memory at 100 %: up to 0.9 GB with 24 GB of memory. The photos look the same.
+
+- Coming back in Develop to a large RAW left right after an edit reuses its tone measurement when Rawtonic has finished it in the background meanwhile, instead of always measuring again. Before that, the switch still waits for it once. While the grid tile of the photo edited before is measured, the next photo can take its turn between the steps.
+- Moving another slider while the grid tile of the last edit is still being drawn no longer waits for that tile's measurements. Measured on a Mac at Fit for Shadows to Contrast and Rotation to Offset X: at most 7 ms slower than in beta.4, before up to 87 ms.
+
 ## 0.1.0-beta.6 — 2026-12-23
 
 Raising Shadows works again on Windows PCs with AMD graphics that use Vulkan. In beta.5 it could stop the preview and every export with a "too complex" message. Sliders, letting go of a slider, starting the next one and switching photos are also quicker than in beta.5 in most of the cases we measured on a Mac.
