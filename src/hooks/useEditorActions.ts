@@ -2053,9 +2053,10 @@ export function useEditorActions() {
       if (others.length === 0) return Promise.resolve([] as string[]);
       const openOrder = open && currentEditOrder() !== orderBefore ? currentEditOrder() : undefined;
       // The open photograph's own part, so the step can also take it back
-      // once another photograph is open.
+      // once another photograph is open. (Not one shown without its saved
+      // edits: its save is refused, and this would replace them.)
       const openChange =
-        open && openOrder !== undefined && pastedOntoOpen
+        open && openOrder !== undefined && pastedOntoOpen && !unreadableEdits(open.path)
           ? { path: open.path, before: openBefore, after: useEditorStore.getState().adjustments }
           : undefined;
       // A photograph opened meanwhile reads its recipe after this write.

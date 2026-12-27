@@ -406,7 +406,9 @@ it('never saves over edits that could not be read, and shows them once they can'
   // Shown without its edits, and said so.
   expect(useEditorStore.getState().selectedImage?.isReady).toBe(true);
   expect(toast.error).toHaveBeenCalledExactlyOnceWith(message, { paths: [path] });
-  await act(async () => useEditorStore.setState({ finalPreview: { url: 'blob:shown', lossless: false, fullZoom: false } }));
+  await act(async () =>
+    useEditorStore.setState({ finalPreview: { url: 'blob:shown', lossless: false, fullZoom: false } })
+  );
   expect(cached.current).toBeNull();
   // An edit is refused and not kept for a later try.
   debouncedSave(path, { ...INITIAL_ADJUSTMENTS, exposure: 2 });
@@ -417,12 +419,16 @@ it('never saves over edits that could not be read, and shows them once they can'
   expect(failure?.paths).toContain(path);
   expect(failure?.detail).toContain(message);
   expect(waitForPendingMetadataSave(path)).toBeUndefined();
-  // Opened again once the drive answers: its edits, which can be edited.
+  // Opened again once the drive answers: its edits, which can be edited. The
+  // refused edit is no step Undo could go back to.
+  await act(async () => useEditorStore.getState().pushHistory({ ...INITIAL_ADJUSTMENTS, exposure: 2 }));
   view.unmount();
+  useEditorStore.setState({ selectedImage: null });
   view = open();
   await resolve(Invokes.LoadMetadata, path, { adjustments: { ...INITIAL_ADJUSTMENTS, exposure: 1.5 } });
   await resolve(Invokes.LoadImage, path, nativeResult);
   expect(useEditorStore.getState().adjustments.exposure).toBe(1.5);
+  expect(useEditorStore.getState().history).toHaveLength(1);
   debouncedSave(path, { ...INITIAL_ADJUSTMENTS, exposure: 1.75 });
   debouncedSave.flush();
   await act(async () => {});

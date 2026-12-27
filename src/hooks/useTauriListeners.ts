@@ -17,6 +17,7 @@ import { offerInterruptedEditWith } from '../components/studio/OpenWithMenus';
 import { debouncedSetHistory, useEditorStore } from '../store/useEditorStore';
 import { useScopeReferenceStore, type ScopeReferenceStatus } from '../utils/scopeReference';
 import { useUIStore } from '../store/useUIStore';
+import { unreadableEdits } from '../utils/unreadableEdits';
 import { useActivityStore } from '../store/useActivityStore';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { useMultiViewStore } from '../store/useMultiViewStore';
@@ -619,6 +620,8 @@ export function useTauriListeners({
           debouncedSave.flush();
           setEditor({ selectedImage: { ...selectedImage, isDecoded: false, isReady: false } });
           const shownPath = selectedImage.path;
+          // (Not one made without its saved edits: photoHistory.ts, `keep`.)
+          if (unreadableEdits(shownPath)) return;
           const stop = useEditorStore.subscribe((state) => {
             if (state.selectedImage?.path !== shownPath) return stop();
             if (!state.selectedImage.isReady) return;

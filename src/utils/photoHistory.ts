@@ -3,6 +3,7 @@ import { sameAdjustmentValue } from './adjustments';
 import { useEditorStore } from '../store/useEditorStore';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { historyOrders, nextUndoOrder, setHistoryOrders } from './undoOrder';
+import { unreadableEdits } from './unreadableEdits';
 
 // Each photograph keeps its History while another one is open, as
 // Lightroom's per-photo Develop history (ui-review-2026-10-28 C02).
@@ -132,6 +133,9 @@ export function travelKeptHistory(path: string, order: number, direction: 'undo'
 }
 
 function keep(path: string, history: Adjustments[], index: number) {
+  // Made without its saved edits and never saved: once those are read again,
+  // an Undo to one of these steps would replace them.
+  if (unreadableEdits(path)) return;
   kept.delete(path);
   kept.set(path, { history, index, orders: historyOrders(history), written: new Set(writtenSteps(path)) });
   while (kept.size > KEPT_PHOTOS) kept.delete(kept.keys().next().value!);

@@ -20,11 +20,12 @@ export const unreadableEdits = (path: string): string | undefined => unreadable.
 export const editsReadable = (path: string): void => void unreadable.delete(path);
 
 /** Reads the saved edits of `path` for the editor to show. A failure is told
- * once and remembered until they are read. */
-export async function readSavedEdits(path: string): Promise<ImageMetadata> {
+ * once and remembered until the photograph is opened again with its edits
+ * (`opening`): until then its History holds steps made without them. */
+export async function readSavedEdits(path: string, opening = false): Promise<ImageMetadata> {
   try {
     const metadata = await invoke<ImageMetadata>(Invokes.LoadMetadata, { path });
-    editsReadable(path);
+    if (opening) editsReadable(path);
     return metadata;
   } catch (error) {
     const known = unreadable.has(path);

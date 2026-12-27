@@ -160,7 +160,7 @@ export function useImageLoader(cachedEditStateRef: React.RefObject<ImageCacheEnt
           useEditorStore.getState().patchesSentToBackend.clear();
           // Native load_image already clears source-dependent caches. Metadata
           // loading does not depend on decoding, so do both in the same round.
-          const readMetadata = () => readSavedEdits(selectedImage.path);
+          const readMetadata = () => readSavedEdits(selectedImage.path, true);
           const pendingSave = waitForPendingMetadataSave(selectedImage.path);
           // (null: a failed restore of its never-edited recipe.)
           let unsavedAdjustments: Adjustments | null | undefined;
