@@ -345,11 +345,19 @@ fn shadows_level_v28_source() -> Result<String, String> {
             ),
             concat!(
                 "    let moved = offsets(fine_level);\n",
-                "    let lowering = smoothstep(0.3, 0.5, share_below(fine_level + MARGIN));\n",
+                "    // Each share only where it changes the level; the sums stay written as\n",
+                "    // they were, or Vulkan rounds them differently (EXPTONE1).\n",
+                "    var lowering = 0.0;\n",
+                "    if (moved < 0.0) {\n",
+                "        lowering = smoothstep(0.3, 0.5, share_below(fine_level + MARGIN));\n",
+                "    }\n",
                 "    let from_fine = fine_level + max(moved, 0.0) + lowering * min(moved, 0.0);\n",
                 "    let first = own_level + offsets(own_level);\n",
                 "    let from_own = first + offsets(first);\n",
-                "    let majority = smoothstep(MAJORITY_FROM, MAJORITY_TO, share_below(from_own + MARGIN));\n",
+                "    var majority = 0.0;\n",
+                "    if (from_own < from_fine) {\n",
+                "        majority = smoothstep(MAJORITY_FROM, MAJORITY_TO, share_below(from_own + MARGIN));\n",
+                "    }\n",
                 "    let level = from_fine - majority * max(from_fine - from_own, 0.0);\n",
             ),
         ),
@@ -397,6 +405,14 @@ fn histogram_levels_source() -> Result<String, String> {
     Ok(source)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests: the tile overlap the raised Shadows' level skips in processors
+    /// whose passes are made on this thread (0: it is computed everywhere).
+    pub(super) static FORCED_SKIPPED_OVERLAP: std::cell::Cell<Option<i32>> =
+        const { std::cell::Cell::new(None) };
+}
+
 impl ShadowsPass {
     fn new(device: &wgpu::Device, reduce_bgl: &wgpu::BindGroupLayout) -> Result<Self, String> {
         let module = create_shader(
@@ -404,11 +420,17 @@ impl ShadowsPass {
             "Shadows Level Shader",
             include_str!("shaders/shadows_level.wgsl"),
         )?;
-        let module_v28 = create_shader(
-            device,
-            "Shadows Level V28 Shader",
-            &shadows_level_v28_source()?,
-        )?;
+        let v28_source = shadows_level_v28_source()?;
+        #[cfg(test)]
+        let v28_source = match FORCED_SKIPPED_OVERLAP.with(std::cell::Cell::get) {
+            Some(overlap) => {
+                let line = "const TILE_OVERLAP: i32 = 128;";
+                assert_eq!(v28_source.matches(line).count(), 1);
+                v28_source.replacen(line, &format!("const TILE_OVERLAP: i32 = {overlap};"), 1)
+            }
+            None => v28_source,
+        };
+        let module_v28 = create_shader(device, "Shadows Level V28 Shader", &v28_source)?;
         let reduce_module = create_shader(
             device,
             "Shadows Levels Histogram Shader",
@@ -1244,9 +1266,7 @@ mod tests {
         assert!(form.contains("const MAJORITY_FROM: f32 = 0.21;"));
         assert!(form.contains("const MAJORITY_TO: f32 = 0.35;"));
         assert!(form.contains("share_below(from_own + MARGIN)"));
-        assert!(
-            form.contains("let level = from_fine - majority * max(from_fine - from_own, 0.0);")
-        );
+        assert!(form.contains("level = from_fine - majority * max(from_fine - from_own, 0.0);"));
         assert!(!form.contains("let strong ="));
     }
 

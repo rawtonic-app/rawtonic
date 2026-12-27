@@ -311,11 +311,14 @@ pub(super) fn terms_block_shift(width: u32, height: u32, adjustments: &AllAdjust
                 || m.halation_amount != 0.0
         });
     if width.min(height) >= 1080 && !local_inputs {
-        2
+        MAX_BLOCK_SHIFT
     } else {
         1
     }
 }
+
+/// The largest shift `terms_block_shift` and `grain_block_shift` give.
+pub(super) const MAX_BLOCK_SHIFT: u32 = 2;
 
 /// The size of the film grain blocks of a drag of another control than a
 /// grain control (`DragEffects::half_grain`), as a shift: 4 x 4 pixels (2)
@@ -334,7 +337,11 @@ pub(super) fn grain_block_shift(width: u32, height: u32) -> u32 {
     if let Some(shift) = FORCED_GRAIN_SHIFT.with(std::cell::Cell::get) {
         return shift;
     }
-    if width.min(height) < 1080 { 2 } else { 1 }
+    if width.min(height) < 1080 {
+        MAX_BLOCK_SHIFT
+    } else {
+        1
+    }
 }
 
 /// A drag's pass over blocks (G76/GRN3, GRN4): the tile-local `regions`

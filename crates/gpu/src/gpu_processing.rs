@@ -13770,6 +13770,22 @@ impl GpuProcessor {
         cached: Option<&mut crate::tone_proxy::ToneProxyCache>,
         for_export: bool,
     ) -> Result<crate::image_processing::ToneProxyMeasures, String> {
+        Ok(self
+            .probe_tone_proxy_from_view(input_view, width, height, adjustments, cached, for_export)?
+            .measures())
+    }
+
+    /// The GPU part of [`Self::measure_tone_proxy_from_view`], without the
+    /// CPU guard search.
+    fn probe_tone_proxy_from_view(
+        &self,
+        input_view: &wgpu::TextureView,
+        width: u32,
+        height: u32,
+        adjustments: &crate::image_processing::PreparedAdjustments,
+        cached: Option<&mut crate::tone_proxy::ToneProxyCache>,
+        for_export: bool,
+    ) -> Result<ToneProxyProbes, String> {
         let u = &adjustments.uniforms;
         let (mut own_tone, mut own_guard) = (None, None);
         let (tone_slot, guard_slot) = match cached {
@@ -13798,7 +13814,27 @@ impl GpuProcessor {
         } else {
             None
         };
-        self.measure_tone_proxy_on_views(adjustments, tone, guard, for_export)
+        self.probe_tone_proxy_on_views(adjustments, tone, guard, for_export, &|| true)
+    }
+
+    /// The key `adjustments`' tone proxy measures are cached under
+    /// (`ToneProxyCache`). `for_export`: `probe_variant`.
+    fn tone_proxy_key(
+        &self,
+        adjustments: &crate::image_processing::PreparedAdjustments,
+        for_export: bool,
+    ) -> u64 {
+        let key = crate::tone_proxy::measures_key(adjustments);
+        if !for_export || !self.display_shader.probe_output() {
+            return key;
+        }
+        // Two recipes of one photo can share the measures' inputs but
+        // not the display variant that measures them: each export takes
+        // its own, as when it renders alone.
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (key, export_display_features(adjustments)).hash(&mut hasher);
+        hasher.finish()
     }
 
     /// Sets the tone proxy measures of `adjustments` (tone version 29's
@@ -13814,16 +13850,7 @@ impl GpuProcessor {
         if !crate::tone_proxy::needs_proxy(&adjustments.uniforms) {
             return Ok(());
         }
-        let mut key = crate::tone_proxy::measures_key(adjustments);
-        if for_export && self.display_shader.probe_output() {
-            // Two recipes of one photo can share the measures' inputs but
-            // not the display variant that measures them: each export takes
-            // its own, as when it renders alone.
-            use std::hash::{Hash, Hasher};
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            (key, export_display_features(adjustments)).hash(&mut hasher);
-            key = hasher.finish();
-        }
+        let key = self.tone_proxy_key(adjustments, for_export);
         let proxy_cache = cache.tone_proxy.get_or_insert_default();
         let measures = match proxy_cache.get(key) {
             Some(measures) => measures,
@@ -17977,6 +18004,65 @@ fn measure_tone_proxy_in_turns(
     Ok(probes.measures())
 }
 
+/// Sets the tone proxy measures of an export render of `kept` before the
+/// render takes the GPU processor, where they need the guard search: the
+/// probes in a turn of their own, the search (CPU, 30 to 50 ms) with the
+/// processor free for the other photos of the export and the Develop view
+/// (notes: benchmark-results/exptone1-2026-12-26). The same probe renders
+/// on the same upload as `ensure_tone_proxy_cached`, so the same numbers.
+fn measure_tone_proxy_ahead(
+    context: &GpuContext,
+    processor_slot: &GpuProcessorSlot,
+    kept: &KeptUpload,
+    adjustments: &mut crate::image_processing::PreparedAdjustments,
+    caller_id: &str,
+) -> Result<(), String> {
+    if !adjustments.uniforms.needs_highlights_shadows_guard() {
+        return Ok(());
+    }
+    let lock_cache = || kept.cache.lock().unwrap_or_else(|e| e.into_inner());
+    let missing = "Missing source image for GPU upload.";
+    // The measures if a render of the same recipe left them, else its probes.
+    let turn = || {
+        let processor_lock = lock_processor(
+            context,
+            processor_slot,
+            kept.width,
+            kept.height,
+            foreground_turn(caller_id, false),
+        )?;
+        let processor = &processor_lock.as_ref().unwrap().processor;
+        let mut cache_lock = lock_cache();
+        let cache = cache_lock.as_mut().ok_or(missing)?;
+        let key = processor.tone_proxy_key(adjustments, true);
+        let proxy_cache = cache.tone_proxy.get_or_insert_default();
+        if let Some(measures) = proxy_cache.get(key) {
+            return Ok((key, Ok(measures)));
+        }
+        let probes = processor.probe_tone_proxy_from_view(
+            &cache.texture_view,
+            cache.width,
+            cache.height,
+            adjustments,
+            Some(&mut **proxy_cache),
+            true,
+        )?;
+        Ok((key, Err(probes)))
+    };
+    let (key, measured) = processor_slot.scoped(|| {
+        gpu_scoped(&context.device, turn).and_then(|probed: Result<_, String>| probed)
+    })?;
+    let measures = measured.unwrap_or_else(ToneProxyProbes::measures);
+    if let Some(cache) = lock_cache().as_mut() {
+        cache
+            .tone_proxy
+            .get_or_insert_default()
+            .insert(key, measures);
+    }
+    adjustments.uniforms.set_tone_proxy(measures);
+    Ok(())
+}
+
 /// The grid tiles' and Develop placeholders' renders.
 pub const THUMBNAIL_CALLER: &str = "generate_thumbnail_data";
 
@@ -18219,6 +18305,17 @@ fn render_for_caller(
             )?;
             request.adjustments.uniforms.set_tone_proxy(measures);
         }
+        if let RenderSource::Kept(kept) = &source
+            && readback_shader == ReadbackShader::Export
+        {
+            measure_tone_proxy_ahead(
+                context,
+                processor_slot,
+                kept,
+                &mut request.adjustments,
+                caller_id,
+            )?;
+        }
     }
     let render = || {
         render_dynamic_image(
@@ -18326,32 +18423,43 @@ pub fn stream_export_image(
     processor_slot: &GpuProcessorSlot,
     image_cache: &Mutex<Option<GpuImageCache>>,
     source: RenderSource,
-    request: RenderRequest,
+    mut request: RenderRequest,
     caller_id: &str,
     output_precision: RenderOutputPrecision,
     stream: RowStream<'_>,
 ) -> Result<(), String> {
-    let render = || {
-        gpu_scoped(&context.device, || {
-            render_dynamic_image(
+    compile_waits::asked_for(true, || {
+        if let RenderSource::Kept(kept) = &source {
+            measure_tone_proxy_ahead(
                 context,
                 processor_slot,
-                image_cache,
-                source,
-                request,
+                kept,
+                &mut request.adjustments,
                 caller_id,
-                output_precision,
-                false,
-                None,
-                None,
-                ReadbackShader::Export,
-                Some(stream),
-            )
-        })
-        .and_then(|image| image)
-        .map(|_| ())
-    };
-    compile_waits::asked_for(true, || processor_slot.scoped(render))
+            )?;
+        }
+        let render = || {
+            gpu_scoped(&context.device, || {
+                render_dynamic_image(
+                    context,
+                    processor_slot,
+                    image_cache,
+                    source,
+                    request,
+                    caller_id,
+                    output_precision,
+                    false,
+                    None,
+                    None,
+                    ReadbackShader::Export,
+                    Some(stream),
+                )
+            })
+            .and_then(|image| image)
+            .map(|_| ())
+        };
+        processor_slot.scoped(render)
+    })
 }
 
 /// Renders the analytics of a whole frame for the scopes from `proxy`, a
@@ -18455,26 +18563,35 @@ pub fn process_and_get_dynamic_images(
     context: &GpuContext,
     processor_slot: &GpuProcessorSlot,
     kept: &KeptUpload,
-    request: RenderRequest,
+    mut request: RenderRequest,
     caller_id: &str,
     outputs: &[RenderOutput],
     streams: &mut [Option<RowStream<'_>>],
 ) -> Result<Vec<DynamicImage>, String> {
-    let render = || {
-        gpu_scoped(&context.device, || {
-            render_outputs(
-                context,
-                processor_slot,
-                kept,
-                request,
-                caller_id,
-                outputs,
-                streams,
-            )
-        })
-        .and_then(|images| images)
-    };
-    compile_waits::asked_for(true, || processor_slot.scoped(render))
+    compile_waits::asked_for(true, || {
+        measure_tone_proxy_ahead(
+            context,
+            processor_slot,
+            kept,
+            &mut request.adjustments,
+            caller_id,
+        )?;
+        let render = || {
+            gpu_scoped(&context.device, || {
+                render_outputs(
+                    context,
+                    processor_slot,
+                    kept,
+                    request,
+                    caller_id,
+                    outputs,
+                    streams,
+                )
+            })
+            .and_then(|images| images)
+        };
+        processor_slot.scoped(render)
+    })
 }
 
 fn render_outputs(
