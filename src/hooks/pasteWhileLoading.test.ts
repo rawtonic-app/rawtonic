@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// Pasting (settings, a style, a preset) while the photograph selected last
-// still loads in the background: it reaches every photograph, that one too
+// Pasting (settings, a style, a preset) while one of the selected photographs
+// still loads in the background: it reaches every one of them, that one too
 // (PASTEDROP1). The real loader and the real write queues run against a small
 // backend that keeps the sidecars; only the decode is held by the tests.
 import '../i18n';
@@ -115,7 +115,7 @@ const decoded = async (path: string) => {
 const copied = (exposure: number) =>
   useEditorStore.setState({ copiedAdjustments: { exposure } as Adjustments, copiedFrom: '/source.dng' });
 
-/** The Library with the three selected and the last one loading, its recipe
+/** The Library with the three selected and one of them loading, its recipe
  * read already. */
 const start = async () => {
   const hook = renderHook(() => {

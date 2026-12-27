@@ -1,3 +1,3 @@
 ### Fixes
 
-- Pasting settings, a style or a preset onto a selection right after clicking a photo reaches every selected photo. While the photo clicked last was still loading, nothing was written to any of them, without a message.
+- Pasting settings, a style or a preset onto a selection right after selecting it reaches every photo. While one of the selected photos was still loading in the background, nothing was written to any of them, without a message.
