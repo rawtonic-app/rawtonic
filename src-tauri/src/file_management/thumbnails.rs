@@ -1368,16 +1368,18 @@ fn generate_thumbnail_with_source(
 }
 
 /// The long side of a quick tile: what the grid's tiles are shown at.
-const QUICK_EDGE: u32 = 480;
+pub(super) const QUICK_EDGE: u32 = 480;
 
 /// A quick tile of `path_str` as its recipe is now (`quick_tiles`), as the
 /// data URL of a JPEG: from the base its exact tile is made from, which is
 /// kept for that one. Stored nowhere. None for a photograph without a
 /// recipe (its tile is the camera's picture), one whose original or sidecar
-/// is only in the cloud, and one that does not render.
+/// is only in the cloud, one that does not render, and unless `may_decode`
+/// one that would have to be decoded.
 pub(super) fn quick_tile(
     path_str: &str,
     gpu_context: &GpuContext,
+    may_decode: bool,
     app_handle: &AppHandle,
 ) -> Option<String> {
     use base64::Engine;
@@ -1403,11 +1405,12 @@ pub(super) fn quick_tile(
             &mut false,
             DevelopOptions {
                 quick_edge: Some(small.min(QUICK_EDGE)),
+                never_decode: !may_decode,
                 ..DevelopOptions::default()
             },
         )
         .and_then(|image| encode_tile(&image))
-        .inspect_err(|e| log::warn!("Quick tile of {path_str} not made: {e:#}"))
+        .inspect_err(|e| log::info!("Quick tile of {path_str} not made: {e:#}"))
         .ok()
     })?;
     #[cfg(feature = "performance-profiling")]
@@ -1637,6 +1640,9 @@ struct DevelopOptions {
     /// A quick tile (`quick_tile`): rendered with this long side from the
     /// base of the exact one, without noise reduction.
     quick_edge: Option<u32>,
+    /// Fail rather than decode the photograph: only from a kept base, the
+    /// stored preview or the open photograph's render input.
+    never_decode: bool,
 }
 
 impl Default for DevelopOptions {
@@ -1649,6 +1655,7 @@ impl Default for DevelopOptions {
             allow_embedded_raw: true,
             mosaic_denoise: None,
             quick_edge: None,
+            never_decode: false,
         }
     }
 }
@@ -1714,6 +1721,7 @@ pub(crate) fn develop_scope_frame(
             allow_embedded_raw: false,
             mosaic_denoise,
             quick_edge: None,
+            never_decode: false,
         },
     )?;
     // CPU fallback (no GPU) may return a full-size sRGB image: cap to scope
@@ -1978,6 +1986,8 @@ fn develop_thumbnail_with_options(
             } else if let Some(proxy) = &proxy {
                 raw_scale_factor = proxy.image.width() as f32 / proxy.full_width.max(1) as f32;
                 Cow::Borrowed(&proxy.image)
+            } else if options.never_decode {
+                anyhow::bail!("no base without a decode");
             } else {
                 let vec_guard;
                 let mapped = rawtonic_engine::file_io::read_file_mapped_with_metadata(&source_path)
@@ -2161,44 +2171,66 @@ fn develop_thumbnail_with_options(
             .as_bool()
             .unwrap_or(false);
 
-        let flipped_image = apply_flip(
-            Cow::Borrowed(&*processing_base_arc),
-            flip_horizontal,
-            flip_vertical,
-        );
-        let rotated_image = apply_rotation(
-            flipped_image,
-            rotation_degrees,
-            rawtonic_engine::recipe_versions::RenderVersion::of(&meta.adjustments).keeps_negative(),
-        );
-
-        let scaled_crop_json = if let Some(c) = &crop_data {
-            serde_json::to_value(Crop {
-                x: c.x * total_scale as f64,
-                y: c.y * total_scale as f64,
-                width: c.width * total_scale as f64,
-                height: c.height * total_scale as f64,
-            })
-            .unwrap_or(serde_json::Value::Null)
+        let keeps_negative =
+            rawtonic_engine::recipe_versions::RenderVersion::of(&meta.adjustments).keeps_negative();
+        // A quick tile's picture is reduced from the frame once and kept with
+        // the base: reducing 31 at once slows the renders beside it.
+        let small_frame = options.quick_edge.map(|edge| {
+            let mut hasher = DefaultHasher::new();
+            (edge, base_cache_hash, flip_horizontal, flip_vertical).hash(&mut hasher);
+            (rotation_degrees.to_bits(), keeps_negative).hash(&mut hasher);
+            meta.adjustments[geometry::CROP.name()]
+                .to_string()
+                .hash(&mut hasher);
+            (edge, hasher.finish())
+        });
+        let kept_small = small_frame.and_then(|(_, frame)| {
+            lock_recover(&thumbnails.geometry_cache).small(cache_key, frame)
+        });
+        // The rendered pixels and their scale to the photograph.
+        let (cropped_preview, render_scale) = if let Some((_, small, scale)) = &kept_small {
+            (Cow::Borrowed(&**small), *scale)
         } else {
-            serde_json::Value::Null
-        };
+            let flipped_image = apply_flip(
+                Cow::Borrowed(&*processing_base_arc),
+                flip_horizontal,
+                flip_vertical,
+            );
+            let rotated_image = apply_rotation(flipped_image, rotation_degrees, keeps_negative);
 
-        let mut cropped_preview = apply_crop(rotated_image, &scaled_crop_json);
-        // The rendered pixels' scale to the photograph.
-        let mut render_scale = total_scale;
-        if let Some(edge) = options.quick_edge {
-            let long = cropped_preview.width().max(cropped_preview.height());
-            if long > edge {
-                let small = crate::image_processing::resample_f32_image(
-                    cropped_preview.as_ref(),
-                    edge,
-                    edge,
-                );
-                render_scale *= small.width().max(small.height()) as f32 / long as f32;
-                cropped_preview = Cow::Owned(small);
+            let scaled_crop_json = if let Some(c) = &crop_data {
+                serde_json::to_value(Crop {
+                    x: c.x * total_scale as f64,
+                    y: c.y * total_scale as f64,
+                    width: c.width * total_scale as f64,
+                    height: c.height * total_scale as f64,
+                })
+                .unwrap_or(serde_json::Value::Null)
+            } else {
+                serde_json::Value::Null
+            };
+
+            let cropped = apply_crop(rotated_image, &scaled_crop_json);
+            match small_frame {
+                Some((edge, frame)) => {
+                    let long = cropped.width().max(cropped.height());
+                    let small = Arc::new(crate::image_processing::resample_f32_image(
+                        cropped.as_ref(),
+                        edge,
+                        edge,
+                    ));
+                    let scale =
+                        total_scale * small.width().max(small.height()) as f32 / long.max(1) as f32;
+                    lock_recover(&thumbnails.geometry_cache).keep_small(
+                        cache_key,
+                        &processing_base_arc,
+                        (frame, Arc::clone(&small), scale),
+                    );
+                    (Cow::Owned(Arc::unwrap_or_clone(small)), scale)
+                }
+                None => (cropped, total_scale),
             }
-        }
+        };
         let (preview_w, preview_h) = cropped_preview.dimensions();
         let unscaled_crop_offset = crop_data.map_or((0.0, 0.0), |c| (c.x as f32, c.y as f32));
 

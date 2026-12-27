@@ -125,16 +125,17 @@ pub type ThumbnailGeometryEntry = (
 /// of a neighbour's settings, and a machine with 8 GB keeps no more.
 const BASES_ALWAYS: usize = 8;
 
-/// The most bases beyond those take together: about 40 of 1280 x 853 pixels
-/// (13 MB each), more than a grid shows of the default tile size.
-const BASES_LIMIT: u64 = 512 << 20;
+/// The most bases beyond those take together: about 38 of 1280 x 853 pixels
+/// with their small pictures (13 and 2 MB each), more than a grid shows of
+/// the default tile size.
+const BASES_LIMIT: u64 = 576 << 20;
 
 /// What the bases of thumbnails may take beyond the first eight, on a
 /// machine with `total` bytes of memory whose app may still grow by
 /// `headroom` for work that can be made again
 /// (`memory_pressure::work_headroom`) and holds `kept` bytes of bases now:
-/// nothing with 8 GB, a 16th of what a machine has beyond that, 512 MiB
-/// from 16 GB on.
+/// nothing with 8 GB, a 16th of what a machine has beyond that, at most
+/// 576 MiB.
 pub fn bases_limit(total: u64, headroom: u64, kept: u64) -> u64 {
     (total.saturating_sub(8 << 30) / 16)
         .min(BASES_LIMIT)
@@ -142,10 +143,23 @@ pub fn bases_limit(total: u64, headroom: u64, kept: u64) -> u64 {
 }
 
 /// How many bases of `edge` pixels on their long side can be kept at once
-/// (`limit`: `bases_limit`), taking them as 4:3.
-pub fn bases_kept(edge: u32, limit: u64) -> usize {
-    let base = u64::from(edge) * u64::from(edge) * 3 / 4 * 12;
-    BASES_ALWAYS.max((limit / base.max(1)) as usize)
+/// (`limit`: `bases_limit`), each with its small picture of `small` pixels
+/// (`ThumbnailBases::keep_small`), taking them as 4:3.
+pub fn bases_kept(edge: u32, small: u32, limit: u64) -> usize {
+    let bytes = |edge: u32| u64::from(edge) * u64::from(edge) * 3 / 4 * 12;
+    BASES_ALWAYS.max((limit / (bytes(edge) + bytes(small)).max(1)) as usize)
+}
+
+/// The picture a quick tile renders from: the hash of the frame it was cut
+/// to, the reduced image and its scale to the photograph.
+pub type SmallPicture = (u64, Arc<DynamicImage>, f32);
+
+struct KeptBase {
+    /// The count of its last use.
+    used: u64,
+    entry: ThumbnailGeometryEntry,
+    /// Made from `entry`, and gone with it.
+    small: Option<SmallPicture>,
 }
 
 /// Thumbnail bases by photo path, the least recently used leaving first. A
@@ -154,7 +168,7 @@ pub fn bases_kept(edge: u32, limit: u64) -> usize {
 /// benchmark-results/copytile1-2026-12-26).
 #[derive(Default)]
 pub struct ThumbnailBases {
-    entries: HashMap<String, (u64, ThumbnailGeometryEntry)>,
+    entries: HashMap<String, KeptBase>,
     /// Counts the uses.
     uses: u64,
 }
@@ -167,24 +181,45 @@ impl ThumbnailBases {
         usable: impl FnOnce(&ThumbnailGeometryEntry) -> bool,
     ) -> Option<&ThumbnailGeometryEntry> {
         self.uses += 1;
-        let (used, entry) = self.entries.get_mut(path)?;
-        if !usable(entry) {
+        let kept = self.entries.get_mut(path)?;
+        if !usable(&kept.entry) {
             return None;
         }
-        *used = self.uses;
-        Some(entry)
+        kept.used = self.uses;
+        Some(&kept.entry)
+    }
+
+    /// The small picture kept with the base of `path` for the frame `frame`.
+    pub fn small(&self, path: &str, frame: u64) -> Option<SmallPicture> {
+        let small = self.entries.get(path)?.small.as_ref()?;
+        (small.0 == frame).then(|| small.clone())
+    }
+
+    /// Keeps `small`, made from `base`, with it: the next quick tile does not
+    /// reduce the base again. Not when another base took its place meanwhile.
+    pub fn keep_small(&mut self, path: &str, base: &Arc<DynamicImage>, small: SmallPicture) {
+        if let Some(kept) = self.entries.get_mut(path)
+            && Arc::ptr_eq(&kept.entry.1, base)
+        {
+            kept.small = Some(small);
+        }
     }
 
     /// Keeps `entry` as the base of `path`, and of the others those that
     /// fit `limit` bytes with it (`bases_limit`), eight at least.
     pub fn insert(&mut self, path: String, entry: ThumbnailGeometryEntry, limit: u64) {
         self.uses += 1;
-        self.entries.insert(path, (self.uses, entry));
+        let kept = KeptBase {
+            used: self.uses,
+            entry,
+            small: None,
+        };
+        self.entries.insert(path, kept);
         while self.entries.len() > BASES_ALWAYS && self.bytes() > limit {
             let oldest = self
                 .entries
                 .iter()
-                .min_by_key(|(_, (used, _))| *used)
+                .min_by_key(|(_, kept)| kept.used)
                 .map(|(path, _)| path.clone());
             let Some(oldest) = oldest else { return };
             self.entries.remove(&oldest);
@@ -194,9 +229,14 @@ impl ThumbnailBases {
     pub fn bytes(&self) -> u64 {
         self.entries
             .values()
-            .map(|(_, (_, base, _, mask_source, _))| {
+            .map(|kept| {
+                let (_, base, _, mask_source, _) = &kept.entry;
                 let mask = mask_source.as_ref().map_or(0, |m| m.image.as_bytes().len());
-                (base.as_bytes().len() + mask) as u64
+                let small = kept
+                    .small
+                    .as_ref()
+                    .map_or(0, |(_, small, _)| small.as_bytes().len());
+                (base.as_bytes().len() + mask + small) as u64
             })
             .sum()
     }
@@ -283,6 +323,24 @@ mod bases_tests {
         (1, image, 1.0, None, None)
     }
 
+    /// A small picture is found for the frame it was cut to, goes with its
+    /// base and does not outlive another one's arrival.
+    #[test]
+    fn a_small_picture_stays_with_the_base_it_was_made_from() {
+        let mut bases = ThumbnailBases::default();
+        let first = base(100);
+        let small = || (7, Arc::new(DynamicImage::new_rgb8(10, 1)), 0.1);
+        bases.insert("p".into(), first.clone(), 0);
+        bases.keep_small("p", &first.1, small());
+        assert_eq!(bases.bytes(), 330);
+        assert!(bases.small("p", 7).is_some());
+        assert!(bases.small("p", 8).is_none(), "another crop");
+        bases.insert("p".into(), base(100), 0);
+        assert!(bases.small("p", 7).is_none(), "another base");
+        bases.keep_small("p", &first.1, small());
+        assert!(bases.small("p", 7).is_none(), "made from the one before");
+    }
+
     /// COPYTILE1: with room, the bases of all photos of a paste stay; without
     /// (8 GB, or an app that has no headroom left) eight do, as before, and
     /// the least recently used one goes.
@@ -291,12 +349,12 @@ mod bases_tests {
         let gib = 1u64 << 30;
         assert_eq!(bases_limit(8 * gib, 4 * gib, 0), 0);
         assert_eq!(bases_limit(16 * gib, 4 * gib, 0), 512 << 20);
-        assert_eq!(bases_limit(64 * gib, 4 * gib, 0), 512 << 20);
+        assert_eq!(bases_limit(64 * gib, 4 * gib, 0), 576 << 20);
         assert_eq!(bases_limit(24 * gib, 0, 1000), 1000);
 
         // 31 tiles in view fit; with 8 GB eight.
-        assert!((31..=40).contains(&bases_kept(1280, 512 << 20)));
-        assert_eq!(bases_kept(1280, 0), 8);
+        assert!((31..=40).contains(&bases_kept(1280, 480, 576 << 20)));
+        assert_eq!(bases_kept(1280, 480, 0), 8);
 
         let mut bases = ThumbnailBases::default();
         for i in 0..31 {

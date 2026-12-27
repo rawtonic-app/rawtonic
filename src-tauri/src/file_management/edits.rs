@@ -347,6 +347,14 @@ pub(crate) fn save_metadata_and_update_thumbnail_blocking(
     let ticket = (is_open_photo || preloaded_option.is_some()).then_some(written);
 
     rawtonic_runtime::spawn_render_thread("saved-thumbnail", move || {
+        // Pasted with a batch: its quick tile beside the others', the exact
+        // one after them. Never from a decode: that waits for its
+        // admission below.
+        quick_tiles::beside_batch(&path_clone, || {
+            if let Some(gpu) = &gpu_context {
+                show_quick_tile(&app_handle_clone, gpu, &path_clone, written, false);
+            }
+        });
         run_saved_thumbnail_job(
             &path_clone,
             want_negative,
@@ -541,13 +549,7 @@ fn regenerate_thumbnails(
         let after_quick = match (quick, &gpu_context) {
             (Some(stage), Some(gpu)) => stage.run(&written, |photos| {
                 each_in_pool(pool, photos, |(path, ticket): (String, u64)| {
-                    if tile_tickets::is_newest(&path, ticket)
-                        && let Some(tile) = super::thumbnails::quick_tile(&path, gpu, &app_handle)
-                    {
-                        tile_tickets::publish_quick(&path, ticket, || {
-                            super::thumbnails::emit_quick_thumbnail(&app_handle, &path, &tile);
-                        });
-                    }
+                    show_quick_tile(&app_handle, gpu, &path, ticket, true);
                 });
             }),
             _ => Vec::new(),
@@ -559,6 +561,25 @@ fn regenerate_thumbnails(
             .inspect(|_| quick_tiles::wait_until_out());
         each_in_pool(pool, exact, |(path, ticket)| regenerate(&path, ticket));
     });
+}
+
+/// Makes the quick tile of the recipe write `ticket` of `path` and shows it
+/// in the grid, unless something newer has overtaken it
+/// (`may_decode`: `thumbnails::quick_tile`).
+fn show_quick_tile(
+    app_handle: &AppHandle,
+    gpu: &crate::image_processing::GpuContext,
+    path: &str,
+    ticket: u64,
+    may_decode: bool,
+) {
+    if tile_tickets::is_newest(path, ticket)
+        && let Some(tile) = super::thumbnails::quick_tile(path, gpu, may_decode, app_handle)
+    {
+        tile_tickets::publish_quick(path, ticket, || {
+            super::thumbnails::emit_quick_thumbnail(app_handle, path, &tile);
+        });
+    }
 }
 
 /// Runs `make` on `pool` for each of `items` as it comes, never more at once
@@ -810,11 +831,13 @@ fn conformed_frame(source_path: &Path, sidecar_path: &Path) -> Option<ImageMetad
 /// every recipe is written, so the webview reads the new recipes afterwards
 /// and hears about the ones not saved, and (the note) about the ones saved
 /// in their library whose sidecar beside the photo could not be written.
-/// Those of `in_view` (the grid's tiles) show a quick tile first.
+/// Those of `in_view` (the grid's tiles) show a quick tile first, with them
+/// `open`, the open photograph the editor saves itself.
 async fn save_then_regenerate(
     app_handle: AppHandle,
     paths: Vec<String>,
     in_view: Vec<String>,
+    open: Option<String>,
     work: impl FnOnce(&AppHandle, &WrittenBatch) -> SidecarEdits + Send + 'static,
 ) -> (Result<(), SaveFailure>, Option<String>) {
     let (tiles, written) = std::sync::mpsc::channel();
@@ -824,7 +847,7 @@ async fn save_then_regenerate(
         batch.waiting(),
         &app_handle,
     );
-    let quick = quick_tiles::Stage::of(&app_handle, &paths, in_view);
+    let quick = quick_tiles::Stage::of(&app_handle, &paths, in_view, open);
     regenerate_thumbnails(app_handle.clone(), written, quick);
     let (app, photos) = (app_handle.clone(), batch.clone());
     let edits = tauri::async_runtime::spawn_blocking(move || work(&app, &photos))
@@ -939,27 +962,33 @@ pub(crate) async fn recorded_batch(
     paths: Vec<String>,
     work: impl FnOnce(&AppHandle, &WrittenBatch) -> (Vec<RecipeChange>, SidecarEdits) + Send + 'static,
 ) -> RecipeBatch {
-    recorded_batch_in_view(app_handle, paths, None, work).await
+    recorded_batch_in_view(app_handle, paths, None, None, work).await
 }
 
 /// `recorded_batch` whose photographs among `in_view`, the tiles the grid
-/// shows, get a quick tile first (`quick_tiles`).
+/// shows, get a quick tile first (`quick_tiles`), with them `open`.
 async fn recorded_batch_in_view(
     app_handle: AppHandle,
     paths: Vec<String>,
     in_view: Option<Vec<String>>,
+    open: Option<String>,
     work: impl FnOnce(&AppHandle, &WrittenBatch) -> (Vec<RecipeChange>, SidecarEdits) + Send + 'static,
 ) -> RecipeBatch {
     let in_view = in_view.unwrap_or_default();
     let recorded = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let sink = recorded.clone();
-    let (result, unwritten) =
-        save_then_regenerate(app_handle, paths, in_view, move |app_handle, paths| {
+    let (result, unwritten) = save_then_regenerate(
+        app_handle,
+        paths,
+        in_view,
+        open,
+        move |app_handle, paths| {
             let (changes, edits) = work(app_handle, paths);
             *sink.lock().unwrap() = changes;
             edits
-        })
-        .await;
+        },
+    )
+    .await;
     let changes = std::mem::take(&mut *recorded.lock().unwrap());
     RecipeBatch {
         crop_missing: missing_camera_crops(&changes),
@@ -1026,113 +1055,120 @@ pub async fn apply_adjustments_to_paths(
     in_view: Option<Vec<String>>,
     app_handle: AppHandle,
 ) -> Result<RecipeBatch, String> {
-    let batch = recorded_batch_in_view(app_handle, paths, in_view, move |app_handle, paths| {
-        // A kill before every photograph is written is offered at the next
-        // open (crate::batch_journal).
-        let batch = if negative_highlights.is_some() {
-            BatchKind::NegativeLevels
-        } else if style.is_some() {
-            BatchKind::Style
-        } else if paste.is_some() {
-            BatchKind::Paste
-        } else {
-            BatchKind::Preset
-        };
-        let args = serde_json::json!({
-            "adjustments": adjustments, "paste": paste, "style": style,
-            "negativeHighlights": negative_highlights,
-        });
-        // `open`: the open photograph, which the editor gives the same
-        // settings itself; it belongs to the batch the photographer made.
-        let members: Vec<String> = paths.iter().cloned().chain(open).collect();
-        let _job = batch_journal::begin(
-            app_handle,
-            batch,
-            "apply_adjustments_to_paths",
-            args,
-            None,
-            &members,
-            batch_journal::current,
-        );
-        if let Some(highlights) = negative_highlights {
-            return edit_sidecars_recorded(paths, xmp_sync(app_handle), |path, _, sidecar| {
-                let highlight = highlights.get(path).ok_or("No highlight for this frame")?;
-                let mut metadata = crate::exif_processing::load_sidecar(sidecar);
-                set_negative_highlight(&mut metadata.adjustments, *highlight)?;
-                Ok(metadata)
+    let batch = recorded_batch_in_view(
+        app_handle,
+        paths,
+        in_view,
+        open.clone(),
+        move |app_handle, paths| {
+            // A kill before every photograph is written is offered at the next
+            // open (crate::batch_journal).
+            let batch = if negative_highlights.is_some() {
+                BatchKind::NegativeLevels
+            } else if style.is_some() {
+                BatchKind::Style
+            } else if paste.is_some() {
+                BatchKind::Paste
+            } else {
+                BatchKind::Preset
+            };
+            let args = serde_json::json!({
+                "adjustments": adjustments, "paste": paste, "style": style,
+                "negativeHighlights": negative_highlights,
             });
-        }
-        let settings = crate::state::settings::current(app_handle);
-        let lens_db = crate::lens_correction::global_lens_db();
+            // `open`: the open photograph, which the editor gives the same
+            // settings itself; it belongs to the batch the photographer made.
+            let members: Vec<String> = paths.iter().cloned().chain(open).collect();
+            let _job = batch_journal::begin(
+                app_handle,
+                batch,
+                "apply_adjustments_to_paths",
+                args,
+                None,
+                &members,
+                batch_journal::current,
+            );
+            if let Some(highlights) = negative_highlights {
+                return edit_sidecars_recorded(paths, xmp_sync(app_handle), |path, _, sidecar| {
+                    let highlight = highlights.get(path).ok_or("No highlight for this frame")?;
+                    let mut metadata = crate::exif_processing::load_sidecar(sidecar);
+                    set_negative_highlight(&mut metadata.adjustments, *highlight)?;
+                    Ok(metadata)
+                });
+            }
+            let settings = crate::state::settings::current(app_handle);
+            let lens_db = crate::lens_correction::global_lens_db();
 
-        // Lightroom geometry (gradients, brushes) from an imported preset is placed in each
-        // photo's pixels now, so photos that are never opened export with
-        // them too. Decoded one at a time (memory), only when needed; a fast
-        // decode's size is scaled back to the full frame (a pixel or two of
-        // difference does not matter for gradients).
-        let needs_geometry = adjustments.to_string().contains("lrNormalized");
-        let placed: HashMap<String, (Value, (f64, f64))> = if needs_geometry {
-            paths
-                .iter()
-                .filter_map(|path| {
-                    let (source_path, _) = parse_virtual_path(path);
-                    // An evicted original is never downloaded for this
-                    // (`pasted_metadata` reports the photo).
-                    if crate::file_management::is_cloud_placeholder(&source_path) {
-                        return None;
-                    }
-                    let bytes = fs::read(&source_path).ok()?;
-                    let name = source_path.to_string_lossy();
-                    let size = decoded_photo_size(&bytes, &name, path, &source_path, &settings)?;
-                    let mut resolved = adjustments.clone();
-                    crate::preset_converter::place_lightroom_geometry(
-                        &mut resolved,
-                        size.0,
-                        size.1,
-                        crate::image_loader::source_orientation(&bytes, &name),
-                    );
-                    Some((path.clone(), (resolved, size)))
-                })
-                .collect()
-        } else {
-            Default::default()
-        };
+            // Lightroom geometry (gradients, brushes) from an imported preset is placed in each
+            // photo's pixels now, so photos that are never opened export with
+            // them too. Decoded one at a time (memory), only when needed; a fast
+            // decode's size is scaled back to the full frame (a pixel or two of
+            // difference does not matter for gradients).
+            let needs_geometry = adjustments.to_string().contains("lrNormalized");
+            let placed: HashMap<String, (Value, (f64, f64))> = if needs_geometry {
+                paths
+                    .iter()
+                    .filter_map(|path| {
+                        let (source_path, _) = parse_virtual_path(path);
+                        // An evicted original is never downloaded for this
+                        // (`pasted_metadata` reports the photo).
+                        if crate::file_management::is_cloud_placeholder(&source_path) {
+                            return None;
+                        }
+                        let bytes = fs::read(&source_path).ok()?;
+                        let name = source_path.to_string_lossy();
+                        let size =
+                            decoded_photo_size(&bytes, &name, path, &source_path, &settings)?;
+                        let mut resolved = adjustments.clone();
+                        crate::preset_converter::place_lightroom_geometry(
+                            &mut resolved,
+                            size.0,
+                            size.1,
+                            crate::image_loader::source_orientation(&bytes, &name),
+                        );
+                        Some((path.clone(), (resolved, size)))
+                    })
+                    .collect()
+            } else {
+                Default::default()
+            };
 
-        edit_sidecars_recorded(
-            paths,
-            xmp_sync(app_handle),
-            |path, source_path, sidecar_path| {
-                let (adjustments, size) = placed
-                    .get(path)
-                    .map_or((&adjustments, None), |(placed, size)| (placed, Some(*size)));
-                // Where a Lightroom preset gave no size, a paste that moves
-                // the geometry of a photo with spots decodes it for them.
-                let previous = size
-                    .is_none()
-                    .then(|| crate::exif_processing::load_sidecar(sidecar_path).adjustments);
-                let mut metadata = pasted_metadata(
-                    path,
-                    source_path,
-                    sidecar_path,
-                    adjustments,
-                    paste.as_ref(),
-                    style.as_ref(),
-                    size,
-                    lens_db.as_deref(),
-                )?;
-                if let Some(previous) = previous {
-                    carry_spots_after_paste(
+            edit_sidecars_recorded(
+                paths,
+                xmp_sync(app_handle),
+                |path, source_path, sidecar_path| {
+                    let (adjustments, size) = placed
+                        .get(path)
+                        .map_or((&adjustments, None), |(placed, size)| (placed, Some(*size)));
+                    // Where a Lightroom preset gave no size, a paste that moves
+                    // the geometry of a photo with spots decodes it for them.
+                    let previous = size
+                        .is_none()
+                        .then(|| crate::exif_processing::load_sidecar(sidecar_path).adjustments);
+                    let mut metadata = pasted_metadata(
                         path,
-                        &previous,
-                        &mut metadata,
                         source_path,
-                        &settings,
+                        sidecar_path,
+                        adjustments,
+                        paste.as_ref(),
+                        style.as_ref(),
+                        size,
+                        lens_db.as_deref(),
                     )?;
-                }
-                Ok(metadata)
-            },
-        )
-    })
+                    if let Some(previous) = previous {
+                        carry_spots_after_paste(
+                            path,
+                            &previous,
+                            &mut metadata,
+                            source_path,
+                            &settings,
+                        )?;
+                    }
+                    Ok(metadata)
+                },
+            )
+        },
+    )
     .await;
     // The open photo is not among `paths`: the editor computes its own.
     queue_selections(&batch);
@@ -1672,18 +1708,24 @@ pub async fn replace_recipes(
         .into_iter()
         .map(|c| (c.path, c.adjustments))
         .collect();
-    let batch = recorded_batch_in_view(app_handle, paths, in_view, move |app_handle, paths| {
-        edit_sidecars_recorded(paths, xmp_sync(app_handle), |path, _, sidecar_path| {
-            let mut metadata = crate::exif_processing::load_sidecar(sidecar_path);
-            let mut replacement = by_path.get(path).ok_or("no recipe")?.clone();
-            rawtonic_engine::image_processing::keep_adjustment_extensions(
-                &metadata.adjustments,
-                &mut replacement,
-            );
-            metadata.adjustments = replacement;
-            Ok(metadata)
-        })
-    })
+    let batch = recorded_batch_in_view(
+        app_handle,
+        paths,
+        in_view,
+        None,
+        move |app_handle, paths| {
+            edit_sidecars_recorded(paths, xmp_sync(app_handle), |path, _, sidecar_path| {
+                let mut metadata = crate::exif_processing::load_sidecar(sidecar_path);
+                let mut replacement = by_path.get(path).ok_or("no recipe")?.clone();
+                rawtonic_engine::image_processing::keep_adjustment_extensions(
+                    &metadata.adjustments,
+                    &mut replacement,
+                );
+                metadata.adjustments = replacement;
+                Ok(metadata)
+            })
+        },
+    )
     .await;
     // An undo or redo of a batch apply brings back recipes from before
     // their selections were computed: computed again.
@@ -1787,8 +1829,12 @@ pub async fn set_recipe_values(
         changes.into_iter().map(|c| (c.path, c.values)).collect();
     let before = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let written = before.clone();
-    let (result, unwritten) =
-        save_then_regenerate(app_handle, paths, Vec::new(), move |app_handle, paths| {
+    let (result, unwritten) = save_then_regenerate(
+        app_handle,
+        paths,
+        Vec::new(),
+        None,
+        move |app_handle, paths| {
             edit_sidecars(
                 paths,
                 xmp_sync(app_handle),
@@ -1803,8 +1849,9 @@ pub async fn set_recipe_values(
                     Ok(metadata)
                 },
             )
-        })
-        .await;
+        },
+    )
+    .await;
     let mut before = std::mem::take(&mut *before.lock().unwrap());
     let failure = result.err();
     // A photo whose edit succeeded but whose save failed was not written.

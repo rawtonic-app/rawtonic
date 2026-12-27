@@ -2061,7 +2061,7 @@ export function useEditorActions() {
                 // Recorded with the batch a crash may cut short (the editor
                 // writes its own part).
                 ...(pastedOntoOpen ? { open: open!.path } : {}),
-                ...quickTilesFor(others)
+                ...quickTilesFor(pathsToUpdate)
               }),
               others,
               'paste adjustments',
