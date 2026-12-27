@@ -504,7 +504,7 @@ Resolved npm and Cargo version/license inventories are below, including build/te
 | lebe | 0.5.3 | BSD-3-Clause |
 | libappindicator | 0.9.0 | Apache-2.0 OR MIT |
 | libappindicator-sys | 0.9.0 | Apache-2.0 OR MIT |
-| libc | 0.2.189 | MIT OR Apache-2.0 |
+| libc | 0.2.192 | MIT OR Apache-2.0 |
 | libdbus-sys | 0.2.7 | Apache-2.0/MIT |
 | libflate | 2.3.1 | MIT |
 | libflate_lz77 | 2.3.0 | MIT |
@@ -969,11 +969,13 @@ Resolved npm and Cargo version/license inventories are below, including build/te
 | windows-implement | 0.60.2 | MIT OR Apache-2.0 |
 | windows-interface | 0.56.0 | MIT OR Apache-2.0 |
 | windows-interface | 0.59.3 | MIT OR Apache-2.0 |
+| windows-link | 0.101.0 | MIT OR Apache-2.0 |
 | windows-link | 0.2.1 | MIT OR Apache-2.0 |
 | windows-numerics | 0.3.1 | MIT OR Apache-2.0 |
 | windows-result | 0.1.2 | MIT OR Apache-2.0 |
 | windows-result | 0.4.1 | MIT OR Apache-2.0 |
 | windows-strings | 0.5.1 | MIT OR Apache-2.0 |
+| windows-sys | 0.101.0 | MIT OR Apache-2.0 |
 | windows-sys | 0.45.0 | MIT OR Apache-2.0 |
 | windows-sys | 0.52.0 | MIT OR Apache-2.0 |
 | windows-sys | 0.59.0 | MIT OR Apache-2.0 |
@@ -1023,10 +1025,10 @@ Resolved npm and Cargo version/license inventories are below, including build/te
 | y4m | 0.8.0 | MIT |
 | yoke | 0.8.3 | Unicode-3.0 |
 | yoke-derive | 0.8.2 | Unicode-3.0 |
-| zbus | 6.0.0 | MIT |
-| zbus_macros | 6.0.0 | MIT |
-| zbus_utils | 6.0.0 | MIT |
-| zcheapstr | 1.1.0 | MIT |
+| zbus | 6.9.0 | MIT |
+| zbus_macros | 6.9.0 | MIT |
+| zbus_utils | 6.2.0 | MIT |
+| zcheapstr | 1.4.0 | MIT |
 | zenyuv | 0.1.3 | MIT OR Apache-2.0 |
 | zerocopy | 0.7.35 | BSD-2-Clause OR Apache-2.0 OR MIT |
 | zerocopy | 0.8.56 | BSD-2-Clause OR Apache-2.0 OR MIT |
@@ -1039,7 +1041,9 @@ Resolved npm and Cargo version/license inventories are below, including build/te
 | zerovec | 0.11.8 | Unicode-3.0 |
 | zerovec-derive | 0.11.6 | Unicode-3.0 |
 | zmij | 1.0.23 | MIT |
-| zruntime | 0.2.0 | MIT |
+| zocket | 0.2.2 | MIT |
+| zoter | 0.3.0 | MIT |
+| zruntime | 0.2.5 | MIT |
 | zune-core | 0.5.3 | MIT OR Apache-2.0 OR Zlib |
 | zune-inflate | 0.2.54 | MIT OR Apache-2.0 OR Zlib |
 | zune-jpeg | 0.5.15 | MIT OR Apache-2.0 OR Zlib |
