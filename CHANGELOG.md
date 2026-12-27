@@ -49,6 +49,8 @@ Pasted settings show in the Library within about a second, after a slower first 
 - Coming back in Develop to a large RAW left right after an edit reuses its tone measurement when Rawtonic has finished it in the background meanwhile, instead of always measuring again. Before that, the switch still waits for it once. While the grid tile of the photo edited before is measured, the next photo can take its turn between the steps.
 - Moving another slider while the grid tile of the last edit is still being drawn no longer waits for that tile's measurements. Measured on a Mac at Fit for Shadows to Contrast and Rotation to Offset X: at most 7 ms slower than in beta.4, before up to 87 ms.
 
+- On Linux, updated the library Rawtonic uses for D-Bus, the message service it needs to pass a second start on to the open window. In the old version, a message with an unknown header field from another program could cut Rawtonic off from that service (RUSTSEC-2026-0724).
+
 ### Changes to existing edits
 
 Photos you have already edited keep their look. RAW photos you have never edited now start with Luminance noise reduction 5 instead of 15, so they show and export with a little more grain and fine detail. A preset or Develop default that stores only changed settings, saved while Luminance was still at its old starting value of 15, does not contain that value: on a new RAW photo it now gives 5. After this update, thumbnails of developed RAW photos are made once more.
