@@ -1044,6 +1044,7 @@ pub struct StyleOp {
 /// With `style`, each photograph's last applied style is taken back first
 /// and the style recorded with that photograph's own values before it.
 /// `in_view`: the photographs the grid shows now (`quick_tiles`).
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn apply_adjustments_to_paths(
     paths: Vec<String>,

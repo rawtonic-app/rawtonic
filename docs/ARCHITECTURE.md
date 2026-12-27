@@ -1012,7 +1012,8 @@ gets a quick tile first (`file_management::quick_tiles`): 480 pixels, from the b
 noise reduction, as a data URL in the event `thumbnail-quick`. The exact tiles start when the last quick one is out. The
 open photograph is saved by the editor itself, after the batch began: `quick_tiles::beside_batch` makes its quick tile
 with the batch's, and the exact ones wait at most half a second for it. The picture a quick tile renders from is reduced
-once and kept with the base (`ThumbnailBases::keep_small`). The quick tile is in no cache and only the grid reads it (`quickThumbnails` in `useProcessStore`), so a photograph whose exact
+once and kept with the base (`ThumbnailBases::keep_small`). A photograph back without a recipe shows the camera's picture;
+where only a RAW decode gives one (Always Decode RAW), it waits for its exact tile. The quick tile is in no cache and only the grid reads it (`quickThumbnails` in `useProcessStore`), so a photograph whose exact
 tile fails, or whose app closes first, still has an outdated tile. `tile_tickets` keeps the order: `publish_quick` drops
 one that a newer write or an exact tile has overtaken.
 

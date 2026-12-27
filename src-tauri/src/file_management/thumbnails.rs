@@ -2409,7 +2409,10 @@ fn develop_thumbnail_with_options(
         }
     }
 
-    // Nothing of this decode would be kept for the exact tile.
+    // Nothing of this decode would be kept for the exact tile, which needs no
+    // render after it. Measured on 31 RAWs (Always Decode RAW, a paste undone):
+    // decoding here as well showed the last one up to 1 s sooner at best, and
+    // had the exact tiles 2.5 s later.
     if options.never_decode || (options.quick_edge.is_some() && is_raw) {
         anyhow::bail!("no camera picture without a decode");
     }
