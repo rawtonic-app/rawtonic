@@ -76,6 +76,8 @@ The tone sliders place their tables by `camera_raw_black()`, which from tone ver
 
 ## Library and metadata
 
+Whatever writes an editor sidecar back starts from `load_sidecar_to_change` (batch edits get it from `edit_sidecars`), never from `load_sidecar`: that one reads a `.rrdata` that is there but cannot be read as "no edits", which the write would then make true. `write_editor_sidecar` refuses a file that is still unreadable, but not one that is readable again (a network drive that failed for a moment). Develop saves the whole recipe it shows, so the webview also remembers a failed read (`src/utils/unreadableEdits.ts`). A library's own record of the edit wins; its damaged sidecar is written anew.
+
 On macOS, a library on a full volume can fail at `PRAGMA journal_mode` with `SQLITE_CANTOPEN` before SQLite can create its WAL or shared-memory file. The catalog only uses this code as evidence of a full drive during WAL setup and with zero free bytes on that volume. To reproduce, use a disposable disk image with a closed library, then fill the image before reopening it.
 
 Session root browsing and its folder count share `session_root_exclusion` in `src-tauri/src/file_management/folders.rs`. Resolve the configured and former Output paths once per scan with `Library::output_exclusion`, which shares its matching rule with `Library::in_output_folder`. If the library cannot open, browsing still works and uses the default Output exclusion.

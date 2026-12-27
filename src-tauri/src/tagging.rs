@@ -465,7 +465,7 @@ async fn for_each_blocking<T: Send + 'static>(
 /// again here, under the same turn as those edits, and only its tags change.
 fn store_ai_tags(sidecar_path: &Path, ai_tags: Vec<String>) -> Result<(), String> {
     let _turn = file_management::sidecar_field_edit();
-    let mut metadata = crate::exif_processing::load_sidecar(sidecar_path);
+    let mut metadata = crate::exif_processing::load_sidecar_to_change(sidecar_path)?;
     let mut tags: HashSet<String> = metadata.tags.unwrap_or_default().into_iter().collect();
     tags.extend(ai_tags);
     let mut tags: Vec<String> = tags.into_iter().collect();
@@ -483,7 +483,7 @@ fn modify_tags_for_path(
 ) -> Result<KeywordChange, String> {
     let (source_path, sidecar_path) = parse_virtual_path(path_str);
 
-    let before = crate::exif_processing::load_sidecar(&sidecar_path).tags;
+    let before = crate::exif_processing::load_sidecar_to_change(&sidecar_path)?.tags;
     let metadata = change_tags(&source_path, &sidecar_path, modify_fn)?;
     let change = KeywordChange::between(path_str, before.as_deref(), metadata.tags.as_deref());
     crate::session_bridge::write_editor_sidecar(
@@ -509,7 +509,7 @@ fn change_tags(
     sidecar_path: &Path,
     modify_fn: impl Fn(&mut Vec<String>),
 ) -> Result<ImageMetadata, String> {
-    let mut metadata = crate::exif_processing::load_sidecar(sidecar_path);
+    let mut metadata = crate::exif_processing::load_sidecar_to_change(sidecar_path)?;
     let mut tags = metadata.tags.take().unwrap_or_default();
     modify_fn(&mut tags);
     tags.sort_unstable();
@@ -1304,6 +1304,24 @@ mod tests {
         assert_eq!(saved.rating, 5);
         assert_eq!(saved.adjustments["exposure"], 2.0);
         assert_eq!(saved.tags.unwrap(), ["beach", "dog", "user:trip"]);
+    }
+
+    /// Keywords, typed or found by AI tagging, never replace a sidecar that
+    /// is there but cannot be read (BADSIDECAR1).
+    #[test]
+    fn keywords_leave_a_damaged_sidecar_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("A.jpg");
+        let sidecar = tmp.path().join("A.jpg.rrdata");
+        let damaged = r#"{"version":1,"rating":4,"adjustments":{"expos"#;
+        fs::write(&sidecar, damaged).unwrap();
+        for error in [
+            store_ai_tags(&sidecar, vec!["dog".into()]).unwrap_err(),
+            change_tags(&source, &sidecar, |tags| tags.push("sea".into())).unwrap_err(),
+        ] {
+            assert!(error.contains("A.jpg.rrdata"), "{error}");
+        }
+        assert_eq!(fs::read_to_string(&sidecar).unwrap(), damaged);
     }
 
     /// Clearing tags changes a session photo in its catalog too: the catalog

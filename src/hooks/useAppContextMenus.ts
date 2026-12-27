@@ -122,6 +122,7 @@ import {
   useAutoStackDialog
 } from '../utils/stacks';
 import { isCopy, isCopyOf, sourceOf } from '../entities/photo/photoRef';
+import { readSavedEdits } from '../utils/unreadableEdits';
 
 const MERGE_LIMITS = { panorama: [2, 30], hdr: [2, 9], hdrPanorama: [4, Infinity], focusStack: [2, Infinity] } as const;
 
@@ -881,7 +882,7 @@ export function useAppContextMenus(props: UseAppContextMenusProps) {
             // The open photograph may have changed meanwhile: its editor
             // only takes the result while it is still the one open.
             if (selectedImage && applied.includes(selectedImage.path) && isCurrentEditorImage(selectedImage.path)) {
-              const metadata = await invoke<ImageMetadata>(Invokes.LoadMetadata, { path: selectedImage.path });
+              const metadata = await readSavedEdits(selectedImage.path);
               if (isCurrentEditorImage(selectedImage.path) && metadata.adjustments && !metadata.adjustments.is_null) {
                 const normalized = normalizeLoadedAdjustments(metadata.adjustments, selectedImage.isRaw);
                 setEditor({ adjustments: normalized });

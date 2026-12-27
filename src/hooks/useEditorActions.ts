@@ -105,6 +105,7 @@ import { editUndoOrder, historyOrders, nextUndoOrder, setHistoryOrders } from '.
 import { withSourceFrameOf } from '../utils/sourceFrame';
 import { withFrameSize } from '../utils/frameSize';
 import { quickTilesFor } from '../utils/gridInView';
+import { editsReadable, readSavedEdits, unreadableEdits } from '../utils/unreadableEdits';
 import { errorCode } from '../shared/ipc/errors';
 import {
   allPhotoWritesSettled,
@@ -221,8 +222,16 @@ function saveEditorRecipe(
   }
   return submitPhotoWrite(
     [path],
-    () =>
-      invoke<EditorSave | null>(Invokes.SaveMetadataAndUpdateThumbnail, {
+    () => {
+      // Shown without its saved edits: this recipe must not replace them. Not
+      // kept either: written later, it would. (An edit kept from before was
+      // made on them.)
+      const unreadable = unsavedRecipes.has(path) ? undefined : unreadableEdits(path);
+      if (unreadable) {
+        noteWriteError(`Failed to save changes: ${unreadable}`);
+        return Promise.resolve(adjustmentsToSave);
+      }
+      return invoke<EditorSave | null>(Invokes.SaveMetadataAndUpdateThumbnail, {
         path,
         adjustments: adjustmentsToSave,
         ...(cameraCropKnown === undefined ? {} : { cameraCropKnown }),
@@ -234,6 +243,7 @@ function saveEditorRecipe(
           if (saved?.cropMissing) noteCropMissing([path]);
           noteSidecarUnwritten(path, saved);
           if (epoch === libraryEpoch) unsavedRecipes.delete(path);
+          editsReadable(path);
           recipeWritten([path], null);
           return undefined;
         },
@@ -248,7 +258,8 @@ function saveEditorRecipe(
           noteWriteError(`Failed to save changes: ${err}`);
           return adjustmentsToSave;
         }
-      ),
+      );
+    },
     { kind: 'recipe', failedOf: (unsaved) => (unsaved ? [path] : []) }
   );
 }
@@ -1072,7 +1083,7 @@ async function showWrittenRecipes(written: string[], shown?: RecipeShown) {
     isCurrentEditorImage(selectedImage.path)
   ) {
     const { path, isRaw, width, height } = selectedImage;
-    const meta = await invoke<ImageMetadata>(Invokes.LoadMetadata, { path });
+    const meta = await readSavedEdits(path);
     // As loading makes it (a never-edited one: its defaults, useImageLoader).
     const saved = meta.adjustments ?? null;
     // The open photo's camera data serve only when they were read (its saved
@@ -1844,7 +1855,7 @@ export function useEditorActions() {
           const updated = pathsToUpdate.filter((path) => !failed.includes(path));
           updated.forEach((path) => unsavedRecipes.delete(path));
           if (selectedImage && updated.includes(selectedImage.path) && isCurrentEditorImage(selectedImage.path)) {
-            const meta = await invoke<ImageMetadata>(Invokes.LoadMetadata, { path: selectedImage.path });
+            const meta = await readSavedEdits(selectedImage.path);
             if (isCurrentEditorImage(selectedImage.path) && meta.adjustments && !meta.adjustments.is_null) {
               const normalized = normalizeLoadedAdjustments(meta.adjustments, selectedImage.isRaw);
               debouncedSetHistory.flush();
