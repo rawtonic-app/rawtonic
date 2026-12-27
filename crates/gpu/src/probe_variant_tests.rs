@@ -649,7 +649,8 @@ fn a_thumbnail_measures_in_turns_with_its_pictures_variant() {
                 THUMBNAIL_CALLER,
                 for_export,
             )
-            .unwrap();
+            .unwrap()
+            .0;
             let source = create_input_texture(
                 &context.device,
                 &context.queue,
@@ -757,6 +758,7 @@ fn a_processor_rebuilt_between_turns_never_waits_cold() {
                 for_export,
             )
             .unwrap()
+            .0
         };
         let undisturbed = measure();
         // Before the second and the third turn, the anchors' and the

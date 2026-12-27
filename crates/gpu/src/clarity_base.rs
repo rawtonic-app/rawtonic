@@ -407,6 +407,8 @@ fn histogram_levels_source() -> Result<String, String> {
 
 #[cfg(test)]
 thread_local! {
+    /// Tests: how many level fields renders on this thread made.
+    pub(super) static LEVEL_FIELDS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Tests: the tile overlap the raised Shadows' level skips in processors
     /// whose passes are made on this thread (0: it is computed everywhere).
     pub(super) static FORCED_SKIPPED_OVERLAP: std::cell::Cell<Option<i32>> =
@@ -879,6 +881,8 @@ impl ClarityBasePasses {
     ) -> Result<Field, String> {
         let params = Self::field_params(window, radius, srgb, levels);
         if levels.is_some() {
+            #[cfg(test)]
+            LEVEL_FIELDS_MADE.set(LEVEL_FIELDS_MADE.get() + 1);
             return self.level_field(device, queue, input, params, radius);
         }
         let texture = |label, width, height| {

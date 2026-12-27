@@ -325,6 +325,31 @@ impl SourceRegion {
 const SPARE_SOURCE_MAX_BYTES: u64 = 80 << 20;
 
 impl GpuImageCache {
+    /// The uploaded source `texture`, nothing derived from it yet.
+    fn of_texture(
+        context: &GpuContext,
+        texture: wgpu::Texture,
+        texture_view: wgpu::TextureView,
+        (width, height): (u32, u32),
+        transform_hash: u64,
+    ) -> Self {
+        Self {
+            device: Arc::downgrade(&context.device),
+            texture,
+            texture_view,
+            width,
+            height,
+            transform_hash,
+            chroma: None,
+            chroma_gpu: None,
+            chroma_levels: None,
+            chroma_given: None,
+            spare: None,
+            tone_proxy: None,
+            region: None,
+        }
+    }
+
     fn is_source(
         &self,
         device: &Arc<wgpu::Device>,
@@ -12790,6 +12815,7 @@ impl GpuProcessor {
                 streams,
                 false,
                 None,
+                None,
             )
         };
         let alone = outputs
@@ -13497,6 +13523,7 @@ impl GpuProcessor {
             &mut [],
             false,
             None,
+            None,
         )?;
         Ok((pixels.remove(0), out_width, out_height, x, y))
     }
@@ -13511,6 +13538,7 @@ impl GpuProcessor {
         height: u32,
         adjustments: crate::image_processing::PreparedAdjustments,
         variant: Option<&ProbeVariant>,
+        step_blurs: Option<&Mutex<BlurCache>>,
     ) -> Result<Vec<u16>, String> {
         let (mut pixels, ..) = self.render_window(
             proxy_view,
@@ -13538,6 +13566,7 @@ impl GpuProcessor {
             &mut [],
             false,
             variant,
+            step_blurs,
         )?;
         let RenderedPixels::U16(pixels) = pixels.remove(0) else {
             return Err("The tone proxy render returned no 16-bit pixels.".to_string());
@@ -13582,10 +13611,10 @@ impl GpuProcessor {
         let variant = variant.as_ref();
         probe_tone_proxy(
             adjustments,
-            &mut || self.probe_anchors(adjustments, tone, variant),
+            &mut || self.probe_anchors(adjustments, tone, variant, None),
             &mut |with_anchors, pass| {
                 still_wanted(wanted)?;
-                self.probe_guard(with_anchors, guard, pass, variant)
+                self.probe_guard(with_anchors, guard, pass, variant, None)
             },
         )
     }
@@ -13597,11 +13626,12 @@ impl GpuProcessor {
         adjustments: &crate::image_processing::PreparedAdjustments,
         tone: Option<(&wgpu::TextureView, u32, u32)>,
         variant: Option<&ProbeVariant>,
+        step_blurs: Option<&Mutex<BlurCache>>,
     ) -> Result<(f64, f64), String> {
         let (view, width, height) =
             tone.ok_or_else(|| "The Whites/Blacks anchors need a proxy.".to_string())?;
         let proxy = crate::tone_proxy::build_proxy_adjustments(adjustments);
-        let pixels = self.render_tone_probe(view, width, height, proxy, variant)?;
+        let pixels = self.render_tone_probe(view, width, height, proxy, variant, step_blurs)?;
         crate::tone_proxy::anchors_from_u16_rgba(&pixels)
             .ok_or_else(|| "The Whites/Blacks anchor render has no finite pixel.".to_string())
     }
@@ -13614,12 +13644,13 @@ impl GpuProcessor {
         guard: Option<(&wgpu::TextureView, u32, u32)>,
         pass: u32,
         variant: Option<&ProbeVariant>,
+        step_blurs: Option<&Mutex<BlurCache>>,
     ) -> Result<GuardPass, String> {
         let (view, width, height) =
             guard.ok_or_else(|| "The Highlights/Shadows guard needs a proxy.".to_string())?;
         let probe = crate::tone_proxy::build_guard_adjustments(with_anchors, pass);
         Ok(GuardPass {
-            pixels: self.render_tone_probe(view, width, height, probe, variant)?,
+            pixels: self.render_tone_probe(view, width, height, probe, variant, step_blurs)?,
             width,
             height,
         })
@@ -13878,7 +13909,8 @@ impl GpuProcessor {
     /// `readback_analytics` (an 8-bit CPU readback) its `analytics_output`.
     /// Display frames always write theirs to the display targets. `probe`:
     /// the display variant a tone proxy probe renders with
-    /// (`probe_variant`).
+    /// (`probe_variant`). `step_blurs`: the fields a background render's
+    /// steps share (`MeasuredSource`).
     #[allow(clippy::too_many_arguments)]
     fn render_window(
         &self,
@@ -13897,6 +13929,7 @@ impl GpuProcessor {
         streams: &mut [Option<RowStream<'_>>],
         readback_analytics: bool,
         probe: Option<&ProbeVariant>,
+        step_blurs: Option<&Mutex<BlurCache>>,
     ) -> Result<(Vec<RenderedPixels>, u32, u32, u32, u32), String> {
         // A frame for the window holds idle compiles back at the start until
         // it has every pipeline it needs, its effect passes' too
@@ -14009,7 +14042,7 @@ impl GpuProcessor {
         let blur_cache = if retain_intermediates {
             &self.blur_cache
         } else {
-            &background_blur_cache
+            step_blurs.unwrap_or(&background_blur_cache)
         };
         // Only a whole preview raises the budget: a region of a photo leaves
         // the tiles of every place it was panned over behind, which a larger
@@ -14029,6 +14062,8 @@ impl GpuProcessor {
         let blur_room = BlurRoom {
             bytes: match region_kept {
                 Some(room) => room,
+                // One input's fields at a time.
+                None if !retain_intermediates => 0,
                 None if request.adjustments.photo_placement.is_none() => {
                     blur_cache_room(self.shared_memory)
                 }
@@ -17881,6 +17916,19 @@ fn probe_tone_proxy(
     })
 }
 
+/// The photo `measure_tone_proxy_in_turns` uploaded, for the render it
+/// measured for: the same texels are not uploaded twice, and the fields its
+/// last probe made of them (Clarity's levels and the others of `BlurCache`,
+/// functions of the input alone) are not made again. A tile no larger than
+/// the tone proxies runs every step on this one input and makes its fields
+/// once instead of up to four times (notes:
+/// benchmark-results/copytile1-2026-12-26). It lives for one render only.
+struct MeasuredSource {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    blurs: Mutex<BlurCache>,
+}
+
 /// The tone proxy measures a background render of the whole photo `image`
 /// would take while it holds the processor (`ensure_tone_proxy_cached`:
 /// the same upload, GPU downsample and probe renders, so the same numbers),
@@ -17897,7 +17945,7 @@ fn measure_tone_proxy_in_turns(
     adjustments: &crate::image_processing::PreparedAdjustments,
     caller_id: &str,
     for_export: bool,
-) -> Result<crate::image_processing::ToneProxyMeasures, String> {
+) -> Result<(crate::image_processing::ToneProxyMeasures, MeasuredSource), String> {
     use crate::tone_proxy::{GUARD_LONG_EDGE, LONG_EDGE, ToneProxyInput};
     let (width, height) = image.dimensions();
     let u = &adjustments.uniforms;
@@ -17955,7 +18003,7 @@ fn measure_tone_proxy_in_turns(
         }
     };
     wait()?;
-    let source = gpu_scoped(&context.device, || {
+    let texture = gpu_scoped(&context.device, || {
         create_input_texture(
             &context.device,
             &context.queue,
@@ -17963,7 +18011,8 @@ fn measure_tone_proxy_in_turns(
             INPUT_UPLOAD_BAND_ROWS,
         )
     })??;
-    let source = source.create_view(&Default::default());
+    let source = texture.create_view(&Default::default());
+    let blurs = Mutex::new(BlurCache::default());
     let (mut tone, mut guard): (Option<ToneProxyInput>, Option<ToneProxyInput>) = (None, None);
     turn(&mut |processor| {
         if u.needs_whites_blacks_anchors() {
@@ -17986,7 +18035,8 @@ fn measure_tone_proxy_in_turns(
             let mut anchors = None;
             probe(&mut |processor, variant| {
                 let tone = Some((&tone.0, tone.1, tone.2));
-                anchors = Some(processor.probe_anchors(adjustments, tone, variant)?);
+                anchors =
+                    Some(processor.probe_anchors(adjustments, tone, variant, Some(&blurs))?);
                 Ok(())
             })?;
             anchors.ok_or_else(|| "The Whites/Blacks anchors were not measured.".to_string())
@@ -17995,13 +18045,31 @@ fn measure_tone_proxy_in_turns(
             let mut read = None;
             probe(&mut |processor, variant| {
                 let guard = Some((&guard.0, guard.1, guard.2));
-                read = Some(processor.probe_guard(with_anchors, guard, pass, variant)?);
+                read = Some(processor.probe_guard(
+                    with_anchors,
+                    guard,
+                    pass,
+                    variant,
+                    Some(&blurs),
+                )?);
                 Ok(())
             })?;
             read.ok_or_else(|| "The Highlights/Shadows guard was not measured.".to_string())
         },
     )?;
-    Ok(probes.measures())
+    // A proxy's fields serve no other step.
+    let mut kept = blurs.into_inner().unwrap_or_else(|e| e.into_inner());
+    if kept.input.as_ref() != Some(&source) {
+        kept = BlurCache::default();
+    }
+    Ok((
+        probes.measures(),
+        MeasuredSource {
+            texture,
+            view: source,
+            blurs: Mutex::new(kept),
+        },
+    ))
 }
 
 /// Sets the tone proxy measures of an export render of `kept` before the
@@ -18284,6 +18352,7 @@ fn render_for_caller(
         }
         return out.ok_or_else(|| "A region without pixels.".to_string());
     }
+    let mut measured = None;
     // A render that measures the tone proxy itself finds its probes'
     // variants compiled.
     if !output_to_display {
@@ -18295,7 +18364,7 @@ fn render_for_caller(
             &request.adjustments,
             caller_id,
         ) {
-            let measures = measure_tone_proxy_in_turns(
+            let (measures, source) = measure_tone_proxy_in_turns(
                 context,
                 processor_slot,
                 image,
@@ -18304,6 +18373,7 @@ fn render_for_caller(
                 readback_shader == ReadbackShader::Export,
             )?;
             request.adjustments.uniforms.set_tone_proxy(measures);
+            measured = Some(source);
         }
         if let RenderSource::Kept(kept) = &source
             && readback_shader == ReadbackShader::Export
@@ -18331,6 +18401,7 @@ fn render_for_caller(
             display_identity,
             readback_shader,
             None,
+            measured,
         )
     };
     if output_to_display {
@@ -18453,6 +18524,7 @@ pub fn stream_export_image(
                     None,
                     ReadbackShader::Export,
                     Some(stream),
+                    None,
                 )
             })
             .and_then(|image| image)
@@ -19240,6 +19312,7 @@ fn render_dynamic_image(
     display_identity: Option<DisplayFrameIdentity>,
     readback_shader: ReadbackShader,
     stream: Option<RowStream<'_>>,
+    measured: Option<MeasuredSource>,
 ) -> Result<DynamicImage, String> {
     let streamed = stream.is_some();
     #[cfg(feature = "performance-profiling")]
@@ -19437,6 +19510,17 @@ fn render_dynamic_image(
         .as_deref()
         .or_else(|| kept.and_then(|kept| kept.masks.as_deref()));
     let preuploaded = uploaded.is_some() || kept.is_some();
+    let mut uploaded = uploaded;
+    let step_blurs = measured.map(|source| {
+        uploaded = Some(GpuImageCache::of_texture(
+            context,
+            source.texture,
+            source.view,
+            (width, height),
+            transform_hash,
+        ));
+        source.blurs
+    });
     let background_image_cache = Mutex::new(uploaded);
     let image_cache = if let Some(kept) = kept {
         &kept.cache
@@ -19519,19 +19603,15 @@ fn render_dynamic_image(
         drop(upload_stage);
 
         *cache_lock = Some(GpuImageCache {
-            device: Arc::downgrade(&context.device),
-            texture,
-            texture_view,
-            width,
-            height,
-            transform_hash,
-            chroma: None,
-            chroma_gpu: None,
-            chroma_levels: None,
-            chroma_given: None,
             spare,
-            tone_proxy: None,
             region: source_region.map(Box::new),
+            ..GpuImageCache::of_texture(
+                context,
+                texture,
+                texture_view,
+                (width, height),
+                transform_hash,
+            )
         });
     }
 
@@ -19673,6 +19753,7 @@ fn render_dynamic_image(
         &mut [stream],
         readback_analytics,
         None,
+        step_blurs.as_ref(),
     )?;
     #[cfg(feature = "performance-profiling")]
     {
