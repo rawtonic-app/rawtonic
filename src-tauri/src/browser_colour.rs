@@ -399,6 +399,25 @@ fn thumbnail(
     Some(bytes)
 }
 
+/// A thumbnail that is shown from memory (a quick tile), in the colours the
+/// cached ones are served in.
+pub fn uncached_thumbnail(jpeg: Vec<u8>) -> Vec<u8> {
+    converted_as(&thumbnails(), jpeg)
+}
+
+fn converted_as(served: &Served, jpeg: Vec<u8>) -> Vec<u8> {
+    if served.lut.is_none() && served.tag.is_none() {
+        return jpeg;
+    }
+    convert_thumbnail(
+        served.lut.as_deref().map(|(_, c)| c),
+        served.tag.as_deref().map(Vec::as_slice),
+        &jpeg,
+    )
+    .inspect_err(|error| log::warn!("Thumbnail not converted: {error}"))
+    .unwrap_or(jpeg)
+}
+
 /// The file a `rawtonic-thumb://localhost/<path>` request names.
 fn requested_path(uri: &tauri::http::Uri) -> Option<std::path::PathBuf> {
     let decoded = percent_encoding::percent_decode_str(uri.path())
@@ -645,6 +664,9 @@ mod tests {
         assert_eq!(installed.served().generation, 2);
         let served = thumbnail(root.path(), &file, installed.served()).unwrap();
         assert_eq!(embedded_profile(&served).as_deref(), Some(icc.as_slice()));
+        // One shown from memory looks as the cached one does.
+        assert_eq!(converted_as(&installed.served(), jpeg.clone()), *served);
+        assert_eq!(converted_as(&Served::default(), jpeg.clone()), jpeg);
         let plain = convert_thumbnail(Some(&lut.byte_converter()), None, &jpeg).unwrap();
         assert_eq!(
             image::load_from_memory(&served).unwrap().to_rgb8(),

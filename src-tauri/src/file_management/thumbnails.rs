@@ -1372,10 +1372,11 @@ pub(super) const QUICK_EDGE: u32 = 480;
 
 /// A quick tile of `path_str` as its recipe is now (`quick_tiles`), as the
 /// data URL of a JPEG: from the base its exact tile is made from, which is
-/// kept for that one. Stored nowhere. None for a photograph without a
-/// recipe (its tile is the camera's picture), one whose original or sidecar
-/// is only in the cloud, one that does not render, and unless `may_decode`
-/// one that would have to be decoded.
+/// kept for that one; of a photograph without a recipe (a paste undone) the
+/// camera's picture, as its exact tile. In the colours the Library's tiles
+/// are served in. Stored nowhere. None for one whose original or sidecar is
+/// only in the cloud, one that does not render, and unless `may_decode` one
+/// that would have to be decoded.
 pub(super) fn quick_tile(
     path_str: &str,
     gpu_context: &GpuContext,
@@ -1390,29 +1391,35 @@ pub(super) fn quick_tile(
         if is_cloud_placeholder(&source_path) || is_cloud_placeholder(&sidecar_path) {
             return None;
         }
-        let metadata =
-            thumbnail_metadata(&source_path, &sidecar_path).filter(|m| !m.adjustments.is_null())?;
-        let small = crate::state::settings::current(app_handle)
+        let metadata = thumbnail_metadata(&source_path, &sidecar_path);
+        let edge = crate::state::settings::current(app_handle)
             .small_thumbnail_resolution
-            .unwrap_or(QUICK_EDGE);
+            .unwrap_or(QUICK_EDGE)
+            .min(QUICK_EDGE);
         develop_thumbnail_with_options(
             path_str,
             path_str,
-            Some(metadata),
+            metadata,
             Some(gpu_context),
             None,
             app_handle,
             &mut false,
             DevelopOptions {
-                quick_edge: Some(small.min(QUICK_EDGE)),
+                quick_edge: Some(edge),
                 never_decode: !may_decode,
                 ..DevelopOptions::default()
             },
         )
-        .and_then(|image| encode_tile(&image))
+        .and_then(|image| {
+            // The camera's picture comes in its own size.
+            encode_tile(&crate::image_processing::resample_display_image(
+                &image, edge, edge,
+            ))
+        })
         .inspect_err(|e| log::info!("Quick tile of {path_str} not made: {e:#}"))
         .ok()
     })?;
+    let jpeg = crate::browser_colour::uncached_thumbnail(jpeg);
     #[cfg(feature = "performance-profiling")]
     crate::performance::record_stage(
         "quick_tile",
@@ -1641,7 +1648,9 @@ struct DevelopOptions {
     /// base of the exact one, without noise reduction.
     quick_edge: Option<u32>,
     /// Fail rather than decode the photograph: only from a kept base, the
-    /// stored preview or the open photograph's render input.
+    /// stored preview or the open photograph's render input. A base made
+    /// from those is not kept: the exact tile that follows may have the full
+    /// decode, and would take the kept one for its own.
     never_decode: bool,
 }
 
@@ -2137,26 +2146,27 @@ fn develop_thumbnail_with_options(
             } else {
                 None
             };
-            let headroom = crate::memory_pressure::work_headroom().unwrap_or(0);
             let base_arc = Arc::new(base);
-            let mut cache = lock_recover(&thumbnails.geometry_cache);
-            let limit = crate::state::thumbnails::bases_limit(
-                crate::memory_pressure::total_memory(),
-                headroom,
-                cache.bytes(),
-            );
-            cache.insert(
-                cache_key.to_string(),
-                (
-                    base_cache_hash,
-                    Arc::clone(&base_arc),
-                    total_scale,
-                    mask_source.clone(),
-                    decoded_size,
-                ),
-                limit,
-            );
-            drop(cache);
+            if !options.never_decode {
+                let headroom = crate::memory_pressure::work_headroom().unwrap_or(0);
+                let mut cache = lock_recover(&thumbnails.geometry_cache);
+                let limit = crate::state::thumbnails::bases_limit(
+                    crate::memory_pressure::total_memory(),
+                    headroom,
+                    cache.bytes(),
+                );
+                cache.insert(
+                    cache_key.to_string(),
+                    (
+                        base_cache_hash,
+                        Arc::clone(&base_arc),
+                        total_scale,
+                        mask_source.clone(),
+                        decoded_size,
+                    ),
+                    limit,
+                );
+            }
 
             (base_arc, total_scale, mask_source, decoded_size)
         };
@@ -2399,6 +2409,10 @@ fn develop_thumbnail_with_options(
         }
     }
 
+    // Nothing of this decode would be kept for the exact tile.
+    if options.never_decode || (options.quick_edge.is_some() && is_raw) {
+        anyhow::bail!("no camera picture without a decode");
+    }
     let mut final_image = if let Some(img) = preloaded_image {
         rawtonic_engine::image_loader::composite_patches_on_source(img, &adjustments, is_raw)?
     } else {

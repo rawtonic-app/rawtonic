@@ -167,7 +167,11 @@ mod tests {
             shown.lock().unwrap().push(tile);
             Some(tile)
         };
-        let quick = |ticket, tile| publish_quick(path, ticket, || drop(show(tile)));
+        let quick = |ticket, tile| {
+            publish_quick(path, ticket, || {
+                show(tile);
+            })
+        };
         let paste = take(path);
         quick(paste, "quick paste");
         let undo = take(path);

@@ -94,7 +94,7 @@ impl Stage {
         in_view: Vec<String>,
         open: Option<String>,
     ) -> Option<Self> {
-        if paths.len() < 2 || in_view.is_empty() {
+        if in_view.is_empty() {
             return None;
         }
         // Only as many as keep their base for the exact tile: the others
@@ -116,16 +116,17 @@ impl Stage {
         room: usize,
     ) -> Option<Self> {
         let edited: HashSet<&String> = paths.iter().collect();
-        if edited.len() < 2 {
+        let open = open.filter(|open| !edited.contains(open));
+        if edited.len() + usize::from(open.is_some()) < 2 {
             return None;
         }
-        let open = open.filter(|open| in_view.contains(open) && !edited.contains(open));
+        let open = open.filter(|open| in_view.contains(open));
         let waiting: HashSet<String> = in_view
             .into_iter()
             .filter(|path| edited.contains(path))
             .take(room)
             .collect();
-        if waiting.is_empty() {
+        if waiting.is_empty() && open.is_none() {
             return None;
         }
         let mut under_way = lock_recover(&UNDER_WAY);
@@ -286,6 +287,15 @@ mod tests {
         let started = std::time::Instant::now();
         stage("open").run(&written(), |photos| photos.for_each(drop));
         assert!(started.elapsed() >= OPEN_PHOTO_WAIT);
+        // With one other photograph it is a batch as well, and alone in view
+        // it still gets its quick tile.
+        let pair = |view: &[&str]| {
+            let stage = Stage::with_room(&names(&["a"]), names(view), Some("open".into()), 8);
+            stage.map(|stage| (stage.waiting.len(), lock_recover(&UNDER_WAY).open.len()))
+        };
+        assert_eq!(pair(&["open", "a"]), Some((1, 1)));
+        assert_eq!(pair(&["open"]), Some((0, 1)));
+        assert_eq!(pair(&["b"]), None);
         // Not in view: nothing to wait for.
         let started = std::time::Instant::now();
         stage("far").run(&written(), |photos| photos.for_each(drop));
