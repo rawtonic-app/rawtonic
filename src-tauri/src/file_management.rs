@@ -20,6 +20,7 @@ mod presets;
 pub mod rename_plan;
 mod thumbnails;
 pub(crate) mod tile_folders;
+mod tile_tickets;
 mod xmp_sync;
 
 pub use albums::*;

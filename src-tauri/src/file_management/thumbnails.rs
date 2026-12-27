@@ -5,6 +5,7 @@ use super::is_cloud_placeholder;
 use super::parse_virtual_path;
 use super::read_file_mapped;
 use super::tile_folders::{self, TileFolders};
+use super::tile_tickets::TileWatch;
 use crate::AppSettings;
 use crate::formats::is_raw_file;
 use crate::gpu_processing;
@@ -3799,6 +3800,9 @@ fn lookup_parts(
     })
 }
 
+/// `path_str`'s tile, from the cache or made and stored there. Not stored
+/// (None) when the photo's recipe was written while it was made: that
+/// write's own tile follows (`tile_tickets`).
 pub(crate) fn generate_single_thumbnail_and_cache(
     path_str: &str,
     thumb_cache_dir: &Path,
@@ -3808,6 +3812,7 @@ pub(crate) fn generate_single_thumbnail_and_cache(
     app_handle: &AppHandle,
     settings: &AppSettings,
 ) -> Option<CachedThumbnails> {
+    let watch = TileWatch::start(path_str);
     generate_single_thumbnail_and_publish(
         path_str,
         thumb_cache_dir,
@@ -3816,7 +3821,7 @@ pub(crate) fn generate_single_thumbnail_and_cache(
         force_regenerate,
         app_handle,
         settings,
-        |save| save(),
+        |save| watch.publish(save),
     )
 }
 
