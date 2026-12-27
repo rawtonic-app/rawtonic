@@ -3606,6 +3606,26 @@ impl ThumbnailCacheEntry {
         settings: &AppSettings,
         folders: &TileFolders,
     ) -> Result<()> {
+        self.store(
+            path_str,
+            &encode_tiles(image, settings)?,
+            embedded,
+            settings,
+            folders,
+        )
+    }
+
+    /// Writes the encoded `(small, medium)` tiles. Only file work, nothing
+    /// parallel: it runs while the photograph's publish turn is held
+    /// (`publish_tiles`).
+    fn store(
+        &mut self,
+        path_str: &str,
+        (small, medium): &(Vec<u8>, Vec<u8>),
+        embedded: bool,
+        settings: &AppSettings,
+        folders: &TileFolders,
+    ) -> Result<()> {
         let lut_missing =
             (!embedded && self.lut_missing).then(|| lut_missing_hash(&self.developed_hash));
         let hash = if embedded {
@@ -3613,14 +3633,13 @@ impl ThumbnailCacheEntry {
         } else {
             lut_missing.as_ref().unwrap_or(&self.developed_hash)
         };
-        let (small, medium) = encode_tiles(image, settings)?;
         // If a current-looking proxy could not actually be used (no GPU or
         // damaged payload), lookup may request the developed key. Backfill it
         // from the actual fallback pixels, so subsequent requests still hit.
         let backfill = embedded && !embedded_thumbnail_allowed(path_str, b"null", settings);
         let directory = folders.write(|directory| {
             let write = |hash: &str| -> Result<()> {
-                for (size, bytes) in [("small", &small), ("medium", &medium)] {
+                for (size, bytes) in [("small", small), ("medium", medium)] {
                     let file = directory.join(format!("{hash}_{size}.jpg"));
                     let _use = crate::storage_fs::pin_file(&file);
                     cache_thumbnail(&file, bytes)?;
@@ -3888,13 +3907,13 @@ fn cache_or_make_thumbnail(
     }
 
     let mut embedded = false;
-    let mut made = Some(generate_thumbnail_with_source(
+    let made = generate_thumbnail_with_source(
         path_str,
         gpu_context,
         preloaded_image,
         app_handle,
         &mut embedded,
-    ));
+    );
     // The render took the recipe's LUT from the same cache.
     entry.lut_missing = entry.lut.as_deref().is_some_and(|lut| {
         crate::lut_processing::get_or_load_lut(
@@ -3903,11 +3922,9 @@ fn cache_or_make_thumbnail(
         )
         .is_err()
     });
-    publish(&mut || {
-        let made = made
-            .take()
-            .expect("thumbnail publish callback invoked once")
-            .and_then(|image| entry.save(path_str, &image, embedded, settings, &folders));
+    publish_tiles(made, settings, publish, |tiles| {
+        let made =
+            tiles.and_then(|tiles| entry.store(path_str, &tiles, embedded, settings, &folders));
         #[cfg(feature = "performance-profiling")]
         log::info!(
             "[PERF] {}",
@@ -3921,6 +3938,27 @@ fn cache_or_make_thumbnail(
             return None;
         }
         Some(entry.paths())
+    })
+}
+
+/// Encodes the tiles of `made` and hands them to `store` inside `publish`,
+/// which holds the photograph's turn (`tile_tickets::publishing`). The
+/// encoding comes before: its parallel steps may have this worker take up
+/// another tile of its pool while it waits for them, and that tile may need
+/// the same turn, which then never came free (COPYTILE1).
+fn publish_tiles(
+    made: Result<DynamicImage>,
+    settings: &AppSettings,
+    publish: impl FnOnce(&mut dyn FnMut() -> Option<CachedThumbnails>) -> Option<CachedThumbnails>,
+    mut store: impl FnMut(Result<(Vec<u8>, Vec<u8>)>) -> Option<CachedThumbnails>,
+) -> Option<CachedThumbnails> {
+    let mut tiles = Some(made.and_then(|image| encode_tiles(&image, settings)));
+    publish(&mut || {
+        store(
+            tiles
+                .take()
+                .expect("thumbnail publish callback invoked once"),
+        )
     })
 }
 
@@ -6436,6 +6474,51 @@ mod thumbnail_queue_tests {
     /// Without a GPU a new recipe's thumbnail is cut by the same rule as the
     /// GPU render's initial crop: never edited and after a Library Reset
     /// alike, at the frame the recipe asks for; an edit keeps its frame.
+    /// COPYTILE1: a worker that waits for the parallel steps of one tile takes
+    /// up another of its pool, which may need the turn the first one holds.
+    /// Encoded while it was held, the worker waited for itself for good, and
+    /// the grid kept the tiles of the paste before.
+    #[test]
+    fn tiles_published_from_one_pool_all_end() {
+        use crate::file_management::tile_tickets;
+        const TILES: usize = 64;
+        let (done, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(4)
+                .build()
+                .unwrap();
+            let settings = AppSettings::default();
+            let photos = ["/tiles/one-pool-a.nef", "/tiles/one-pool-b.nef"]
+                .map(|path| (path, tile_tickets::take(path)));
+            let stored = std::sync::atomic::AtomicUsize::new(0);
+            pool.in_place_scope(|scope| {
+                for i in 0..TILES {
+                    let (path, ticket) = photos[i % photos.len()];
+                    let (settings, stored) = (&settings, &stored);
+                    scope.spawn(move |_| {
+                        publish_tiles(
+                            Ok(DynamicImage::new_rgb8(1500, 1000)),
+                            settings,
+                            |save| tile_tickets::publish(path, ticket, save),
+                            |tiles| {
+                                let (small, medium) = tiles.unwrap();
+                                assert!(small.len() < medium.len());
+                                stored.fetch_add(1, Ordering::SeqCst);
+                                None
+                            },
+                        );
+                    });
+                }
+            });
+            let _ = done.send(stored.into_inner());
+        });
+        assert_eq!(
+            ended.recv_timeout(std::time::Duration::from_secs(60)),
+            Ok(TILES)
+        );
+    }
+
     #[test]
     fn the_cpu_thumbnail_of_a_new_recipe_is_cut_to_the_camera_crop() {
         use rawtonic_engine::source_facts::{SourceFacts, VERSION, register};
