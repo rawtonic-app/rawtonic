@@ -12,17 +12,18 @@ use jiff::Timestamp;
 use rawtonic_export::sidecars::{forget_kept_sidecar, read_sidecar_file, read_sidecar_snapshot};
 
 thread_local! {
-    /// A sidecar a batch edit on this thread reads as moved to the full
-    /// frame (`reading_conformed`).
-    static CONFORMED: std::cell::RefCell<Option<(std::path::PathBuf, ImageMetadata)>> =
+    /// The sidecar a batch edit on this thread changes, as read for it
+    /// (`reading_as`).
+    static READ_AS: std::cell::RefCell<Option<(std::path::PathBuf, ImageMetadata)>> =
         const { std::cell::RefCell::new(None) };
 }
 
-/// Runs `edit` with `sidecar_path` read as `metadata` on this thread: a
-/// camera TIFF's edit moved from its thumbnail to the full frame in memory
-/// (`file_management::edits::edit_sidecars`), written once with the edit
-/// and not at all when the edit is refused.
-pub(crate) fn reading_conformed<T>(
+/// Runs `edit` with `sidecar_path` read as `metadata` on this thread: what
+/// was read for the edit (`file_management::edits::edit_sidecars`), so no
+/// later read of it that fails is taken for "no edits". A camera TIFF's edit
+/// is moved from its thumbnail to the full frame in it, written once with
+/// the edit and not at all when the edit is refused.
+pub(crate) fn reading_as<T>(
     sidecar_path: &Path,
     metadata: ImageMetadata,
     edit: impl FnOnce() -> T,
@@ -30,16 +31,36 @@ pub(crate) fn reading_conformed<T>(
     struct Reset;
     impl Drop for Reset {
         fn drop(&mut self) {
-            CONFORMED.with(|c| *c.borrow_mut() = None);
+            READ_AS.with(|c| *c.borrow_mut() = None);
         }
     }
-    CONFORMED.with(|c| *c.borrow_mut() = Some((sidecar_path.to_path_buf(), metadata)));
+    READ_AS.with(|c| *c.borrow_mut() = Some((sidecar_path.to_path_buf(), metadata)));
     let _reset = Reset;
     edit()
 }
 
+/// The editor state of `sidecar_path` for reading: "no edits" when there is
+/// none, and also when it cannot be read. What is written back starts from
+/// `load_sidecar_to_change`.
 pub fn load_sidecar(sidecar_path: &Path) -> ImageMetadata {
     load_sidecar_updating(sidecar_path, |_| false)
+}
+
+/// `load_sidecar` for a change that is written back: a sidecar that is there
+/// but cannot be read (damaged, no permission, a drive that failed for a
+/// moment) is an error, never "no edits", which would then replace it.
+pub(crate) fn load_sidecar_to_change(sidecar_path: &Path) -> Result<ImageMetadata, String> {
+    rawtonic_fs::source_reads::complete(|| load_sidecar(sidecar_path)).map_err(unreadable_edits)
+}
+
+/// What the user is told about saved edits that cannot be read; `error`
+/// names the file. The webview knows it by its first words
+/// (`UNREADABLE_EDITS_MARKER`, src/utils/unreadableEdits.ts).
+pub(crate) fn unreadable_edits(error: impl std::fmt::Display) -> String {
+    format!(
+        "The saved edits cannot be read, so nothing was written over them ({error}). \
+         Rename that file to edit the photo without them."
+    )
 }
 
 /// Loads editor metadata and optionally incorporates loose-file XMP.
@@ -47,7 +68,7 @@ pub(crate) fn load_sidecar_updating(
     sidecar_path: &Path,
     update: impl FnOnce(&mut ImageMetadata) -> bool,
 ) -> ImageMetadata {
-    if let Some(metadata) = CONFORMED.with(|c| {
+    if let Some(metadata) = READ_AS.with(|c| {
         c.borrow()
             .as_ref()
             .filter(|(path, _)| path == sidecar_path)
@@ -82,11 +103,14 @@ fn load_sidecar_file_updating(
         // Healing affects only the legacy EXIF cache in this file. Keep
         // unknown fields and library resource references in their disk form.
         let serialize = || {
+            // A damaged file was read as "no edits": never written over.
+            let current = expected
+                .map(serde_json::from_slice::<serde_json::Value>)
+                .transpose()?;
             if synchronized {
                 return serde_json::to_vec_pretty(&meta);
             }
-            let mut value: serde_json::Value =
-                serde_json::from_slice(expected.unwrap_or_default())?;
+            let mut value = current.unwrap_or_default();
             value["exif"] = serde_json::to_value(&meta.exif)?;
             serde_json::to_vec_pretty(&value)
         };
@@ -118,22 +142,23 @@ fn load_sidecar_file_updating(
 /// `exif` (`shown_exif`), for reading; an edit writes what
 /// `load_sidecar_for_edit` gives it.
 pub fn load_sidecar_with_exif(sidecar_path: &Path, source_path: &Path) -> ImageMetadata {
-    let (mut meta, shown) = load_sidecar_for_edit(sidecar_path, source_path);
-    meta.exif = shown;
+    let mut meta = load_sidecar(sidecar_path);
+    meta.exif = shown_exif(source_path, &meta);
     meta.exif_overrides = None;
     meta
 }
 
 /// The editor state of `sidecar_path` as an edit writes it back (only its
 /// own EXIF overrides once written, `keep_own_exif`) and the EXIF its photo
-/// shows (`shown_exif`), which lens detection reads.
+/// shows (`shown_exif`), which lens detection reads. An error when it cannot
+/// be read (`load_sidecar_to_change`).
 pub fn load_sidecar_for_edit(
     sidecar_path: &Path,
     source_path: &Path,
-) -> (ImageMetadata, Option<HashMap<String, String>>) {
-    let meta = load_sidecar(sidecar_path);
+) -> Result<(ImageMetadata, Option<HashMap<String, String>>), String> {
+    let meta = load_sidecar_to_change(sidecar_path)?;
     let shown = shown_exif(source_path, &meta);
-    (meta, shown)
+    Ok((meta, shown))
 }
 
 /// The EXIF `source_path` shows with the editor state `meta`

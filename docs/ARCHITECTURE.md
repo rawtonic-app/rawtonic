@@ -689,8 +689,10 @@ Linux a crash in the start's compiles gets one start on OpenGL, the retry and th
 later compile never keeps OpenGL, so one photo does not move every photo to it; a retry there would meet the same
 shader and driver; the flag records only where the run ended, so a kill there counts the same; issue #1168, Intel's
 Windows Vulkan driver; also a `fellBack` state an earlier version saved after such a crash; intended: exports then render
-on the kept backend and can differ slightly from Vulkan's, DXF1), and a start where the fallback cannot start releases
-it for the next start (`fallbackFailed`, said in the notice and Preferences); it never leaves
+on the kept backend and can differ slightly from Vulkan's, DXF1), and a windowed start where the fallback cannot start
+tries the left-out backends once itself (`gpu_processing::retry_left_out`; `retriedInStart`, saved before it, keeps every
+later start from doing so until a run with nothing left out ended without a crash, so a crash in it, also one after the
+first display variant, is followed by a start without a GPU, not by another crash), else releases them for the next start (`fallbackFailed`, said in the notice and Preferences); it never leaves
 out every usable backend (then only the newest crash's); headless runs follow it read-only and write no flag; state in
 the config folder's `gpu-start.json`. A successful windowed start on Vulkan clears Vulkan's saved exclusion.
 The processing backend preference is never changed silently; when no backend

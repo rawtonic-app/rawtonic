@@ -14,6 +14,7 @@ import { FILE_OPERATIONS_CHANGED, catalogChanged, xmpMetadataRead } from './cata
 import { sortStoredTags } from '../hooks/useLibraryActions';
 import { photoWorkPending, reservePhotoWrites } from './photoWrites';
 import { writeCaptureTimes, type PlannedChange } from './captureTime';
+import { markLoadedRecipe } from './shownNotEdited';
 import { editUndoOrder, nextUndoOrder, onNewEdit } from './undoOrder';
 import { registerWrittenSteps, travelKeptHistory } from './photoHistory';
 import { refreshStacks, type StackChange } from '../store/useStackStore';
@@ -694,7 +695,8 @@ export function recipeBatchAction(
   label: BatchLabel,
   work: (order: number) => Promise<{ failed: string[]; changes: RecipeSnapshot[] }>,
   paths: readonly string[],
-  order?: number
+  order?: number,
+  primary?: RecipeSnapshot
 ): Promise<string[]> {
   debouncedSetHistory.flush();
   branch++;
@@ -708,7 +710,7 @@ export function recipeBatchAction(
     order: order ?? nextUndoOrder(),
     action: 'recipes',
     changes: [],
-    snapshots: [],
+    snapshots: primary ? [primary] : [],
     label,
     directory: useLibraryStore.getState().sessionDirectory
   };
@@ -723,7 +725,7 @@ export function recipeBatchAction(
     async () => {
       try {
         const { failed, changes } = await work(step.order);
-        step.snapshots = changes;
+        step.snapshots = primary ? [...changes, primary] : changes;
         return failed;
       } finally {
         currentTargets.set(
@@ -1348,6 +1350,11 @@ async function travel(direction: 'undo' | 'redo', fallback?: () => void | Promis
     return;
   }
   if (linked) {
+    // ReplaceRecipes owns this save, including a restore to no recipe.
+    // The editor must not follow it with a materialized copy of the defaults.
+    const editor = useEditorStore.getState();
+    if (top.snapshots?.some(({ path }) => path === editor.selectedImage?.path))
+      markLoadedRecipe(editor.history[editor.historyIndex + (direction === 'undo' ? -1 : 1)]);
     useEditorStore.getState()[direction]();
     useCatalogUndoStore.setState({ busy: true });
     try {

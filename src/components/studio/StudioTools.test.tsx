@@ -481,13 +481,21 @@ describe('select tool and closing clicks', () => {
     document.body.append(menu);
     const clicked = vi.fn();
     screen.getByTestId('photo').addEventListener('click', clicked);
-    fireEvent.pointerDown(screen.getByTestId('photo'));
-    menu.remove();
-    fireEvent.mouseDown(screen.getByTestId('photo'));
-    fireEvent.click(screen.getByTestId('photo'));
-    expect(clicked).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByTestId('photo'));
-    expect(clicked).toHaveBeenCalledOnce();
+    vi.useFakeTimers();
+    try {
+      fireEvent.pointerDown(screen.getByTestId('photo'));
+      menu.remove();
+      fireEvent.mouseDown(screen.getByTestId('photo'));
+      fireEvent.click(screen.getByTestId('photo'));
+      expect(clicked).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByTestId('photo'));
+      expect(clicked).toHaveBeenCalledOnce();
+    } finally {
+      // The click removes the listeners, but their expiry callback still needs the window.
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+    }
   });
 });
 
@@ -796,6 +804,7 @@ describe('Slider Keys in the workspace', () => {
   });
 
   it("keeps a tapped key's own action and drags change the value", () => {
+    vi.useFakeTimers();
     workspace();
     const photo = screen.getByTestId('photo');
     // A tap on W still picks the white balance tool.
@@ -805,12 +814,18 @@ describe('Slider Keys in the workspace', () => {
     expect(editor().isWbPickerActive).toBe(false);
     // Held W with a drag changes Contrast instead.
     fireEvent.keyDown(document.body, { key: 'w', code: 'KeyW' });
-    fireEvent.pointerDown(photo, { button: 0, clientX: 100, clientY: 100 });
-    fireEvent.pointerMove(photo, { clientX: 140, clientY: 100 });
-    fireEvent.pointerUp(photo, { clientX: 140, clientY: 100 });
-    fireEvent.keyUp(document.body, { key: 'w', code: 'KeyW' });
-    expect(editor().adjustments.contrast).toBe(10);
-    expect(editor().isWbPickerActive).toBe(false);
+    try {
+      fireEvent.pointerDown(photo, { button: 0, clientX: 100, clientY: 100 });
+      fireEvent.pointerMove(photo, { clientX: 140, clientY: 100 });
+      fireEvent.pointerUp(photo, { clientX: 140, clientY: 100 });
+      fireEvent.keyUp(document.body, { key: 'w', code: 'KeyW' });
+      expect(editor().adjustments.contrast).toBe(10);
+      expect(editor().isWbPickerActive).toBe(false);
+    } finally {
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+    }
   });
 
   it('acts on the selected layer', () => {

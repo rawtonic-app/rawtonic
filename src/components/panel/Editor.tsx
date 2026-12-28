@@ -60,6 +60,8 @@ import {
   drawsSharpPixels,
   SHARP_PIXELS_FROM_ZOOM,
   zoomFrame,
+  zoomToggleTarget,
+  zoomTransformScale,
   SURROUNDINGS_OPACITY,
   cropModeBox,
   cropSelectionOnScreen,
@@ -283,7 +285,6 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
   const clickAnimationTime = 250;
   const zoomDebounceTimeoutRef = useRef<number | null>(null);
   const mouseDownPos = useRef<{ x: number; y: number } | null>(null);
-  const savedZoomState = useRef<{ scale: number; positionX: number; positionY: number } | null>(null);
   const focalPointRef = useRef({ x: 0.5, y: 0.5 });
   const isTransitioningRef = useRef(false);
   const animationFrameId = useRef<number | null>(null);
@@ -1603,14 +1604,10 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
 
       const currentScale = transformStateRef.current.scale;
 
-      if (isClickAnimating.current || currentScale > 1.01) {
-        if (!isClickAnimating.current && currentScale > 1.01) {
-          savedZoomState.current = {
-            scale: currentScale,
-            positionX: transformStateRef.current.positionX,
-            positionY: transformStateRef.current.positionY
-          };
-        }
+      // A click does what Z does, at the clicked point: from fit to the level
+      // chosen last (100 % before any), from anywhere else back to fit.
+      const level = zoomToggleTarget(currentScale, appSettings?.viewerZoomLevel);
+      if (isClickAnimating.current || level === 'fit') {
         animateTransform(0, 0, 1, clickAnimationTime);
         isClickAnimating.current = false;
       } else {
@@ -1631,16 +1628,16 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
         const mouseX = e.clientX - rect.left;
         const mouseY = e.clientY - rect.top;
 
-        let zoomTarget = Math.min(currentScale * 2, maxScaleRef.current);
-
-        if (appSettings?.zoomPhotoToPixelClick) {
-          const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-          const scaleForCss100 = imageRenderSizeRef.current.scale ? 1 / imageRenderSizeRef.current.scale : 1;
-          const scaleForPhysical100 = scaleForCss100 / dpr;
-          zoomTarget = Math.max(1.05, Math.min(scaleForPhysical100, maxScaleRef.current));
-        } else {
-          zoomTarget = savedZoomState.current ? savedZoomState.current.scale : zoomTarget;
-        }
+        const { originalSize, adjustments } = useEditorStore.getState();
+        const dpr = window.devicePixelRatio || 1;
+        const zoomTarget = zoomTransformScale(
+          level,
+          dpr,
+          zoomFrame(originalSize, adjustments, imageRenderSizeRef.current, false)
+        );
+        // A level below fit (100 % of a photograph smaller than the viewer),
+        // which the gestures' lower limit would stop at fit.
+        minScaleRef.current = Math.min(minScaleRef.current, zoomTarget);
         // A click on the empty canvas beside the photograph keeps the
         // photograph's point nearest to it fixed instead of centring the zoom
         // on empty space (ZOOM1, Lightroom's click rule).
@@ -1661,7 +1658,7 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
         animateTransform(newPositionX, newPositionY, zoomTarget, clickAnimationTime, { x: insideX, y: insideY });
       }
     },
-    [isPanningDisabled, animateTransform, straightenDragLine, appSettings?.zoomPhotoToPixelClick]
+    [isPanningDisabled, animateTransform, straightenDragLine, appSettings?.viewerZoomLevel]
   );
 
   useEffect(() => {
@@ -2875,7 +2872,8 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
     const fixed = lockedAxes(getTransformBounds(transformState.scale));
     if (isPanningState && !(fixed.x && fixed.y)) {
       cursorStyle = 'grabbing';
-    } else if (transformState.scale > 1.01) {
+    } else if (Math.abs(transformState.scale - 1) >= 0.01) {
+      // Also below fit (a level such as 100 % of a small photograph).
       cursorStyle = 'zoom-out';
     } else {
       cursorStyle = 'zoom-in';
@@ -2895,7 +2893,7 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
     isPanningState && (isMiddleMousePanning.current || isZoomActionActive)
       ? 'grabbing'
       : isZoomActionActive
-        ? transformState.scale > 1.01
+        ? Math.abs(transformState.scale - 1) >= 0.01
           ? 'zoom-out'
           : 'zoom-in'
         : undefined;
