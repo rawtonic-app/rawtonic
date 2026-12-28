@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { swallowDragClick } from './swallowClick';
+import { swallowDragClick, swallowNextClick } from './swallowClick';
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   vi.runOnlyPendingTimers();
   vi.useRealTimers();
 });
@@ -38,4 +39,21 @@ it('expires at the next task when no click arrives', () => {
   const later = new MouseEvent('click', { cancelable: true });
   window.dispatchEvent(later);
   expect(later.defaultPrevented).toBe(false);
+});
+
+it('stops waiting for a click once it arrives', () => {
+  vi.useFakeTimers();
+  swallowNextClick();
+  expect(window.dispatchEvent(new MouseEvent('click', { cancelable: true }))).toBe(false);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('removes the listeners from the original window even when a drag ends without a click', () => {
+  vi.useFakeTimers();
+  const target = window;
+  const click = new MouseEvent('click', { cancelable: true });
+  swallowNextClick();
+  vi.stubGlobal('window', undefined);
+  vi.advanceTimersByTime(500);
+  expect(target.dispatchEvent(click)).toBe(true);
 });

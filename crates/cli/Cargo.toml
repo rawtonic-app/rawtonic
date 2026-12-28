@@ -42,6 +42,7 @@ jiff = { workspace = true }
 sysinfo = "0.39.6"
 
 [dev-dependencies]
+rawtonic-gpu = { path = "../gpu", version = "0.1.0", features = ["test-support"] }
 rawtonic-rawdecode = { path = "../rawdecode", version = "0.1.0", features = ["test-support"] }
 tempfile = { workspace = true }
 
