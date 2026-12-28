@@ -1464,20 +1464,29 @@ describe('AI preset layers', () => {
     const masks = [
       { id: 'sky-layer', visible: true, subMasks: [{ id: 's', type: 'ai-sky', parameters: { maskDataBase64: null } }] }
     ] as never;
-    act(() => {
-      void result.current.applyAdjustmentsToPaths({ masks }, ['/first.dng']);
-    });
-    const sky = () => useEditorStore.getState().adjustments.masks[0].subMasks[0];
-    const id = sky().id;
-    // The queue computed it: the editor takes it into the recipe it holds.
-    const adopting = adoptQueuedSelections('/first.dng');
-    await finish(Invokes.AdoptSelections, [{ [id]: { maskDataBase64: 'data:sky' } }]);
-    expect(await adopting).toBe(true);
-    act(() => {
-      void result.current.applyAdjustmentsToPaths({ exposure: 1 }, ['/first.dng']);
-    });
-    expect(useEditorStore.getState().adjustments.exposure).toBe(1);
-    expect(sky().parameters).toEqual({ maskDataBase64: 'data:sky' });
+    vi.useFakeTimers();
+    try {
+      act(() => {
+        void result.current.applyAdjustmentsToPaths({ masks }, ['/first.dng']);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      await finish(Invokes.QueueSelections, undefined);
+      const sky = () => useEditorStore.getState().adjustments.masks[0].subMasks[0];
+      const id = sky().id;
+      // The queue computed it: the editor takes it into the recipe it holds.
+      const adopting = adoptQueuedSelections('/first.dng');
+      await finish(Invokes.AdoptSelections, [{ [id]: { maskDataBase64: 'data:sky' } }]);
+      expect(await adopting).toBe(true);
+      act(() => {
+        void result.current.applyAdjustmentsToPaths({ exposure: 1 }, ['/first.dng']);
+      });
+      expect(useEditorStore.getState().adjustments.exposure).toBe(1);
+      expect(sky().parameters).toEqual({ maskDataBase64: 'data:sky' });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('leaves the open photo in Develop to its own detection', async () => {
