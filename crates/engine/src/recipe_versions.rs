@@ -2,7 +2,7 @@
 //! plans/architecture-cleanup-2026-11.md).
 //!
 //! A recipe records which response of a tool it was made with
-//! (`renderVersion`, `toneVersion`, …) so saved edits keep rendering as they
+//! (`renderVersion`, `sharpenVersion`, …) so saved edits keep rendering as they
 //! were made. Each key has one type here that reads it exactly as the
 //! renderer always has (its default when missing, its clamp to the versions
 //! this build knows) and names every gate a version opens, so no caller
@@ -246,264 +246,6 @@ impl RenderVersion {
     /// their way to white (`path_to_white`).
     pub fn path_to_white(self) -> bool {
         self.0 >= crate::path_to_white::PATH_TO_WHITE_RENDER_VERSION
-    }
-}
-
-/// The tone-slider response from which raised Shadows keep their local
-/// contrast through a wider base (`toneVersion` 6).
-pub const SHADOW_DETAIL_TONE_VERSION: u64 = 6;
-/// The tone-slider response from which lowered Whites act at an
-/// edge-aware local base (`toneVersion` 10).
-pub const WHITES_LOCAL_BASE_TONE_VERSION: u64 = 10;
-/// The tone-slider response from which lowered Whites reach only the bright
-/// tones (`toneVersion` 12).
-pub const WHITES_BRIGHT_REACH_TONE_VERSION: u64 = 12;
-/// The tone-slider response from which raised Shadows lift the midtones less
-/// and no longer boost the shadows' texture (`toneVersion` 13).
-pub const SHADOWS_MIDTONE_CUT_TONE_VERSION: u64 = 13;
-/// The tone-slider response from which lowered Highlights take a local base
-/// that is edge-aware in log luminance (`toneVersion` 14).
-pub const HIGHLIGHTS_EDGE_BASE_TONE_VERSION: u64 = 14;
-/// The tone-slider response from which lowered Blacks' black point reaches
-/// into the midtones (`toneVersion` 16).
-pub const BLACKS_REACH_TONE_VERSION: u64 = 16;
-/// The tone-slider response from which raised Whites move at the reference
-/// editors' pace (`toneVersion` 17, `image_processing::whites_amount_v17`).
-pub const WHITES_TRAVEL_TONE_VERSION: u64 = 17;
-/// The tone-slider response from which lowered Blacks move at Capture One's
-/// pace and reach its −100 (`toneVersion` 18,
-/// `image_processing::blacks_amount_v18`).
-pub const BLACKS_TRAVEL_TONE_VERSION: u64 = 18;
-/// The tone-slider response from which raised Shadows' level does not fall
-/// below the tonal blur's beside a strong edge (`toneVersion` 19).
-pub const SHADOWS_EDGE_STOP_TONE_VERSION: u64 = 19;
-/// The tone-slider response from which raised Shadows do not lift light
-/// tones among thin dark detail (`toneVersion` 20).
-pub const SHADOWS_LIGHT_GAPS_TONE_VERSION: u64 = 20;
-/// The tone-slider response from which raised Shadows move at Camera Raw's
-/// pace (`toneVersion` 21, `image_processing::shadows_amount_v21`).
-pub const SHADOWS_TRAVEL_TONE_VERSION: u64 = 21;
-/// The tone-slider response from which lowered Whites cap a pixel's offset
-/// above its base, so strong edges keep less of a light rim (`toneVersion`
-/// 22).
-pub const WHITES_EDGE_CAP_TONE_VERSION: u64 = 22;
-/// The tone-slider response from which raised Shadows and lowered
-/// Highlights add a per-pixel anchor term to their gain, so deep shadows and
-/// bright texture keep more local contrast (`toneVersion` 23).
-pub const PIXEL_ANCHOR_TONE_VERSION: u64 = 23;
-/// The tone-slider response from which lowered Highlights fall back to its
-/// per-pixel response beside strong edges, so lit shapes on a dark ground
-/// keep no rim (`toneVersion` 24).
-pub const HIGHLIGHTS_EDGE_FALLBACK_TONE_VERSION: u64 = 24;
-/// The tone-slider response from which raised Blacks and lowered Whites read
-/// their level beside strong edges from the pixel's own side: raised Blacks
-/// draws no dark line there, lowered Whites a much fainter light inner outline
-/// (up to about 1 L* beside soft edges at −100) (`toneVersion` 25).
-pub const EDGE_LEVEL_TONE_VERSION: u64 = 25;
-/// The tone-slider response from which raised Shadows lifts less after
-/// lowered Exposure, as Camera Raw's does (`toneVersion` 26).
-pub const SHADOWS_EXPOSURE_TONE_VERSION: u64 = 26;
-/// The tone-slider response from which raised Shadows reads its level with
-/// the pixel's surroundings in view, so a dark area far below a light ground
-/// is lifted up to its edge and the dark band beside that edge is much
-/// weaker (`toneVersion` 27).
-pub const SHADOWS_REGION_TONE_VERSION: u64 = 27;
-/// The tone-slider response from which raised Shadows lifts deep shadows
-/// further above +50, adapts to the frame's median luminance, softens its
-/// mid-shadow reach and cut, and lifts dark areas up to their edge without
-/// version 27's step or near-clip bounds (`toneVersion` 28).
-pub const SHADOWS_DEEP_TONE_VERSION: u64 = 28;
-/// The tone-slider response from which the RAW look's raised Whites and
-/// lowered Blacks act per channel after the tone map, adapted to the photo
-/// and to the change the other sliders made (`whites_blacks`;
-/// `toneVersion` 29).
-pub const ADAPTIVE_WHITES_BLACKS_TONE_VERSION: u64 = 29;
-/// The tone-slider response from which the RAW look's lowered Highlights
-/// and raised Shadows get a global correction of the finished L* towards
-/// Camera Raw, scaled by two per-photo guards (`highlights_shadows`,
-/// `highlights_shadows_guard`; `toneVersion` 30).
-pub const HIGHLIGHTS_SHADOWS_TONE_VERSION: u64 = 30;
-
-/// `toneVersion` (`image_processing::TONE_VERSION`): 1 when missing, never
-/// newer than this renderer knows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ToneVersion(u64);
-
-impl ToneVersion {
-    pub fn of(recipe: &Value) -> Self {
-        Self(read(recipe, ip::TONE_VERSION_KEY, 1).clamp(1, ip::TONE_VERSION))
-    }
-
-    /// The version the shader uniform (`GlobalAdjustments::tone_version`)
-    /// carries.
-    pub fn from_uniform(value: f32) -> Self {
-        Self(value.round() as u64)
-    }
-
-    pub fn get(self) -> u64 {
-        self.0
-    }
-
-    pub fn uniform(self) -> f32 {
-        self.0 as f32
-    }
-
-    /// Raised Shadows keep their local contrast (wider base).
-    pub fn shadow_detail(self) -> bool {
-        self.0 >= SHADOW_DETAIL_TONE_VERSION
-    }
-
-    /// Lowered Whites act at an edge-aware local base.
-    pub fn whites_local_base(self) -> bool {
-        self.0 >= WHITES_LOCAL_BASE_TONE_VERSION
-    }
-
-    /// Lowered Whites reach only the bright tones.
-    pub fn whites_bright_reach(self) -> bool {
-        self.0 >= WHITES_BRIGHT_REACH_TONE_VERSION
-    }
-
-    /// Raised Shadows lift the midtones less, without a texture boost.
-    pub fn shadows_midtone_cut(self) -> bool {
-        self.0 >= SHADOWS_MIDTONE_CUT_TONE_VERSION
-    }
-
-    /// Lowered Highlights take a local base that a neighbour across a strong
-    /// edge hardly pulls.
-    pub fn highlights_edge_base(self) -> bool {
-        self.0 >= HIGHLIGHTS_EDGE_BASE_TONE_VERSION
-    }
-
-    /// Lowered Blacks' black point reaches into the midtones (up to L* 80).
-    pub fn blacks_reach(self) -> bool {
-        self.0 >= BLACKS_REACH_TONE_VERSION
-    }
-
-    /// Raised Shadows leave no light rim on the bright side of a strong edge.
-    pub fn shadows_edge_stop(self) -> bool {
-        self.0 >= SHADOWS_EDGE_STOP_TONE_VERSION
-    }
-
-    /// Raised Shadows leave light tones among thin dark detail as they are.
-    pub fn shadows_light_gaps(self) -> bool {
-        self.0 >= SHADOWS_LIGHT_GAPS_TONE_VERSION
-    }
-
-    /// Lowered Whites cap a pixel's offset above its base (light rims at
-    /// strong edges).
-    pub fn whites_edge_cap(self) -> bool {
-        self.0 >= WHITES_EDGE_CAP_TONE_VERSION
-    }
-
-    /// Raised Shadows and lowered Highlights add a per-pixel anchor term to
-    /// their gain (deep-shadow and bright local contrast).
-    pub fn pixel_anchor(self) -> bool {
-        self.0 >= PIXEL_ANCHOR_TONE_VERSION
-    }
-
-    /// Lowered Highlights fall back to its per-pixel response beside strong
-    /// edges (no rim inside lit shapes).
-    pub fn highlights_edge_fallback(self) -> bool {
-        self.0 >= HIGHLIGHTS_EDGE_FALLBACK_TONE_VERSION
-    }
-
-    /// Raised Blacks and lowered Whites read their level beside strong edges
-    /// from the pixel's own side.
-    pub fn edge_level(self) -> bool {
-        self.0 >= EDGE_LEVEL_TONE_VERSION
-    }
-
-    /// Raised Shadows lifts less after lowered Exposure.
-    pub fn shadows_exposure(self) -> bool {
-        self.0 >= SHADOWS_EXPOSURE_TONE_VERSION
-    }
-
-    /// Raised Shadows reads its level from the pixel's region.
-    pub fn shadows_region(self) -> bool {
-        self.0 >= SHADOWS_REGION_TONE_VERSION
-    }
-
-    /// Raised Shadows uses tone version 28's deep-shadow lift, median-key
-    /// adaptation and unbounded dark-area level.
-    pub fn shadows_deep(self) -> bool {
-        self.0 >= SHADOWS_DEEP_TONE_VERSION
-    }
-
-    /// The RAW look's raised Whites and lowered Blacks use tone version
-    /// 29's adaptive per-channel model (`whites_blacks`).
-    pub fn adaptive_whites_blacks(self) -> bool {
-        self.0 >= ADAPTIVE_WHITES_BLACKS_TONE_VERSION
-    }
-
-    /// The RAW look's lowered Highlights and raised Shadows get tone
-    /// version 30's correction (`highlights_shadows`).
-    pub fn highlights_shadows(self) -> bool {
-        self.0 >= HIGHLIGHTS_SHADOWS_TONE_VERSION
-    }
-
-    /// The Whites amount (recipe units) the renderer applies for the slider
-    /// value `value`: from version 17 raised Whites follow the reference
-    /// editors' travel.
-    pub fn whites_amount(self, value: f64) -> f64 {
-        if self.0 >= WHITES_TRAVEL_TONE_VERSION {
-            ip::whites_amount_v17(value)
-        } else {
-            ip::whites_amount_v1(value)
-        }
-    }
-
-    /// The slider value that renders the Whites amount `amount` (the inverse
-    /// of [`Self::whites_amount`]).
-    pub fn whites_value(self, amount: f64) -> f64 {
-        if self.0 >= WHITES_TRAVEL_TONE_VERSION {
-            ip::whites_value_v17(amount)
-        } else {
-            amount
-        }
-    }
-
-    /// The Shadows amount (recipe units, version 20's slider value) the
-    /// renderer applies for the slider value `value`: from version 21 raised
-    /// Shadows follow Camera Raw's travel.
-    pub fn shadows_amount(self, value: f64) -> f64 {
-        if self.0 >= SHADOWS_TRAVEL_TONE_VERSION {
-            ip::shadows_amount_v21(value)
-        } else {
-            value
-        }
-    }
-
-    /// The slider value that renders the Shadows amount `amount` (the
-    /// inverse of [`Self::shadows_amount`]).
-    pub fn shadows_value(self, amount: f64) -> f64 {
-        if self.0 >= SHADOWS_TRAVEL_TONE_VERSION {
-            ip::shadows_value_v21(amount)
-        } else {
-            amount
-        }
-    }
-
-    /// The Blacks amount (recipe units, version 16's slider value; −200 is
-    /// the end of version 18's reach) that the RAW look's black point
-    /// applies for the slider value `value`: from version 18 lowered Blacks
-    /// follow Capture One's travel.
-    pub fn blacks_amount(self, value: f64) -> f64 {
-        if self.0 >= BLACKS_TRAVEL_TONE_VERSION {
-            ip::blacks_amount_v18(value)
-        } else {
-            value
-        }
-    }
-
-    /// The slider value that renders the Blacks amount `amount` (the inverse
-    /// of [`Self::blacks_amount`]; amounts beyond the version's reach end at
-    /// −100).
-    pub fn blacks_value(self, amount: f64) -> f64 {
-        if self.0 >= BLACKS_TRAVEL_TONE_VERSION {
-            ip::blacks_value_v18(amount)
-        } else {
-            amount.max(-100.0)
-        }
     }
 }
 
@@ -1431,7 +1173,6 @@ impl AiDenoiseQuality {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RecipeVersions {
     pub render: RenderVersion,
-    pub tone: ToneVersion,
     pub sharpen: SharpenVersion,
     pub luma_noise: LumaNoiseVersion,
     pub color_noise: ColorNoiseVersion,
@@ -1462,7 +1203,6 @@ impl RecipeVersions {
     pub fn of(recipe: &Value, is_raw: bool) -> Self {
         Self {
             render: RenderVersion::of(recipe),
-            tone: ToneVersion::of(recipe),
             sharpen: SharpenVersion::of(recipe),
             luma_noise: LumaNoiseVersion::of(recipe),
             color_noise: ColorNoiseVersion::of(recipe, is_raw),
@@ -1889,7 +1629,6 @@ mod tests {
         let v = RecipeVersions::of(&future, true);
         assert_eq!(v.render.get(), ip::RENDER_VERSION);
         assert_eq!(v.lut.get(), crate::lut::LUT_VERSION);
-        assert_eq!(v.tone.get(), ip::TONE_VERSION);
         assert_eq!(v.vibrance.get(), ip::VIBRANCE_VERSION);
         assert_eq!(v.structure.get(), ip::STRUCTURE_VERSION);
         assert_eq!(v.dehaze.get(), ip::DEHAZE_VERSION);
@@ -1934,7 +1673,6 @@ mod tests {
         );
         let zero = json!({"renderVersion": 0, "toneVersion": 0, "aiDenoiseVersion": 0});
         assert_eq!(RenderVersion::of(&zero).get(), 1);
-        assert_eq!(ToneVersion::of(&zero).get(), 1);
         assert_eq!(AiDenoiseVersion::of(&zero).get(), 1);
     }
 
@@ -2085,7 +1823,7 @@ mod tests {
                 "renderVersion" => v.render.get(),
                 "sharpenVersion" => v.sharpen.get(),
                 "sourceFrameVersion" => u64::from(v.source_frame),
-                "toneVersion" => v.tone.get(),
+                "toneVersion" => read(&saved, ip::TONE_VERSION_KEY, 1),
                 "clarityVersion" => v.clarity.get(),
                 "temperatureVersion" => v.temperature.get(),
                 "tintVersion" => v.tint.get(),
@@ -2184,13 +1922,5 @@ mod tests {
         assert_eq!(delta_chain(1, vec![], &steps), Vec::<u64>::new());
         assert_eq!(delta_chain(4, vec![], &steps), vec![3]);
         assert_eq!(delta_chain(9, vec![], &steps), vec![3, 5]);
-    }
-
-    #[test]
-    fn uniforms_round_trip() {
-        for v in 1..=ip::TONE_VERSION {
-            let tone = ToneVersion::of(&json!({"toneVersion": v}));
-            assert_eq!(ToneVersion::from_uniform(tone.uniform()), tone);
-        }
     }
 }

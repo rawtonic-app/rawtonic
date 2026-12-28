@@ -23,7 +23,7 @@ use crate::zoom_motion::ZoomMotion;
 use rawtonic_engine::color_noise::{self, ChromaPyramid};
 use rawtonic_engine::output_color_space::OutputColorSpace;
 use rawtonic_engine::recipe_versions::{
-    ClarityVersion, DehazeVersion, GrainVersion, StructureVersion, ToneVersion, VibranceVersion,
+    ClarityVersion, DehazeVersion, GrainVersion, StructureVersion, VibranceVersion,
 };
 use rayon::prelude::*;
 
@@ -4891,8 +4891,7 @@ const LUMA_NR_EDGE_NOISE_START: f32 = 0.005;
 /// Vibrance of vibrance version 2 65536, lowered Blacks of tone version 16
 /// 262144, colour mixer response 2 131072,
 /// Clarity or Structure version 3 524288, lowered Dehaze of dehaze version 2
-/// 1048576, glow 2097152, Dehaze of dehaze version 3 4194304, tone version
-/// 5 or older 8388608, halation 16777216, grain 33554432, raised Shadows'
+/// 1048576, glow 2097152, Dehaze of dehaze version 3 4194304, halation 16777216, grain 33554432, raised Shadows'
 /// level of tone version 19 67108864, raised Shadows' bounds of tone
 /// version 20 134217728, lowered Whites' offset cap of tone version 22
 /// 268435456, raised Shadows' and lowered Highlights' pixel anchor of tone
@@ -5014,13 +5013,6 @@ const EFFECTS_FEATURES: usize = GLOW_FEATURE | HALATION_FEATURE | GRAIN_FEATURE;
 /// `apply_dehaze_raise_v3`), compiled only for recipes that use it for the
 /// same reason.
 const DEHAZE_V3_FEATURE: usize = 4194304;
-/// A recipe of tone version 5 or older (shader `TONE_V5`, the tone stage
-/// `apply_tonal_adjustments_v5`): every newer recipe's display variant leaves
-/// that copy of the tone stage out — 14k of the 72k inlined expressions of
-/// the Contrast variant 4145, which AMD's Windows Vulkan driver compiles in a
-/// time growing faster than its size (G76/WCC2). Exports keep the code
-/// (`export_features`).
-const TONE_V5_FEATURE: usize = 8388608;
 /// Raised Shadows' level of tone version 19 (`SHADOWS_V19`, shader
 /// `shadows_v19_level`), compiled only for recipes that use it, so older
 /// recipes' pipelines keep the code they had.
@@ -6883,46 +6875,25 @@ impl DetailKey {
     }
 }
 
-/// How far beyond a pixel Clarity version 2 reads the large blur (the outer
-/// ring of shader.wgsl `clarity_base`: twice the spacing of 10 × short side /
-/// 1080 pixels, at most 60), 0 when the recipe uses no version 2 Clarity.
-/// The large blur's vertical pass then blurs its whole radius and that many
-/// rows more at tile edges (on every render version), so the rows it reads
-/// beyond a tile are exact and tiles join.
-/// Whether raised Shadows of tone version 6 reads the small blur's mean log
-/// luminance (shader.wgsl shadows_v6_wide), on the photo or a layer.
-fn shadows_v6_used(adjustments: &AllAdjustments) -> bool {
-    ToneVersion::from_uniform(adjustments.global.tone_version).shadow_detail()
-        && (adjustments.global.shadows > 0.0
-            || adjustments
-                .mask_adjustments
-                .iter()
-                .take(adjustments.mask_count as usize)
-                .any(|m| m.shadows > 0.0))
+/// Raised Shadows on the photo or any layer need the same blur fields
+/// and shader features, irrespective of the saved slider units.
+fn raises_shadows(adjustments: &AllAdjustments) -> bool {
+    adjustments.global.shadows > 0.0
+        || adjustments
+            .mask_adjustments
+            .iter()
+            .take(adjustments.mask_count as usize)
+            .any(|m| m.shadows > 0.0)
 }
 
-/// Whether the recipe lowers Whites with tone version 12's response, on the
-/// photo or a layer (`WHITES_V12`).
-fn whites_v12(adjustments: &AllAdjustments) -> bool {
-    ToneVersion::from_uniform(adjustments.global.tone_version).whites_bright_reach()
-        && (adjustments.global.whites < 0.0
-            || adjustments
-                .mask_adjustments
-                .iter()
-                .take(adjustments.mask_count as usize)
-                .any(|m| m.whites < 0.0))
-}
-
-/// Whether the recipe raises Shadows with tone version 13's response, on the
-/// photo or a layer (`SHADOWS_V13`).
-fn shadows_v13(adjustments: &AllAdjustments) -> bool {
-    ToneVersion::from_uniform(adjustments.global.tone_version).shadows_midtone_cut()
-        && (adjustments.global.shadows > 0.0
-            || adjustments
-                .mask_adjustments
-                .iter()
-                .take(adjustments.mask_count as usize)
-                .any(|m| m.shadows > 0.0))
+/// Whether the photo or any layer lowers Whites.
+fn lowers_whites(adjustments: &AllAdjustments) -> bool {
+    adjustments.global.whites < 0.0
+        || adjustments
+            .mask_adjustments
+            .iter()
+            .take(adjustments.mask_count as usize)
+            .any(|m| m.whites < 0.0)
 }
 
 /// Whether the recipe lowers Highlights with tone version 14's response, on
@@ -6932,7 +6903,6 @@ fn shadows_v13(adjustments: &AllAdjustments) -> bool {
 /// version-14 path did not match on Vulkan.
 fn highlights_v14(adjustments: &AllAdjustments) -> bool {
     adjustments.global.tonemapper_mode == 3
-        && ToneVersion::from_uniform(adjustments.global.tone_version).highlights_edge_base()
         && (adjustments.global.highlights < 0.0
             || adjustments
                 .mask_adjustments
@@ -6984,28 +6954,14 @@ fn vibrance_level(adjustments: &AllAdjustments) -> usize {
 /// Whether the recipe lowers Blacks with tone version 16's response, on the
 /// photo or a layer (`BLACKS_V16`).
 fn blacks_v16(adjustments: &AllAdjustments) -> bool {
-    ToneVersion::from_uniform(adjustments.global.tone_version).blacks_reach()
-        && (adjustments.global.blacks < 0.0
+    adjustments.global.blacks < 0.0
             // A phone DNG's lowered Blacks default (tone version 29).
             || adjustments.global.phone_defaults != 0
             || adjustments
                 .mask_adjustments
                 .iter()
                 .take(adjustments.mask_count as usize)
-                .any(|m| m.blacks < 0.0))
-}
-
-/// Whether the recipe raises Shadows with tone version 19's level, on the
-/// photo or a layer (`SHADOWS_V19`); its tonal blur then carries the mean
-/// log luminance (`run_blur`'s flags).
-fn shadows_v19(adjustments: &AllAdjustments) -> bool {
-    ToneVersion::from_uniform(adjustments.global.tone_version).shadows_edge_stop()
-        && (adjustments.global.shadows > 0.0
-            || adjustments
-                .mask_adjustments
-                .iter()
-                .take(adjustments.mask_count as usize)
-                .any(|m| m.shadows > 0.0))
+                .any(|m| m.blacks < 0.0)
 }
 
 /// Whether the recipe lowers Whites with tone version 22's offset cap, on
@@ -7013,9 +6969,7 @@ fn shadows_v19(adjustments: &AllAdjustments) -> bool {
 /// changes (shader `base_look_is_camera_raw`); under the other looks the
 /// cap would compile but never run.
 fn whites_v22(adjustments: &AllAdjustments) -> bool {
-    adjustments.global.tonemapper_mode == 3
-        && ToneVersion::from_uniform(adjustments.global.tone_version).whites_edge_cap()
-        && whites_v12(adjustments)
+    adjustments.global.tonemapper_mode == 3 && lowers_whites(adjustments)
 }
 
 /// Whether the recipe raises Shadows or lowers Highlights with tone version
@@ -7023,16 +6977,14 @@ fn whites_v22(adjustments: &AllAdjustments) -> bool {
 /// under the Camera Raw look (shader `base_look_is_camera_raw`).
 fn anchor_v23(adjustments: &AllAdjustments) -> bool {
     adjustments.global.tonemapper_mode == 3
-        && ToneVersion::from_uniform(adjustments.global.tone_version).pixel_anchor()
-        && (shadows_v20(adjustments) || highlights_v14(adjustments))
+        && (raises_shadows(adjustments) || highlights_v14(adjustments))
 }
 
 /// Whether the recipe lowers Highlights with tone version 24's fall-back
 /// to the per-pixel response beside strong edges, on the photo or a layer
 /// (`HIGHLIGHTS_V24`). Only under the Camera Raw look, as version 14.
 fn highlights_v24(adjustments: &AllAdjustments) -> bool {
-    ToneVersion::from_uniform(adjustments.global.tone_version).highlights_edge_fallback()
-        && highlights_v14(adjustments)
+    highlights_v14(adjustments)
 }
 
 /// Whether the recipe raises Shadows with tone version 26's smaller lift
@@ -7048,26 +7000,8 @@ fn shadows_exposure_v26(adjustments: &AllAdjustments) -> bool {
             .take(adjustments.mask_count as usize)
     };
     adjustments.global.tonemapper_mode == 3
-        && ToneVersion::from_uniform(adjustments.global.tone_version).shadows_exposure()
-        && shadows_v20(adjustments)
+        && raises_shadows(adjustments)
         && (adjustments.global.exposure < 0.0 || masks().any(|m| m.exposure < 0.0))
-}
-
-/// Whether the recipe raises Shadows with tone version 27's region level,
-/// on the photo or a layer (`SHADOWS_V27`): its tonal blur then carries that
-/// level in place of its mean log luminance (`run_blur`, `clarity_base`'s
-/// `shadows_level`).
-fn shadows_v27(adjustments: &AllAdjustments) -> bool {
-    ToneVersion::from_uniform(adjustments.global.tone_version).shadows_region()
-        && shadows_v20(adjustments)
-}
-
-/// Whether the recipe raises Shadows with tone version 28's deep lift,
-/// median-key adaptation and unbounded dark-area level, on the photo or a
-/// layer (`SHADOWS_V28`).
-fn shadows_v28(adjustments: &AllAdjustments) -> bool {
-    ToneVersion::from_uniform(adjustments.global.tone_version).shadows_deep()
-        && shadows_v20(adjustments)
 }
 
 /// Whether a built-in look comes before colour grading and vignetting
@@ -7094,7 +7028,6 @@ fn ca_subpixel(adjustments: &AllAdjustments) -> bool {
 /// `base_look_is_camera_raw`).
 fn edge_level_v25(adjustments: &AllAdjustments) -> bool {
     adjustments.global.tonemapper_mode == 3
-        && ToneVersion::from_uniform(adjustments.global.tone_version).edge_level()
         && (adjustments.global.blacks > 0.0
             || adjustments.global.whites < 0.0
             || adjustments
@@ -7168,13 +7101,6 @@ fn set_anchor_v23_segments(adjustments: &mut AllAdjustments) {
         let k = ANCHOR_V23_SEGMENTS + slot;
         adjustments.global.profile_curve[k / 4][k % 4] = segment as f32;
     }
-}
-
-/// Whether the recipe raises Shadows with tone version 20's bounds, on the
-/// photo or a layer (`SHADOWS_V20`).
-fn shadows_v20(adjustments: &AllAdjustments) -> bool {
-    ToneVersion::from_uniform(adjustments.global.tone_version).shadows_light_gaps()
-        && shadows_v19(adjustments)
 }
 
 /// Whether the recipe uses Clarity version 3 or Structure version 3, on the
@@ -7283,12 +7209,13 @@ fn dehaze_v3(adjustments: &AllAdjustments) -> bool {
 /// region level of tone version 27 (65536) and raised Shadows' deep lift
 /// and median-key gain of tone version 28 (131072).
 fn tone_level(adjustments: &AllAdjustments) -> usize {
-    usize::from(whites_v12(adjustments))
-        | (usize::from(shadows_v13(adjustments)) << 1)
+    let shadows = usize::from(raises_shadows(adjustments));
+    usize::from(lowers_whites(adjustments))
+        | (shadows << 1)
         | (usize::from(highlights_v14(adjustments)) << 2)
         | (usize::from(blacks_v16(adjustments)) << 3)
-        | (usize::from(shadows_v19(adjustments)) << 4)
-        | (usize::from(shadows_v20(adjustments)) << 5)
+        | (shadows << 4)
+        | (shadows << 5)
         | (usize::from(whites_v22(adjustments)) << 6)
         | (usize::from(anchor_v23(adjustments)) << 7)
         | (usize::from(base_colour(adjustments)) << 8)
@@ -7299,25 +7226,19 @@ fn tone_level(adjustments: &AllAdjustments) -> usize {
         | (usize::from(shadows_exposure_v26(adjustments)) << 13)
         | (usize::from(scene_look_first(adjustments)) << 14)
         | (usize::from(ca_subpixel(adjustments)) << 15)
-        | (usize::from(shadows_v27(adjustments)) << 16)
-        | (usize::from(shadows_v28(adjustments)) << 17)
+        | (shadows << 16)
+        | (shadows << 17)
 }
 
 /// `tone_level`'s values (`Range2Pipelines`, `MIXER_FEATURE_SLOTS`).
 const TONE_LEVELS: usize = 262144;
 
-/// Whether lowered Whites of tone version 10 reads the small blur's mean log
-/// luminance (shader.wgsl whites_v10_offset), on the photo or a layer.
-fn whites_v10_used(adjustments: &AllAdjustments) -> bool {
-    ToneVersion::from_uniform(adjustments.global.tone_version).whites_local_base()
-        && (adjustments.global.whites < 0.0
-            || adjustments
-                .mask_adjustments
-                .iter()
-                .take(adjustments.mask_count as usize)
-                .any(|m| m.whites < 0.0))
-}
-
+/// How far beyond a pixel Clarity version 2 reads the large blur (the outer
+/// ring of shader.wgsl `clarity_base`: twice the spacing of 10 × short side /
+/// 1080 pixels, at most 60), 0 when the recipe uses no version 2 Clarity.
+/// The large blur's vertical pass then blurs its whole radius and that many
+/// rows more at tile edges (on every render version), so the rows it reads
+/// beyond a tile are exact and tiles join.
 fn clarity_reach(adjustments: &AllAdjustments, scale: f32) -> u32 {
     let g = &adjustments.global;
     let used = g.clarity != 0.0
@@ -7457,15 +7378,6 @@ fn required_blurs(adjustments: &AllAdjustments) -> [bool; 5] {
     let luma_nr = g.luma_noise_reduction != 0.0;
     // Clarity version 2 also weighs the small blur into its base.
     let clarity_v2 = ClarityVersion::from_uniform(g.clarity_version).edge_aware();
-    // Raised Shadows of tone version 6 takes its level from the small blur
-    // too (shader.wgsl shadows_v6_wide).
-    let shadows_v6 = ToneVersion::from_uniform(g.tone_version).shadow_detail();
-    // Lowered Whites of tone version 10 takes its base from it as well
-    // (shader.wgsl whites_v10_offset).
-    let whites_v10 = ToneVersion::from_uniform(g.tone_version).whites_local_base();
-    // Lowered Whites of tone version 25 reads the tonal blur's slope
-    // (shader.wgsl edge_v25_side).
-    let edge_v25 = ToneVersion::from_uniform(g.tone_version).edge_level();
     // Structure version 4 reads its own level fields + fine kernel instead of
     // the small blur (`clarity_blur_texture`).
     let structure_small_blur = !StructureVersion::from_uniform(g.structure_version).multi_scale();
@@ -7477,13 +7389,13 @@ fn required_blurs(adjustments: &AllAdjustments) -> [bool; 5] {
             || g.phone_defaults != 0
             || g.color_noise_reduction != 0.0
             || luma_nr
-            || (edge_v25 && g.whites < 0.0),
+            || g.whites < 0.0,
         (structure_small_blur && g.structure != 0.0)
             || g.centré != 0.0
             || g.halation_amount > 0.0
             || (clarity_v2 && g.clarity != 0.0)
-            || (shadows_v6 && g.shadows > 0.0)
-            || (whites_v10 && g.whites < 0.0),
+            || g.shadows > 0.0
+            || g.whites < 0.0,
         g.clarity != 0.0 || g.dehaze != 0.0 || g.glow_amount > 0.0,
         luma_nr,
     ];
@@ -7498,12 +7410,12 @@ fn required_blurs(adjustments: &AllAdjustments) -> [bool; 5] {
             || m.shadows != 0.0
             || m.blacks != 0.0
             || m.color_noise_reduction != 0.0
-            || (edge_v25 && m.whites < 0.0);
+            || m.whites < 0.0;
         required[2] |= (structure_small_blur && m.structure != 0.0)
             || m.halation_amount > 0.0
             || (clarity_v2 && m.clarity != 0.0)
-            || (shadows_v6 && m.shadows > 0.0)
-            || (whites_v10 && m.whites < 0.0);
+            || m.shadows > 0.0
+            || m.whites < 0.0;
         required[3] |= m.clarity != 0.0 || m.dehaze != 0.0 || m.glow_amount > 0.0;
         if m.luma_noise_reduction != 0.0 {
             required[1] = true;
@@ -7572,14 +7484,12 @@ fn preview_features(adjustments: &AllAdjustments) -> usize {
     let relight_range4 = relight_range4(adjustments);
     let sharpen_v7 = sharpen_v7(adjustments);
     let sharpen_v8 = sharpen_v8(adjustments);
-    let whites_v12 = whites_v12(adjustments);
-    let shadows_v13 = shadows_v13(adjustments);
+    let whites_v12 = lowers_whites(adjustments);
+    let shadows = raises_shadows(adjustments);
     let highlights_v14 = highlights_v14(adjustments);
     let vibrance_v2 = vibrance_v2(adjustments);
     let vibrance_v3 = vibrance_level(adjustments) == 2;
     let blacks_v16 = blacks_v16(adjustments);
-    let shadows_v19 = shadows_v19(adjustments);
-    let shadows_v20 = shadows_v20(adjustments);
     let whites_v22 = whites_v22(adjustments);
     let anchor_v23 = anchor_v23(adjustments);
     let base_colour = base_colour(adjustments);
@@ -7625,13 +7535,11 @@ fn preview_features(adjustments: &AllAdjustments) -> usize {
         | if sharpen_v7 { SHARPEN_V7_FEATURE } else { 0 }
         | if sharpen_v8 { SHARPEN_V8_FEATURE } else { 0 }
         | if whites_v12 { WHITES_V12_FEATURE } else { 0 }
-        | if shadows_v13 { SHADOWS_V13_FEATURE } else { 0 }
+        | if shadows { SHADOWS_V13_FEATURE | SHADOWS_V19_FEATURE | SHADOWS_V20_FEATURE | SHADOWS_V27_FEATURE | SHADOWS_V28_FEATURE } else { 0 }
         | if highlights_v14 { HIGHLIGHTS_V14_FEATURE } else { 0 }
         | if vibrance_v2 { VIBRANCE_V2_FEATURE } else { 0 }
         | if vibrance_v3 { VIBRANCE_V3_FEATURE } else { 0 }
         | if blacks_v16 { BLACKS_V16_FEATURE } else { 0 }
-        | if shadows_v19 { SHADOWS_V19_FEATURE } else { 0 }
-        | if shadows_v20 { SHADOWS_V20_FEATURE } else { 0 }
         | if whites_v22 { WHITES_V22_FEATURE } else { 0 }
         | if anchor_v23 { ANCHOR_V23_FEATURE } else { 0 }
         | if base_colour { BASE_COLOUR_FEATURE } else { 0 }
@@ -7654,16 +7562,6 @@ fn preview_features(adjustments: &AllAdjustments) -> usize {
         }
         | if ca_subpixel(adjustments) {
             CA_SUBPIXEL_FEATURE
-        } else {
-            0
-        }
-        | if shadows_v27(adjustments) {
-            SHADOWS_V27_FEATURE
-        } else {
-            0
-        }
-        | if shadows_v28(adjustments) {
-            SHADOWS_V28_FEATURE
         } else {
             0
         }
@@ -7706,8 +7604,6 @@ fn preview_features(adjustments: &AllAdjustments) -> usize {
             0
         }
         | if dehaze_v3 { DEHAZE_V3_FEATURE } else { 0 }
-        // The tone version is photo-wide; layers render with it too.
-        | if g.tone_version < 5.5 { TONE_V5_FEATURE } else { 0 }
         // The refinements are photo-wide; layers' noise reduction reads them
         // too (shader `apply_noise_reduction`).
         | if noise_reduction && g.noise_detail != DEFAULT_NOISE_DETAIL {
@@ -7855,7 +7751,7 @@ fn needs_feature_pipeline(adjustments: &AllAdjustments) -> bool {
 const DEFAULT_NOISE_DETAIL: [f32; 4] = [0.5, 0.0, 0.5, 0.5];
 
 /// The variant an export compiles: the curves, tone, relight, refined
-/// noise reduction, effects and tone-version-5 code stay in even where idle (see
+/// noise reduction, effects stay in even where idle (see
 /// `LUMA_NR_EDGE_NOISE_START` for why idle code matters).
 fn export_features(adjustments: &AllAdjustments) -> usize {
     preview_features(adjustments)
@@ -7864,7 +7760,6 @@ fn export_features(adjustments: &AllAdjustments) -> usize {
         | RELIGHT_PREVIEW_FEATURE
         | REFINED_NR_PREVIEW_FEATURE
         | EFFECTS_FEATURES
-        | TONE_V5_FEATURE
 }
 
 /// Under a compile limit, the inlined size (`display_variant_ir::
@@ -7973,8 +7868,8 @@ fn export_variant(
     }
     // From `renderVersion` 5 the variant of the recipe's own features,
     // as display frames take (`SPECIALIZED_EXPORT_RENDER_VERSION`), with
-    // the effects and tone-version-5 code they always had
-    // (`EFFECTS_FEATURES`, `TONE_V5_FEATURE`). A folded variant has them
+    // the effects they always had
+    // (`EFFECTS_FEATURES`). A folded variant has them
     // only where the recipe does: kept idle, they made the WGT16 edit's
     // variant 288k inlined expressions, which the Radeon 680M compiled for
     // 438 s into 52 GB until its device was lost (G76/WCC6).
@@ -7988,7 +7883,7 @@ fn export_variant(
         return Some(if folded {
             features
         } else {
-            features | EFFECTS_FEATURES | TONE_V5_FEATURE
+            features | EFFECTS_FEATURES
         });
     }
     // Metal may reassociate active neighbourhood operations when
@@ -9753,7 +9648,6 @@ fn variant_constants(
             u8::from(features & EFFECTS_FEATURES != 0) as f64,
         ),
         ("DEHAZE_V3", ((features >> 22) & 1) as f64),
-        ("TONE_V5", ((features >> 23) & 1) as f64),
         ("SHADOWS_V19", ((features >> 26) & 1) as f64),
         ("SHADOWS_V20", ((features >> 27) & 1) as f64),
         ("WHITES_V22", ((features >> 28) & 1) as f64),
@@ -15003,17 +14897,16 @@ impl GpuProcessor {
         // every render version (older ones read no blur beyond the tile).
         let reach = clarity_reach(adjustments, scale);
         let small_reach = small_blur_reach(adjustments, scale);
-        let log_alpha = reach > 0 || shadows_v6_used(adjustments) || whites_v10_used(adjustments);
+        let log_alpha = reach > 0 || raises_shadows(adjustments) || lowers_whites(adjustments);
         // Tone version 6 stores the small blur's mean log luminance against
         // the log luminance of its colour (blur.wgsl, flag bit 2): in deep
         // shadows the absolute value kept only 0.008 EV in 16 bits, which
         // raised Shadows' level turned into steps on smooth gradients.
-        let relative_log =
-            log_alpha && ToneVersion::from_uniform(adjustments.global.tone_version).shadow_detail();
+        let relative_log = log_alpha;
         // Raised Shadows of tone version 19 also reads the tonal blur's mean
         // log luminance (shader.wgsl `shadows_v19_level`), stored as the
         // small blur's is.
-        let tonal_log = shadows_v19(adjustments);
+        let tonal_log = raises_shadows(adjustments);
         let largest_beyond = ((40.0 * scale).ceil() as u32 + reach)
             .max((8.0 * scale).ceil() as u32 + small_reach)
             .saturating_sub(TILE_OVERLAP);
@@ -15116,7 +15009,7 @@ impl GpuProcessor {
         // for the input and kept with the blurs; a pass per tile leaves the
         // level in the tonal blur's alpha (`run_blur`).
         let shadows_region =
-            if shadows_v27(adjustments) && blur_requirements[1] && blur_requirements[2] {
+            if raises_shadows(adjustments) && blur_requirements[1] && blur_requirements[2] {
                 let compile_device = Arc::clone(device);
                 let passes = self.clarity_base.get_or_make(move || {
                     gpu_scoped(&compile_device, || {
@@ -15407,7 +15300,7 @@ impl GpuProcessor {
                         // raised Shadows level instead (bit 5: version 28's
                         // unbounded dark-area form).
                         | (u32::from(shadows_region.is_some()) << 4)
-                        | (u32::from(shadows_region.is_some() && shadows_v28(adjustments)) << 5),
+                        | (u32::from(shadows_region.is_some() && raises_shadows(adjustments)) << 5),
                 ];
                 let mut cache = blur_cache.lock().unwrap_or_else(|e| e.into_inner());
                 cache.turn_to(input_texture_view, blur_pixels, blur_room);
@@ -15709,7 +15602,7 @@ impl GpuProcessor {
                             &blur_target,
                             small,
                             &output_view,
-                            shadows_v28(adjustments),
+                            raises_shadows(adjustments),
                         );
                     }
                     Some(output_view)
@@ -16983,7 +16876,7 @@ fn render_window_margin(adjustments: &AllAdjustments, width: u32, height: u32) -
     // Tone version 27's raised Shadows reads level fields of its own blur
     // (`clarity_base::shadows_level_radius`, wider than the large blur) with
     // their blocks, and the pixel's own level two pixels around it.
-    let shadows = if shadows_v27(adjustments) {
+    let shadows = if raises_shadows(adjustments) {
         let radius = clarity_base::shadows_level_radius(blur_scale);
         TILE_OVERLAP + radius + 2 * clarity_base::level_block_step(radius) + 2
     } else {

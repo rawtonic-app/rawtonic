@@ -1806,6 +1806,16 @@ fn render_lab(
     chart: &GateChart,
     recipe: &Value,
 ) -> LabImage {
+    render_lab_with_correction(context, slot, chart, recipe, true)
+}
+
+fn render_lab_with_correction(
+    context: &GpuContext,
+    slot: &GpuProcessorSlot,
+    chart: &GateChart,
+    recipe: &Value,
+    correct: bool,
+) -> LabImage {
     let fringe = rawtonic_engine::edge_fringe::version_of(recipe) > 0;
     let (image, hash) = if fringe {
         (&chart.fringed, chart.hash ^ 0xF000_0000)
@@ -1813,6 +1823,10 @@ fn render_lab(
         (&chart.image, chart.hash)
     };
     let mut adjustments = get_all_adjustments_from_json(recipe, true, None);
+    if !correct {
+        // Sample the input of the Highlights/Shadows correction.
+        adjustments.uniforms.highlights_shadows = [1., 0., 0., 0.];
+    }
     camera_raw_look().apply(&mut adjustments.global);
     let [low, high, median] = chart.key.unwrap_or([0.0; 3]);
     adjustments.global.image_key = high;
@@ -2359,7 +2373,7 @@ fn hlsh_row(changes: &Value) -> bool {
 
 /// For fitting tone version 30's correction against the rim limits
 /// (`ARTEFACT_GATE_HLSH`, HLSH8): on a step chart, what the correction
-/// reads, rendered by tone version 29 — per read band every fourth row's
+/// reads, rendered with a zero guard step — per read band every fourth row's
 /// pixels as (L*, a*, b*) of the edit, L* of the defaults (Z) and L* of the
 /// defaults at the row's Exposure (X), f32 little-endian (rows, W, 5) — and
 /// one JSON line per band in `<row>_<chart>.index.jsonl` with the
@@ -2375,14 +2389,14 @@ fn dump_hlsh(
     changes: &Value,
     defaults: &LabImage,
 ) {
-    let v29 = |recipe: Value| with_changes(&recipe, &json!({ "toneVersion": 29 }));
-    let edit = render_lab(context, slot, chart, &v29(with_changes(base, changes)));
+    let edit =
+        render_lab_with_correction(context, slot, chart, &with_changes(base, changes), false);
     let ev = changes.get("exposure").cloned().unwrap_or(json!(0.0));
     let exposed = render_lab(
         context,
         slot,
         chart,
-        &v29(with_changes(base, &json!({ "exposure": ev }))),
+        &with_changes(base, &json!({"exposure":ev})),
     );
     let mut index = String::new();
     for band in &STEP_BANDS {

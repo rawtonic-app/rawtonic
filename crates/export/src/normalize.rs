@@ -305,6 +305,10 @@ mod tests {
         if new && !matches!(defaults, Defaults::None) {
             start_new_edit_responses(&mut recipe, rawtonic_engine::formats::is_raw_file(path));
         }
+        rawtonic_engine::image_processing::translate_tone(
+            &mut recipe,
+            rawtonic_engine::formats::is_raw_file(path),
+        );
         recipe
     }
 

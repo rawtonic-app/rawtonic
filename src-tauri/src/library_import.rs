@@ -5111,9 +5111,7 @@ mod tests {
             .unwrap()
             .0
         };
-        let tone = rawtonic_engine::recipe_versions::ToneVersion::of(
-            &json!({"toneVersion": rawtonic_engine::image_processing::TONE_VERSION}),
-        );
+        use rawtonic_engine::image_processing::shadows_amount_v21;
         for (shadow, amount) in [("20", 59.0), ("-30", -30.0), ("-40", -40.0), ("50", 92.6)] {
             let recipe = c1(shadow);
             assert_eq!(
@@ -5122,7 +5120,7 @@ mod tests {
             );
             let value = recipe["shadows"].as_f64().unwrap();
             assert!(
-                (tone.shadows_amount(value) - amount).abs() < 1e-6,
+                (shadows_amount_v21(value) - amount).abs() < 1e-6,
                 "{shadow}: {value}"
             );
         }
@@ -5174,9 +5172,9 @@ mod tests {
             let value = recipe["masks"][0]["adjustments"]["shadows"]
                 .as_f64()
                 .unwrap();
-            assert!((tone.shadows_amount(value) - 59.0).abs() < 1e-6, "{value}");
+            assert!((shadows_amount_v21(value) - 59.0).abs() < 1e-6, "{value}");
             if let Some(photo) = recipe["shadows"].as_f64() {
-                assert!((tone.shadows_amount(photo) - 59.0).abs() < 1e-6, "{photo}");
+                assert!((shadows_amount_v21(photo) - 59.0).abs() < 1e-6, "{photo}");
             }
         }
     }

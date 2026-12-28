@@ -3803,8 +3803,7 @@ mod tests {
     /// A batch edit of a photograph never opened (Edit all selected, paste,
     /// sync, preset, style) gives it the same edit the photograph opened
     /// first gets: every tool response of the editor's new edit, so Contrast
-    /// −100 renders with today's tone response on both, not the legacy one
-    /// a recipe without `toneVersion` keeps (notes: benchmark-results/
+    /// −100 has the same starting settings on both (notes: benchmark-results/
     /// uxv-slider-use-test-2026-11-10 FINDINGS.md "Fresh unopened batch
     /// target"). Rendered alike: the uniforms of both are identical.
     #[test]

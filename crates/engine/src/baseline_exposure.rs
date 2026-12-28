@@ -55,7 +55,6 @@ const PRORAW_OFFSET_EV: f32 = 0.0;
 /// from tone version 29 kept out of `global.whites`, so readers of the
 /// whole Whites outside the shader add it (`global.phone_defaults`).
 pub const PHONE_WHITES: f32 = 8.0 / 30.0;
-const PHONE_BLACKS: f32 = -5.0 / 40.0;
 const PHONE_CLARITY: f32 = 8.0 / 125.0;
 /// iPhone DNGs (before ProRAW) sat 0.1 EV above Camera Raw's midtones with
 /// the DNG offset (five models: iPhone 6s Plus, 7 Plus, 8, SE, XS).
@@ -172,18 +171,8 @@ impl BaseLook {
             }
             if self.phone_defaults {
                 global.clarity += PHONE_CLARITY;
-                if crate::recipe_versions::ToneVersion::from_uniform(global.tone_version)
-                    .adaptive_whites_blacks()
-                {
-                    // Tone version 29: the shader adds the defaults to the
-                    // earlier versions' Whites and Blacks itself (shader
-                    // `PHONE_WHITES`), so only the user's sliders reach the
-                    // adaptive Whites/Blacks and 0 / 0 renders as before.
-                    global.phone_defaults = 1;
-                } else {
-                    global.whites += PHONE_WHITES;
-                    global.blacks += PHONE_BLACKS;
-                }
+                // The shader adds the phone baseline separately from user sliders.
+                global.phone_defaults = 1;
             }
         }
     }

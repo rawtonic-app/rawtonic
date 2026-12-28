@@ -34,7 +34,7 @@ Per-pixel code in `shader.wgsl`: a `var` array indexed in a loop, a constant tab
 
 Rewriting a WGSL expression can move a division through Metal's relaxed math and change exported pixels although the arithmetic reads the same; storing the quotient in an array hid that in `shadows_level.wgsl`, a `min` far above its range (`HIST_CAP`) does now. Compare 16-bit export hashes on Metal and Vulkan before calling such a change neutral: writing two `cr_curve_level` results of `shadows_v28_gain` as constants was identical on Metal but one code of 65,535 off in 0.006 % of the values on an RTX 3080, so the table scan stays (EXPTONE1).
 
-Exports share one outer turn, `processor_slot.scoped`: CPU work of a render that should leave the GPU to the other photos must run before it (`measure_tone_proxy_ahead`), releasing only `lock_processor` inside frees nobody. When timing exports, measure each recipe in a block of its own after a warm-up run: on an M4 Pro a tone version 30 export right after a version 26 one took about 0.6 s of 8 s longer (EXPTONE1).
+Exports share one outer turn, `processor_slot.scoped`: CPU work of a render that should leave the GPU to the other photos must run before it (`measure_tone_proxy_ahead`), releasing only `lock_processor` inside frees nobody. When timing exports, measure each recipe in a block of its own after a warm-up run.
 
 GPU startup guard updates lock the persistent file beside `gpu-start.json` and atomically replace the JSON. Keep shader waits outside the lock, then compare the saved state under the lock before clearing Vulkan's exclusion.
 
@@ -72,7 +72,11 @@ The photo gate exercises the wide colour grid through Dehaze and Clarity with De
 
 For lowered Highlights, compare against Highlights 0 at the same Exposure. The shader reads exposed pixels but derives `hl_v3_shift` from the decode before Exposure. The CLI's `--decode-measures` can isolate that difference on fixed pixels. Compare within its preview path and check both clipping kinds and series stability (docs/benchmark-results/hlfix1-2026-12-15/REPORT.md).
 
-The tone sliders place their tables by `camera_raw_black()`, which from tone version 9 follows a quarter of raised Exposure like the base tone's black. Highlights' anchors and Whites use `camera_raw_black_one_to_one()` instead, and so does a pixel's Shadows/Blacks gain while its Shadows is raised (`raised_shadows_black`, set by every tone stage). A change to either black moves every slider that reads it, so run the artefact gate and `tone_sliders_keep_tones_in_order_at_every_step` (tone versions 4 to 7 react first).
+The tone sliders place their tables by `camera_raw_black()`, which follows a quarter of raised Exposure like the base tone's black. Highlights' anchors and Whites use `camera_raw_black_one_to_one()` instead, and so does a pixel's Shadows/Blacks gain while its Shadows is raised (`raised_shadows_black`, set by every tone stage). A change to either black moves every slider that reads it, so run the artefact gate and `tone_sliders_keep_tones_in_order_at_every_step`.
+
+Translate saved tone sliders before merging edits or starting history. Export, thumbnails and CLI use `rawtonic_export::normalize`, batch edits use `camera_crop::start_edit`, and the editor uses `normalizeLoadedAdjustments`. Live patches are already current. The file marker never selects a shader. Numbered feature bits such as `SHADOWS_V28_FEATURE` still select parts of the same response by slider and look. For keyless presets versus develop defaults see `RECIPE_SCHEMA.md`.
+
+The current tone response on 9547a4bce (Metal) already reverses some tones near black in synthetic ramps. `crates/gpu/src/tone_order_v30.tsv` records each affected case's worst multiple of the original order limit. New reversals fail. The thin-line test also bounds existing falls (worst 0.258 EV). These are regression limits, not evidence of artifact-free shadows.
 
 ## Rendering
 

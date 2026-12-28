@@ -278,7 +278,6 @@ fn constants(spec: &Spec) -> naga::back::PipelineConstants {
             f64::from(u8::from(f & (1 << 21 | 1 << 24 | 1 << 25) != 0)),
         ),
         ("DEHAZE_V3", ((f >> 22) & 1) as f64),
-        ("TONE_V5", ((f >> 23) & 1) as f64),
         ("SHADOWS_V19", ((f >> 26) & 1) as f64),
         ("SHADOWS_V20", ((f >> 27) & 1) as f64),
         ("WHITES_V22", ((f >> 28) & 1) as f64),

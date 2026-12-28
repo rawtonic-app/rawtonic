@@ -16,11 +16,10 @@ fn global_adjustments_match_recorded_main_bytes() {
     let fixture: serde_json::Value =
         serde_json::from_str(include_str!("fixtures/global_adjustments.json")).unwrap();
     for case in fixture["cases"].as_array().unwrap() {
-        let uniforms = get_global_adjustments_from_json(
-            &case["recipe"],
-            case["isRaw"].as_bool().unwrap(),
-            None,
-        );
+        let mut saved = case["recipe"].clone();
+        super::translate_tone(&mut saved, case["isRaw"].as_bool().unwrap());
+        let uniforms =
+            get_global_adjustments_from_json(&saved, case["isRaw"].as_bool().unwrap(), None);
         let mut actual = String::new();
         for byte in bytemuck::bytes_of(&uniforms) {
             write!(actual, "{byte:02x}").unwrap();
@@ -65,6 +64,11 @@ fn global_adjustments_match_recorded_main_bytes() {
             assert_eq!(&expected[at..at + 8], "00002041", "{}", case["name"]);
             expected.replace_range(at..at + 8, &selector);
         }
+        // The file marker no longer occupies a uniform. The matrix stays aligned.
+        let at = 2 * std::mem::offset_of!(GlobalAdjustments, baseline_exposure);
+        expected.replace_range(at..at + 8, "");
+        let pad = 2 * std::mem::offset_of!(GlobalAdjustments, _pad_agx);
+        expected.insert_str(pad, "00000000");
         assert_eq!(
             actual, expected,
             "{}: uniforms changed from main {}",

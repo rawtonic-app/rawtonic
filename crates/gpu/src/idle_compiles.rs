@@ -219,11 +219,10 @@ fn covered_is_enough(
 /// `basic_features`).
 fn sliders_features(features: usize, adjustments: &AllAdjustments) -> usize {
     let g = &adjustments.global;
-    let tone = ToneVersion::from_uniform(g.tone_version);
     features
         | TONE_PREVIEW_FEATURE
         | 2
-        | if g.tonemapper_mode == 3 && tone.highlights_edge_base() {
+        | if g.tonemapper_mode == 3 {
             HIGHLIGHTS_V14_FEATURE
         } else {
             0
@@ -236,42 +235,23 @@ fn sliders_features(features: usize, adjustments: &AllAdjustments) -> usize {
 /// so a change here changes those exports' bytes.
 pub(super) fn basic_features(features: usize, adjustments: &AllAdjustments) -> usize {
     let g = &adjustments.global;
-    let tone = ToneVersion::from_uniform(g.tone_version);
     let bit = |on: bool, bit: usize| if on { bit } else { 0 };
     let dehaze = DehazeVersion::from_uniform(g.dehaze_version);
     sliders_features(features, adjustments)
         | 4
         | 8
-        | bit(tone.shadows_midtone_cut(), SHADOWS_V13_FEATURE)
-        | bit(tone.whites_bright_reach(), WHITES_V12_FEATURE)
-        | bit(tone.blacks_reach(), BLACKS_V16_FEATURE)
-        | bit(tone.shadows_edge_stop(), SHADOWS_V19_FEATURE)
-        | bit(tone.shadows_light_gaps(), SHADOWS_V20_FEATURE)
-        | bit(tone.whites_edge_cap(), WHITES_V22_FEATURE)
-        | bit(
-            g.tonemapper_mode == 3 && tone.pixel_anchor(),
-            ANCHOR_V23_FEATURE,
-        )
-        | bit(
-            g.tonemapper_mode == 3 && tone.highlights_edge_fallback(),
-            HIGHLIGHTS_V24_FEATURE,
-        )
-        | bit(
-            g.tonemapper_mode == 3 && tone.edge_level(),
-            EDGE_LEVEL_V25_FEATURE,
-        )
-        | bit(
-            g.tonemapper_mode == 3 && tone.shadows_exposure(),
-            SHADOWS_EXPOSURE_V26_FEATURE,
-        )
-        | bit(
-            tone.shadows_light_gaps() && tone.shadows_region(),
-            SHADOWS_V27_FEATURE,
-        )
-        | bit(
-            tone.shadows_light_gaps() && tone.shadows_deep(),
-            SHADOWS_V28_FEATURE,
-        )
+        | SHADOWS_V13_FEATURE
+        | WHITES_V12_FEATURE
+        | BLACKS_V16_FEATURE
+        | SHADOWS_V19_FEATURE
+        | SHADOWS_V20_FEATURE
+        | WHITES_V22_FEATURE
+        | bit(g.tonemapper_mode == 3, ANCHOR_V23_FEATURE)
+        | bit(g.tonemapper_mode == 3, HIGHLIGHTS_V24_FEATURE)
+        | bit(g.tonemapper_mode == 3, EDGE_LEVEL_V25_FEATURE)
+        | bit(g.tonemapper_mode == 3, SHADOWS_EXPOSURE_V26_FEATURE)
+        | SHADOWS_V27_FEATURE
+        | SHADOWS_V28_FEATURE
         | bit(
             ClarityVersion::from_uniform(g.clarity_version).get() >= 3
                 || (StructureVersion::from_uniform(g.structure_version).edge_aware()
@@ -286,14 +266,8 @@ pub(super) fn basic_features(features: usize, adjustments: &AllAdjustments) -> u
             ClarityVersion::from_uniform(g.clarity_version).level_field(),
             CLARITY_LOWER_FEATURE,
         )
-        | bit(
-            g.tonemapper_mode == 3 && tone.adaptive_whites_blacks(),
-            WHITES_BLACKS_V29_FEATURE,
-        )
-        | bit(
-            g.tonemapper_mode == 3 && tone.highlights_shadows(),
-            HLSH_V30_FEATURE,
-        )
+        | bit(g.tonemapper_mode == 3, WHITES_BLACKS_V29_FEATURE)
+        | bit(g.tonemapper_mode == 3, HLSH_V30_FEATURE)
         | bit(dehaze.airlight(), DEHAZE_V3_FEATURE)
         | bit(dehaze.veil() && !dehaze.airlight(), DEHAZE_V2_FEATURE)
         | bit(
@@ -1346,9 +1320,8 @@ mod tests {
         false
     }
 
-    fn adjustments(tone_version: f32, tonemapper_mode: u32) -> AllAdjustments {
+    fn adjustments(tonemapper_mode: u32) -> AllAdjustments {
         let mut adjustments: AllAdjustments = bytemuck::Zeroable::zeroed();
-        adjustments.global.tone_version = tone_version;
         adjustments.global.tonemapper_mode = tonemapper_mode;
         adjustments
     }
@@ -1687,7 +1660,7 @@ mod tests {
     /// sets a Dehaze bit) replaces the plan; the same plan again does not.
     #[test]
     fn a_photo_with_the_same_features_but_other_versions_replans() {
-        let mut dehaze_3 = adjustments(crate::image_processing::TONE_VERSION as f32, 3);
+        let mut dehaze_3 = adjustments(3);
         dehaze_3.global.dehaze_version = 3;
         let mut dehaze_2 = dehaze_3;
         dehaze_2.global.dehaze_version = 2;
@@ -1719,7 +1692,7 @@ mod tests {
         assert!(queue.replan((plan_2.clone(), 0)));
         assert_eq!(planned(&queue), plan_2);
         // A look change (Camera Raw to AgX) with the same features too.
-        let agx = adjustments(crate::image_processing::TONE_VERSION as f32, 1);
+        let agx = adjustments(1);
         assert_eq!(preview_features(&agx), features);
         assert!(queue.replan(planned_jobs(features, &agx)));
     }
@@ -1728,7 +1701,7 @@ mod tests {
     fn plan_keeps_older_responses_and_skips_the_photos_own_variant() {
         // Another look: Highlights keeps the version-13 code; versions
         // before raised Shadows' newer response plan no bit for it.
-        let other_look = adjustments(crate::image_processing::TONE_VERSION as f32, 0);
+        let other_look = adjustments(0);
         let (sh, wh, bl) = (SHADOWS_V13_FEATURE, WHITES_V12_FEATURE, BLACKS_V16_FEATURE);
         let basic = 46
             | sh
@@ -1743,9 +1716,6 @@ mod tests {
         assert_eq!(idle_plan(34, &other_look), vec![basic]);
         // A photo already shown with it plans nothing.
         assert_eq!(idle_plan(basic, &other_look), Vec::<usize>::new());
-        // Tone version 6: none of the newer tone directions' code.
-        let old = adjustments(6.0, 0);
-        assert_eq!(idle_plan(34, &old), vec![46]);
     }
 
     /// Under a compile limit the shown photo plans its supersets, which
@@ -2858,12 +2828,13 @@ mod tests {
         });
         let running = idle.lock().running;
         assert_eq!(running, Some(IdleJob::Display(plan[0])));
-        // An edit of an older tone version is in no planned variant (its
-        // tone stage is another): its frame's own variant compiles in a
+        // An edit with the older Dehaze veil is in no planned variant (its
+        // Dehaze stage differs): its frame's own variant compiles in a
         // helper of its own (a real one), which stops the running helper,
         // and the frame waits for it (G76/COLD2; then with Halation, which
         // the effect passes' planned variant holds).
-        let uncovered = recipe(serde_json::json!({"contrast": 20, "toneVersion": 5}));
+        let uncovered =
+            recipe(serde_json::json!({"contrast": 20, "dehaze": 25, "dehazeVersion": 2}));
         assert_ne!(
             preview_features(&uncovered) & plan[0],
             preview_features(&uncovered)
@@ -3187,9 +3158,10 @@ mod tests {
             processor.preview_pipelines[plan[0]].get().is_some()
         });
         SLOW_FRAME_COMPILES.store(true, Ordering::SeqCst);
-        // An edit no planned variant covers: an older tone version's (then
+        // An edit no planned variant covers: an older Dehaze veil (then
         // Halation, which the effect passes' planned variant holds).
-        let halation = recipe(serde_json::json!({"contrast": 37, "toneVersion": 5}));
+        let halation =
+            recipe(serde_json::json!({"contrast": 37, "dehaze": 25, "dehazeVersion": 2}));
         let own = export_display_features(&halation);
         assert_ne!(own & plan[0], own, "in no planned variant");
         // The newer request arrives once the helper holds the frame's job.
