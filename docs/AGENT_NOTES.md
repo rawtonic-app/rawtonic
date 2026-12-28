@@ -78,6 +78,8 @@ The tone sliders place their tables by `camera_raw_black()`, which from tone ver
 
 ## Library and metadata
 
+Lensfun mount lookup tries the existing model spellings before joining the model family and its number (`GFX 100S` → `GFX100S`). Keep that fallback local to mount lookup. Removing spaces everywhere also changes unrelated names and would assign the Phase One P25 back to Mamiya 645 from the back name alone.
+
 - Edit All Selected shares the primary history entry’s undo order with the batch snapshots. Only the finished entry writes the other photos during a drag. Replaying the primary as a fresh edit would overwrite their individual settings. Keep an absent recipe as null even when the editor displays full defaults (src/hooks/recipePaths.test.ts).
 
 Whatever writes an editor sidecar back starts from `load_sidecar_to_change` (batch edits get it from `edit_sidecars`), never from `load_sidecar`: that one reads a `.rrdata` that is there but cannot be read as "no edits", which the write would then make true. `write_editor_sidecar` refuses a file that is still unreadable, but not one that is readable again (a network drive that failed for a moment). Develop saves the whole recipe it shows, so the webview also remembers a failed read (`src/utils/unreadableEdits.ts`). A library's own record of the edit wins; its damaged sidecar is written anew.

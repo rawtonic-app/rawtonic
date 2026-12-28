@@ -361,7 +361,7 @@ class GateRun(Folder):
         edits = [{"id": "p", "edit": "def", "cr_base": "def"}]
         self.decided = logic.PASS
 
-        def render(refs, cli, src, photos, edits, rdir, done):
+        def render(refs, cli, src, photos, edits, rdir, done, workers):
             self.assertTrue(rdir.is_dir())
             for d in (rdir, self.base):   # both locked while the gate works
                 with retention._exclusive(self.root, d.name, False) as last:
@@ -376,10 +376,12 @@ class GateRun(Folder):
                 (gate, "git", lambda *a, **k: "" if a[0] == "status" else commit(3)),
                 (gate, "verify_refs", lambda *a: []), (gate, "fetch_raws", lambda *a: []),
                 (gate, "build_cli", lambda *a: Path(__file__)), (gate, "render_set", lambda *a: self.mine),
-                (gate, "render_all", render), (gate, "write_report", lambda *a: None),
+                (gate, "render_all", render), (gate, "available_memory", lambda: 16 << 30),
+                (gate, "write_report", lambda *a: None),
                 (gate, "check_log", lambda *a: None),
                 (gate, "measure_photo", lambda job: {"id": "p", "results": {"def": {}}, "base": {}}),
-                (cf, "ProcessPoolExecutor", cf.ThreadPoolExecutor)):
+                (cf, "ProcessPoolExecutor",
+                 lambda max_workers, *, mp_context=None: cf.ThreadPoolExecutor(max_workers=max_workers))):
             self.enterContext(patch.object(target, attr, value))
 
     def gate(self, *args):
@@ -395,6 +397,7 @@ class GateRun(Folder):
     def test_a_pass_cleans_up(self):
         code, out = self.gate()
         self.assertEqual(code, logic.EXIT[logic.PASS])
+        self.assertIn("render jobs: 4 of 4 requested", out)
         self.assertIn(f"cleanup: removed renders/{name(1)}", out)
         self.assertEqual({d.name for d in (self.root / "renders").iterdir()}, {name(2), name(3)})
         self.assertTrue(list((self.root / "runs").glob(f"*/{retention.RUN_MARKER}")))
