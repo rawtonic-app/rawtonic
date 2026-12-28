@@ -6064,7 +6064,6 @@ dependencies = [
  "bytemuck",
  "half",
  "image",
- "libc",
  "log",
  "moxcms",
  "naga",
