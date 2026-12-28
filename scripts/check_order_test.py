@@ -98,7 +98,7 @@ case "$tool:$*" in
   'npm:run -s format:check'|'python3:scripts/third_party_licenses.py --check')
     printf '%s\\n' "$tool:$*" >> "$INSTALL_CALLS"
     ;;
-  'cargo:clippy '*|'npm:test '*|'npm:run -s build'|'npm:ci '*)
+  'cargo:nextest run '*|'cargo:clippy '*|'npm:test '*|'npm:run -s build'|'npm:ci '*)
     printf '%s\\n' "$tool:$*" >> "$HEAVY_CALLS" ;;
 esac
 case ",$FAIL_STEPS," in
@@ -230,6 +230,17 @@ class CheckOrderTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout)
                 command = "npm:test --silent" + (" -- --maxWorkers=50%" if limited else "")
                 self.assertIn(command, calls.read_text().splitlines())
+
+    def test_local_linux_finishes_both_vitest_suites_before_nextest(self):
+        # A failure in either suite must stop this phase before nextest
+        # starts. Checking only start order would miss concurrent lanes.
+        for failure in ("npm:test --silent -- --maxWorkers=50%", "npm:--prefix services/relay test --silent"):
+            with self.subTest(failure=failure):
+                calls = self.root / "heavy"
+                calls.unlink(missing_ok=True)
+                result = self.run_check("--brief", system="Linux", failures=failure)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertNotIn("cargo:nextest run", calls.read_text())
 
     def test_brief_reports_failures_from_both_heavy_lanes(self):
         result = self.run_check(
