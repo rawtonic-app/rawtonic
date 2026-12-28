@@ -658,7 +658,14 @@ export function pastedOpen(
         newEdit: ((newEdit) =>
           newEdit
             ? open.isRaw
-              ? { ...newEdit.raw, lumaNoiseReduction: current.lumaNoiseReduction }
+              ? {
+                  ...newEdit.raw,
+                  // These belong to the target's lens data, outside the
+                  // clipboard's processing versions. A lens paste wins below.
+                  cameraCaVersion: current.cameraCaVersion,
+                  cameraGeometryVersion: current.cameraGeometryVersion,
+                  lumaNoiseReduction: current.lumaNoiseReduction
+                }
               : newEdit.other
             : undefined)(paste?.newEdit ?? (target.isNew ? newEditResponses() : undefined)),
         // A new recipe starts with the camera's crop of the frame it shows.

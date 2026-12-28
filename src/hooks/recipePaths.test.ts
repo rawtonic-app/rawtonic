@@ -347,23 +347,9 @@ async function firstPaste() {
   });
 }
 
-it('known failure: the first open paste loses camera versions', async () => {
+it('the first open paste keeps the same camera versions as a closed paste', async () => {
   await firstPaste();
-  const openPaste = stored.get(targets[0])!;
-  const closedPaste = stored.get(targets[1])!;
-  expect(openPaste).toMatchObject({ exposure: edited.exposure });
-  // Known failure: the open paste omits both camera lens version keys
-  // that the direct edit and native batch first-edit initialization write.
-  expect(openPaste).not.toHaveProperty('cameraCaVersion');
-  expect(openPaste).not.toHaveProperty('cameraGeometryVersion');
-  compare(
-    {
-      ...openPaste,
-      cameraCaVersion: defaults.cameraCaVersion,
-      cameraGeometryVersion: defaults.cameraGeometryVersion
-    },
-    closedPaste
-  );
+  compare(stored.get(targets[0])!, stored.get(targets[1])!);
 });
 
 it('undo of the first paste restores no recipe after switching photos', async () => {
