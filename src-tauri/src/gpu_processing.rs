@@ -1056,7 +1056,8 @@ pub fn process_and_get_dynamic_image_with_analytics(
 ) -> Result<DynamicImage, String> {
     let readback_shader = if let Some(check) = check {
         ReadbackShader::Checked(check)
-    } else if cfg!(target_os = "linux") && caller_id == "apply_adjustments" {
+    } else if !output_to_display {
+        // The browser preview reads analytics from the 8-bit preview pass.
         ReadbackShader::Preview
     } else {
         ReadbackShader::Export
@@ -1369,6 +1370,65 @@ fn display_surface_color_space() -> wgpu::SurfaceColorSpace {
         wgpu::SurfaceColorSpace::DisplayP3
     } else {
         wgpu::SurfaceColorSpace::Srgb
+    }
+}
+
+#[cfg(test)]
+mod preview_readback_tests {
+    use super::*;
+
+    #[test]
+    fn browser_preview_reads_back_picture_and_analytics() {
+        let Ok(context) = GpuContext::headless() else {
+            return;
+        };
+        let gpu = GpuState::default();
+        let develop = DevelopSession::default();
+        let (width, height) = (32, 24);
+        let source = DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            width,
+            height,
+            image::Rgb([90, 120, 150]),
+        ));
+
+        // The caller label is used for logging. Changing it must not choose
+        // a different pipeline for the same browser preview.
+        for caller in ["apply_adjustments", "browser_preview_test"] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let rendered = process_and_get_dynamic_image_with_analytics(
+                &context,
+                &gpu,
+                &develop,
+                &source,
+                1,
+                RenderRequest {
+                    adjustments: Default::default(),
+                    mask_bitmaps: &[],
+                    lut: None,
+                    roi: None,
+                },
+                caller,
+                false,
+                Some(AnalyticsConfig {
+                    path: String::new(),
+                    compute_waveform: false,
+                    active_waveform_channel: None,
+                    interactive: false,
+                    sender: AnalyticsSink::ClipMarks(tx),
+                    generation: 1,
+                    also_clipped: Default::default(),
+                    layer_masks: Default::default(),
+                    also_clipped_layers: Default::default(),
+                    crop_edit: false,
+                }),
+                None,
+                None,
+            )
+            .unwrap_or_else(|error| panic!("{caller}: {error}"));
+            assert_eq!((rendered.width(), rendered.height()), (width, height));
+            let marks = rx.try_recv().expect("clipping marks from the preview");
+            assert_eq!(marks.per_pixel.len(), (width * height) as usize);
+        }
     }
 }
 
