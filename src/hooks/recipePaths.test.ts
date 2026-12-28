@@ -499,3 +499,22 @@ it.each(['context reset', 'paused Relight'])('links a direct History push for %s
   expect(stored).toEqual(before);
   expect(useEditorStore.getState().historyIndex).toBe(0);
 });
+
+it.each([true, false])('clicks back and forward across two steps with Edit All %s', async (enabled) => {
+  const before = startGroup(enabled);
+  await act(async () => {
+    for (const exposure of [0.4, 0.8]) {
+      updateAdjustments({ exposure });
+      debouncedSetHistory.flush();
+      await saveOpen(source);
+    }
+  });
+  const after = new Map(stored);
+  for (const index of [0, 2, 0, 2]) {
+    await act(async () => {
+      await useEditorStore.getState().goToHistoryIndex(index);
+    });
+    expect(useEditorStore.getState().historyIndex).toBe(index);
+    for (const path of targets) expect(stored.get(path)).toEqual((index ? after : before).get(path));
+  }
+});

@@ -4,11 +4,11 @@ import { notify } from '../activity/notify';
 import debounce from 'lodash.debounce';
 import { invoke } from '@tauri-apps/api/core';
 import { Invokes } from '../components/ui/AppProperties';
-import { useEditorStore } from '../store/useEditorStore';
+import { registerGroupHistory, useEditorStore } from '../store/useEditorStore';
 import { useMultiViewStore } from '../store/useMultiViewStore';
 import { isRawPhoto } from '../store/useLibraryStore';
 import { useSettingsStore } from '../store/useSettingsStore';
-import { useCatalogUndoStore } from '../utils/appUndo';
+import { redo, undo, useCatalogUndoStore } from '../utils/appUndo';
 import { unreadableEdits } from '../utils/unreadableEdits';
 import { withFrameSize } from '../utils/frameSize';
 import { editUndoOrder } from '../utils/undoOrder';
@@ -231,6 +231,32 @@ registerLibrarySwitchReset(() => {
   return () => {};
 });
 
+/** Follow exactly the same steps as the keys. A failed write leaves its
+ * step in place: stop there, as well as on a switch or a new edit. */
+async function travelToEntry(target: Adjustments) {
+  const { selectedImage, history } = useEditorStore.getState();
+  const index = history.indexOf(target);
+  if (index < 0) return;
+  while (true) {
+    const editor = useEditorStore.getState();
+    const catalog = useCatalogUndoStore.getState();
+    if (editor.selectedImage !== selectedImage || editor.history !== history || catalog.busy || editor.historyPending)
+      return;
+    if (editor.historyIndex === index) return;
+    const back = editor.historyIndex > index;
+    const stack = back ? 'past' : 'future';
+    const files = back ? 'filesPast' : 'filesFuture';
+    await (back ? undo() : redo());
+    const next = useCatalogUndoStore.getState();
+    if (
+      useEditorStore.getState().historyIndex === editor.historyIndex &&
+      next[stack].at(-1) === catalog[stack].at(-1) &&
+      next[files].at(-1) === catalog[files].at(-1)
+    )
+      return;
+  }
+}
+
 /**
  * "Edit all selected" in the multi view (Capture One's Edit All Selected
  * Variants, Lightroom's Auto Sync): while `enabled`, each edit of the open
@@ -248,6 +274,7 @@ export function useEditAllSelected(enabled: boolean, selection: string[]) {
 
   useEffect(() => {
     if (!enabled) return;
+    const unregisterHistory = registerGroupHistory(travelToEntry);
     const run = ++liveRuns;
     let pending: Partial<Adjustments> = {};
     // The photographs selected while the pending edits were made: they get
@@ -519,6 +546,7 @@ export function useEditAllSelected(enabled: boolean, selection: string[]) {
       // Switching it off keeps what was already done (for the photographs
       // selected when it was done; what fails is kept for the next flush).
       writeGathered();
+      unregisterHistory();
       unsubscribe();
       flush.cancel();
       gathered.delete(writeGathered);

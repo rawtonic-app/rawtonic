@@ -323,7 +323,7 @@ interface EditorState {
   undo: () => void;
   redo: () => void;
   resetHistory: (initialState: Adjustments) => void;
-  goToHistoryIndex: (index: number) => void;
+  goToHistoryIndex: (index: number) => void | Promise<void>;
 }
 
 /** Whether the tool panels look ready (controls not dimmed): the open
@@ -537,6 +537,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const target = useEditorStore.getState().history[index];
     if (!target) return;
     debouncedSetHistory.flush();
+    if (groupHistory && get().history.includes(target)) return groupHistory(target);
     set((state) => {
       const currentIndex = state.history.indexOf(target);
       if (currentIndex >= 0) {
@@ -570,6 +571,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     });
   }
 }));
+
+// While Edit All is active a History click also travels the other photos.
+let groupHistory: ((target: Adjustments) => Promise<void>) | null = null;
+export function registerGroupHistory(travel: (target: Adjustments) => Promise<void>) {
+  groupHistory = travel;
+  return () => {
+    if (groupHistory === travel) groupHistory = null;
+  };
+}
 
 // The store owns pending history so every navigation path can settle it.
 // Slider edits still coalesce, but Undo is available from the first edit.
