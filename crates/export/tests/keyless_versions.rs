@@ -127,6 +127,7 @@ fn a_saved_raf_without_a_lens_mode_requires_its_pinned_geometry_offline() {
         "sourceFrameVersion": 3,
         "lensCorrectionMode": "camera",
         "lensDistortionParams": pinned,
+        "toneVersion": 30,
     });
     let (kept, result) = prepare(explicit.clone());
     result.unwrap();
@@ -139,4 +140,57 @@ fn a_saved_raf_without_a_lens_mode_requires_its_pinned_geometry_offline() {
     assert!(error.contains("Reconnect the original"));
     assert_eq!(recipe["cameraGeometryVersion"], 11);
     assert!(recipe.get("lensDistortionParams").is_none());
+}
+
+#[test]
+fn saved_tone_sliders_are_translated_once_before_rendering() {
+    let cases: Vec<Value> =
+        serde_json::from_str(include_str!("../../engine/tests/data/tone_read.json")).unwrap();
+    for case in cases {
+        let source = RecipeSource::file(Path::new(if case["raw"] == true {
+            "a.NEF"
+        } else {
+            "a.jpg"
+        }));
+        let mut recipe = json!({"whites":74,"blacks":-100,"shadows":61,"highlights":-31});
+        recipe["masks"] = json!([{"id":"layer","adjustments":recipe.clone()}]);
+        if !case["version"].is_null() {
+            recipe["toneVersion"] = case["version"].clone();
+        }
+        if !case["mapper"].is_null() {
+            recipe["toneMapper"] = case["mapper"].clone();
+        }
+        for _ in 0..2 {
+            normalize(&mut recipe, &source, Bitmaps::Own, Defaults::Render);
+            assert_eq!(recipe["toneVersion"], 30, "{case}");
+            for settings in [&recipe, &recipe["masks"][0]["adjustments"]] {
+                for (i, key) in ["whites", "blacks", "shadows"].iter().enumerate() {
+                    assert!(
+                        (settings[*key].as_f64().unwrap() - case["expected"][i].as_f64().unwrap())
+                            .abs()
+                            < 1e-6,
+                        "{case} {key}"
+                    );
+                }
+                assert_eq!(settings["highlights"], -31);
+            }
+            recipe = serde_json::from_slice(&serde_json::to_vec(&recipe).unwrap()).unwrap();
+        }
+    }
+}
+
+#[test]
+fn taking_back_a_saved_style_restores_translated_sliders() {
+    let mut recipe = prepared(json!({
+        "toneVersion":16,"whites":74,"developDefaultsSettings":{"toneVersion":20,"shadows":61},
+        "appliedStyle":{"id":"one","amount":100,"changes":[
+            {"path":["toneVersion"],"from":16,"to":16},
+            {"path":["whites"],"from":0,"to":74,"full":74}
+        ]}
+    }));
+    assert_eq!(recipe["developDefaultsSettings"]["shadows"], 50.0);
+    assert_eq!(recipe["appliedStyle"]["changes"][0]["full"], 50.0);
+    rawtonic_engine::applied_style::revert(&mut recipe);
+    assert_eq!(recipe["whites"], 0);
+    assert_eq!(recipe["toneVersion"], 30);
 }

@@ -9152,23 +9152,104 @@ fn blacks_set_the_black_point(global: &GlobalAdjustments) -> bool {
     global.is_raw_image == 1 && global.tonemapper_mode == tonemapper_mode_of("standard")
 }
 
-/// Settings that travel between photographs (copy, presets, Edit all
-/// selected) without their own `toneVersion` carry Whites and Shadows as
-/// the amount they render (version 16's / version 20's slider value;
-/// presets from before versions 17 / 21 are that already). `destination` is
-/// the photograph's recipe: its own and its layers' Whites and Shadows in
-/// `pasted` are re-expressed in its tone-slider response, so the paste
-/// changes no photo-wide key and renders the copied amount.
-pub fn express_pasted_whites(pasted: &mut serde_json::Value, destination: &serde_json::Value) {
-    let tone = crate::recipe_versions::ToneVersion::of(destination);
-    let Some(map) = pasted.as_object_mut() else {
-        return;
-    };
-    if map.contains_key(TONE_VERSION_KEY) {
+/// Translate stored sliders before editing or rendering. Leave never-edited
+/// recipes alone: their emptiness triggers camera and Develop defaults.
+/// The marker belongs to the in-memory edit, never the stored revision.
+pub fn translate_tone(recipe: &mut serde_json::Value, is_raw: bool) {
+    if is_new_recipe(recipe)
+        || recipe
+            .get(TONE_VERSION_KEY)
+            .and_then(serde_json::Value::as_u64)
+            == Some(TONE_VERSION)
+    {
         return;
     }
-    express_slider(map, "whites", |amount| tone.whites_value(amount));
-    express_slider(map, "shadows", |amount| tone.shadows_value(amount));
+    translate_style_history(recipe, is_raw);
+    let black_point = blacks_set_black_point_of(recipe, is_raw);
+    if let Some(map) = recipe.as_object_mut() {
+        translate_sliders(map, black_point, false);
+        if let Some(defaults) = map
+            .get_mut("developDefaultsSettings")
+            .and_then(serde_json::Value::as_object_mut)
+            && defaults.contains_key(TONE_VERSION_KEY)
+        {
+            let standard = defaults
+                .get("toneMapper")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("standard")
+                == "standard";
+            translate_sliders(defaults, is_raw && standard, false);
+        }
+    }
+}
+
+// A style is undone by matching its exact "to" values and restoring
+// "from". Translate both sides and the full-strength value, including
+// the look before the style, so reverting never restores an obsolete key.
+fn translate_style_history(recipe: &mut serde_json::Value, is_raw: bool) {
+    let Some(changes) = recipe
+        .pointer("/appliedStyle/changes")
+        .and_then(serde_json::Value::as_array)
+    else {
+        return;
+    };
+    let mut translated = changes.clone();
+    for side in ["from", "to", "full"] {
+        let mut values = serde_json::json!({"toneVersion":recipe[TONE_VERSION_KEY],"toneMapper":recipe["toneMapper"]});
+        for change in changes {
+            if let Some([key]) = change["path"].as_array().map(Vec::as_slice)
+                && let Some(key @ ("toneVersion" | "toneMapper" | "whites" | "blacks" | "shadows")) =
+                    key.as_str()
+                && let Some(value) = change.get(side).or_else(|| change.get("to"))
+            {
+                values[key] = value.clone();
+            }
+        }
+        let black_point = blacks_set_black_point_of(&values, is_raw);
+        translate_sliders(values.as_object_mut().unwrap(), black_point, false);
+        for change in &mut translated {
+            if let Some([key]) = change["path"].as_array().map(Vec::as_slice)
+                && let Some(key @ ("whites" | "blacks" | "shadows")) = key.as_str()
+                && change[side].is_number()
+            {
+                change[side] = values[key].clone();
+            }
+        }
+    }
+    translated.retain(|change| change["path"] != serde_json::json!([TONE_VERSION_KEY]));
+    recipe["appliedStyle"]["changes"] = serde_json::Value::Array(translated);
+}
+
+fn translate_sliders(
+    map: &mut serde_json::Map<String, serde_json::Value>,
+    black_point: bool,
+    portable: bool,
+) {
+    let version = map
+        .get(TONE_VERSION_KEY)
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(1);
+    if version < 17 {
+        express_slider(map, "whites", whites_value_v17);
+    }
+    if version < 18 && black_point {
+        express_slider(map, "blacks", blacks_value_v18);
+    }
+    if version < 21 {
+        express_slider(map, "shadows", shadows_value_v21);
+    }
+    if !portable || map.contains_key(TONE_VERSION_KEY) {
+        map.insert(TONE_VERSION_KEY.into(), serde_json::json!(TONE_VERSION));
+    }
+}
+
+/// Keyless portable Whites and Shadows are amounts. Keyed ones are
+/// sliders. Portable Blacks are always amounts, handled after the paste
+/// has chosen the look (express_pasted_blacks).
+pub fn express_pasted_whites(pasted: &mut serde_json::Value, _destination: &serde_json::Value) {
+    if let Some(map) = pasted.as_object_mut() {
+        translate_sliders(map, false, true);
+    }
 }
 
 /// A recipe whose own and layers' Shadows are amounts (version 20's slider
@@ -9258,11 +9339,6 @@ pub fn express_pasted_blacks(
     destination: &serde_json::Value,
     destination_is_raw: bool,
 ) {
-    let tone = crate::recipe_versions::ToneVersion::of(if pasted.get(TONE_VERSION_KEY).is_some() {
-        &*pasted
-    } else {
-        destination
-    });
     let look = serde_json::json!({
         "toneMapper": pasted.get("toneMapper").or_else(|| destination.get("toneMapper"))
     });
@@ -9272,7 +9348,7 @@ pub fn express_pasted_blacks(
     };
     express_slider(map, "blacks", |amount| {
         if black_point {
-            tone.blacks_value(amount)
+            blacks_value_v18(amount)
         } else {
             amount.max(-100.0)
         }
@@ -10085,11 +10161,9 @@ mod blacks_travel_tests {
                 < 1e-5
         );
         assert_eq!(onto_18["masks"][1]["adjustments"], json!({}));
-        // Older RAW-look photos, and photos without the black point (a JPEG,
+        // Photos without the black point (a JPEG,
         // an AgX or Classic RAW): the amount, at most −100.
         for (destination, is_raw) in [
-            (json!({}), true),
-            (json!({"toneVersion": 17}), true),
             (json!({"toneVersion": 18}), false),
             (json!({"toneVersion": 18, "toneMapper": "agx"}), true),
             (json!({"toneVersion": 18, "toneMapper": "basic"}), true),
@@ -10182,7 +10256,7 @@ mod whites_travel_tests {
         for destination in [json!({}), json!({"toneVersion": 16})] {
             let mut onto_old = pasted();
             express_pasted_whites(&mut onto_old, &destination);
-            assert_eq!(onto_old, pasted());
+            assert_eq!(onto_old, onto_17);
         }
         // Settings with their own tone version mean that version's values.
         let mut named = json!({"whites": 50.0, "toneVersion": 17});
@@ -12913,11 +12987,11 @@ mod shadows_travel_tests {
         for destination in [json!({}), json!({"toneVersion": 20})] {
             let mut onto = pasted();
             express_pasted_whites(&mut onto, &destination);
-            assert_eq!(onto, pasted(), "{destination}");
+            assert_eq!(onto, onto_21, "{destination}");
         }
         // Settings that name their tone version keep its values.
         let mut named = json!({"shadows": 61.0, "toneVersion": 20});
         express_pasted_whites(&mut named, &json!({"toneVersion": 21}));
-        assert_eq!(named["shadows"], 61.0);
+        assert_eq!(named["shadows"], 50.0);
     }
 }

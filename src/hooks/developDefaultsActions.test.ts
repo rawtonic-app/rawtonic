@@ -34,11 +34,11 @@ describe('develop defaults from the open photo', () => {
     expect(next.hsl.reds.hue).toBe(5);
   });
 
-  it('states every response an older edit renders with, Tone and colour noise too', () => {
+  it('stores migrated Shadows as an amount and preserves the colour noise response', () => {
     const older = normalizeLoadedAdjustments({ shadows: 40, colorNoiseReduction: 30 } as unknown as Adjustments, true);
     const settings = photoDefaultSettings(older, true);
     expect(settings.shadows).toBe(40);
-    expect(settings.toneVersion).toBe(1);
+    expect(settings.toneVersion).toBeUndefined();
     expect(settings.colorNoiseVersion).toBe(1);
   });
 

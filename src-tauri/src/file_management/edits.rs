@@ -3644,9 +3644,12 @@ mod tests {
         let v16 = serde_json::json!({"toneVersion": 16, "whites": 0.0, "masks": layer});
         // Whites +50 copied from a version-17 photograph: amount 74.
         let pasted = paste(v16.clone(), serde_json::json!({"whites": 74.0}));
-        assert_eq!(pasted["toneVersion"], 16);
-        assert_eq!(pasted["whites"], 74.0);
-        assert_eq!(pasted["masks"][0]["adjustments"]["whites"], 50.0);
+        assert_eq!(pasted["toneVersion"], 30);
+        assert_eq!(pasted["whites"], 50.0);
+        assert_eq!(
+            pasted["masks"][0]["adjustments"]["whites"],
+            rawtonic_engine::image_processing::whites_value_v17(50.0)
+        );
         // Onto a version-17 photograph the amount is its slider's +50.
         let v17 = serde_json::json!({"toneVersion": 17, "whites": 0.0});
         assert_eq!(
@@ -3659,7 +3662,7 @@ mod tests {
         let named = paste(v16, serde_json::json!({"whites": 50.0, "toneVersion": 17}));
         assert_eq!(
             (named["whites"].as_f64(), named["toneVersion"].as_u64()),
-            (Some(74.0), Some(16))
+            (Some(50.0), Some(30))
         );
     }
 
@@ -4966,10 +4969,10 @@ mod tests {
         // Carried Shadows are amounts too: version 20's +80 is 21's +71.2.
         let shadows = new["shadows"].as_f64().unwrap();
         assert!((shadows - 71.211_231).abs() < 1e-5, "{shadows}");
-        // An edited photograph keeps its own (here none: an older edit).
+        // A keyless saved edit has migrated before the paste.
         let (_, edited) = parse_virtual_path(&paths[0]);
         let old = crate::exif_processing::load_sidecar(&edited).adjustments;
-        assert!(old.get("toneVersion").is_none());
+        assert_eq!(old["toneVersion"], 30);
     }
 
     #[test]

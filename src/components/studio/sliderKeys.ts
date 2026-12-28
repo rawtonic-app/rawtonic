@@ -1,7 +1,6 @@
 import type { SelectedImage } from '../ui/AppProperties';
 import { BRIGHTNESS_CONTROL, initialAdjustmentsFor, type Adjustments } from '../../utils/adjustments';
 import { withDevelopDefaults } from '../../utils/developDefaults';
-import { toneSliderIn } from '../../utils/pastedVersions';
 import { KELVIN_SCALE, shownBalance, type Balance } from '../../utils/whiteBalance';
 import { EXPOSURE_KEYS, KELVIN_KEYS, WHOLE_UNIT_KEYS, resolveKeySteps, type KeySteps } from './sliderFeel';
 
@@ -202,16 +201,8 @@ export function dragValue(target: SliderTarget, raw: number, alt: boolean) {
   return steppedValue(target, value, 0, alt ? target.spec.step / 10 : target.spec.step);
 }
 
-/** The photo's slider defaults: a new edit's with the user's develop defaults,
- * Whites and Shadows in the tone version the edit has (StudioDevelop). */
-export function photoDefaultsFor(image: SelectedImage, toneVersion = 1): Adjustments {
-  const base = withDevelopDefaults(initialAdjustmentsFor(!!image.isRaw), image.photoDefaults?.resolved);
-  const from = (base.toneVersion ?? 1) as number;
-  if (from === toneVersion) return base;
-  const here = { ...base };
-  for (const slider of ['whites', 'shadows'] as const)
-    if (typeof here[slider] === 'number') here[slider] = toneSliderIn(slider, here[slider], from, toneVersion);
-  return here;
+export function photoDefaultsFor(image: SelectedImage): Adjustments {
+  return withDevelopDefaults(initialAdjustmentsFor(!!image.isRaw), image.photoDefaults?.resolved);
 }
 
 /** Pixels of trackpad scroll that make one step. */

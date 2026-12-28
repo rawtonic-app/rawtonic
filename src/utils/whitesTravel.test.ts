@@ -29,13 +29,13 @@ describe('Whites carried between photos', () => {
     expect(whitesAmountV17(onto17.whites!)).toBeCloseTo(50, 9);
   });
 
-  it("leaves a version-16 destination's tone version and layers as they were", () => {
+  it("preserves the migrated destination layer when pasting", () => {
     const source = recipe({ toneVersion: 17, whites: 50 });
-    const destination = recipe({ toneVersion: 16, whites: 0, masks: [layer(50)] });
+    const destination = normalizeLoadedAdjustments(recipe({ toneVersion: 16, whites: 0, masks: [layer(74)] }), true);
     const carried = withCarriedWhitesFor(withPortableWhites({ whites: 50 }, source, true), destination);
     const pasted = { ...destination, ...carried };
-    expect(pasted.toneVersion).toBe(16);
-    expect(pasted.whites).toBe(74);
+    expect(pasted.toneVersion).toBe(30);
+    expect(pasted.whites).toBe(50);
     expect(pasted.masks![0].adjustments.whites).toBe(50);
   });
 
@@ -45,6 +45,6 @@ describe('Whites carried between photos', () => {
     expect(withCarriedWhitesFor(carried, recipe({ toneVersion: 17 })).masks![0].adjustments.whites).toBe(50);
     const named = { whites: 50, toneVersion: 17 };
     expect(withPortableWhites(named, recipe({ toneVersion: 17 }), true)).toBe(named);
-    expect(withCarriedWhitesFor(named, recipe({ toneVersion: 16 }))).toBe(named);
+    expect(withCarriedWhitesFor(named, recipe({ toneVersion: 16 }))).toEqual({ ...named, toneVersion: 30 });
   });
 });

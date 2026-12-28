@@ -22,7 +22,7 @@
 use serde_json::Value;
 
 use crate::image_processing as ip;
-use crate::recipe_versions::{self as rv, ToneVersion};
+use crate::recipe_versions as rv;
 
 /// The photograph pasted onto.
 #[derive(Clone, Copy, Debug)]
@@ -77,13 +77,6 @@ struct VersionKey {
 
 /// Every photo-wide key whose meaning applies to values a paste carries.
 const KEYS: &[VersionKey] = &[
-    VersionKey {
-        key: ip::TONE_VERSION_KEY,
-        effective: |r, _| rv::ToneVersion::of(r).get(),
-        users: Users::Always,
-        translated: &["whites", "shadows"],
-        translate: Some(translate_tone),
-    },
     VersionKey {
         key: crate::color_noise::VERSION_KEY,
         effective: |r, raw| rv::ColorNoiseVersion::of(r, raw).get(),
@@ -558,20 +551,6 @@ pub fn translate(key: &str, slider: &str, value: f64, from: u64, to: u64) -> f64
         .find(|k| k.key == key && k.translated.contains(&slider))
         .and_then(|k| k.translate)
         .map_or(value, |translate| translate(slider, value, from, to))
-}
-
-/// Whites and Shadows: the amount version `from` renders, as `to`'s slider
-/// value (exact: both responses are monotone bijections of the amount).
-fn translate_tone(slider: &str, value: f64, from: u64, to: u64) -> f64 {
-    let (from, to) = (
-        ToneVersion::of(&serde_json::json!({ ip::TONE_VERSION_KEY: from })),
-        ToneVersion::of(&serde_json::json!({ ip::TONE_VERSION_KEY: to })),
-    );
-    if slider == "shadows" {
-        to.shadows_value(from.shadows_amount(value))
-    } else {
-        to.whites_value(from.whites_amount(value))
-    }
 }
 
 /// Structure as the strength of version 2's travel: version 1 renders its

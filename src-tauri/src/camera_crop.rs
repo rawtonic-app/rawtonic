@@ -44,6 +44,10 @@ pub(crate) fn apply_default(adjustments: &mut Value, source: &Path) {
 /// Start a saved edit only when its Develop defaults can be resolved.
 pub(crate) fn start_edit(adjustments: &mut Value, source: &Path) -> Result<(), String> {
     if !rawtonic_engine::image_processing::is_new_recipe(adjustments) {
+        rawtonic_engine::image_processing::translate_tone(
+            adjustments,
+            formats::is_raw_file(source),
+        );
         return Ok(());
     }
     let placeholder = is_cloud_placeholder(source);

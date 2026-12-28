@@ -24,7 +24,6 @@ import {
 import { debouncedSetHistory, panelsShowReady, useEditorStore } from '../../store/useEditorStore';
 import { sharpenViewFor } from '../../utils/sharpenView';
 import { clippingViewFor } from '../../utils/clippingView';
-import { layersInToneVersion, toneSliderIn, toneVersionAfterReset } from '../../utils/pastedVersions';
 import { storedSliderValue, withAiDenoiseQualityOnTurnOn, withXTransAiDenoiseVersion } from '../../utils/aiDenoise';
 import { useRawSensorKind } from '../../hooks/useRawSensorKind';
 import { useAiDenoiseDefaultQuality } from '../../hooks/useAiDenoiseDefaultQuality';
@@ -1401,18 +1400,7 @@ export default function StudioDevelop() {
     () => withDevelopDefaults(initialAdjustmentsFor(photoIsRaw), userDefaults),
     [photoIsRaw, userDefaults]
   );
-  // A slider's default on an edit of another tone version: Whites and
-  // Shadows as the slider value that renders the default's amount there.
-  const editTone = adjustments.toneVersion ?? 1;
-  const photoDefaultsHere = useMemo(() => {
-    const from = (photoDefaults.toneVersion ?? 1) as number;
-    if (from === editTone) return photoDefaults;
-    const here = { ...photoDefaults };
-    for (const slider of ['whites', 'shadows'] as const)
-      if (typeof here[slider] === 'number') here[slider] = toneSliderIn(slider, here[slider], from, editTone);
-    return here;
-  }, [photoDefaults, editTone]);
-  const defaults = layer ? INITIAL_ADJUSTMENTS : photoDefaultsHere;
+  const defaults = layer ? INITIAL_ADJUSTMENTS : photoDefaults;
   const reset = (keys: string[]) =>
     change(Object.fromEntries(keys.map((key) => [key, structuredClone(defaults[key])])));
   const control = (
@@ -1989,28 +1977,7 @@ export default function StudioDevelop() {
                 ['whites', t('studio.develop.sliders.whites')],
                 ['blacks', t('studio.develop.sliders.blacks')]
               ])}
-              onReset={() => {
-                const keys = ['highlights', 'shadows', 'whites', 'blacks'];
-                if (layer) return reset(keys);
-                // Keep a shared tone response when a slider outside this
-                // section still renders with it, including on layers.
-                const fresh = (photoDefaults.toneVersion ?? 1) as number;
-                if (!selectedImage?.isReady) return;
-                setAdjustments((prev) => {
-                  const from = prev.toneVersion ?? 1;
-                  const to = toneVersionAfterReset(prev.masks, from, fresh, prev);
-                  const reset = Object.fromEntries(keys.map((key) => [key, structuredClone(photoDefaults[key])]));
-                  for (const slider of ['whites', 'shadows'] as const)
-                    if (typeof reset[slider] === 'number')
-                      reset[slider] = toneSliderIn(slider, reset[slider], fresh, to);
-                  return withNewGrainStructure(prev, {
-                    ...prev,
-                    ...reset,
-                    toneVersion: to,
-                    masks: layersInToneVersion(prev.masks, from, to)
-                  });
-                });
-              }}
+              onReset={() => reset(['highlights', 'shadows', 'whites', 'blacks'])}
             >
               {control(t('studio.develop.sliders.highlights'), 'highlights')}
               {control(t('studio.develop.sliders.shadows'), 'shadows')}

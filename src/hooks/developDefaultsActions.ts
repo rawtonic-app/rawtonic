@@ -142,7 +142,8 @@ export function saveToolAsCameraDefault(
     currentDevelopDefaults(),
     camera,
     level,
-    toolDefaultSettings(current, keys, isRaw)
+    toolDefaultSettings(current, keys, isRaw),
+    isRaw
   );
   return saved(next, i18next.t('developDefaults.toasts.toolSaved', { tool, camera: targetName(camera, level) }));
 }
