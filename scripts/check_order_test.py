@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 CHECK = Path(__file__).with_name("check.sh")
@@ -98,7 +99,9 @@ case "$tool:$*" in
   'npm:run -s format:check'|'python3:scripts/third_party_licenses.py --check')
     printf '%s\\n' "$tool:$*" >> "$INSTALL_CALLS"
     ;;
-  'cargo:nextest run '*|'cargo:clippy '*|'npm:test '*|'npm:run -s build'|'npm:ci '*)
+  'cargo:nextest run '*)
+    printf 'cargo:nextest run threads=%s\\n' "$NEXTEST_TEST_THREADS" >> "$HEAVY_CALLS" ;;
+  'cargo:clippy '*|'npm:test '*|'npm:run -s build'|'npm:ci '*)
     printf '%s\\n' "$tool:$*" >> "$HEAVY_CALLS" ;;
 esac
 case ",$FAIL_STEPS," in
@@ -241,6 +244,21 @@ class CheckOrderTest(unittest.TestCase):
                 result = self.run_check("--brief", system="Linux", failures=failure)
                 self.assertEqual(result.returncode, 1, result.stdout)
                 self.assertNotIn("cargo:nextest run", calls.read_text())
+
+    def test_linux_nextest_respects_the_host_test_budget_and_explicit_override(self):
+        for system, ci, override, expected in [
+            ("Linux", False, "", "3"),
+            ("Linux", False, "1", "1"),
+            ("Darwin", False, "", ""),
+            ("Linux", True, "", ""),
+        ]:
+            with self.subTest(system=system, ci=ci, override=override):
+                calls = self.root / "heavy"
+                calls.unlink(missing_ok=True)
+                with patch.dict(os.environ, RUST_TEST_THREADS="3", NEXTEST_TEST_THREADS=override):
+                    result = self.run_check("--brief", system=system, ci=ci)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertIn(f"cargo:nextest run threads={expected}", calls.read_text().splitlines())
 
     def test_brief_reports_failures_from_both_heavy_lanes(self):
         result = self.run_check(
