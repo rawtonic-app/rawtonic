@@ -31,7 +31,7 @@ import {
   useEditorActions
 } from './useEditorActions';
 import { createRelightLight } from '../utils/relight';
-import { useEditAllSelected } from './useEditAllSelected';
+import { editAllNotSaved, tryEditAllAgain, useEditAllSelected } from './useEditAllSelected';
 import { collectPresetAdjustments } from './usePresets';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
@@ -517,4 +517,72 @@ it.each([true, false])('clicks back and forward across two steps with Edit All %
     expect(useEditorStore.getState().historyIndex).toBe(index);
     for (const path of targets) expect(stored.get(path)).toEqual((index ? after : before).get(path));
   }
+});
+
+function failOnce(command: string, failed: string) {
+  const original = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name !== command) return original(name, args);
+    vi.mocked(invoke).mockImplementation(original);
+    const { paths, changes } = args as Request;
+    const result = (await original(name, {
+      ...args,
+      paths: paths?.filter((path) => path !== failed),
+      changes: changes?.filter(({ path }) => path !== failed)
+    })) as object;
+    return { ...result, failure: { message: 'offline', failed: [failed] } };
+  });
+}
+
+it('retry completes the original step without losing redo', async () => {
+  const paths = [...selection];
+  const before = startGroup(true, paths);
+  await act(async () => {
+    failOnce(Invokes.ApplyAdjustmentsToPaths, targets[1]);
+    updateAdjustments({ exposure: 0.8 });
+    debouncedSetHistory.flush();
+    expect(await flushRecipeSaves()).toEqual([targets[1]]);
+    paths.pop();
+    updateAdjustments({ contrast: 10 });
+    debouncedSetHistory.flush();
+    await undo();
+    await tryEditAllAgain();
+  });
+  expect(stored.get(targets[1])?.exposure).toBe(0.8);
+  expect(useCatalogUndoStore.getState().future).toHaveLength(1);
+  expect(useCatalogUndoStore.getState().past).toHaveLength(1);
+  await act(() => undo());
+  expect(stored).toEqual(before);
+  await act(() => redo());
+  expect(stored.get(targets[1])?.exposure).toBe(0.8);
+});
+
+it('undo forgets a failed write even without an editor order', async () => {
+  const before = startGroup();
+  await act(async () => {
+    failOnce(Invokes.ApplyAdjustmentsToPaths, targets[1]);
+    useEditorStore.setState({ adjustments: { ...edited, exposure: 0.8 } });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(editAllNotSaved()).toEqual([targets[1]]);
+    await undo();
+    await tryEditAllAgain();
+  });
+  expect(editAllNotSaved()).toEqual([]);
+  expect(stored).toEqual(before);
+});
+
+it('retries a target opened meanwhile without creating a second step', async () => {
+  const before = startGroup();
+  await act(async () => {
+    failOnce(Invokes.ApplyAdjustmentsToPaths, targets[1]);
+    updateAdjustments({ exposure: 0.8 });
+    debouncedSetHistory.flush();
+    expect(await flushRecipeSaves()).toEqual([targets[1]]);
+    open(targets[1], null, [targets[1]]);
+    await tryEditAllAgain();
+  });
+  expect(useEditorStore.getState().adjustments.exposure).toBe(0.8);
+  expect(useCatalogUndoStore.getState().past).toHaveLength(1);
+  await act(() => undo());
+  expect(stored).toEqual(before);
 });

@@ -100,6 +100,7 @@ import { clampViewerZoom, zoomFrame, zoomTransformScale } from '../utils/viewerD
 import { noteTool } from '../components/contribute/usageStats';
 import {
   recipeBatchAction,
+  retryRecipeBatch,
   registerRecipeWriter,
   type BatchLabel,
   type RecipeShown,
@@ -494,7 +495,8 @@ export function rememberOpenedRecipe(path: string, opened: OpenedRecipe) {
 }
 
 export interface EditAllStep {
-  order?: number;
+  order: number;
+  retry?: boolean;
   primary?: RecipeSnapshot;
 }
 
@@ -2009,7 +2011,9 @@ export function useEditorActions() {
       );
       // A style is taken back from the open photo by its editor's recipe
       // (the saved one may be behind it).
-      const pastedOntoOpen = Boolean(open && (paste || presetWithAiMasks || style));
+      // A retry still belongs to the original batch even if a target is
+      // now open. Use the batch receipt for it too, then show what was saved.
+      const pastedOntoOpen = Boolean(!editAll?.retry && open && (paste || presetWithAiMasks || style));
       /** The open photograph's writes before the paste (the batch waits for them). */
       let openSaved: Promise<unknown> | undefined;
       /** The open photograph when it could not take the paste (told already). */
@@ -2070,7 +2074,7 @@ export function useEditorActions() {
           const pastedStep = useEditorStore.getState().adjustments;
           if (unresolved !== merged) void resolvePastedLens(open.path, pastedStep);
         }
-      } else if (open) {
+      } else if (open && !editAll?.retry) {
         const values = expressPastedSettings(adjustmentsToApply, {
           ...openPasteTarget(open.path, adjustments),
           isRaw: open.isRaw,
@@ -2129,22 +2133,28 @@ export function useEditorActions() {
             ),
           { kind: style ? 'style' : paste ? 'paste' : 'preset', failedOf: recordedFailed, step, after: openSaved }
         );
-      const written = undoStep
-        ? recipeBatchAction(
-            label ?? (editAll ? 'sync' : style ? 'style' : pasteFrom ? 'paste' : 'apply'),
-            writeBatch,
-            openChange ? [...others, openChange.path] : others,
-            openOrder,
-            openChange
-          )
-        : writeBatch().then(({ failed }) => failed);
+      const written = editAll?.retry
+        ? retryRecipeBatch(editAll.order, others, writeBatch)
+        : undoStep
+          ? recipeBatchAction(
+              label ?? (editAll ? 'sync' : style ? 'style' : pasteFrom ? 'paste' : 'apply'),
+              writeBatch,
+              openChange ? [...others, openChange.path] : others,
+              openOrder,
+              openChange
+            )
+          : writeBatch().then(({ failed }) => failed);
       return written
-        .then((failed) => {
+        .then(async (failed) => {
           const updated = others.filter((path) => !failed.includes(path));
           updated.forEach((path) => unsavedRecipes.delete(path));
           recipeWritten(updated, Object.keys(adjustmentsToApply));
           // (One that was still loading reads its whole recipe itself.)
-          if (open && !pastedOntoOpen && updated.includes(open.path) && isCurrentEditorImage(open.path)) {
+          if (editAll?.retry && open && updated.includes(open.path)) {
+            await showWrittenRecipes(updated, { order: editAll.order, skipOpen: false, direction: 'redo' }).catch(
+              (error) => noteWriteError(String(error))
+            );
+          } else if (open && !pastedOntoOpen && updated.includes(open.path) && isCurrentEditorImage(open.path)) {
             invoke<ImageMetadata>(Invokes.LoadMetadata, { path: open.path }).then((meta) => {
               if (isCurrentEditorImage(open.path) && meta.adjustments) {
                 setAdjustments((prev: Adjustments) => ({

@@ -11,7 +11,7 @@ import { useSettingsStore } from '../store/useSettingsStore';
 import { redo, undo, useCatalogUndoStore } from '../utils/appUndo';
 import { unreadableEdits } from '../utils/unreadableEdits';
 import { withFrameSize } from '../utils/frameSize';
-import { editUndoOrder } from '../utils/undoOrder';
+import { editUndoOrder, nextUndoOrder } from '../utils/undoOrder';
 import { isUneditedTransition } from '../utils/shownNotEdited';
 import {
   type EditAllStep,
@@ -88,7 +88,7 @@ const writing = new Set<Promise<unknown>>();
 const gathered = new Set<() => void>();
 
 interface FailedWrite {
-  order?: number;
+  order: number;
   from: string;
   /** Per photograph not saved: the settings still not written to it. */
   unsaved: Map<string, Partial<Adjustments>>;
@@ -135,7 +135,9 @@ function tryAgain(id: number) {
     const key = JSON.stringify(changes);
     groups.set(key, { changes, paths: [...(groups.get(key)?.paths ?? []), path] });
   }
-  return [...groups.values()].map(({ changes, paths }) => writeToOthers(failed.apply, changes, paths, failed.from));
+  return [...groups.values()].map(({ changes, paths }) =>
+    writeToOthers(failed.apply, changes, paths, failed.from, { order: failed.order, retry: true })
+  );
 }
 
 /** Tries every failed write again; resolves once they settled. */
@@ -191,7 +193,7 @@ function writeToOthers(
   changes: Partial<Adjustments>,
   others: string[],
   from: string,
-  editAll?: EditAllStep
+  editAll: EditAllStep
 ) {
   const done = apply(changes, others, {
     pasteFrom: from,
@@ -204,7 +206,7 @@ function writeToOthers(
     const paths = others.filter((path) => notWritten.includes(path));
     if (paths.length === 0) return;
     const id = ++failures;
-    const failed = { order: editAll?.order, from, unsaved: new Map(paths.map((path) => [path, changes])), apply };
+    const failed = { order: editAll.order, from, unsaved: new Map(paths.map((path) => [path, changes])), apply };
     failedWrites.set(id, failed);
     noticeFailed(id, failed);
   });
@@ -409,7 +411,7 @@ export function useEditAllSelected(enabled: boolean, selection: string[]) {
         others,
         from.path,
         {
-          order,
+          order: order ?? nextUndoOrder(),
           primary: unreadableEdits(from.path)
             ? undefined
             : { path: from.path, before, after: withFrameSize(from.adjustments, from.width, from.height) }
