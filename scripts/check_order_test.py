@@ -89,7 +89,7 @@ case "$tool" in
     if [ "$*" = 'nextest --version' ]; then echo 'cargo-nextest 0.9.104'; fi
     ;;
   rustup) echo x86_64-pc-windows-gnu ;;
-  uname) echo Darwin ;;
+  uname) echo "$TEST_OS" ;;
 esac
 case "$tool:$*" in
   'npm:ci --no-audit --no-fund')
@@ -133,7 +133,7 @@ class CheckOrderTest(unittest.TestCase):
         os.utime(marker, (2, 2))
         os.utime(self.root / "package-lock.json", (1, 1))
 
-    def run_check(self, *options, failures="", frontend_only=False, ci=False, frontend=True):
+    def run_check(self, *options, failures="", frontend_only=False, ci=False, frontend=True, system="Darwin"):
         scope = (
             "FRONTEND=1 RUST=0 DEPS=0 RELAY=0 PIXELS=0 GPU_TESTS=''"
             if frontend_only
@@ -145,7 +145,7 @@ class CheckOrderTest(unittest.TestCase):
             ["sh", "scripts/check.sh", *options], cwd=self.root, text=True,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60,
             env={**os.environ, "PATH": f"{self.root / 'bin'}:{os.environ['PATH']}",
-                 "TMPDIR": str(self.root), "TEST_SCOPE": scope, "FAIL_STEPS": failures,
+                 "TMPDIR": str(self.root), "TEST_SCOPE": scope, "TEST_OS": system, "FAIL_STEPS": failures,
                  "HEAVY_CALLS": str(self.root / "heavy"), "CI": "1" if ci else "",
                  "INSTALL_CALLS": str(self.root / "install"), "NODE_ENV": "production",
                  "CHECK_BASE": "origin/main"},
@@ -213,6 +213,23 @@ class CheckOrderTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stdout)
                 self.assertCountEqual(re.findall(r"^FAIL +(.+?) +\d+s$", result.stdout, re.M), names)
                 self.assertFalse((self.root / "heavy").exists(), result.stdout)
+
+    def test_only_parallel_local_linux_checks_share_cpus_with_rust_tests(self):
+        for options, system, ci, frontend_only, limited in [
+            (("--brief",), "Linux", False, False, True),
+            (("--brief",), "Darwin", False, False, False),
+            (("--brief",), "Linux", True, False, False),
+            (("--brief", "--changed"), "Linux", False, True, False),
+            (("--brief", "--quick"), "Linux", False, False, False),
+            ((), "Linux", False, False, False),
+        ]:
+            with self.subTest(options=options, system=system, ci=ci, frontend_only=frontend_only):
+                calls = self.root / "heavy"
+                calls.unlink(missing_ok=True)
+                result = self.run_check(*options, system=system, ci=ci, frontend_only=frontend_only)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                command = "npm:test --silent" + (" -- --maxWorkers=50%" if limited else "")
+                self.assertIn(command, calls.read_text().splitlines())
 
     def test_brief_reports_failures_from_both_heavy_lanes(self):
         result = self.run_check(

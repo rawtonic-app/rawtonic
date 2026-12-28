@@ -188,7 +188,16 @@ frontend_typecheck() {
 }
 
 frontend_gates() {
-  [ "$FRONTEND" != 1 ] || run "frontend: tests" npm test --silent
+  # Vitest otherwise takes all but one CPU alongside nextest. Keep the
+  # default for serial runs, frontend-only changes, CI and other hosts.
+  if [ "$FRONTEND" = 1 ]; then
+    if [ "$BRIEF" = 1 ] && [ "$RUST" = 1 ] && [ "$QUICK" = 0 ] &&
+        [ -z "${CI:-}" ] && [ "$(uname -s)" = Linux ]; then
+      run "frontend: tests" npm test --silent -- --maxWorkers=50%
+    else
+      run "frontend: tests" npm test --silent
+    fi
+  fi
   ui_shots_step
   [ "$FRONTEND" != 1 ] || run "frontend: production build" frontend_build
 }
