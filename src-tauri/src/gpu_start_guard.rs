@@ -54,10 +54,11 @@
 //! `Retrying` step brought forward, with the flag written as at any start,
 //! and `retried_in_start` saved before it: while that stands, no start does
 //! it again, so after a crash in it the next start runs without a GPU, with
-//! its message and the way out, instead of crashing once more. Only a
-//! successful start on such a backend (`note_backend_started`) or the
-//! user's own reset or choice removes the mark; a quit in between is no
-//! crash and keeps it.
+//! its message and the way out, instead of crashing once more. The mark goes
+//! at the first start after a run with nothing left out ended without a
+//! crash, not once the first display variant is ready: a driver may crash in
+//! a compile after it, at every start (issue #1403). The user's own reset or
+//! choice removes it too; a quit during the attempt is no crash.
 //!
 //! Earlier versions switched the preference to OpenGL silently after such a
 //! crash; a start that finds OpenGL set says so once.
@@ -414,8 +415,8 @@ pub(crate) struct GuardState {
     #[serde(default)]
     pub fallback_failed: bool,
     /// The backends (comma list) a start tried again itself after the
-    /// others failed (`begin_retry_in_start`), until one of them starts:
-    /// no start does so again meanwhile.
+    /// others failed (`begin_retry_in_start`), until a run with nothing left
+    /// out ended without a crash: no start does so again meanwhile.
     #[serde(default)]
     pub retried_in_start: String,
     /// The processing backend preference when the fallback began: a
@@ -496,6 +497,8 @@ pub(crate) fn decide(
     let mut notice = None;
     let avoided = parse(&next.avoid);
     let fallback_failed = std::mem::take(&mut next.fallback_failed);
+    // The previous run left nothing out, and tried nothing again.
+    let was_clean = next.step == Step::Clean;
     match crash {
         Some(crash) => {
             let left_out = avoided | crash.backends;
@@ -552,11 +555,13 @@ pub(crate) fn decide(
                 Step::Kept => (Step::Kept, next.kept_at_once),
             };
             if next.step == Step::Clean {
-                // Without a crash is not yet with a success (the user may
-                // have quit): the mark goes in `note_backend_started`.
                 next = GuardState {
                     gl_checked: next.gl_checked,
-                    retried_in_start: next.retried_in_start,
+                    retried_in_start: if was_clean {
+                        String::new()
+                    } else {
+                        next.retried_in_start
+                    },
                     ..GuardState::default()
                 };
             }
@@ -766,8 +771,8 @@ fn write_state(path: &Path, state: &GuardState) -> Result<(), String> {
 }
 
 /// A usable Vulkan processor at window startup supersedes its crash record,
-/// and one on any backend a start tried again itself (`retried_in_start`)
-/// does too, with that mark.
+/// and so does one on any backend a start tried again itself
+/// (`retried_in_start`; that mark stays, the run may still crash).
 /// Keep exclusions for other backends if they have not recovered.
 pub(crate) fn note_backend_started(
     path: &Path,
@@ -777,9 +782,9 @@ pub(crate) fn note_backend_started(
     let state = read_state(path);
     let mut avoided = parse(&state.avoid);
     let started = Backends::from(backend);
-    let retried = parse(&state.retried_in_start).contains(started);
-    let recovers = backend == wgpu::Backend::Vulkan && avoided.contains(started);
-    if !(retried || recovers) || !ready() {
+    let recovers =
+        backend == wgpu::Backend::Vulkan || parse(&state.retried_in_start).contains(started);
+    if !recovers || !avoided.contains(started) || !ready() {
         return Ok(false);
     }
     // Shader compilation can take minutes. Lock only for the final
@@ -789,21 +794,15 @@ pub(crate) fn note_backend_started(
         return Ok(false);
     }
     avoided.remove(started);
-    let retried_in_start = if retried {
-        String::new()
-    } else {
-        state.retried_in_start.clone()
-    };
     let next = if avoided.is_empty() {
         GuardState {
             gl_checked: state.gl_checked,
-            retried_in_start,
+            retried_in_start: state.retried_in_start,
             ..GuardState::default()
         }
     } else {
         GuardState {
             avoid: names(avoided),
-            retried_in_start,
             ..state
         }
     };
@@ -2073,8 +2072,15 @@ mod tests {
         assert!(!note_backend_started(&path, wgpu::Backend::Dx12, || false).unwrap());
         assert_eq!(read_state(&path).retried_in_start, "dx12");
         assert!(note_backend_started(&path, wgpu::Backend::Dx12, || true).unwrap());
+        let started = GuardState {
+            gl_checked: true,
+            retried_in_start: "dx12".into(),
+            ..GuardState::default()
+        };
+        assert_eq!(read_state(&path), started);
+        // That run ended without a crash: forgotten at the next start.
         assert_eq!(
-            read_state(&path),
+            windows_start(&started, None).next,
             GuardState {
                 gl_checked: true,
                 ..GuardState::default()

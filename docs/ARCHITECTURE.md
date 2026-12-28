@@ -691,8 +691,8 @@ shader and driver; the flag records only where the run ended, so a kill there co
 Windows Vulkan driver; also a `fellBack` state an earlier version saved after such a crash; intended: exports then render
 on the kept backend and can differ slightly from Vulkan's, DXF1), and a windowed start where the fallback cannot start
 tries the left-out backends once itself (`gpu_processing::retry_left_out`; `retriedInStart`, saved before it, keeps every
-later start from doing so until one of them started, so a crash in it is followed by a start without a GPU, not by another
-crash), else releases them for the next start (`fallbackFailed`, said in the notice and Preferences); it never leaves
+later start from doing so until a run with nothing left out ended without a crash, so a crash in it, also one after the
+first display variant, is followed by a start without a GPU, not by another crash), else releases them for the next start (`fallbackFailed`, said in the notice and Preferences); it never leaves
 out every usable backend (then only the newest crash's); headless runs follow it read-only and write no flag; state in
 the config folder's `gpu-start.json`. A successful windowed start on Vulkan clears Vulkan's saved exclusion.
 The processing backend preference is never changed silently; when no backend

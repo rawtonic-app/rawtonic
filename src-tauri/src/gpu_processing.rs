@@ -1625,15 +1625,40 @@ mod context_start_tests {
         assert_eq!(gpu.start_notice(), None);
         assert_eq!(gpu.start_error(), None);
 
-        // Its display variant compiled: everything is forgotten, and a kill
-        // during a later start gets the same help again.
+        // Its display variant compiled: Vulkan is left out no more. The run
+        // ended without a crash, so a kill during the next start gets the
+        // same help again.
         let flag = dir.path().join(FLAG_FILE);
         finish_gpu_start(Some(&flag), Backend::Vulkan, |_| true, || true, || true);
         let saved = guard::read_state(&state);
         assert_eq!(saved.step, Step::Clean);
-        assert!(saved.avoid.is_empty() && saved.retried_in_start.is_empty());
+        assert!(saved.avoid.is_empty());
+        assert_eq!(linux_start(dir.path(), || Ok(())).1, [Backends::empty()]);
+        assert!(guard::read_state(&state).retried_in_start.is_empty());
         crashed_in_compile(dir.path());
         assert_eq!(linux_start(dir.path(), || Ok(())).0, Ok(()));
+    }
+
+    /// The driver crashes in a compile after the first display variant
+    /// (issue #1403), at every start: a start that does not try it lies
+    /// between two crashes, although each try got that variant.
+    #[test]
+    fn a_crash_after_the_first_display_variant_is_no_loop_either() {
+        let dir = tempfile::tempdir().unwrap();
+        let flag = dir.path().join(FLAG_FILE);
+        let ready_then_crash = || {
+            finish_gpu_start(Some(&flag), Backend::Vulkan, |_| true, || true, || true);
+            crashed_in_compile(dir.path());
+        };
+        crashed_in_compile(dir.path());
+        assert!(linux_start(dir.path(), || Ok(())).0.is_ok());
+        ready_then_crash();
+        for _ in 0..3 {
+            let (result, _, gpu) = linux_start(dir.path(), || panic!("a crash loop"));
+            assert!(result.is_err() && gpu.start_notice().is_some());
+            assert_eq!(linux_start(dir.path(), || Ok(())).1, [Backends::empty()]);
+            ready_then_crash();
+        }
     }
 
     #[test]
@@ -1653,10 +1678,11 @@ mod context_start_tests {
         assert_eq!(linux_start(dir.path(), || Ok(())).1, [Backends::empty()]);
         crashed_in_compile(dir.path());
         assert!(linux_start(dir.path(), never).0.is_err());
-        // Then it works: the mark is gone.
+        // Then it works, and that run ends without a crash: the mark goes.
         assert!(linux_start(dir.path(), || Ok(())).0.is_ok());
         let flag = dir.path().join(FLAG_FILE);
         finish_gpu_start(Some(&flag), Backend::Vulkan, |_| true, || true, || true);
+        assert!(linux_start(dir.path(), || Ok(())).0.is_ok());
         let saved = guard::read_state(&guard::state_path(dir.path()));
         assert!(saved.avoid.is_empty() && saved.retried_in_start.is_empty());
     }
@@ -1666,16 +1692,15 @@ mod context_start_tests {
         let dir = tempfile::tempdir().unwrap();
         crashed_in_compile(dir.path());
         assert!(linux_start(dir.path(), || Ok(())).0.is_ok());
-        // No flag is left by a quit: the next start uses Vulkan at once, and
-        // the mark stays until it has started.
+        // No flag is left by a quit: the next start uses Vulkan at once. A
+        // quit is no success either, so the mark stays for this start.
         let (result, tried, gpu) = linux_start(dir.path(), || Ok(()));
         assert_eq!(result, Ok(()));
         assert_eq!(tried, [Backends::empty()]);
         assert_eq!(gpu.start_notice(), None);
         let state = guard::state_path(dir.path());
         assert_eq!(guard::read_state(&state).retried_in_start, "vulkan");
-        let flag = dir.path().join(FLAG_FILE);
-        finish_gpu_start(Some(&flag), Backend::Vulkan, |_| true, || true, || true);
+        assert!(linux_start(dir.path(), || Ok(())).0.is_ok());
         assert!(guard::read_state(&state).retried_in_start.is_empty());
     }
 
