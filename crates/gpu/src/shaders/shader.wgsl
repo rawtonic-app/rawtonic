@@ -198,10 +198,6 @@ override MIXER_PROBES: bool = false;
 // code for a first preview (each of glow and halation carries the complete
 // tone stage); exports and the general shader keep them (the default).
 override ENABLE_EFFECTS: bool = true;
-// Tone version 5 and older (`apply_tonal_adjustments_v5`): left out of display
-// variants of recipes with a newer tone version (gpu_processing.rs
-// `TONE_V5_FEATURE`); exports and the general shader keep it (the default).
-override TONE_V5: bool = true;
 const MIXER_INPUT_PROBE: u32 = 2u;
 const BW_INPUT_PROBE: u32 = 3u;
 // The colour editor's input probe (also MIXER_PROBES): `output_space.w` =
@@ -338,7 +334,6 @@ struct GlobalAdjustments {
     lut_is_scene_referred: u32,
     image_key: f32,
     image_key_low: f32,
-    tone_version: f32,
 
     baseline_exposure: f32,
     noise_level: f32,
@@ -1935,10 +1930,6 @@ const CR_WHITES_RAISE_50 = array<f32, 14>(0.01, 0.01, 0.01, 0.026, 0.051, 0.08, 
 const CR_WHITES_RAISE_100 = array<f32, 14>(0.03, 0.05, 0.1, 0.17, 0.31, 0.467, 0.682, 1.005, 1.067, 1.112, 1.126, 1.331, 0.562, 0.0);
 const CR_WHITES_LOWER_50 = array<f32, 14>(0.0, 0.0, -0.01, -0.02, -0.036, -0.055, -0.082, -0.124, -0.159, -0.178, -0.192, -0.208, -0.164, -0.2);
 const CR_WHITES_LOWER_100 = array<f32, 14>(0.0, 0.0, -0.01, -0.02, -0.036, -0.06, -0.094, -0.146, -0.189, -0.223, -0.251, -0.295, -0.278, -0.45);
-const CR_CONTRAST_RAISE_50 = array<f32, 14>(-1.33, -1.27, -1.18, -1.129, -0.995, -0.802, -0.581, -0.369, -0.01, 0.099, 0.199, 0.266, 0.187, 0.0);
-const CR_CONTRAST_RAISE_100 = array<f32, 14>(-3.67, -3.42, -3.12, -2.813, -2.496, -1.881, -1.268, -0.77, -0.02, 0.195, 0.399, 0.542, 0.354, 0.0);
-const CR_CONTRAST_LOWER_50 = array<f32, 14>(0.97, 0.92, 0.88, 0.797, 0.734, 0.607, 0.438, 0.28, 0.01, -0.076, -0.169, -0.243, -0.187, 0.0);
-const CR_CONTRAST_LOWER_100 = array<f32, 14>(1.9, 1.8, 1.68, 1.508, 1.382, 1.12, 0.789, 0.492, 0.01, -0.135, -0.302, -0.444, -0.435, 0.0);
 // toneVersion 15's Contrast (notes: benchmark-results/
 // atf5-contrast-2026-11-08): the tables above put the curve's pivot too
 // high for photographs. At equal global contrast (std of blurred L*) their
@@ -1973,10 +1964,6 @@ const CR_ROLLOFF_CONVERGE: f32 = 0.5;
 const CR_TAIL_START: f32 = 1.4;
 const CR_TAIL_POWER: f32 = 2.0;
 
-fn cr_white_tail() -> bool {
-    return adjustments.global.tone_version > 10.5;
-}
-
 // The level where the version-10 roll-off reaches white and clips.
 fn cr_rolloff_white_level() -> f32 {
     let span = CR_ROLLOFF_LIMIT - CR_ROLLOFF_KNEE;
@@ -1986,7 +1973,7 @@ fn cr_rolloff_white_level() -> f32 {
 // The roll-off above the knee and its slope (d out / d in).
 fn cr_rolloff_slope(x: f32) -> vec2<f32> {
     let span = CR_ROLLOFF_LIMIT - CR_ROLLOFF_KNEE;
-    if (!cr_white_tail() || x <= CR_TAIL_START) {
+    if (x <= CR_TAIL_START) {
         let falloff = exp(-(x - CR_ROLLOFF_KNEE) / span);
         return vec2<f32>(CR_ROLLOFF_KNEE + span * (1.0 - falloff), falloff);
     }
@@ -2311,10 +2298,7 @@ fn cr_whites_delta(amount: f32, g: vec2<f32>) -> f32 {
         let raise = cr_two_point(
             mix(CR_WHITES_RAISE_50[i], CR_WHITES_RAISE_50[i + 1u], g.y),
             mix(CR_WHITES_RAISE_100[i], CR_WHITES_RAISE_100[i + 1u], g.y), amount);
-        if (adjustments.global.tone_version > 7.5) {
-            return raise * WHITES_V8_TABLE_SCALE;
-        }
-        return raise;
+        return raise * WHITES_V8_TABLE_SCALE;
     }
     return cr_two_point(
         mix(CR_WHITES_LOWER_50[i], CR_WHITES_LOWER_50[i + 1u], g.y),
@@ -2322,22 +2306,6 @@ fn cr_whites_delta(amount: f32, g: vec2<f32>) -> f32 {
 }
 
 fn cr_contrast_delta(amount: f32, g: vec2<f32>) -> f32 {
-    if (adjustments.global.tone_version > 14.5) {
-        return cr_contrast_delta_v15(amount, g);
-    }
-    let i = u32(g.x);
-    if (amount > 0.0) {
-        return cr_two_point(
-            mix(CR_CONTRAST_RAISE_50[i], CR_CONTRAST_RAISE_50[i + 1u], g.y),
-            mix(CR_CONTRAST_RAISE_100[i], CR_CONTRAST_RAISE_100[i + 1u], g.y), amount);
-    }
-    return cr_two_point(
-        mix(CR_CONTRAST_LOWER_50[i], CR_CONTRAST_LOWER_50[i + 1u], g.y),
-        mix(CR_CONTRAST_LOWER_100[i], CR_CONTRAST_LOWER_100[i + 1u], g.y), amount);
-}
-
-// toneVersion 15's display-EV change for Contrast (lower pivot, tables above).
-fn cr_contrast_delta_v15(amount: f32, g: vec2<f32>) -> f32 {
     let i = u32(g.x);
     if (amount > 0.0) {
         return cr_two_point(
@@ -2533,7 +2501,7 @@ const BLACKS_V9_TOE: f32 = 8.0;
 // Whether lowered Blacks takes version 9's display black point (and not
 // the scene gain) for a pixel whose Blacks is `bl` (renderer value).
 fn blacks_v9_active(bl: f32, is_raw: u32) -> bool {
-    return bl < 0.0 && adjustments.global.tone_version > 8.5 && base_look_is_camera_raw() && is_raw == 1u;
+    return bl < 0.0 && base_look_is_camera_raw() && is_raw == 1u;
 }
 
 fn lstar_of_luma(y: f32) -> f32 {
@@ -2732,7 +2700,7 @@ const PHONE_WHITES: f32 = 8.0 / 30.0;
 const PHONE_BLACKS: f32 = -5.0 / 40.0;
 
 fn whites_blacks_v29_on(is_raw: u32) -> bool {
-    return WHITES_BLACKS_V29 && is_raw == 1u && base_look_is_camera_raw() && adjustments.global.tone_version > 28.5;
+    return WHITES_BLACKS_V29 && is_raw == 1u && base_look_is_camera_raw();
 }
 
 // The Whites slider value (0…100) of the renderer's Whites `wh`: the
@@ -2834,16 +2802,14 @@ fn whites_blacks_channel(x: f32, change: f32, whites: f32, blacks: f32) -> f32 {
 // Blacks and a phone DNG's defaults reach them).
 fn display_whites_blacks(color: vec3<f32>, t_whites: f32, t_blacks: f32, is_raw: u32) -> vec3<f32> {
     var c = color;
-    if (ENABLE_TONE && t_whites > 0.0 && adjustments.global.tone_version > 7.5 && base_look_is_camera_raw()) {
+    if (ENABLE_TONE && t_whites > 0.0 && base_look_is_camera_raw()) {
         // Renderer value is slider / 30.
         c = whites_v8_white_point(c, clamp(t_whites * 0.3, 0.0, 1.0));
     }
     if (ENABLE_TONE && blacks_v9_active(t_blacks, is_raw)) {
         // Renderer value is slider / 40.
-        if (BLACKS_V16 && adjustments.global.tone_version > 17.5) {
+        if (BLACKS_V16) {
             c = blacks_v18_black_point(c, clamp(-t_blacks * 0.4, 0.0, 2.0));
-        } else if (BLACKS_V16 && adjustments.global.tone_version > 15.5) {
-            c = blacks_v16_black_point(c, clamp(-t_blacks * 0.4, 0.0, 1.0));
         } else {
             c = blacks_v9_black_point(c, clamp(-t_blacks * 0.4, 0.0, 1.0));
         }
@@ -3013,7 +2979,7 @@ const HLSH_TABLES = array<f32, 120>(
 const HLSH_Y = vec3<f32>(0.2126729, 0.7151522, 0.0721750);
 
 fn hlsh_v30_on(is_raw: u32) -> bool {
-    return HLSH_V30 && is_raw == 1u && base_look_is_camera_raw() && adjustments.global.tone_version > 29.5;
+    return HLSH_V30 && is_raw == 1u && base_look_is_camera_raw();
 }
 
 // Lowered Highlights' share h (0…1) of the renderer's Highlights.
@@ -3605,7 +3571,7 @@ fn camera_raw_shadows_blacks_gain_unordered(level_luma: f32, sh: f32, bl: f32) -
     var raise = 0.0;
     if (shadows > 0.0) {
         raise += mix(CR_SHADOWS_RAISE[i], CR_SHADOWS_RAISE[i + 1u], g.y) * pow(shadows, CR_SHADOWS_RAISE_EXPONENT);
-        if (shadows > 0.5 && adjustments.global.tone_version > 1.5) {
+        if (shadows > 0.5) {
             raise += cr_shadows_reach(i, g.y, shadows);
         }
     } else if (shadows < 0.0) {
@@ -3624,7 +3590,7 @@ fn camera_raw_shadows_blacks_gain_unordered(level_luma: f32, sh: f32, bl: f32) -
         // Lowering Shadows: the measured response, made image-adaptive,
         // and corrected where it darkened more than Camera Raw.
         let q = cr_wide_position(level_luma);
-        let exposed = select(0.0, adjustments.global.exposure, tone_sliders_read_exposed_tones());
+        let exposed = adjustments.global.exposure;
         let adapted = -cr_wide(q, 1u) * pow(-shadows, CR_KEY_LOWER_EXPONENT) * cr_key_offset_at(exposed).x
             + cr_two_point(cr_wide(q, 7u), cr_wide(q, 8u), shadows);
         // Lowering keeps at least a quarter of its darkening (a low-key
@@ -4096,7 +4062,7 @@ const SH_V23_K100: f32 = 0.8333333;
 // and HL_V23_FROM; gpu_processing_tests.rs
 // `anchor_v23_levels_are_the_default_curves`): the anchors read their levels
 // for every pixel, and `cr_curve_level`'s table scan made a Shadows drag
-// 2.4 ms slower on Metal (`tone_version_23_anchor_drag_render_time`).
+// 2.4 ms slower on Metal in the anchor timing probe.
 const SH_V23_FROM_SCENE: f32 = -4.4379787;
 const SH_V23_TO_SCENE: f32 = -5.8157253;
 const HL_V23_FROM_SCENE: f32 = -3.0484676;
@@ -4200,178 +4166,6 @@ fn shadows_v6_texture(tonal_level: f32, wide_level: f32, gain: f32, exposure_gai
     return exp2(texture * (ratio - 1.0));
 }
 
-// Tone versions 1–5: the tonal adjustments exactly as before tone version 6
-// (PR #565), in their own function. Sharing one function with the newer
-// versions changed old recipes' exports by one 16-bit code on Metal (fast
-// math recompiles the whole function), so new behaviour goes into
-// `apply_tonal_adjustments` and this one stays as it is.
-fn apply_tonal_adjustments_v5(
-    color: vec3<f32>,
-    blurred_color_input_space: vec3<f32>,
-    is_raw: u32,
-    con: f32,
-    sh: f32,
-    wh: f32,
-    bl: f32,
-    exposure_gain: f32
-) -> vec3<f32> {
-    var rgb = color;
-
-    var blurred_linear: vec3<f32>;
-    if (is_raw == 1u) {
-        blurred_linear = blurred_color_input_space;
-    } else {
-        blurred_linear = srgb_to_linear(blurred_color_input_space);
-    }
-
-    if (wh != 0.0 && base_look_is_camera_raw()) {
-        // Renderer value is slider / 30.
-        let amount = clamp(wh * 0.3, -1.0, 1.0);
-        let negative = any(rgb < vec3<f32>(0.0));
-        let floored = max(rgb, vec3<f32>(0.0));
-        var whitened = cr_whites(select(rgb, floored, negative), amount);
-        if (negative) {
-            whitened = carry_scene(rgb, floored, whitened);
-        }
-        let luma_before = max(get_luma(max(rgb, vec3<f32>(0.0))), 1e-6);
-        let ratio = max(get_luma(max(whitened, vec3<f32>(0.0))), 0.0) / luma_before;
-        rgb = whitened;
-        blurred_linear *= ratio;
-    } else if (wh != 0.0) {
-        // Whites moves the upper tones, as Capture One's and Lightroom's White
-        // sliders do (it used to scale every tone like a white-point gain).
-        // Raising reaches further down than lowering, as in both references.
-        var w = wh / WHITES_SCALE;
-        if (base_look_is_standard()) {
-            w *= select(STANDARD_WHITES_LOWER, STANDARD_WHITES_RAISE, w > 0.0);
-        }
-        let t = clamp(pow(max(get_luma(max(rgb, vec3<f32>(0.0))), 0.0), 0.4545), 0.0, 1.0);
-        let gain = select(WHITES_LOWER, WHITES_RAISE, w > 0.0);
-        let reach = select(WHITES_REACH_LOWER, WHITES_REACH_RAISE, w > 0.0);
-        // The result is (t · (1 + k · t^reach))^2.2, which turns down where
-        // 1 + k · (1 + reach) · t^reach < 0: Whites below about −75 under
-        // Standard darkened the tones from −0.37 EV up to white (−100: 0.09
-        // scene EV, the brightest grey lower than one 0.37 EV darker). From
-        // that level on the gain stays the level's, so brighter stays
-        // brighter; tones below it are unchanged.
-        let k = gain * w;
-        var t_gain = t;
-        if (k * (1.0 + reach) < -1.0) {
-            t_gain = min(t, pow(-1.0 / (k * (1.0 + reach)), 1.0 / reach));
-        }
-        let ratio = pow(max(1.0 + k * pow(t_gain, reach), 0.05), 2.2);
-        rgb *= ratio;
-        blurred_linear *= ratio;
-    }
-
-    let pixel_luma = get_luma(max(rgb, vec3<f32>(0.0)));
-    let blurred_luma = get_luma(max(blurred_linear, vec3<f32>(0.0)));
-
-    let safe_pixel_luma = max(pixel_luma, 0.0001);
-    let safe_blurred_luma = max(blurred_luma, 0.0001);
-
-    if ((sh != 0.0 || bl != 0.0) && base_look_is_camera_raw()) {
-        // Lightroom's measured response by display level, applied as a
-        // gain from the blurred (exposed) luminance so detail is kept.
-        // Where the blur differs from the pixel by no more than its 16-bit
-        // float storage rounds (≤ 0.05 %), the pixel's own luminance is
-        // used: near the black point the black subtraction magnified that
-        // rounding into ±3-code wobble on smooth gradients (Blacks −40 fell
-        // 0.013 EV at display −6.6 EV). Detail keeps the blurred level.
-        let level_ratio = safe_blurred_luma / safe_pixel_luma;
-        let level_snap = smoothstep(0.001, 0.004, abs(log(level_ratio)));
-        let level_luma = safe_pixel_luma * pow(level_ratio, level_snap);
-        let gain = camera_raw_shadows_blacks_gain(level_luma * exposure_gain, sh, bl);
-        rgb *= gain;
-    } else if (sh != 0.0 || bl != 0.0) {
-        let t_pixel = pow(safe_pixel_luma, 0.4545);
-        let t_blurred = pow(safe_blurred_luma, 0.4545);
-
-        let shadow_gain = select(SHADOWS_LOWER, SHADOWS_RAISE, sh > 0.0);
-        let shadow_lift = sh * shadow_gain * t_pixel * pow(max(1.0 - t_pixel, 0.0), 4.5);
-        let black_lift = bl * t_pixel * pow(max(1.0 - t_pixel, 0.0), 12.0);
-        let lift_amount = max(shadow_lift + black_lift, 0.0);
-
-        let t_pixel_curved = max(t_pixel + shadow_lift + black_lift, 0.0);
-
-        let shadow_pivot = 0.2;
-        let stretch_factor = 1.0 + (lift_amount * 1.3);
-        let contrasted_t = shadow_pivot + (t_pixel_curved - shadow_pivot) * stretch_factor;
-
-        let final_t = max(mix(t_pixel_curved, contrasted_t, 0.85), 0.0);
-        let curved_luma = pow(final_t, 2.2);
-
-        let luma_ratio = curved_luma / safe_pixel_luma;
-        rgb *= luma_ratio;
-
-        let detail = t_pixel / max(t_blurred, 0.0001);
-        let safe_detail = clamp(detail, 0.8, 1.25);
-
-        let noise_protection = smoothstep(0.0, 0.1, t_blurred);
-
-        let detail_amp = 1.0 + (lift_amount * 1.2 * noise_protection);
-
-        let enhanced_detail = pow(safe_detail, detail_amp);
-        let detail_correction = enhanced_detail / safe_detail;
-
-        let linear_correction = pow(detail_correction, 2.2);
-        rgb *= linear_correction;
-
-        if (luma_ratio > 1.0) {
-            let recovered_luma = get_luma(rgb);
-            let boost_amount = clamp((luma_ratio - 1.0) * 0.15, 0.0, 0.4);
-            rgb = mix(rgb, vec3<f32>(recovered_luma), boost_amount);
-        }
-    }
-
-    if (con != 0.0 && base_look_is_camera_raw()) {
-        // Renderer value is slider / 100. Per channel alone over-shoots
-        // Lightroom's saturation change (×1.76 against ×1.49 at +100), so
-        // it is mixed with the same luminance change applied neutrally.
-        let safe = max(rgb, vec3<f32>(0.0));
-        let per_channel = cr_contrast(safe, clamp(con, -1.0, 1.0));
-        let neutral = safe * (get_luma(per_channel) / max(get_luma(safe), 1e-6));
-        let contrasted = mix(neutral, per_channel, CR_CONTRAST_CHANNEL_MIX);
-        if (any(rgb < vec3<f32>(0.0))) {
-            rgb = carry_scene(rgb, safe, contrasted);
-        } else {
-            rgb = contrasted;
-        }
-    } else if (con != 0.0) {
-        let safe_rgb = max(rgb, vec3<f32>(0.0));
-        let g = 2.2;
-        let perceptual = pow(safe_rgb, vec3<f32>(1.0 / g));
-        let clamped_perceptual = clamp(perceptual, vec3<f32>(0.0), vec3<f32>(1.0));
-        // Half the inherited slope: ±100 now matches Lightroom's ±100
-        // (the inherited ±50 did); notes: reference/tone-controls.md.
-        var strength = pow(2.0, con * 0.625);
-        if (base_look_is_standard() && con > 0.0) {
-            strength = pow(2.0, con * 0.625 * STANDARD_CONTRAST_RAISE);
-        }
-        var curved_perceptual: vec3<f32>;
-        if (base_look_is_standard()) {
-            let pivot = STANDARD_CONTRAST_PIVOT;
-            let condition = clamped_perceptual < vec3<f32>(pivot);
-            let high_part = 1.0 - (1.0 - pivot) * pow((1.0 - clamped_perceptual) / (1.0 - pivot), vec3<f32>(strength));
-            let low_part = pivot * pow(clamped_perceptual / pivot, vec3<f32>(strength));
-            curved_perceptual = select(high_part, low_part, condition);
-        } else {
-            let condition = clamped_perceptual < vec3<f32>(0.5);
-            let high_part = 1.0 - 0.5 * pow(2.0 * (1.0 - clamped_perceptual), vec3<f32>(strength));
-            let low_part = 0.5 * pow(2.0 * clamped_perceptual, vec3<f32>(strength));
-            curved_perceptual = select(high_part, low_part, condition);
-        }
-        let contrast_adjusted_rgb = pow(curved_perceptual, vec3<f32>(g));
-        let mix_factor = smoothstep(vec3<f32>(1.0), vec3<f32>(1.01), safe_rgb);
-        if (any(rgb < vec3<f32>(0.0))) {
-            rgb = carry_scene(rgb, safe_rgb, mix(contrast_adjusted_rgb, safe_rgb, mix_factor));
-        } else {
-            rgb = mix(contrast_adjusted_rgb, rgb, mix_factor);
-        }
-    }
-    return rgb;
-}
-
 fn apply_tonal_adjustments(
     color: vec3<f32>,
     blurred_color_input_space: vec3<f32>,
@@ -4401,7 +4195,7 @@ fn apply_tonal_adjustments(
         let negative = any(rgb < vec3<f32>(0.0));
         let floored = max(rgb, vec3<f32>(0.0));
         var whitened: vec3<f32>;
-        if (amount < 0.0 && adjustments.global.tone_version > 9.5) {
+        if (amount < 0.0) {
             whitened = whites_v10_lower(select(rgb, floored, negative), amount, whites_offset_log);
         } else {
             whitened = cr_whites(select(rgb, floored, negative), amount);
@@ -4462,7 +4256,7 @@ fn apply_tonal_adjustments(
         let level_ratio = safe_blurred_luma / safe_pixel_luma;
         let level_snap = smoothstep(0.001, 0.004, abs(log(level_ratio)));
         var level_luma = safe_pixel_luma * pow(level_ratio, level_snap);
-        let v6 = sh > 0.0 && adjustments.global.tone_version > 5.5;
+        let v6 = sh > 0.0;
         let tonal_level = level_luma;
         // Faded in (quadratically) over Shadows 0 … +SH_V6_FADE, so raising
         // Shadows from 0 does not switch the level of Blacks' (shared) gain
@@ -4602,7 +4396,7 @@ fn apply_tonal_adjustments_v12(
         let negative = any(rgb < vec3<f32>(0.0));
         let floored = max(rgb, vec3<f32>(0.0));
         var whitened: vec3<f32>;
-        if (amount < 0.0 && adjustments.global.tone_version > 9.5) {
+        if (amount < 0.0) {
             whitened = whites_v12_lower(select(rgb, floored, negative), amount, whites_offset_log);
         } else {
             whitened = cr_whites(select(rgb, floored, negative), amount);
@@ -4663,7 +4457,7 @@ fn apply_tonal_adjustments_v12(
         let level_ratio = safe_blurred_luma / safe_pixel_luma;
         let level_snap = smoothstep(0.001, 0.004, abs(log(level_ratio)));
         var level_luma = safe_pixel_luma * pow(level_ratio, level_snap);
-        let v6 = sh > 0.0 && adjustments.global.tone_version > 5.5;
+        let v6 = sh > 0.0;
         let tonal_level = level_luma;
         // Faded in (quadratically) over Shadows 0 … +SH_V6_FADE, so raising
         // Shadows from 0 does not switch the level of Blacks' (shared) gain
@@ -4839,7 +4633,7 @@ fn apply_tonal_adjustments_v13(
         let negative = any(rgb < vec3<f32>(0.0));
         let floored = max(rgb, vec3<f32>(0.0));
         var whitened: vec3<f32>;
-        if (amount < 0.0 && adjustments.global.tone_version > 9.5) {
+        if (amount < 0.0) {
             whitened = whites_v12_lower(select(rgb, floored, negative), amount, whites_offset_log);
         } else {
             whitened = cr_whites(select(rgb, floored, negative), amount);
@@ -4900,7 +4694,7 @@ fn apply_tonal_adjustments_v13(
         let level_ratio = safe_blurred_luma / safe_pixel_luma;
         let level_snap = smoothstep(0.001, 0.004, abs(log(level_ratio)));
         var level_luma = safe_pixel_luma * pow(level_ratio, level_snap);
-        let v6 = sh > 0.0 && adjustments.global.tone_version > 5.5;
+        let v6 = sh > 0.0;
         let tonal_level = level_luma;
         // Faded in (quadratically) over Shadows 0 … +SH_V6_FADE, so raising
         // Shadows from 0 does not switch the level of Blacks' (shared) gain
@@ -5008,10 +4802,9 @@ fn apply_tonal_adjustments_v13(
 // of version 20 (`shadows_v20_gain`) at the wide level from the first
 // step, without version 13's move from the tonal level to it over Shadows
 // 0 … +12 (the two lines that differ:
-// `tone_version_20_stage_is_version_13s_but_for_the_gain` compares the
+// `shadows_stages_differ_only_in_level_and_gain` compares the
 // texts; `fade` still fades in version 13's cut), in its own function and compiled only where `SHADOWS_V20` is set
-// (recipes of version 20 that raise Shadows), so older recipes compile
-// exactly as before. The bounds sit where the gain is applied: after
+// (edits that raise Shadows). The bounds sit where the gain is applied: after
 // Whites, with the level the stage uses. As a factor on the pixel before
 // the stage they met Whites and the stage's level only roughly, and a 5 px
 // line fell 0.08 EV with Whites +60.
@@ -5044,7 +4837,7 @@ fn apply_tonal_adjustments_v20(
         let negative = any(rgb < vec3<f32>(0.0));
         let floored = max(rgb, vec3<f32>(0.0));
         var whitened: vec3<f32>;
-        if (amount < 0.0 && adjustments.global.tone_version > 9.5) {
+        if (amount < 0.0) {
             whitened = whites_v12_lower(select(rgb, floored, negative), amount, whites_offset_log);
         } else {
             whitened = cr_whites(select(rgb, floored, negative), amount);
@@ -5105,7 +4898,7 @@ fn apply_tonal_adjustments_v20(
         let level_ratio = safe_blurred_luma / safe_pixel_luma;
         let level_snap = smoothstep(0.001, 0.004, abs(log(level_ratio)));
         var level_luma = safe_pixel_luma * pow(level_ratio, level_snap);
-        let v6 = sh > 0.0 && adjustments.global.tone_version > 5.5;
+        let v6 = sh > 0.0;
         let tonal_level = level_luma;
         // Faded in (quadratically) over Shadows 0 … +SH_V6_FADE, so raising
         // Shadows from 0 does not switch the level of Blacks' (shared) gain
@@ -5119,19 +4912,19 @@ fn apply_tonal_adjustments_v20(
         // Version 13: no texture boost (the level stays version 6's wide
         // one), and less lift in the midtones (shadows_v13_gain).
         var gain: f32;
-        if (SHADOWS_V28 && sh > 0.0 && adjustments.global.tone_version > 27.5) {
+        if (SHADOWS_V28 && sh > 0.0) {
             gain = shadows_v28_gain(level_luma * exposure_gain, tonal_level * exposure_gain, safe_pixel_luma, sh, bl, fade);
         } else {
             gain = shadows_v20_gain(level_luma * exposure_gain, tonal_level * exposure_gain, safe_pixel_luma, sh, bl, fade);
         }
         // Apart from the line above, so pipelines without ANCHOR_V23
         // compile the code they always had.
-        if (ANCHOR_V23 && adjustments.global.tone_version > 22.5) {
+        if (ANCHOR_V23) {
             gain = shadows_v23_gain(gain, level_luma * exposure_gain, tonal_level * exposure_gain, safe_pixel_luma, sh, bl);
         }
         // Apart from the lines above, so pipelines without
         // SHADOWS_EXPOSURE_V26 compile the code they always had.
-        if (SHADOWS_EXPOSURE_V26 && sh > 0.0 && exposure_gain < 1.0 && adjustments.global.tone_version > 25.5) {
+        if (SHADOWS_EXPOSURE_V26 && sh > 0.0 && exposure_gain < 1.0) {
             gain = shadows_v26_exposure(gain, tonal_level * exposure_gain, bl, exposure_gain);
         }
         rgb *= gain;
@@ -5244,12 +5037,9 @@ fn hl_v3_shift(capped: bool) -> f32 {
     let kl = log2(max(adjustments.global.image_key_low, CR_RANGE_FLOOR)) + offset;
     let d = HL_V3_SHIFT0 - HL_V3_MEDIAN_SLOPE * km - HL_V3_KEY_SLOPE * k - HL_V3_LOW_SLOPE * kl;
     var dark = clamp(d, 0.0, HL_V3_SHIFT_MAX) * smoothstep(HL_V3_BLACK_K0, HL_V3_BLACK_K1, k);
-    if (capped && adjustments.global.tone_version > 6.5) {
+    if (capped) {
         let cap = HL_V7_SHIFT0 - HL_V7_KEY_SLOPE * k - HL_V7_MEDIAN_SLOPE * km;
         dark = min(dark, clamp(cap, 0.0, HL_V3_SHIFT_MAX));
-    }
-    if (adjustments.global.tone_version < 3.5) {
-        return dark;
     }
     let bright = HL_V4_BRIGHT0 - HL_V4_BRIGHT_MEDIAN_SLOPE * km - HL_V4_BRIGHT_LOW_SLOPE * kl;
     return dark + clamp(bright, -HL_V4_BRIGHT_MAX, 0.0);
@@ -5272,7 +5062,7 @@ fn apply_highlights_adjustment(
     }
 
     let standard_look = base_look_is_standard();
-    let v2 = highlights_adj < 0.0 && adjustments.global.tone_version > 1.5 && base_look_is_camera_raw();
+    let v2 = highlights_adj < 0.0 && base_look_is_camera_raw();
     var l_pivot = select(0.10, STANDARD_HIGHLIGHTS_PIVOT, standard_look);
     var lower_gain = select(STANDARD_HIGHLIGHTS_LOWER, CR_HIGHLIGHTS_LOWER, base_look_is_camera_raw());
     // Version 2 works in units of the look's exposure (baseline applied),
@@ -5291,11 +5081,9 @@ fn apply_highlights_adjustment(
     var range_shift = 0.0;
     var pivot_unit = 1.0;
     if (v2) {
-        if (adjustments.global.tone_version > 2.5) {
-            let fade = pow(min(-highlights_adj / HL_K100, 1.0), HL_V3_AMOUNT_EXPONENT);
-            key_shift = hl_v3_shift(true) * fade;
-            range_shift = hl_v3_shift(false) * fade;
-        }
+        let fade = pow(min(-highlights_adj / HL_K100, 1.0), HL_V3_AMOUNT_EXPONENT);
+        key_shift = hl_v3_shift(true) * fade;
+        range_shift = hl_v3_shift(false) * fade;
         hl_unit = exp2(adjustments.global.baseline_exposure + key_shift);
         pivot_unit = exp2(adjustments.global.baseline_exposure + max(key_shift, 0.0));
         l_pivot = HL_V2_PIVOT / pivot_unit;
@@ -5342,7 +5130,7 @@ fn apply_highlights_adjustment(
     // bright plateau otherwise took a base pulled down by the rim, and the
     // detail lift on that turned tones over across the edge (a light rim
     // inside a darker band, 0.1 EV on a clipped disc).
-    let v5 = v2 && adjustments.global.tone_version > 4.5;
+    let v5 = v2;
     // Version 5: a wider range lets the base carry mid-scale structure
     // (clouds, lit walls), so lowering it keeps their detail as Camera Raw
     // and Capture One do; faded back to the narrow range as version 3
@@ -5627,7 +5415,7 @@ fn apply_highlights_adjustment_v14(
     }
 
     let standard_look = base_look_is_standard();
-    let v2 = highlights_adj < 0.0 && adjustments.global.tone_version > 1.5 && base_look_is_camera_raw();
+    let v2 = highlights_adj < 0.0 && base_look_is_camera_raw();
     var l_pivot = select(0.10, STANDARD_HIGHLIGHTS_PIVOT, standard_look);
     var lower_gain = select(STANDARD_HIGHLIGHTS_LOWER, CR_HIGHLIGHTS_LOWER, base_look_is_camera_raw());
     // Version 2 works in units of the look's exposure (baseline applied),
@@ -5646,11 +5434,9 @@ fn apply_highlights_adjustment_v14(
     var range_shift = 0.0;
     var pivot_unit = 1.0;
     if (v2) {
-        if (adjustments.global.tone_version > 2.5) {
-            let fade = pow(min(-highlights_adj / HL_K100, 1.0), HL_V3_AMOUNT_EXPONENT);
-            key_shift = exposed_highlight_shift(hl_v3_shift(true), lifted_ev, lift_weight) * fade;
-            range_shift = exposed_highlight_shift(hl_v3_shift(false), lifted_ev, lift_weight) * fade;
-        }
+        let fade = pow(min(-highlights_adj / HL_K100, 1.0), HL_V3_AMOUNT_EXPONENT);
+        key_shift = exposed_highlight_shift(hl_v3_shift(true), lifted_ev, lift_weight) * fade;
+        range_shift = exposed_highlight_shift(hl_v3_shift(false), lifted_ev, lift_weight) * fade;
         hl_unit = exp2(adjustments.global.baseline_exposure + key_shift);
         pivot_unit = exp2(adjustments.global.baseline_exposure + max(key_shift, 0.0));
         l_pivot = HL_V2_PIVOT / pivot_unit;
@@ -5697,7 +5483,7 @@ fn apply_highlights_adjustment_v14(
     // bright plateau otherwise took a base pulled down by the rim, and the
     // detail lift on that turned tones over across the edge (a light rim
     // inside a darker band, 0.1 EV on a clipped disc).
-    let v5 = v2 && adjustments.global.tone_version > 4.5;
+    let v5 = v2;
     // Version 5: a wider range lets the base carry mid-scale structure
     // (clouds, lit walls), so lowering it keeps their detail as Camera Raw
     // and Capture One do; faded back to the narrow range as version 3
@@ -5713,7 +5499,7 @@ fn apply_highlights_adjustment_v14(
     // Version 24: the spatial weight of the samples within HL_V24_STEP of
     // the pixel (HL_V24_SPATIAL_SUM away from strong edges), counted only
     // where version 24 lowers Highlights.
-    let v24 = HIGHLIGHTS_V24 && highlights_adj < 0.0 && v2 && adjustments.global.tone_version > 23.5;
+    let v24 = HIGHLIGHTS_V24 && highlights_adj < 0.0 && v2;
     var edge_keep: f32 = 0.0;
     var log_base_offset = 0.0;
     var log_base_weight = 1.0;
@@ -5880,7 +5666,7 @@ fn apply_highlights_adjustment_v14(
 
     // Apart from the lines above, so pipelines without ANCHOR_V23 compile
     // the code they always had.
-    if (ANCHOR_V23 && highlights_adj < 0.0 && v2 && adjustments.global.tone_version > 22.5) {
+    if (ANCHOR_V23 && highlights_adj < 0.0 && v2) {
         target_luma = highlights_v23_target(target_luma, pixel_luma, highlights_adj);
         if (HIGHLIGHTS_V24 && local_share < 1.0) {
             let small_target = highlights_v23_target(small_target_luma, pixel_luma, highlights_adj);
@@ -7841,10 +7627,7 @@ fn blur_log_luma(c: vec3<f32>) -> f32 {
 // for its precision in deep shadows.
 fn small_blur_mean_log(coords: vec2<i32>) -> f32 {
     let s = textureLoad(clarity_blur_texture, coords, 0);
-    if (adjustments.global.tone_version > 5.5) {
-        return s.a + blur_log_luma(s.rgb);
-    }
-    return s.a;
+    return s.a + blur_log_luma(s.rgb);
 }
 
 fn clarity_base(coords: vec2<i32>, own_log: f32, scale: f32) -> f32 {
@@ -12165,7 +11948,7 @@ fn camera_raw_scene_black() -> bool {
 // slide1-2026-12-15, tonepost1-2026-12-16).
 fn camera_raw_black() -> f32 {
     var ev = adjustments.global.exposure;
-    if (camera_raw_scene_black() && ev > 0.0 && tone_sliders_read_exposed_tones()) {
+    if (camera_raw_scene_black() && ev > 0.0) {
         ev *= mix(CR_SCENE_BLACK_FOLLOW, 1.0, raised_shadows_black);
     }
     return camera_raw_black_at(ev);
@@ -12187,17 +11970,6 @@ var<private> raised_shadows_black: f32 = 0.0;
 fn raised_shadows_black_weight(sh: f32) -> f32 {
     let ramp = clamp(sh / SH_V6_FADE, 0.0, 1.0);
     return ramp * ramp;
-}
-
-// From tone version 9 (lowered Blacks at the display black point,
-// `blacks_v9_active`) the tone sliders read the tones after Exposure:
-// the black above and the key of lowered Shadows (`cr_key_offset_at`).
-// Versions 4, 5 and 7, whose lowered Blacks is a scene gain, then turned
-// tones over with every slider at −100 and Exposure +2 by up to 1.2× the
-// limit (`tone_sliders_keep_tones_in_order_at_every_step`), so they keep
-// reading the tones before it.
-fn tone_sliders_read_exposed_tones() -> bool {
-    return adjustments.global.tone_version > 8.5;
 }
 
 // `camera_raw_black` following Exposure 1:1 at every Exposure: Highlights'
@@ -12500,7 +12272,7 @@ fn camera_raw_tonemap_at(scene: vec3<f32>, ramp_black: f32, exposure: f32) -> ve
         // gradation instead of holding a fixed tint (which rendered the
         // RAW's top EVs as one flat tone).
         let white_level = cr_rolloff_white_level();
-        if (cr_white_tail() && hi > white_level) {
+        if (hi > white_level) {
             let room = 1.0 - cr_rolloff(white_level);
             let closed = clamp(1.0 - (1.0 - cr_rolloff(hi)) / room, 0.0, 1.0);
             lo_t = mix(lo_t, hi_t, closed);
@@ -13146,10 +12918,8 @@ fn scene_look_black_point(lut_color: vec3<f32>, t_blacks: f32, is_raw: u32, wb: 
         return whites_blacks_v29(display_whites_blacks(lut_color, 0.0, t_blacks, is_raw), wb_change, wb);
     }
     if (ENABLE_TONE && blacks_v9_active(t_blacks, is_raw)) {
-        if (BLACKS_V16 && adjustments.global.tone_version > 17.5) {
+        if (BLACKS_V16) {
             return blacks_v18_black_point(lut_color, clamp(-t_blacks * 0.4, 0.0, 2.0));
-        } else if (BLACKS_V16 && adjustments.global.tone_version > 15.5) {
-            return blacks_v16_black_point(lut_color, clamp(-t_blacks * 0.4, 0.0, 1.0));
         }
         return blacks_v9_black_point(lut_color, clamp(-t_blacks * 0.4, 0.0, 1.0));
     }
@@ -13216,11 +12986,7 @@ fn apply_glow_bloom(
 
     blurred_linear = apply_linear_exposure(blurred_linear, exp);
     blurred_linear = apply_filmic_exposure(blurred_linear, bright);
-    if (adjustments.global.tone_version < 5.5) {
-        if (TONE_V5) {
-            blurred_linear = apply_tonal_adjustments_v5(blurred_linear, blurred_color_input_space, is_raw, 0.0, 0.0, wh, 0.0, exp2(exp));
-        }
-    } else if (WHITES_V12 && adjustments.global.tone_version > 11.5) {
+    if (WHITES_V12) {
         blurred_linear = apply_tonal_adjustments_v12(blurred_linear, blurred_color_input_space, 0.0, 0.0, is_raw, 0.0, 0.0, wh, 0.0, exp2(exp));
     } else {
         blurred_linear = apply_tonal_adjustments(blurred_linear, blurred_color_input_space, 0.0, 0.0, is_raw, 0.0, 0.0, wh, 0.0, exp2(exp));
@@ -14100,11 +13866,7 @@ fn apply_halation(
 
     blurred_linear = apply_linear_exposure(blurred_linear, exp);
     blurred_linear = apply_filmic_exposure(blurred_linear, bright);
-    if (adjustments.global.tone_version < 5.5) {
-        if (TONE_V5) {
-            blurred_linear = apply_tonal_adjustments_v5(blurred_linear, blurred_color_input_space, is_raw, 0.0, 0.0, wh, 0.0, exp2(exp));
-        }
-    } else if (WHITES_V12 && adjustments.global.tone_version > 11.5) {
+    if (WHITES_V12) {
         blurred_linear = apply_tonal_adjustments_v12(blurred_linear, blurred_color_input_space, 0.0, 0.0, is_raw, 0.0, 0.0, wh, 0.0, exp2(exp));
     } else {
         blurred_linear = apply_tonal_adjustments(blurred_linear, blurred_color_input_space, 0.0, 0.0, is_raw, 0.0, 0.0, wh, 0.0, exp2(exp));
@@ -14611,7 +14373,7 @@ fn main(
     // midtones. With no lift, rolling a single bright channel off again
     // changes the hue and can draw a rim on a saturated background.
     var lift_weight = 0.0;
-    if (ENABLE_HIGHLIGHTS && HIGHLIGHTS_V14 && adjustments.global.tone_version > 13.5
+    if (ENABLE_HIGHLIGHTS && HIGHLIGHTS_V14
             && lifted_ev > 0.0 && t_highlights < 0.0) {
         lift_weight = lifted_midtone_weight(hl_v3_shift(true), lifted_ev);
     }
@@ -14767,31 +14529,31 @@ fn main(
         // The tonal blur the tone stage reads; tone version 25 scales it
         // beside strong edges for raised Blacks (below).
         var tone_blurred = tonal_blurred;
-        if (t_shadows > 0.0 && adjustments.global.tone_version > 5.5) {
+        if (t_shadows > 0.0) {
             wide_luma = shadows_v6_level(id.xy);
         }
         // The lines above stay as they were, so pipelines without
         // SHADOWS_V19 compile the code they always had.
-        if (SHADOWS_V19 && t_shadows > 0.0 && adjustments.global.tone_version > 18.5) {
+        if (SHADOWS_V19 && t_shadows > 0.0) {
             wide_luma = shadows_v19_level(id.xy);
         }
         // Apart from the lines above, so pipelines without SHADOWS_V27
         // compile the code they always had.
-        if (SHADOWS_V27 && t_shadows > 0.0 && adjustments.global.tone_version > 26.5) {
+        if (SHADOWS_V27 && t_shadows > 0.0) {
             wide_luma = shadows_v27_level(id.xy);
         }
         var whites_offset = 0.0;
-        if (t_whites < 0.0 && adjustments.global.tone_version > 9.5 && base_look_is_camera_raw()) {
+        if (t_whites < 0.0 && base_look_is_camera_raw()) {
             whites_offset = whites_v10_offset(vec2<i32>(id.xy), initial_linear_rgb, scale);
         }
         // Apart from the lines above, so pipelines without WHITES_V22
         // compile the code they always had.
-        if (WHITES_V22 && t_whites < 0.0 && adjustments.global.tone_version > 21.5 && base_look_is_camera_raw()) {
+        if (WHITES_V22 && t_whites < 0.0 && base_look_is_camera_raw()) {
             whites_offset = whites_v22_offset(whites_offset);
         }
         // Apart from the lines above, so pipelines without EDGE_LEVEL_V25
         // compile the code they always had.
-        if (EDGE_LEVEL_V25 && is_raw == 1u && adjustments.global.tone_version > 24.5 && base_look_is_camera_raw() && (t_blacks > 0.0 || t_whites < 0.0)) {
+        if (EDGE_LEVEL_V25 && is_raw == 1u && base_look_is_camera_raw() && (t_blacks > 0.0 || t_whites < 0.0)) {
             let edge_v25 = edge_v25_side(absolute_coord_i, vec2<i32>(id.xy), scale);
             if (t_whites < 0.0 && edge_v25.x < 1.0) {
                 let own = edge_v25_log(load_input(absolute_coord_i).rgb);
@@ -14812,25 +14574,21 @@ fn main(
         // Blacks' scene gain keeps version 17's reach; AgX and Classic
         // never get the remapped amounts and keep their sum.
         var scene_blacks = t_blacks;
-        if (is_raw == 1u && adjustments.global.tone_version > 17.5 && adjustments.global.tonemapper_mode == 2u) {
+        if (is_raw == 1u && adjustments.global.tonemapper_mode == 2u) {
             scene_blacks = max(t_blacks, -2.5);
         }
-        if (SHADOWS_V20 && t_shadows > 0.0 && adjustments.global.tone_version > 19.5) {
+        if (SHADOWS_V20 && t_shadows > 0.0) {
             composite_rgb_linear = apply_tonal_adjustments_v20(composite_rgb_linear, tone_blurred, wide_luma, whites_offset, is_raw, t_contrast, t_shadows, t_whites, scene_blacks, exposure_gain);
-        } else if (adjustments.global.tone_version < 5.5) {
-            if (TONE_V5) {
-                composite_rgb_linear = apply_tonal_adjustments_v5(composite_rgb_linear, tonal_blurred, is_raw, t_contrast, t_shadows, t_whites, scene_blacks, exposure_gain);
-            }
-        } else if (SHADOWS_V13 && adjustments.global.tone_version > 12.5) {
+        } else if (SHADOWS_V13) {
             composite_rgb_linear = apply_tonal_adjustments_v13(composite_rgb_linear, tone_blurred, wide_luma, whites_offset, is_raw, t_contrast, t_shadows, t_whites, scene_blacks, exposure_gain);
-        } else if (WHITES_V12 && adjustments.global.tone_version > 11.5) {
+        } else if (WHITES_V12) {
             composite_rgb_linear = apply_tonal_adjustments_v12(composite_rgb_linear, tone_blurred, wide_luma, whites_offset, is_raw, t_contrast, t_shadows, t_whites, scene_blacks, exposure_gain);
         } else {
             composite_rgb_linear = apply_tonal_adjustments(composite_rgb_linear, tone_blurred, wide_luma, whites_offset, is_raw, t_contrast, t_shadows, t_whites, scene_blacks, exposure_gain);
         }
     }
     if (ENABLE_HIGHLIGHTS) {
-        if (HIGHLIGHTS_V14 && adjustments.global.tone_version > 13.5) {
+        if (HIGHLIGHTS_V14) {
             composite_rgb_linear = apply_highlights_adjustment_v14(composite_rgb_linear, absolute_coord_i, scale, is_raw, t_highlights, lifted_ev, lift_weight, shoulder_amount);
         } else {
             composite_rgb_linear = apply_highlights_adjustment(composite_rgb_linear, absolute_coord_i, scale, is_raw, t_highlights);
@@ -15086,10 +14844,8 @@ fn main(
         if (WHITES_BLACKS_V29 && ENABLE_TONE && (wb_whites > 0.0 || wb_blacks < 0.0)) {
             lut_color = whites_blacks_v29(display_whites_blacks(lut_color, 0.0, t_blacks, is_raw), wb_change, wb_sliders);
         } else if (ENABLE_TONE && blacks_v9_active(t_blacks, is_raw)) {
-            if (BLACKS_V16 && adjustments.global.tone_version > 17.5) {
+            if (BLACKS_V16) {
                 lut_color = blacks_v18_black_point(lut_color, clamp(-t_blacks * 0.4, 0.0, 2.0));
-            } else if (BLACKS_V16 && adjustments.global.tone_version > 15.5) {
-                lut_color = blacks_v16_black_point(lut_color, clamp(-t_blacks * 0.4, 0.0, 1.0));
             } else {
                 lut_color = blacks_v9_black_point(lut_color, clamp(-t_blacks * 0.4, 0.0, 1.0));
             }

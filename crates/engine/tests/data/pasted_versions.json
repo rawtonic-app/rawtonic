@@ -184,26 +184,26 @@
   }
  },
  {
-  "name": "a never-edited photograph takes every pasted version",
+  "name": "a never-edited photograph takes Clarity and translates old Shadows",
   "pasted": {
-   "shadows": 30,
+   "shadows": 61,
    "toneVersion": 12,
    "clarity": 10,
    "clarityVersion": 1
   },
   "destination": {},
   "expected": {
-   "shadows": 30,
-   "toneVersion": 12,
+   "shadows": 50,
+   "toneVersion": 30,
    "clarity": 10,
    "clarityVersion": 1
   },
   "isNew": true
  },
  {
-  "name": "tone version stays on an edited photograph (it renders without sliders too)",
+  "name": "old Shadows on an edited photograph",
   "pasted": {
-   "shadows": 30,
+   "shadows": 61,
    "toneVersion": 17
   },
   "destination": {
@@ -211,12 +211,12 @@
    "crop": null
   },
   "expected": {
-   "shadows": 30,
-   "toneVersion": 12
+   "shadows": 50,
+   "toneVersion": 30
   }
  },
  {
-  "name": "whites pasted with tone version 17 onto 16: the amount as version 16's value",
+  "name": "Whites from version 17 onto a migrated version 16 photo",
   "pasted": {
    "whites": 50,
    "toneVersion": 17
@@ -226,8 +226,8 @@
    "exposure": 0.3
   },
   "expected": {
-   "whites": 74,
-   "toneVersion": 16
+   "whites": 50,
+   "toneVersion": 30
   }
  },
  {
@@ -243,7 +243,7 @@
   }
  },
  {
-  "name": "shadows pasted with tone version 21 onto 20: the amount as version 20's value",
+  "name": "Shadows from version 21 onto a migrated version 20 photo",
   "pasted": {
    "shadows": 50,
    "toneVersion": 21
@@ -253,8 +253,8 @@
    "exposure": 0.3
   },
   "expected": {
-   "shadows": 61,
-   "toneVersion": 20
+   "shadows": 50,
+   "toneVersion": 30
   }
  },
  {
@@ -269,7 +269,7 @@
   },
   "expected": {
    "shadows": 50,
-   "toneVersion": 21
+   "toneVersion": 30
   }
  },
  {
@@ -285,7 +285,7 @@
   }
  },
  {
-  "name": "blacks pasted with tone version 18 onto 16: the amount, deeper than 16's reach at -100",
+  "name": "portable Blacks on a migrated version 16 photo",
   "pasted": {
    "blacks": -100,
    "toneVersion": 18
@@ -295,8 +295,8 @@
    "exposure": 0.3
   },
   "expected": {
-   "blacks": -100,
-   "toneVersion": 16
+   "blacks": -71.551724,
+   "toneVersion": 30
   },
   "isRaw": true
  },
@@ -312,7 +312,7 @@
   },
   "expected": {
    "blacks": -71.551724,
-   "toneVersion": 18
+   "toneVersion": 30
   },
   "isRaw": true
  },
@@ -328,7 +328,7 @@
   },
   "expected": {
    "blacks": -50,
-   "toneVersion": 18
+   "toneVersion": 30
   },
   "isRaw": true
  },
@@ -373,7 +373,7 @@
   },
   "expected": {
    "blacks": -100,
-   "toneVersion": 18
+   "toneVersion": 30
   }
  },
  {
@@ -390,7 +390,7 @@
   "isRaw": true,
   "expected": {
    "blacks": -80,
-   "toneVersion": 18
+   "toneVersion": 30
   }
  },
  {

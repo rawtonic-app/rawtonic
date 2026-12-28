@@ -86,7 +86,7 @@ describe('Blacks carried between photos', () => {
     expect(paste({ blacks: -50 }, raw18, RAW, raw17, RAW).blacks).toBe(-50);
     // Keyed, the destination keeping its key (its Shadows renders with it).
     const keyed = paste({ blacks: -100, toneVersion: 17 }, raw17, RAW, raw18, RAW);
-    expect(keyed.toneVersion).toBe(18);
+    expect(keyed.toneVersion).toBe(30);
     expect(keyed.blacks).toBeCloseTo(-71.551724, 5);
     // Keyed, the key going along (nothing on the destination renders with it): the value as it was.
     const along = paste({ blacks: -100, toneVersion: 18 }, raw18, RAW, recipe({ toneVersion: 17 }), RAW);

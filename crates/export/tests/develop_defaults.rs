@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use rawtonic_engine::develop_defaults::{DevelopDefaults, set_current};
-use rawtonic_engine::recipe_versions::SHADOWS_TRAVEL_TONE_VERSION;
+use rawtonic_engine::image_processing::{TONE_VERSION, shadows_amount_v21};
 use rawtonic_export::normalize::{Bitmaps, Defaults, RecipeSource, normalize};
 use serde_json::json;
 
@@ -20,13 +20,11 @@ fn export_normalization_preserves_the_amount_of_an_unversioned_develop_default()
     let mut recipe = json!({});
     let normalized = normalize(&mut recipe, &source, Bitmaps::Own, Defaults::Render);
     normalized.lens.unwrap();
-    let tone = normalized.versions.unwrap().tone;
-    assert!(tone.get() >= SHADOWS_TRAVEL_TONE_VERSION);
-    assert_eq!(recipe["toneVersion"], tone.get());
+    assert_eq!(recipe["toneVersion"], TONE_VERSION);
     assert_eq!(recipe["developDefaults"], json!(["global"]));
     assert_eq!(recipe["shadows"], 50.0);
     assert_eq!(
-        tone.shadows_amount(recipe["shadows"].as_f64().unwrap()),
+        shadows_amount_v21(recipe["shadows"].as_f64().unwrap()),
         61.0
     );
 
@@ -34,6 +32,6 @@ fn export_normalization_preserves_the_amount_of_an_unversioned_develop_default()
     set_current(DevelopDefaults::default());
     let saved = recipe.clone();
     let normalized = normalize(&mut recipe, &source, Bitmaps::Own, Defaults::Render);
-    assert_eq!(normalized.file_versions().tone, tone);
+    normalized.lens.unwrap();
     assert_eq!(recipe, saved);
 }

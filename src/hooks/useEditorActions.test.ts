@@ -1605,17 +1605,17 @@ describe('styles', () => {
 
   it("puts a style's carried Whites in the response of the photo without the style before", async () => {
     const { result } = renderHook(useEditorActions);
-    const v17 = { ...useEditorStore.getState().adjustments, toneVersion: 17, whites: 0 };
-    useEditorStore.setState({ adjustments: v17, history: [v17], historyIndex: 0 });
+    const opened = { ...useEditorStore.getState().adjustments, toneVersion: TONE_VERSION, whites: 0 };
+    useEditorStore.setState({ adjustments: opened, history: [opened], historyIndex: 0 });
     // A style naming tone version 2, then one carrying Whites 15 (amount) without it.
     // The edited photo keeps its tone version (it renders with it also
     // where no slider is moved: pastedVersions.ts).
     applyStyle(result, { toneVersion: 2, contrast: -18 }, 'soft');
-    expect(recipe()).toMatchObject({ toneVersion: 17, contrast: -18 });
+    expect(recipe()).toMatchObject({ toneVersion: TONE_VERSION, contrast: -18 });
     await finish(Invokes.ApplyAdjustmentsToPaths, { changes: [] });
     applyStyle(result, { whites: 15, contrast: 25 }, 'hard');
-    // Back on version 17 without the first style: the slider value that renders 15.
-    expect(recipe()).toMatchObject({ toneVersion: 17, contrast: 25, appliedStyle: { id: 'hard' } });
+    // Without the first style, the slider value that renders 15.
+    expect(recipe()).toMatchObject({ toneVersion: TONE_VERSION, contrast: 25, appliedStyle: { id: 'hard' } });
     expect(whitesAmountV17(recipe().whites as number)).toBeCloseTo(15, 9);
     await finish(Invokes.ApplyAdjustmentsToPaths, { changes: [] });
   });
@@ -1964,7 +1964,7 @@ describe('pasted version keys onto a never-edited open photo', () => {
     await act(async () => {});
   });
 
-  it("takes a style's tone version as a never-edited closed photo does", async () => {
+  it('translates an old style as a never-edited closed photo does', async () => {
     const { result } = renderHook(useEditorActions);
     const shown = { ...useEditorStore.getState().adjustments, toneVersion: 17 };
     useEditorStore.setState({ adjustments: shown, history: [shown], historyIndex: 0 });
@@ -1974,7 +1974,7 @@ describe('pasted version keys onto a never-edited open photo', () => {
         style: { id: 'soft', remove: false }
       });
     });
-    expect(useEditorStore.getState().adjustments).toMatchObject({ toneVersion: 2, contrast: -18 });
+    expect(useEditorStore.getState().adjustments).toMatchObject({ toneVersion: TONE_VERSION, contrast: -18 });
     await act(async () => {});
   });
 
@@ -2041,8 +2041,8 @@ describe('pasted version keys onto a never-edited open photo', () => {
 
   it('decides on the saved recipe of an older edit it still shows, as for the closed photos', async () => {
     const { result } = renderHook(useEditorActions);
-    // The editor states the keyless tone response as 5; the saved recipe renders 1.
-    const shown = { ...useEditorStore.getState().adjustments, exposure: 0.5, toneVersion: 5 };
+    // The editor has already translated the saved keyless recipe.
+    const shown = { ...useEditorStore.getState().adjustments, exposure: 0.5, toneVersion: TONE_VERSION };
     useEditorStore.setState({ adjustments: shown, history: [shown], historyIndex: 0 });
     rememberOpenedRecipe('/first.dng', {
       saved: { exposure: 0.5 },
@@ -2056,14 +2056,14 @@ describe('pasted version keys onto a never-edited open photo', () => {
         style: { id: 'soft', remove: false }
       });
     });
-    expect(useEditorStore.getState().adjustments).toMatchObject({ toneVersion: 1, highlights: -30 });
+    expect(useEditorStore.getState().adjustments).toMatchObject({ toneVersion: TONE_VERSION, highlights: -30 });
     // Its record keeps that response at every Amount (no switch at 50 %).
     const applied = useEditorStore.getState().adjustments;
     const without = revertStyle(applied).recipe;
-    expect(without).toMatchObject({ toneVersion: 1, highlights: 0 });
+    expect(without).toMatchObject({ toneVersion: TONE_VERSION, highlights: 0 });
     for (const amount of [49, 50, 0])
-      expect(withStyleAmount(applied, without, { toneVersion: 2, highlights: -30 }, amount)).toMatchObject({
-        toneVersion: 1
+      expect(withStyleAmount(applied, without, { toneVersion: TONE_VERSION, highlights: -30 }, amount)).toMatchObject({
+        toneVersion: TONE_VERSION
       });
     await act(async () => {});
   });

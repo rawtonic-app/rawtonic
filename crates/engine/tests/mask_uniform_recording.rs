@@ -146,7 +146,11 @@ fn mask_adjustments_and_containers_match_recorded_main() {
     let fixture: Value =
         serde_json::from_str(include_str!("../src/fixtures/mask_adjustments.json")).unwrap();
     for case in &expand(&fixture) {
-        let recipe = recorded_ranges(&case["recipe"]);
+        let mut recipe = recorded_ranges(&case["recipe"]);
+        rawtonic_engine::image_processing::translate_tone(
+            &mut recipe,
+            case["isRaw"].as_bool().unwrap(),
+        );
         let prepared =
             get_all_adjustments_from_json(&recipe, case["isRaw"].as_bool().unwrap(), None);
         assert_eq!(

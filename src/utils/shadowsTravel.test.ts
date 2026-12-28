@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  normalizeLoadedAdjustments,
   shadowsAmountV21,
   shadowsValueV21,
   withCarriedWhitesFor,
@@ -30,13 +31,13 @@ describe('Shadows carried between photos', () => {
     expect(onto21.shadows).toBe(50);
   });
 
-  it("leaves a version-20 destination's tone version and layers as they were", () => {
+  it('preserves the migrated destination layer when pasting', () => {
     const source = recipe({ toneVersion: 21, shadows: 50 });
-    const destination = recipe({ toneVersion: 20, shadows: 0, masks: [layer(50)] });
+    const destination = normalizeLoadedAdjustments(recipe({ toneVersion: 20, shadows: 0, masks: [layer(61)] }), true);
     const carried = withCarriedWhitesFor(withPortableWhites({ shadows: 50 }, source, true), destination);
     const pasted = { ...destination, ...carried };
-    expect(pasted.toneVersion).toBe(20);
-    expect(pasted.shadows).toBe(61);
+    expect(pasted.toneVersion).toBe(30);
+    expect(pasted.shadows).toBe(50);
     expect(pasted.masks![0].adjustments.shadows).toBe(50);
   });
 
@@ -46,6 +47,6 @@ describe('Shadows carried between photos', () => {
     expect(withCarriedWhitesFor(carried, recipe({ toneVersion: 21 })).masks![0].adjustments.shadows).toBe(50);
     const named = { shadows: 50, toneVersion: 21 };
     expect(withPortableWhites(named, recipe({ toneVersion: 21 }), true)).toBe(named);
-    expect(withCarriedWhitesFor(named, recipe({ toneVersion: 20 }))).toBe(named);
+    expect(withCarriedWhitesFor(named, recipe({ toneVersion: 20 }))).toEqual({ ...named, toneVersion: 30 });
   });
 });

@@ -4791,14 +4791,9 @@ pub struct GlobalAdjustments {
     pub lut_is_scene_referred: u32,
     /// 90th and 10th percentile of the decode's linear luminance
     /// (image_key.rs), before exposure and baseline; 0 = unknown. Shadows
-    /// and (tone version 3) lowered Highlights adapt to them.
+    /// and lowered Highlights adapt to them.
     pub image_key: f32,
     pub image_key_low: f32,
-    /// The recipe's `toneVersion` (1 when missing): 2 lets Shadows above +50
-    /// reach further into the quarter-tones, 3 lets lowered Highlights adapt
-    /// to the image key (docs/RECIPE_SCHEMA.md).
-    pub tone_version: f32,
-
     /// EV applied before the Standard tone mapper (DNG BaselineExposure).
     pub baseline_exposure: f32,
     /// Luminance noise of the full-resolution image (std of fine detail in
@@ -4807,6 +4802,7 @@ pub struct GlobalAdjustments {
     /// Capture One-style curve choice: 0 standard, 1 high contrast,
     /// 2 extra shadow, 3 linear response (recipe key `baseCurve`).
     pub base_curve: f32,
+    _pad_agx: f32,
     pub agx_pipe_to_rendering_matrix: GpuMat3,
     pub agx_rendering_to_pipe_matrix: GpuMat3,
 
@@ -4987,7 +4983,7 @@ pub struct GlobalAdjustments {
     /// (`tintVersion`: 1 version 1's travel, 2 Camera Raw's).
     pub temperature_version: u32,
     /// Median of the decode's linear luminance (image_key.rs), like
-    /// `image_key`; 0 = unknown. Lowered Highlights (tone version 3) adapts
+    /// `image_key`; 0 = unknown. Lowered Highlights adapts
     /// to it.
     pub image_key_median: f32,
     /// Colours outside the output space (`renderVersion` 4,
@@ -5057,12 +5053,8 @@ pub struct GlobalAdjustments {
     /// at their sub-pixel position (`manualCaVersion` 2,
     /// `ManualCaVersion::subpixel`); 0 rounds it to a whole pixel.
     pub ca_subpixel: u32,
-    /// 1 when `BaseLook::apply` gave a phone DNG Camera Raw's phone defaults
-    /// on `toneVersion` 29 or later: they stay out of `whites` / `blacks`
-    /// (the user's sliders, which the shader then passes to
-    /// `whites_blacks_v29`) and the shader adds them to the earlier
-    /// versions' Whites and Blacks, so an edit with both sliders at 0
-    /// renders as before.
+    /// Phone DNG defaults are applied separately from the user's Whites
+    /// and Blacks, so only the user's sliders drive the adaptive correction.
     pub phone_defaults: u32,
     /// B&W Toning as Oklab (dL, da, db) shifts by the grey's Oklab L at
     /// i / (BW_TONING_LUT_SIZE − 1), added after the curves.
@@ -5194,12 +5186,12 @@ pub fn color_range_input_probe(slot: u32, low: bool) -> u32 {
 }
 /// `output_space[3]` of the Levels pickers' probe ([`levels_precise_probe`]).
 pub const LEVELS_PRECISE_PROBE: u32 = 5;
-/// `output_space[3]` of tone version 29's anchor probe: the RAW look's
+/// `output_space[3]` of anchor probe: the RAW look's
 /// tone-mapped luminance before Whites and Blacks as exact f32 bits, the low
 /// and high 16 bits in red and green of a 16-bit render (shader
 /// `whites_blacks_probe_pixel`; `rawtonic_gpu::tone_proxy`).
 pub const WHITES_BLACKS_PROBE: u32 = 6;
-/// `output_space[3]` of tone version 30's guard probe
+/// `output_space[3]` of the guard probe
 /// (`rawtonic_gpu::tone_proxy`, engine `highlights_shadows_guard`): with
 /// `output_space[2]` 0 the edit's display colour before the correction
 /// (clipped to the sRGB cube) and the default L* / 100 as alpha; with 1 the
@@ -5235,14 +5227,14 @@ pub struct AllAdjustments {
     /// Origin (x, y) of the photo window the input texture holds and the
     /// photo's size (width, height); the renderer sets it for every tile.
     pub source_window: [u32; 4],
-    /// Raised Whites and lowered Blacks of `toneVersion` 29
+    /// Raised Whites and lowered Blacks
     /// (`whites_blacks`): x = 1 when `whites_blacks_table` holds this
     /// render's shift tables, y and z the anchors `H` and `T` they were
     /// built from (L*), w Whites' push to white's ramp at `H` plus its
     /// reach (`whites_blacks::top_cap`). Set by the renderer from the photo's
     /// rendering with Whites and Blacks at 0 (`rawtonic_gpu::tone_proxy`).
     pub whites_blacks: [f32; 4],
-    /// Lowered Highlights and raised Shadows of `toneVersion` 30
+    /// Lowered Highlights and raised Shadows
     /// (`highlights_shadows`): x = 1 when y holds the photo's guard step
     /// (`highlights_shadows_guard::guard_step`, measured by the renderer on
     /// a proxy of the whole photo, `rawtonic_gpu::tone_proxy`); z and w
@@ -5253,15 +5245,11 @@ pub struct AllAdjustments {
 
 impl AllAdjustments {
     /// Whether the shader's `whites_blacks_v29` acts on this render: a RAW
-    /// in the Camera Raw look at `toneVersion` 29 or later with raised
+    /// in the Camera Raw look with raised
     /// Whites or lowered Blacks on the photo or a layer.
     pub fn whites_blacks_v29(&self) -> bool {
         let g = &self.global;
-        if g.is_raw_image == 0
-            || g.tonemapper_mode != crate::baseline_exposure::CAMERA_RAW_MODE
-            || !crate::recipe_versions::ToneVersion::from_uniform(g.tone_version)
-                .adaptive_whites_blacks()
-        {
+        if g.is_raw_image == 0 || g.tonemapper_mode != crate::baseline_exposure::CAMERA_RAW_MODE {
             return false;
         }
         let count = (self.mask_count as usize).min(MAX_MASKS);
@@ -5273,15 +5261,11 @@ impl AllAdjustments {
     }
 
     /// Whether the recipe lowers Highlights or raises Shadows under the
-    /// Camera Raw look of a RAW with tone version 30's correction, on the
+    /// Camera Raw look of a RAW with the correction, on the
     /// photo or a layer (shader `HLSH_V30`, `highlights_shadows`).
     pub fn highlights_shadows_v30(&self) -> bool {
         let g = &self.global;
-        if g.is_raw_image == 0
-            || g.tonemapper_mode != crate::baseline_exposure::CAMERA_RAW_MODE
-            || !crate::recipe_versions::ToneVersion::from_uniform(g.tone_version)
-                .highlights_shadows()
-        {
+        if g.is_raw_image == 0 || g.tonemapper_mode != crate::baseline_exposure::CAMERA_RAW_MODE {
             return false;
         }
         let count = (self.mask_count as usize).min(MAX_MASKS);
@@ -5306,13 +5290,13 @@ impl AllAdjustments {
         self.whites_blacks[0] < 0.5 && !self.is_tone_probe() && self.whites_blacks_v29()
     }
 
-    /// Whether the renderer still has to measure tone version 30's guard
+    /// Whether the renderer still has to measure the guard
     /// step for this render.
     pub fn needs_highlights_shadows_guard(&self) -> bool {
         self.lacks_highlights_shadows_step() && self.highlights_shadows_guard_can_act()
     }
 
-    /// Whether tone version 30's correction acts on this render without a
+    /// Whether the correction acts on this render without a
     /// guard step and without a need to measure one
     /// ([`Self::needs_highlights_shadows_guard`]): it renders at its full
     /// strength.
@@ -5347,15 +5331,15 @@ impl AllAdjustments {
     }
 
     /// Whether the renderer still has to measure the photo's tone proxy
-    /// ([`ToneProxyMeasures`]) for this render: tone version 29's Whites or
-    /// Blacks or tone version 30's Highlights or Shadows act and their
+    /// ([`ToneProxyMeasures`]) for this render: Whites or
+    /// Blacks or the Highlights or Shadows act and their
     /// measures are not set yet.
     pub fn needs_tone_proxy(&self) -> bool {
         self.needs_whites_blacks_anchors() || self.needs_highlights_shadows_guard()
     }
 
-    /// Sets the photo's tone proxy measures: tone version 29's Whites/Blacks
-    /// tables from the anchors and tone version 30's guard step, where
+    /// Sets the photo's tone proxy measures: Whites/Blacks
+    /// tables from the anchors and the guard step, where
     /// measured.
     pub fn set_tone_proxy(&mut self, measures: ToneProxyMeasures) {
         if let Some((h, t)) = measures.anchors {
@@ -5381,11 +5365,10 @@ impl AllAdjustments {
             crate::whites_blacks::quantize_anchor(t),
         );
         let g = &self.global;
-        let tone = crate::recipe_versions::ToneVersion::from_uniform(g.tone_version);
         // The Camera Raw look's Exposure is the slider (one unit one stop);
         // Shadows the slider value its amount came from.
         let exposure = f64::from(g.exposure);
-        let shadows = tone.shadows_value(f64::from(g.shadows) * f64::from(SCALES.shadows));
+        let shadows = shadows_value_v21(f64::from(g.shadows) * f64::from(SCALES.shadows));
         self.whites_blacks_table = crate::whites_blacks::tables(h, t, exposure, shadows);
         self.whites_blacks = [
             1.0,
@@ -5398,7 +5381,7 @@ impl AllAdjustments {
 
 /// What the renderer measures on downsampled copies of the whole photo
 /// (`rawtonic_gpu::tone_proxy`) for the tone sliders that adapt to it:
-/// tone version 29's Whites/Blacks anchors `(H, T)` (L*) and tone version
+/// Whites/Blacks anchors `(H, T)` (L*) and tone version
 /// 30's guard step (`highlights_shadows_guard::guard_step`). `None` where
 /// the recipe does not use them.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -6233,8 +6216,8 @@ fn get_global_adjustments_resolved(
         brightness: tone.brightness.get() as f32 / SCALES.brightness,
         contrast: tone.contrast.get() as f32 / SCALES.contrast,
         highlights: tone.highlights.get() as f32 / SCALES.highlights,
-        shadows: versions.tone.shadows_amount(tone.shadows.get()) as f32 / SCALES.shadows,
-        whites: versions.tone.whites_amount(tone.whites.get()) as f32 / SCALES.whites,
+        shadows: shadows_amount_v21(tone.shadows.get()) as f32 / SCALES.shadows,
+        whites: whites_amount_v17(tone.whites.get()) as f32 / SCALES.whites,
         blacks: tone.blacks.get() as f32 / SCALES.blacks,
 
         saturation: color.saturation.get() as f32 / SCALES.saturation,
@@ -6292,7 +6275,7 @@ fn get_global_adjustments_resolved(
         ),
         image_key: 0.0,
         image_key_low: 0.0,
-        tone_version: versions.tone.uniform(),
+        _pad_agx: 0.0,
 
         baseline_exposure: 0.0,
         noise_level: 0.0,
@@ -6541,7 +6524,7 @@ fn get_global_adjustments_resolved(
     }
     // The RAW look's lowered Blacks follow the version's travel.
     if blacks_set_the_black_point(&global) {
-        global.blacks = versions.tone.blacks_amount(tone.blacks.get()) as f32 / SCALES.blacks;
+        global.blacks = blacks_amount_v18(tone.blacks.get()) as f32 / SCALES.blacks;
     }
     global
 }
@@ -7710,14 +7693,13 @@ fn get_all_adjustments_with_locals<'a>(
         mask_adjustments[i].structure =
             versions.structure.amount(local.structure.get()) as f32 / SCALES.structure;
         // A layer's Whites and Shadows follow the photo's travel.
-        mask_adjustments[i].whites =
-            versions.tone.whites_amount(local.whites.get()) as f32 / SCALES.whites;
+        mask_adjustments[i].whites = whites_amount_v17(local.whites.get()) as f32 / SCALES.whites;
         mask_adjustments[i].shadows =
-            versions.tone.shadows_amount(local.shadows.get()) as f32 / SCALES.shadows;
+            shadows_amount_v21(local.shadows.get()) as f32 / SCALES.shadows;
         // A layer's Blacks follow the photo's Blacks travel.
         if blacks_set_the_black_point(&global) {
             mask_adjustments[i].blacks =
-                versions.tone.blacks_amount(local.blacks.get()) as f32 / SCALES.blacks;
+                blacks_amount_v18(local.blacks.get()) as f32 / SCALES.blacks;
         }
         mask_adjustments[i].exposure *= exposure_scale;
         mask_count += 1;
@@ -8785,188 +8767,8 @@ pub const VIBRANCE_VERSION: u64 = 3;
 
 /// The recipe key naming which tone-slider response it was made with.
 pub const TONE_VERSION_KEY: &str = "toneVersion";
-/// The newest tone-slider response: 2 (2026-10-16) lets Shadows above +50
-/// lift the quarter-tones further, at +100 as far as Camera Raw's and close
-/// to Capture One's, and refits lowering Highlights (moderate values like
-/// both editors, the same display levels on every camera, −100 at least
-/// Camera Raw's reach; notes: reference/highlight-recovery-gfx.md, G05);
-/// 3 (2026-10-25) lets lowered Highlights adapt to the image key, reaching
-/// further in dark frames (night scenes, lamps, candles; notes: G05);
-/// 4 (2026-11-01) lets it lower less on frames of bright key (snow,
-/// overcast or bright skies, white rooms), where Camera Raw's lowers broad
-/// bright areas 0.2–0.7 times as far (notes: G05,
-/// benchmark-results/hl-highlights-2026-11-01);
-/// 5 (2026-11-02) keeps the detail of lowered bright areas (cloud and wall
-/// structure) as Camera Raw and Capture One do, through a wider local base
-/// (notes: G05, benchmark-results/hlc-c1-highlights-2026-11-02);
-/// 6 (2026-11-03) keeps the local contrast of shadows lifted by raised
-/// Shadows through a wider base for its level (notes: G05,
-/// benchmark-results/hls-shadow-detail-2026-11-03);
-/// 7 (2026-11-03) lowers Highlights on night frames between Capture One's
-/// and Camera Raw's reach instead of beyond both: version 3's dark-frame
-/// shift is capped by the frame's 90th percentile and median (notes: G05,
-/// benchmark-results/hln-night-highlights-2026-11-03);
-/// 8 (2026-11-03) lets raised Whites set the white point: it keeps 15 % of
-/// the midtone lift of the tables measured on a Lightroom ramp and stretches
-/// the display luminance's top so that it reaches white, where version 7
-/// lifted L* 40–70 by up to 19 and squeezed the brightest tones into the
-/// roll-off (notes: G02, benchmark-results/wh-whites-2026-11-03);
-/// 9 (2026-11-03) lowers Blacks with a black point on the display L*
-/// (a shift with slope 1 in the darks, faded out by L* 30, under a soft toe)
-/// instead of Lightroom's scene gain, which darkened up to L* 40 and lost
-/// the darks' texture (notes: G02, benchmark-results/blk-blacks-2026-11-03);
-/// 10 (2026-11-03) lowers Whites at an edge-aware local base level and
-/// passes the pixel's offset from it through, so bright areas keep their
-/// texture as in Capture One (notes: G02,
-/// benchmark-results/whb-whites-ring-2026-11-03);
-/// 11 (2026-11-07) gives the RAW look's white a tail: above ramped 1.4 the
-/// highlight roll-off approaches white as a power of the level instead of
-/// reaching it at ≈ 2.03 and clipping, and bright near-neutral colours
-/// converge on white above that level, so the RAW's top EVs keep their
-/// gradation (a negative scan pushed +2.5 EV rendered them as flat tones);
-/// levels below 1.4 render as with 10 (notes: G02,
-/// benchmark-results/r23b-white-rolloff-2026-11-07);
-/// 12 (2026-11-08) lets lowered Whites reach only the bright tones, as
-/// Capture One's White does: version 10's gain is weighted by the base
-/// level's display lightness (0 below L* 40, rising to white), where 10
-/// darkened L* 60 by about 5 at −100 (notes: G02,
-/// benchmark-results/g02w-whites-minus-2026-11-08);
-/// 13 (2026-11-08) lets raised Shadows lift the midtones less and drops
-/// version 6's texture boost: at the same lifted shadow level as Capture
-/// One's Shadow, 12 lifted L* 40–60 by 4 L* more and raised the shadows'
-/// texture 20–30 % more, which read as flat and over-sharpened (notes: G02,
-/// benchmark-results/shd2-shadows-shape-2026-11-08);
-/// 14 (2026-11-08) makes lowered Highlights' local base edge-aware in log
-/// luminance too: with only version 5's wide linear range, a dark surround
-/// pulled the base of the bright side's pixels down and the detail lift
-/// left a light rim at strong edges, 1.0 L* above Camera Raw's at −100
-/// (notes: G02, benchmark-results/atf6-highlights-halo-2026-11-08);
-/// 15 (2026-11-08) lowers the Camera Raw look's Contrast pivot: at the same
-/// global contrast, 14 left L* 30–40 2.9 / 3.5 darker than Camera Raw /
-/// Capture One at +100 and lifted L* 40–50 1.6 / 2.1 more than either at
-/// −100 (notes: G02, benchmark-results/atf5-contrast-2026-11-08);
-/// 16 (2026-11-08) lets lowered Blacks reach into the midtones as Capture
-/// One's Black does: version 9's black point changed only L* < 30, so at
-/// the same darkening of the darkest tenth L* 20–30 stayed 5–9 L* lighter
-/// than both reference editors and the steep fade raised the shadows' fine
-/// detail 1.2–1.3 × (theirs 0.8–0.9 ×) (notes: G02,
-/// benchmark-results/atf2-blacks-reach-2026-11-08).
-/// 17 (2026-11-08) moves raised Whites at the reference editors' pace: in
-/// version 16 Whites +50 brightened the brightest tenth as much as Capture
-/// One's White +23 (Camera Raw's +26), so the first half of the slider did
-/// little; the slider now maps +50 to version 16's +74 and +100 to +100
-/// (`whites_amount_v17`; notes: benchmark-results/atf7-slider-travel-2026-11-08).
-/// 18 (2026-11-11) moves lowered Blacks at Capture One's pace on the RAW
-/// look: version 16's −100 darkened L* 10–30 only 9 / 7 L* where Capture
-/// One's Black −100 darkens them 14 / 15 (Camera Raw 15 / 23, crushing a
-/// quarter of the photo), and its second half did little (L* 20–30 −5.7 at
-/// −50, −7.1 at −100). The slider keeps version 16 up to −50, reaches
-/// version 16's −100 at −72 and a twice as deep black point at −100
-/// (`blacks_amount_v18`; notes: benchmark-results/blt-blacks-travel-2026-11-11).
-/// 19 (2026-11-16) leaves no light rim beside strong edges at raised
-/// Shadows: its wide level no longer falls below the tonal blur's mean log
-/// luminance, so the bright side of an edge is not lifted as shadows (0.94
-/// L* rim at +100 against Camera Raw's 0.36–0.43; notes:
-/// benchmark-results/shrim-shadows-rim-2026-11-16).
-/// 20 (2026-11-18) does not lift light tones among thin dark detail at
-/// raised Shadows: a pixel above its level loses 0.4 EV of the level's lift
-/// for each EV it lies above about L* 57, is not taken beyond about L* 87
-/// by that lift and never gets less than its own luminance's, so the gaps
-/// between dark strokes stay as they are (+9.8 L* between 5 px strokes at
-/// +100, where Camera Raw and Capture One lift them < 0.1 L*) and a
-/// brighter pixel in the same surroundings is never rendered darker
-/// (notes: benchmark-results/shg1-2026-11-18, shg2-2026-11-20).
-/// 21 (2026-11-22) moves raised Shadows at Camera Raw's pace: version 20's
-/// +50 lifted the darkest quarter 4.0 L* where Camera Raw's Shadows +50
-/// lifts it 5.7 (median, slider atlas), while +100 already matched (14.4
-/// against 14.3); the slider now maps +25 / +50 / +75 to version 20's
-/// +35.4 / +61 / +83 and keeps +100 (`shadows_amount_v21`; notes:
-/// benchmark-results/shg4-2026-11-22).
-/// 22 (2026-11-22) leaves less of a light rim beside strong edges at
-/// lowered Whites: a pixel's offset above its edge-aware base counts at
-/// most about 0.25 EV (a smooth cap), so the bright side of an edge
-/// darkens nearly as a broad bright area does instead of keeping the
-/// dark side's level (slider atlas, Whites −100 at equal effect: light rim
-/// above Camera Raw's 0.72 → 0.45 L* on all 48 frames, 0.69 → 0.39 on the
-/// held-out half; bright detail still between Camera Raw's and Capture
-/// One's; notes:
-/// benchmark-results/whl2-2026-11-22).
-/// 23 (2026-11-24) adds a per-pixel anchor term to raised Shadows' and
-/// lowered Highlights' gain: besides the lift or pull its smooth level
-/// gives, a pixel's own luminance takes back part of the lift below about
-/// L* 25 (Shadows) or of the pull above about L* 50 (Highlights), and the
-/// level's share is a tenth stronger, so the reach stays as it was while
-/// deep shadows and bright texture (clouds) keep more of their local
-/// contrast (measured on the slider atlas's detail bands at 2000 px; full
-/// resolution not measured with this shader; slider atlas, 24 held-out
-/// frames at equal
-/// effect: shadow detail at Shadows +100 0.13 below the better editor →
-/// 0.07, within the floor of Camera Raw's; bright detail at Highlights −100
-/// 0.10 below Capture One's → 0.04; no halo, noise or tone band outside the
-/// floors; raising Shadows renders no pixel darker than Shadows 0 does,
-/// and the Highlights anchor brightens no flat tone (version 14's restored
-/// texture peaks are lifted as before);
-/// notes: benchmark-results/hsb1-2026-11-24).
-/// 24 (2026-11-29) keeps lowered Highlights from drawing a rim inside lit
-/// shapes on a dark ground: where several of the local base's samples lie
-/// more than 1.5–2.5 EV from the pixel (a strong edge), the pull is taken
-/// over a small base instead of the ring, so a stroke's fall-off towards
-/// its edge is no longer read as detail and amplified (Exposure +2,
-/// Highlights −100 on lit lettering: the band inside the letters 11 → 5 L*
-/// deep, Capture One's 5; synthetic lit strokes: rim 5.1 → 0.1 L*; slider
-/// atlas Highlights −50 / −100 green in every family; notes:
-/// benchmark-results/hlh1-2026-11-28).
-/// 25 (2026-11-29) keeps raised Blacks and lowered Whites from drawing a
-/// line beside strong edges: where samples around the pixel lie more than
-/// 1.25–2.5 EV from it, their level is read from the pixel's own side, so
-/// the far side of the edge no longer pulls it (artefact gate: Blacks +100
-/// beside clipped white 5.6 → 0.1 L*, Whites −100 inside a white bar 2.6 →
-/// 0.9 L*; slider atlas Blacks +100 tone and halo amber → green; notes:
-/// benchmark-results/shbw1-2026-11-29).
-/// 26 (2026-12-07) lifts raised Shadows less after lowered Exposure:
-/// Shadows' share of the tone gain is raised to the power
-/// clamp(2^(1.3 · Exposure), 0.25, 1) for Exposure below 0, as Camera Raw's
-/// lift at one display level falls with negative Exposure (90 photo-gate
-/// photos at Exposure −1, held-out half: Shadows +100 median dE00 8.0 → 3.1;
-/// notes: benchmark-results/shrc-2026-12-06).
-/// 27 (2026-12-10) reads raised Shadows' level with the pixel's surroundings
-/// in view (their histogram, blur sigma 30 px per 1080 px of the short
-/// side): the fine level moved by the surroundings' offsets from it (up to
-/// about half an EV, none across steps of more than about 2 EV), and inside
-/// a dark area not above the same reading at the pixel's own level, where
-/// Camera Raw lifts the area up to its edge too (beside light 4 to 5.5 EV
-/// above the pixel and below the clip; user decision 2026-12-10: Camera
-/// Raw's rendering counts). There the dark band beside the edge of a dark
-/// figure against a light ground falls to a quarter (2.4 → 0.6 L* at +100 on
-/// the reported photo), and tones near each other keep more of their
-/// contrast (notes: benchmark-results/shc1-2026-12-10).
-/// 28 (2026-12-10) brings raised Shadows closer to Camera Raw in the deepest
-/// tones and across the shadows: adds a deep-shadow toe lift above +50 (taken
-/// as the union with Blacks' toe so Blacks + does not double-count it),
-/// softens the mid-shadow reach and midtone cut above +50, adapts to the
-/// frame's median luminance alongside p90 and range (also below the black
-/// point), and drops version 27's step and near-clip bounds on the dark-area
-/// level so dark subjects lift cleanly up to their edge even beside light
-/// near the clip (notes: benchmark-results/shc2-2026-12-10).
-/// 29 (2026-12-19) gives the RAW look's raised Whites and lowered Blacks
-/// one image-adaptive per-channel model after the tone map, Whites before
-/// Blacks, that lifts a channel the other sliders already brightened less
-/// (`whites_blacks`; notes: benchmark-results/whites1cn3-2026-12-19).
-/// 30 (2026-12-19) corrects the RAW look's lowered Highlights and raised
-/// Shadows towards Camera Raw: Highlights pull less where raised Exposure
-/// brightened the photo, and a luminance gain by the pixel's tone before
-/// the tone stage takes back Shadows' excess lift in the dark midtones,
-/// lets Highlights reach into the midtones and makes the two combine
-/// sub-additively (`highlights_shadows`; notes:
-/// benchmark-results/hlsh1-2026-12-19).
-/// New edits record it; recipes without the key keep version 1, the
-/// response they were made with.
+/// File marker for translated slider travel. Not a renderer setting.
 pub const TONE_VERSION: u64 = 30;
-
-/// Whites up to tone version 16: the slider value is the amount.
-pub fn whites_amount_v1(value: f64) -> f64 {
-    value
-}
 
 /// Whites from tone version 17: lowered Whites as before; raised Whites
 /// through a monotone cubic (Hermite) through (0, 0), (50, 74), (100, 100)
@@ -9152,58 +8954,118 @@ fn blacks_set_the_black_point(global: &GlobalAdjustments) -> bool {
     global.is_raw_image == 1 && global.tonemapper_mode == tonemapper_mode_of("standard")
 }
 
-/// Settings that travel between photographs (copy, presets, Edit all
-/// selected) without their own `toneVersion` carry Whites and Shadows as
-/// the amount they render (version 16's / version 20's slider value;
-/// presets from before versions 17 / 21 are that already). `destination` is
-/// the photograph's recipe: its own and its layers' Whites and Shadows in
-/// `pasted` are re-expressed in its tone-slider response, so the paste
-/// changes no photo-wide key and renders the copied amount.
-pub fn express_pasted_whites(pasted: &mut serde_json::Value, destination: &serde_json::Value) {
-    let tone = crate::recipe_versions::ToneVersion::of(destination);
-    let Some(map) = pasted.as_object_mut() else {
+/// Translate stored sliders before editing or rendering. Leave never-edited
+/// recipes alone: their emptiness triggers camera and Develop defaults.
+/// The marker belongs to the in-memory edit, never the stored revision.
+pub fn translate_tone(recipe: &mut serde_json::Value, is_raw: bool) {
+    if is_new_recipe(recipe)
+        || recipe
+            .get(TONE_VERSION_KEY)
+            .and_then(serde_json::Value::as_u64)
+            == Some(TONE_VERSION)
+    {
+        return;
+    }
+    translate_style_history(recipe, is_raw);
+    let black_point = blacks_set_black_point_of(recipe, is_raw);
+    if let Some(map) = recipe.as_object_mut() {
+        translate_sliders(map, black_point, false);
+        if let Some(defaults) = map
+            .get_mut("developDefaultsSettings")
+            .and_then(serde_json::Value::as_object_mut)
+            && defaults.contains_key(TONE_VERSION_KEY)
+        {
+            let standard = defaults
+                .get("toneMapper")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("standard")
+                == "standard";
+            translate_sliders(defaults, is_raw && standard, false);
+        }
+    }
+}
+
+// A style is undone by matching its exact "to" values and restoring
+// "from". Translate both sides and the full-strength value, including
+// the look before the style, so reverting never restores an obsolete key.
+fn translate_style_history(recipe: &mut serde_json::Value, is_raw: bool) {
+    let Some(changes) = recipe
+        .pointer("/appliedStyle/changes")
+        .and_then(serde_json::Value::as_array)
+    else {
         return;
     };
-    if map.contains_key(TONE_VERSION_KEY) {
-        return;
+    let mut translated = changes.clone();
+    for side in ["from", "to", "full"] {
+        let mut values = serde_json::json!({"toneVersion":recipe[TONE_VERSION_KEY],"toneMapper":recipe["toneMapper"]});
+        for change in changes {
+            if let Some([key]) = change["path"].as_array().map(Vec::as_slice)
+                && let Some(key @ ("toneVersion" | "toneMapper" | "whites" | "blacks" | "shadows")) =
+                    key.as_str()
+                && let Some(value) = change.get(side).or_else(|| change.get("to"))
+            {
+                values[key] = value.clone();
+            }
+        }
+        let black_point = blacks_set_black_point_of(&values, is_raw);
+        translate_sliders(values.as_object_mut().unwrap(), black_point, false);
+        for change in &mut translated {
+            if let Some([key]) = change["path"].as_array().map(Vec::as_slice)
+                && let Some(key @ ("whites" | "blacks" | "shadows")) = key.as_str()
+                && change[side].is_number()
+            {
+                change[side] = values[key].clone();
+            }
+        }
     }
-    express_slider(map, "whites", |amount| tone.whites_value(amount));
-    express_slider(map, "shadows", |amount| tone.shadows_value(amount));
+    translated.retain(|change| change["path"] != serde_json::json!([TONE_VERSION_KEY]));
+    recipe["appliedStyle"]["changes"] = serde_json::Value::Array(translated);
 }
 
-/// A recipe whose own and layers' Shadows are amounts (version 20's slider
-/// value, as carried settings and Capture One's translated Shadow hold them)
-/// with them re-expressed as the slider values of its own tone version.
+fn translate_sliders(
+    map: &mut serde_json::Map<String, serde_json::Value>,
+    black_point: bool,
+    portable: bool,
+) {
+    let version = map
+        .get(TONE_VERSION_KEY)
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(1);
+    if version < 17 {
+        express_slider(map, "whites", whites_value_v17);
+    }
+    if version < 18 && black_point {
+        express_slider(map, "blacks", blacks_value_v18);
+    }
+    if version < 21 {
+        express_slider(map, "shadows", shadows_value_v21);
+    }
+    if !portable || map.contains_key(TONE_VERSION_KEY) {
+        map.insert(TONE_VERSION_KEY.into(), serde_json::json!(TONE_VERSION));
+    }
+}
+
+/// Keyless portable Whites and Shadows are amounts. Keyed ones are
+/// sliders. Portable Blacks are always amounts, handled after the paste
+/// has chosen the look (express_pasted_blacks).
+pub fn express_pasted_whites(pasted: &mut serde_json::Value, _destination: &serde_json::Value) {
+    if let Some(map) = pasted.as_object_mut() {
+        translate_sliders(map, false, true);
+    }
+}
+
+/// Imported Shadow amounts, including layers, as current slider values.
 pub fn express_shadows_amounts(recipe: &mut serde_json::Value) {
-    let tone = crate::recipe_versions::ToneVersion::of(recipe);
     if let Some(map) = recipe.as_object_mut() {
-        express_slider(map, "shadows", |amount| tone.shadows_value(amount));
+        express_slider(map, "shadows", shadows_value_v21);
     }
 }
 
-/// Settings whose own and layers' Shadows are slider values of tone version
-/// `tone` (another editor's preset, whose Shadows move at that version's
-/// pace) with them as the amounts carried settings hold (version 20's slider
-/// value). Applied to an edit of version 20 or later they render as that
-/// slider value does at `tone`; older edits keep the amount and render it
-/// with their own Shadows response.
-pub fn shadows_as_amounts(settings: &mut serde_json::Value, tone: u64) {
-    let tone =
-        crate::recipe_versions::ToneVersion::of(&serde_json::json!({ TONE_VERSION_KEY: tone }));
+/// Imported presets travel as amounts, including their layers.
+pub fn preset_tone_amounts(settings: &mut serde_json::Value) {
     if let Some(map) = settings.as_object_mut() {
-        express_slider(map, "shadows", |value| tone.shadows_amount(value));
-    }
-}
-
-/// As [`shadows_as_amounts`] for Whites: settings whose own and layers'
-/// Whites are slider values of tone version `tone` with them as the amounts
-/// carried settings hold (version 16's slider value), so applied to an edit
-/// of version 17 or later they render as that slider value does at `tone`.
-pub fn whites_as_amounts(settings: &mut serde_json::Value, tone: u64) {
-    let tone =
-        crate::recipe_versions::ToneVersion::of(&serde_json::json!({ TONE_VERSION_KEY: tone }));
-    if let Some(map) = settings.as_object_mut() {
-        express_slider(map, "whites", |value| tone.whites_amount(value));
+        express_slider(map, "shadows", shadows_amount_v21);
+        express_slider(map, "whites", whites_amount_v17);
     }
 }
 
@@ -9243,26 +9105,14 @@ pub fn blacks_set_black_point_of(recipe: &serde_json::Value, is_raw: bool) -> bo
     is_raw && recipe["toneMapper"].as_str().unwrap_or("standard") == "standard"
 }
 
-/// Carried settings' Blacks, the photo's and its layers', as the photograph
-/// `destination` (`destination_is_raw`: a RAW file) renders them once they
-/// are applied. Carried Blacks are always amounts, with or without a
-/// `toneVersion` (the editor's `withPortableWhites`: version 16's slider
-/// value, down to −200, where the source's Blacks set the RAW look's black
-/// point; the slider value elsewhere; at versions before 18 the two are the
-/// same, so earlier presets hold amounts already). They take the slider
-/// value of the tone version the photograph then has (`pasted`'s own if it
-/// names one, else the destination's) where its Blacks set the black point
-/// (in the look it then has), else the amount itself, at most −100.
+/// Carried Blacks on the photo and its layers are amounts even in a
+/// keyed preset. Express them in the destination's final look. Standard
+/// RAW can reach −200, other looks are bounded at −100.
 pub fn express_pasted_blacks(
     pasted: &mut serde_json::Value,
     destination: &serde_json::Value,
     destination_is_raw: bool,
 ) {
-    let tone = crate::recipe_versions::ToneVersion::of(if pasted.get(TONE_VERSION_KEY).is_some() {
-        &*pasted
-    } else {
-        destination
-    });
     let look = serde_json::json!({
         "toneMapper": pasted.get("toneMapper").or_else(|| destination.get("toneMapper"))
     });
@@ -9272,17 +9122,11 @@ pub fn express_pasted_blacks(
     };
     express_slider(map, "blacks", |amount| {
         if black_point {
-            tone.blacks_value(amount)
+            blacks_value_v18(amount)
         } else {
             amount.max(-100.0)
         }
     });
-}
-
-/// The recipe's tone-slider version: `toneVersion`, 1 when missing, never
-/// newer than this renderer knows.
-pub fn tone_version_of(adjustments: &serde_json::Value) -> u64 {
-    crate::recipe_versions::ToneVersion::of(adjustments).get()
 }
 
 /// Recipe `baseCurve` names as the shader's curve index. Unknown names use
@@ -9767,43 +9611,6 @@ mod grain_structure_tests {
 }
 
 #[cfg(test)]
-mod tone_version_tests {
-    use super::{TONE_VERSION, get_all_adjustments_from_json};
-    use serde_json::json;
-
-    #[test]
-    fn recipes_without_a_tone_version_keep_the_first_response() {
-        let version = |recipe| {
-            get_all_adjustments_from_json(&recipe, true, None)
-                .global
-                .tone_version
-        };
-        assert_eq!(version(json!({"shadows": 80})), 1.0);
-        assert_eq!(version(json!({"shadows": 80, "toneVersion": 1})), 1.0);
-        assert_eq!(version(json!({"shadows": 80, "toneVersion": 2})), 2.0);
-        // Version 3 (lowered Highlights adapted to the image key) is known.
-        assert_eq!(version(json!({"highlights": -60, "toneVersion": 3})), 3.0);
-        // Version 4 (also adapted to bright frames) is known.
-        assert_eq!(version(json!({"highlights": -60, "toneVersion": 4})), 4.0);
-        // A newer version than this renderer knows renders with its newest.
-        assert_eq!(
-            version(json!({"shadows": 20, "toneVersion": TONE_VERSION + 1})),
-            TONE_VERSION as f32
-        );
-        // Version 6 (raised Shadows keeps lifted texture) is known.
-        assert_eq!(version(json!({"shadows": 20, "toneVersion": 6})), 6.0);
-        // Version 7 (night frames' lowered Highlights capped) is known.
-        assert_eq!(version(json!({"highlights": -60, "toneVersion": 7})), 7.0);
-        // Version 8 (raised Whites sets the white point) is known.
-        assert_eq!(version(json!({"whites": 60, "toneVersion": 8})), 8.0);
-        // Version 9 (lowered Blacks sets a display black point) is known.
-        assert_eq!(version(json!({"blacks": -60, "toneVersion": 9})), 9.0);
-        // Version 10 (lowered Whites at a local base) is known.
-        assert_eq!(version(json!({"whites": -60, "toneVersion": 10})), 10.0);
-    }
-}
-
-#[cfg(test)]
 mod vibrance_version_tests {
     use super::{VIBRANCE_VERSION, get_all_adjustments_from_json};
     use serde_json::json;
@@ -9995,6 +9802,7 @@ mod blacks_travel_tests {
         if let Some(m) = mapper {
             recipe["toneMapper"] = json!(m);
         }
+        super::translate_tone(&mut recipe, is_raw);
         let prepared = get_all_adjustments_from_json(&recipe, is_raw, None);
         (prepared.global.blacks, prepared.mask_adjustments[0].blacks)
     }
@@ -10085,11 +9893,9 @@ mod blacks_travel_tests {
                 < 1e-5
         );
         assert_eq!(onto_18["masks"][1]["adjustments"], json!({}));
-        // Older RAW-look photos, and photos without the black point (a JPEG,
+        // Photos without the black point (a JPEG,
         // an AgX or Classic RAW): the amount, at most −100.
         for (destination, is_raw) in [
-            (json!({}), true),
-            (json!({"toneVersion": 17}), true),
             (json!({"toneVersion": 18}), false),
             (json!({"toneVersion": 18, "toneMapper": "agx"}), true),
             (json!({"toneVersion": 18, "toneMapper": "basic"}), true),
@@ -10130,6 +9936,7 @@ mod whites_travel_tests {
         if let Some(v) = tone {
             recipe["toneVersion"] = json!(v);
         }
+        super::translate_tone(&mut recipe, true);
         let prepared = get_all_adjustments_from_json(&recipe, true, None);
         (prepared.global.whites, prepared.mask_adjustments[0].whites)
     }
@@ -10182,7 +9989,7 @@ mod whites_travel_tests {
         for destination in [json!({}), json!({"toneVersion": 16})] {
             let mut onto_old = pasted();
             express_pasted_whites(&mut onto_old, &destination);
-            assert_eq!(onto_old, pasted());
+            assert_eq!(onto_old, onto_17);
         }
         // Settings with their own tone version mean that version's values.
         let mut named = json!({"whites": 50.0, "toneVersion": 17});
@@ -12836,6 +12643,7 @@ mod shadows_travel_tests {
         if let Some(v) = tone {
             recipe["toneVersion"] = json!(v);
         }
+        super::translate_tone(&mut recipe, true);
         let prepared = get_all_adjustments_from_json(&recipe, true, None);
         (
             prepared.global.shadows,
@@ -12913,11 +12721,11 @@ mod shadows_travel_tests {
         for destination in [json!({}), json!({"toneVersion": 20})] {
             let mut onto = pasted();
             express_pasted_whites(&mut onto, &destination);
-            assert_eq!(onto, pasted(), "{destination}");
+            assert_eq!(onto, onto_21, "{destination}");
         }
         // Settings that name their tone version keep its values.
         let mut named = json!({"shadows": 61.0, "toneVersion": 20});
         express_pasted_whites(&mut named, &json!({"toneVersion": 21}));
-        assert_eq!(named["shadows"], 61.0);
+        assert_eq!(named["shadows"], 50.0);
     }
 }

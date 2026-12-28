@@ -170,6 +170,9 @@ pub fn normalize(
     if new_edit {
         start_new_edit_responses(recipe, source.is_raw.unwrap_or(false));
     }
+    if let Some(is_raw) = source.is_raw {
+        rawtonic_engine::image_processing::translate_tone(recipe, is_raw);
+    }
     Normalized {
         versions: source
             .is_raw
@@ -302,6 +305,10 @@ mod tests {
         if new && !matches!(defaults, Defaults::None) {
             start_new_edit_responses(&mut recipe, rawtonic_engine::formats::is_raw_file(path));
         }
+        rawtonic_engine::image_processing::translate_tone(
+            &mut recipe,
+            rawtonic_engine::formats::is_raw_file(path),
+        );
         recipe
     }
 
@@ -398,7 +405,7 @@ mod tests {
         );
         assert!(saved.get("lumaNoiseVersion").is_none());
         assert!(saved.get("lumaNoiseReduction").is_none());
-        assert!(saved.get("toneVersion").is_none());
+        assert_eq!(saved["toneVersion"], 30);
         let mut open = json!({});
         normalize(
             &mut open,

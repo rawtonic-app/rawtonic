@@ -294,44 +294,34 @@ pub fn resolve(
         return None;
     }
     let mut resolved = Resolved::default();
-    // A level without its own tone version holds Shadows as the amount it
-    // renders (version 20's slider value, as carried settings do; every
-    // default saved before version 21 is that already).
-    let mut shadows_amount = false;
+    // Use the final look for Blacks, but each slider's own level for
+    // travel. Keyless defaults stored Whites and Blacks as current slider
+    // values and Shadows as an amount (unlike keyless presets).
+    let mapper = chain
+        .iter()
+        .find_map(|(_, settings, _)| settings.get("toneMapper"));
     for (level, settings, _) in chain.into_iter().rev() {
         resolved.levels.push(level.to_string());
-        for (key, value) in settings {
+        let mut values = Value::Object(settings.clone());
+        if settings.contains_key("toneVersion") {
+            if let Some(look) = mapper {
+                values["toneMapper"] = look.clone();
+            }
+            crate::image_processing::translate_tone(&mut values, is_raw);
+        } else if let Some(amount) = values["shadows"].as_f64() {
+            values["shadows"] =
+                serde_json::json!(crate::image_processing::shadows_value_v21(amount));
+            values["toneVersion"] = serde_json::json!(crate::image_processing::TONE_VERSION);
+        }
+        for key in settings.keys() {
             if !NEVER_DEFAULTED.contains(&key.as_str()) {
-                resolved.settings.insert(key.clone(), value.clone());
+                resolved.settings.insert(key.clone(), values[key].take());
             }
         }
-        if settings.contains_key("shadows") {
-            shadows_amount = !settings.contains_key(crate::image_processing::TONE_VERSION_KEY);
-        }
-    }
-    if shadows_amount {
-        // As the new edit's tone version (or the one a default names) renders it.
-        let version = resolved
-            .settings
-            .get(crate::image_processing::TONE_VERSION_KEY)
-            .cloned()
-            .unwrap_or(serde_json::json!(crate::image_processing::TONE_VERSION));
-        let tone = crate::recipe_versions::ToneVersion::of(&serde_json::json!({
-            crate::image_processing::TONE_VERSION_KEY: version.clone()
-        }));
-        // Stated with the value, so the record of the defaults (the photo's
-        // Before) reads it in the response it was expressed for.
-        resolved.settings.insert(
-            crate::image_processing::TONE_VERSION_KEY.to_string(),
-            version,
-        );
-        if let Some(value) = resolved.settings.get_mut("shadows")
-            && let Some(amount) = value.as_f64()
-        {
-            let expressed = tone.shadows_value(amount);
-            if expressed != amount {
-                *value = serde_json::json!(expressed);
-            }
+        if !values["toneVersion"].is_null() {
+            resolved
+                .settings
+                .insert("toneVersion".into(), values["toneVersion"].take());
         }
     }
     Some(resolved)
@@ -588,9 +578,9 @@ mod tests {
             Some(38_554.0)
         );
         assert_eq!(shadows(&global(json!({"shadows": -40}))), Some(-40.0));
-        // A default that names its tone version keeps its values.
+        // A keyed default translates from its own version.
         assert_eq!(
-            shadows(&global(json!({"shadows": 50, "toneVersion": 20}))),
+            shadows(&global(json!({"shadows": 61, "toneVersion": 20}))),
             Some(50.0)
         );
         assert_eq!(
@@ -735,7 +725,7 @@ mod tests {
             .insert("toneVersion".into(), json!(17));
         apply_with(&d, &mut recipe, true, || Some(z9(None)));
         assert_eq!(recipe["contrast"], json!(20));
-        assert_eq!(recipe["toneVersion"], json!(17));
+        assert_eq!(recipe["toneVersion"], json!(30));
         assert_eq!(recipe["developDefaults"], json!(["global", "camera"]));
         assert_eq!(recipe["renderVersion"], before["renderVersion"]);
         // The user's own luminance noise reduction wins over the new edit's.

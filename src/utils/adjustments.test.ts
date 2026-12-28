@@ -12,7 +12,6 @@ import {
   NON_COPYABLE_ADJUSTMENT_KEYS,
   RAW_DETAIL_DEFAULTS,
   TONE_VERSION,
-  KEYLESS_TONE_VERSION,
   CLARITY_VERSION,
   VIBRANCE_VERSION,
   withVibranceVersion,
@@ -593,46 +592,12 @@ describe('RAW detail defaults', () => {
     expect(normalizeLoadedAdjustments(layered, true).temperatureVersion).toBe(1);
   });
 
-  it('keep the Shadows response a saved recipe rendered with', () => {
-    expect(initialAdjustmentsFor(true).toneVersion).toBe(TONE_VERSION);
-    expect(initialAdjustmentsFor(false).toneVersion).toBe(TONE_VERSION);
-    // Shadows above +50 without a version: the earlier response, key absent.
-    const strong = { shadows: 80 } as unknown as Adjustments;
-    expect(normalizeLoadedAdjustments(strong, true).toneVersion).toBeUndefined();
-    expect('toneVersion' in JSON.parse(JSON.stringify(normalizeLoadedAdjustments(strong, true)))).toBe(false);
-    const layered = { shadows: 0, masks: [{ adjustments: { shadows: 100 }, subMasks: [] }] } as unknown as Adjustments;
-    expect(normalizeLoadedAdjustments(layered, true).toneVersion).toBeUndefined();
-    // Nothing that renders differently: version 5 (the engine's own phone
-    // Whites, Blacks and Clarity keep their response); a new recipe the
-    // current one.
-    const lowered = { highlights: -60 } as unknown as Adjustments;
-    expect(normalizeLoadedAdjustments(lowered, true).toneVersion).toBeUndefined();
-    const layerLowered = { masks: [{ adjustments: { highlights: -10 }, subMasks: [] }] } as unknown as Adjustments;
-    expect(normalizeLoadedAdjustments(layerLowered, true).toneVersion).toBeUndefined();
-    const mild = { shadows: -50, highlights: 40, whites: -30, blacks: 20, exposure: 1 } as unknown as Adjustments;
-    expect(normalizeLoadedAdjustments(mild, true).toneVersion).toBe(KEYLESS_TONE_VERSION);
-    expect(KEYLESS_TONE_VERSION).toBe(5);
-    expect(normalizeLoadedAdjustments({} as Adjustments, true).toneVersion).toBe(TONE_VERSION);
-    // Version 8 changes raised Whites, on the photo or a layer.
-    const whiter = { whites: 30 } as unknown as Adjustments;
-    expect(normalizeLoadedAdjustments(whiter, true).toneVersion).toBeUndefined();
-    const layerWhiter = { masks: [{ adjustments: { whites: 10 }, subMasks: [] }] } as unknown as Adjustments;
-    expect(normalizeLoadedAdjustments(layerWhiter, true).toneVersion).toBeUndefined();
-    // Version 9 changes lowered Blacks, on the photo or a layer.
-    const blacker = { blacks: -30 } as unknown as Adjustments;
-    expect(normalizeLoadedAdjustments(blacker, true).toneVersion).toBeUndefined();
-    const layerBlacker = { masks: [{ adjustments: { blacks: -10 }, subMasks: [] }] } as unknown as Adjustments;
-    expect(normalizeLoadedAdjustments(layerBlacker, true).toneVersion).toBeUndefined();
-    // Any raised Shadows renders differently from version 6 on.
-    const raised = { shadows: 20 } as unknown as Adjustments;
-    expect(normalizeLoadedAdjustments(raised, true).toneVersion).toBeUndefined();
-    // Version 6 reads Clarity's base more precisely: keep the saved response.
-    const clarity = { masks: [{ adjustments: { clarity: -20 }, subMasks: [] }] } as unknown as Adjustments;
-    expect(normalizeLoadedAdjustments(clarity, true).toneVersion).toBeUndefined();
-    const versioned = { shadows: 80, toneVersion: 2 } as unknown as Adjustments;
-    expect(normalizeLoadedAdjustments(versioned, true).toneVersion).toBe(2);
-    const old = { shadows: 80, toneVersion: 1 } as unknown as Adjustments;
-    expect(normalizeLoadedAdjustments(old, true).toneVersion).toBe(1);
+  it('starts both empty and keyless saved recipes at the current tone response', () => {
+    for (const raw of [true, false]) {
+      expect(initialAdjustmentsFor(raw).toneVersion).toBe(TONE_VERSION);
+      expect(normalizeLoadedAdjustments({} as Adjustments, raw).toneVersion).toBe(TONE_VERSION);
+      expect(normalizeLoadedAdjustments({ clarity: 12 } as Adjustments, raw).toneVersion).toBe(TONE_VERSION);
+    }
   });
 
   it('keep the sharpening response a saved recipe rendered with', () => {

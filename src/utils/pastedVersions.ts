@@ -21,24 +21,8 @@ import {
   STRUCTURE_VERSION,
   TEMPERATURE_VERSION,
   TINT_VERSION,
-  TONE_VERSION,
   VIBRANCE_VERSION,
-  SHADOWS_TRAVEL_TONE_VERSION,
-  WHITES_EDGE_CAP_TONE_VERSION,
-  PIXEL_ANCHOR_TONE_VERSION,
-  HIGHLIGHTS_EDGE_FALLBACK_TONE_VERSION,
-  EDGE_LEVEL_TONE_VERSION,
-  SHADOWS_EXPOSURE_TONE_VERSION,
-  SHADOWS_REGION_TONE_VERSION,
-  SHADOWS_DEEP_TONE_VERSION,
-  ADAPTIVE_WHITES_BLACKS_TONE_VERSION,
-  HIGHLIGHTS_SHADOWS_TONE_VERSION,
-  WHITES_TRAVEL_TONE_VERSION,
   isNewRecipe,
-  shadowsAmountV21,
-  shadowsValueV21,
-  whitesAmountV17,
-  whitesValueV17,
   withCarriedBlacksFor,
   withCarriedWhitesFor,
   type Adjustments
@@ -100,18 +84,6 @@ const translateStructure: Translate = (value, from, to) => {
   if (from <= 1 === to <= 1) return value;
   const strength = from <= 1 ? value : structureAmountV2(value);
   return to <= 1 ? strength : structureValueV2(strength);
-};
-
-/** Whites and Shadows: the amount version `from` renders, as `to`'s slider
- * value. (Blacks travel as amounts, expressed once the keys are decided:
- * `withCarriedBlacksFor`.) */
-const translateTone: Translate = (value, from, to, slider) => {
-  if (slider === 'shadows') {
-    const amount = from >= SHADOWS_TRAVEL_TONE_VERSION ? shadowsAmountV21(value) : value;
-    return to >= SHADOWS_TRAVEL_TONE_VERSION ? shadowsValueV21(amount) : amount;
-  }
-  const amount = from >= WHITES_TRAVEL_TONE_VERSION ? whitesAmountV17(value) : value;
-  return to >= WHITES_TRAVEL_TONE_VERSION ? whitesValueV17(amount) : amount;
 };
 
 /** Lightroom/Camera Raw raised Dehaze in Dehaze 5's and 3's (also 4's)
@@ -196,13 +168,6 @@ const translateTint: Translate = (value, from, to) => {
 const sliders = (...names: string[]) => ({ global: names, layer: names });
 
 const KEYS: VersionKey[] = [
-  {
-    key: 'toneVersion',
-    newest: TONE_VERSION,
-    users: 'always',
-    translated: ['whites', 'shadows'],
-    translate: translateTone
-  },
   { key: 'colorNoiseVersion', newest: COLOR_NOISE_VERSION, users: 'always', translated: [] },
   { key: 'clarityVersion', newest: CLARITY_VERSION, users: sliders('clarity'), translated: [] },
   {
@@ -245,81 +210,6 @@ const KEYS: VersionKey[] = [
     translated: []
   }
 ];
-
-/** The tone version a Dynamic range reset leaves the photo with: a new
- * edit's `to`, unless photo Contrast, photo Clarity or a layer uses a response that
- * differs between the two (versions 20 and 21 differ only in Shadows' travel,
- * which `layersInToneVersion` re-expresses exactly; version 22 changes
- * lowered Whites, version 23 raised Shadows and lowered Highlights,
- * version 24 lowered Highlights, version 25 raised Blacks and lowered
- * Whites, version 26 raised Shadows after lowered Exposure, version 27
- * raised Shadows' level, version 28 raised Shadows' deep-shadow lift and
- * unbounded dark-area level, version 29 raised Whites and lowered Blacks
- * and version 30 lowered Highlights and raised Shadows, which no value
- * re-expresses): then the layers keep
- * rendering as they did under the photo's own version `from`. */
-export function toneVersionAfterReset(
-  masks: { adjustments?: object }[],
-  from: number,
-  to: number,
-  photo?: Pick<Adjustments, 'contrast' | 'clarity'>
-): number {
-  if (from === to) return to;
-  const across = (version: number) => Math.min(from, to) < version && Math.max(from, to) >= version;
-  const contrastChanges = across(15); // The Camera Raw base look's Contrast curve.
-  const clarityChanges = across(6); // Precision of the local base Clarity reads.
-  if ((contrastChanges && moved(photo?.contrast)) || (clarityChanges && moved(photo?.clarity))) return from;
-  const layerUses = (used: (slider: string, value: number) => boolean) =>
-    masks.some((mask) => {
-      const values = mask?.adjustments as Record<string, unknown> | undefined;
-      return ['shadows', 'highlights', 'whites', 'blacks', 'clarity', 'contrast'].some(
-        (slider) =>
-          typeof values?.[slider] === 'number' && values[slider] !== 0 && used(slider, values[slider] as number)
-      );
-    });
-  if (Math.min(from, to) >= 20) {
-    const changed = (slider: string, value: number) =>
-      (across(WHITES_EDGE_CAP_TONE_VERSION) && slider === 'whites' && value < 0) ||
-      (across(PIXEL_ANCHOR_TONE_VERSION) &&
-        ((slider === 'shadows' && value > 0) || (slider === 'highlights' && value < 0))) ||
-      (across(HIGHLIGHTS_EDGE_FALLBACK_TONE_VERSION) && slider === 'highlights' && value < 0) ||
-      (across(EDGE_LEVEL_TONE_VERSION) && ((slider === 'blacks' && value > 0) || (slider === 'whites' && value < 0))) ||
-      (across(SHADOWS_EXPOSURE_TONE_VERSION) && slider === 'shadows' && value > 0) ||
-      (across(SHADOWS_REGION_TONE_VERSION) && slider === 'shadows' && value > 0) ||
-      (across(SHADOWS_DEEP_TONE_VERSION) && slider === 'shadows' && value > 0) ||
-      (across(ADAPTIVE_WHITES_BLACKS_TONE_VERSION) &&
-        ((slider === 'whites' && value > 0) || (slider === 'blacks' && value < 0))) ||
-      (across(HIGHLIGHTS_SHADOWS_TONE_VERSION) &&
-        ((slider === 'highlights' && value < 0) || (slider === 'shadows' && value > 0)));
-    return layerUses(changed) ? from : to;
-  }
-  return layerUses((slider) => slider !== 'contrast' || contrastChanges) ? from : to;
-}
-
-/** `value` of `slider` (Whites or Shadows) at tone version `from` as the
- * slider value of version `to` that renders the same amount. */
-export const toneSliderIn = (slider: 'whites' | 'shadows', value: number, from: number, to: number): number =>
-  from === to ? value : translateTone(value, from, to, slider);
-
-/** `masks` (a photo's layers) with their Whites and Shadows re-expressed from
- * tone version `from` to `to` (exact: the travel versions render the same
- * amount), so a layer renders as it did when the photo's `toneVersion`
- * changes under it (a reset of the photo's tone group). */
-export function layersInToneVersion<T extends { adjustments?: object }>(masks: T[], from: number, to: number): T[] {
-  if (from === to) return masks;
-  return masks.map((mask) => {
-    const values = mask?.adjustments as Record<string, unknown> | undefined;
-    if (!values) return mask;
-    let out = values;
-    for (const slider of ['whites', 'shadows']) {
-      const value = out[slider];
-      if (typeof value !== 'number') continue;
-      const expressed = translateTone(value, from, to, slider);
-      if (expressed !== value) out = { ...out, [slider]: expressed };
-    }
-    return out === values ? mask : { ...mask, adjustments: out };
-  });
-}
 
 /** The version keys a paste may keep as the photograph has them. */
 export const PASTED_VERSION_KEYS: readonly string[] = KEYS.map((key) => key.key);
@@ -397,7 +287,6 @@ export function effectiveVersions(recipe: Partial<Adjustments>, isRaw: boolean):
  * through: the tone sliders' travel and roll-offs (tone versions), the
  * colour noise amounts (the filter). */
 const ALWAYS_SLIDERS: Record<string, string[]> = {
-  toneVersion: ['whites', 'blacks', 'shadows', 'highlights', 'clarity'],
   colorNoiseVersion: ['colorNoiseReduction', 'colorNoiseDetail', 'colorNoiseSmoothness']
 };
 

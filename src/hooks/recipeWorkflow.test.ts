@@ -156,24 +156,24 @@ describe('recorded behaviour worth a second look', () => {
   });
 
   it.skipIf(RECORD)('legacy recipes keep their old render version but gain the current grainVersion', () => {
-    // FINDING: the legacy recipe stays on the first render (no renderVersion key) and toneVersion 5,
+    // FINDING: the legacy recipe stays on the first render (no renderVersion key) and gains toneVersion 30,
     // yet grainVersion becomes the current one (4) on save; it has no grain, so nothing renders differently.
     expect(saved('raw.legacy-no-versions').renderVersion).toBeUndefined();
-    expect(saved('raw.legacy-no-versions').toneVersion).toBe(5);
+    expect(saved('raw.legacy-no-versions').toneVersion).toBe(30);
     expect(saved('raw.legacy-no-versions').grainVersion).toBe(4);
   });
 
   it.skipIf(RECORD)('future version and unknown keys survive; explicit nulls survive except version keys', () => {
-    // FINDING: renderVersion 999 is kept (not downgraded) but toneVersion is filled with 5 beside it;
+    // FINDING: renderVersion 999 is kept (not downgraded) but toneVersion is filled with 30 beside it;
     // explicit null on a value (contrast) stays null in the saved JSON, null version keys are dropped.
     expect(saved('raw.future-version')).toMatchObject({
       renderVersion: 999,
-      toneVersion: 5,
+      toneVersion: 30,
       unknownKey: { keep: 'me' }
     });
     expect(saved('raw.explicit-nulls').contrast).toBeNull();
     expect(saved('raw.explicit-nulls').renderVersion).toBeUndefined();
-    expect(saved('raw.explicit-nulls').toneVersion).toBe(5);
+    expect(saved('raw.explicit-nulls').toneVersion).toBe(30);
   });
 
   it.skipIf(RECORD)(

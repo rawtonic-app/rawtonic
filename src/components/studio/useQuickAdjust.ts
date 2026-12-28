@@ -173,7 +173,7 @@ export function useQuickAdjust(active: boolean) {
       const { editor, image, adjustments, layer, target } = ctx;
       const values = (layer?.adjustments ?? adjustments) as Adjustments;
       const current = target.read(values);
-      const defaults = layer ? INITIAL_ADJUSTMENTS : photoDefaultsFor(image, adjustments.toneVersion ?? 1);
+      const defaults = layer ? INITIAL_ADJUSTMENTS : photoDefaultsFor(image);
       const next = compute(target, current, defaults);
       if (event?.altKey) altGuard = true;
       if (next !== current) {

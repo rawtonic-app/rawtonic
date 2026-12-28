@@ -702,9 +702,8 @@ mod tests {
         assert!(!needs_guard(&plain.uniforms));
         let lowered = prepared(json!({"toneVersion": 30, "exposure": 2.0, "highlights": -60}));
         assert!(needs_guard(&lowered.uniforms));
-        // Tone version 29 has no guard.
-        let older = prepared(json!({"toneVersion": 29, "highlights": -60}));
-        assert!(!needs_guard(&older.uniforms));
+        let raised = prepared(json!({"highlights": 60}));
+        assert!(!needs_guard(&raised.uniforms));
         // The probe keeps the edit's tone sliders, drops layers and detail.
         let probe = build_guard_adjustments(&lowered, 1);
         assert_eq!(

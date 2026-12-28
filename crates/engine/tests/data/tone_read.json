@@ -1,0 +1,12 @@
+[
+  { "version": null, "raw": true, "expected": [50, -71.551724, 50] },
+  { "version": 16, "raw": true, "expected": [50, -71.551724, 50] },
+  { "version": 17, "raw": true, "expected": [74, -71.551724, 50] },
+  { "version": 18, "raw": true, "expected": [74, -100, 50] },
+  { "version": 20, "raw": true, "expected": [74, -100, 50] },
+  { "version": 21, "raw": true, "expected": [74, -100, 61] },
+  { "version": 30, "raw": true, "expected": [74, -100, 61] },
+  { "version": 16, "raw": false, "expected": [50, -100, 50] },
+  { "version": 16, "raw": true, "mapper": "agx", "expected": [50, -100, 50] },
+  { "version": 16, "raw": true, "mapper": "basic", "expected": [50, -100, 50] }
+]

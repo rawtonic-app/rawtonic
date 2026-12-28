@@ -20,6 +20,7 @@ import {
   initialAdjustmentsFor,
   COPYABLE_ADJUSTMENT_KEYS,
   normalizeLoadedAdjustments,
+  translatedEdit,
   sameAdjustmentValue,
   withAiDenoiseVersion,
   withBwVersion,
@@ -654,6 +655,7 @@ export function pastedOpen(
       : null;
   const saved = opened ? (opened.saved as Adjustments | null) : current;
   let base = saved && !(saved as { is_null?: boolean }).is_null ? saved : null;
+  if (opened && base && !isNewRecipe(base)) base = translatedEdit(base, open.isRaw);
 
   // A style replaces the last applied one (`appliedStyle`): onto the photo
   // with that one taken back, as the backend applies it to the others.

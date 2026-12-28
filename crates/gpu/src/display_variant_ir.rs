@@ -57,16 +57,8 @@ const REPLACED_TONE_STAGE: &str = "apply_tonal_adjustments";
 /// with how often each occurs in shader.wgsl: the photo's tone stage (13
 /// and 12), glow's and halation's (12).
 const DROPPED_TONE_ARMS: [(&str, &str, usize); 2] = [
-    (
-        "SHADOWS_V13 && adjustments.global.tone_version > 12.5",
-        "apply_tonal_adjustments_v13(",
-        1,
-    ),
-    (
-        "WHITES_V12 && adjustments.global.tone_version > 11.5",
-        "apply_tonal_adjustments_v12(",
-        3,
-    ),
+    ("SHADOWS_V13", "apply_tonal_adjustments_v13(", 1),
+    ("WHITES_V12", "apply_tonal_adjustments_v12(", 1),
 ];
 
 /// Renames shader.wgsl's definitions of `names` to `NAME_shared` (dropped
@@ -119,9 +111,10 @@ fn drop_arms(source: &str, condition: &str, callee: &str, expected: usize) -> Op
 /// The tone stage as one function: `None` when shader.wgsl no longer has
 /// the shape this expects.
 fn with_display_tone_stage(source: &str) -> Option<String> {
+    let merged = source.replace("if (WHITES_V12) {\n        blurred_linear = apply_tonal_adjustments_v12(blurred_linear, blurred_color_input_space, 0.0, 0.0, is_raw, 0.0, 0.0, wh, 0.0, exp2(exp));\n    } else {", "{");
     let source = DROPPED_TONE_ARMS
         .iter()
-        .try_fold(source.to_string(), |source, (condition, callee, n)| {
+        .try_fold(merged, |source, (condition, callee, n)| {
             drop_arms(&source, condition, callee, *n)
         })?;
     replace_functions(&source, &[REPLACED_TONE_STAGE], DISPLAY_TONE_STAGE)
@@ -632,41 +625,9 @@ fn with_display_tone_gains(source: &str) -> String {
         .unwrap_or_else(|| source.into())
 }
 
-/// The callers' arms to the tone stage's version-13 and version-12 copies
-/// as shader.wgsl writes them, what an export variant with the arm's
-/// feature bit writes instead, and how often each occurs (the photo's tone
-/// stage, and glow's and halation's for version 12). The bit implies the
-/// arm's tone version (`shadows_v13`/`whites_v12` of gpu_processing.rs set
-/// it only from tone version 13/12 on), so the run-time test always passes
-/// in such a variant; without it the fold could not decide the arm and the
-/// variant kept every copy of the tone stage.
-const DECIDED_TONE_ARMS: [(&str, &str, usize); 2] = [
-    (
-        "SHADOWS_V13 && adjustments.global.tone_version > 12.5",
-        "SHADOWS_V13",
-        1,
-    ),
-    (
-        "WHITES_V12 && adjustments.global.tone_version > 11.5",
-        "WHITES_V12",
-        3,
-    ),
-];
-
-/// The source an export variant compiles: `source` with the tone arms its
-/// bits decide written as decided (`DECIDED_TONE_ARMS`; `[shadows_v13,
-/// whites_v12]`). `None` when shader.wgsl no longer has that shape.
-fn export_source(source: &str, decided: [bool; 2]) -> Option<String> {
-    DECIDED_TONE_ARMS.iter().zip(decided).try_fold(
-        source.to_string(),
-        |source, ((condition, decided_condition, n), decided)| {
-            if !decided {
-                return Some(source);
-            }
-            (source.matches(condition).count() == *n)
-                .then(|| source.replace(condition, decided_condition))
-        },
-    )
+// All version conditions have already been folded.
+fn export_source(source: &str, _: [bool; 2]) -> Option<String> {
+    Some(source.to_string())
 }
 
 /// `export_source` for a variant's `[shadows_v13, whites_v12]` bits, or
@@ -1381,7 +1342,6 @@ pub(crate) mod tests {
                 .variant_module(&[
                     ("ENABLE_TONE", 1.0),
                     ("WHITES_V12", 1.0),
-                    ("TONE_V5", 0.0),
                     ("ENABLE_EFFECTS", 1.0),
                     ("ENABLE_GLOW", glow),
                     ("ENABLE_HALATION", halation),
@@ -1424,7 +1384,6 @@ pub(crate) mod tests {
         let all = [
             ("ENABLE_TONE", 1.0),
             ("WHITES_V12", 1.0),
-            ("TONE_V5", 0.0),
             ("ENABLE_EFFECTS", 1.0),
             ("ENABLE_GLOW", 1.0),
             ("ENABLE_HALATION", 1.0),
@@ -1510,7 +1469,6 @@ pub(crate) mod tests {
             ("ENABLE_HIGHLIGHTS", 1.0),
             ("ENABLE_SHARPEN", 1.0),
             ("ENABLE_NOISE_REDUCTION", 1.0),
-            ("TONE_V5", 0.0),
             ("EFFECT_TERMS", 1.0),
             ("FINISH_APART", 1.0),
             ("ENABLE_GRAIN", 0.0),

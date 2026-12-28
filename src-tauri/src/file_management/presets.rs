@@ -314,16 +314,7 @@ pub(crate) fn parse_preset_file_reporting(
     // fitted to Camera Raw's, an approximation), an edit of version 20 or 21
     // renders it with that slider value's lift; older edits take the amount
     // with their own Shadows response.
-    rawtonic_engine::image_processing::shadows_as_amounts(
-        &mut converted_preset.adjustments,
-        rawtonic_engine::recipe_versions::SHADOWS_TRAVEL_TONE_VERSION,
-    );
-    // Its Whites are slider values of the tone version new edits get (the
-    // importer's travel map was measured there), carried as amounts too.
-    rawtonic_engine::image_processing::whites_as_amounts(
-        &mut converted_preset.adjustments,
-        rawtonic_engine::image_processing::TONE_VERSION,
-    );
+    rawtonic_engine::image_processing::preset_tone_amounts(&mut converted_preset.adjustments);
     let (settings, profile) = preset_converter::untranslated_settings(&xmp_content);
     Ok((
         vec![PresetItem::Preset(converted_preset)],

@@ -5,8 +5,7 @@
 //!   uses the tool renders exactly as if the user had set the photo's own
 //!   slider to the translated value (the layer keeps its version and its
 //!   value), where carrying the source's key would change the layer;
-//! - the translation between versions: exact pairs (Whites 16 / 17, Blacks
-//!   17 → 18, Structure 1 / 2) render byte-identical to the source; for the others
+//! - the translation between versions: exact pairs (e.g. Structure 1 / 2) render byte-identical to the source; for the others
 //!   the remaining error (CIELAB ΔE76 over the four charts, Camera Raw look)
 //!   is measured and printed, with the error of pasting the value untranslated.
 //!
@@ -15,7 +14,6 @@
 
 use super::*;
 use rawtonic_engine::pasted_versions::{PasteTarget, express_pasted, translate};
-use rawtonic_engine::recipe_versions::ToneVersion;
 
 /// Per-pixel ΔE76 between two renders of the same chart.
 fn delta_e(a: &Lab, b: &Lab) -> Vec<f64> {
@@ -76,43 +74,6 @@ struct Case {
 const SIGNED: &[f64] = &[-100.0, -50.0, 50.0, 100.0];
 
 const CASES: &[Case] = &[
-    Case {
-        key: "toneVersion",
-        slider: "whites",
-        pairs: &[(17, 16), (16, 17), (17, 12), (17, 5)],
-        values: SIGNED,
-        exact: &[(17, 16), (16, 17)],
-    },
-    Case {
-        key: "toneVersion",
-        slider: "shadows",
-        pairs: &[(17, 12), (17, 5), (5, 17)],
-        values: SIGNED,
-        exact: &[],
-    },
-    Case {
-        key: "toneVersion",
-        slider: "highlights",
-        pairs: &[(17, 12), (17, 5), (5, 17)],
-        values: SIGNED,
-        exact: &[],
-    },
-    Case {
-        key: "toneVersion",
-        slider: "blacks",
-        pairs: &[(17, 12), (17, 5), (5, 17)],
-        values: SIGNED,
-        exact: &[],
-    },
-    // Lowered Blacks' travel (version 18): 17's values are 18's exactly; 18's
-    // −100 is deeper than 17's reach.
-    Case {
-        key: "toneVersion",
-        slider: "blacks",
-        pairs: &[(17, 18), (18, 17), (18, 16)],
-        values: &[-100.0, -75.0, -50.0, 50.0],
-        exact: &[(17, 18)],
-    },
     Case {
         key: "clarityVersion",
         slider: "clarity",
@@ -263,20 +224,13 @@ fn pasted_versions_translation_error() {
                 let mut source = base_recipe();
                 source[case.key] = json!(from);
                 set(&mut source, case.slider, value);
-                // Blacks travel as amounts (`express_pasted_blacks`), the
-                // charts render the RAW look.
-                let translated = if case.slider == "blacks" {
-                    let tone = |v: u64| ToneVersion::of(&json!({ "toneVersion": v }));
-                    tone(to).blacks_value(tone(from).blacks_amount(value))
-                } else {
-                    translate(
-                        case.key,
-                        case.slider.split('.').next().unwrap(),
-                        value,
-                        from,
-                        to,
-                    )
-                };
+                let translated = translate(
+                    case.key,
+                    case.slider.split('.').next().unwrap(),
+                    value,
+                    from,
+                    to,
+                );
                 let mut pasted = base_recipe();
                 pasted[case.key] = json!(to);
                 set(&mut pasted, case.slider, translated);
@@ -355,8 +309,8 @@ fn pasted_global_tool_leaves_the_layers_as_they_were() {
         ("temperatureVersion", "temperature", 1, 2, -30.0, 60.0),
         ("tintVersion", "tint", 1, 2, 30.0, 40.0),
         // (Raised Whites add up to 100 at most: values whose sums stay below.)
-        ("toneVersion", "whites", 16, 17, 20.0, 30.0),
-        ("toneVersion", "shadows", 12, 17, 40.0, 50.0),
+        ("toneVersion", "whites", 16, 30, 20.0, 30.0),
+        ("toneVersion", "shadows", 12, 30, 40.0, 50.0),
     ];
     for &(key, slider, old, new, layer_value, pasted_value) in cases {
         let mut destination = base_recipe();
@@ -366,6 +320,7 @@ fn pasted_global_tool_leaves_the_layers_as_they_were() {
             "adjustments": {}});
         layer["adjustments"][slider] = json!(layer_value);
         destination["masks"] = json!([layer]);
+        rawtonic_engine::image_processing::translate_tone(&mut destination, true);
         let pasted = json!({ slider: pasted_value, key: new });
         let mut expressed = pasted.clone();
         express_pasted(

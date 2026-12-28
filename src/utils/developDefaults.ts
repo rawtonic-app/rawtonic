@@ -18,7 +18,7 @@ import {
   ADJUSTMENT_GROUPS,
   initialAdjustmentsFor,
   NON_COPYABLE_ADJUSTMENT_KEYS,
-  SHADOWS_TRAVEL_TONE_VERSION,
+  translatedTone,
   sameAdjustmentValue,
   shadowsAmountV21,
   shadowsValueV21,
@@ -26,7 +26,7 @@ import {
   type Adjustments
 } from './adjustments';
 import { withStyleValues } from './appliedStyle';
-import { effectiveVersions, expressPastedSettings, toneSliderIn, versionKeysUsing } from './pastedVersions';
+import { effectiveVersions, expressPastedSettings, versionKeysUsing } from './pastedVersions';
 
 /** The recipe key recording the levels a new edit started with (`develop_defaults::KEY`). */
 export const DEVELOP_DEFAULTS_KEY = 'developDefaults';
@@ -138,11 +138,7 @@ export function defaultSettingsOf(full: Partial<Adjustments>, base: Partial<Adju
   }
   // Without its own tone version a default holds Shadows as the amount it
   // renders (version 20's slider value), as the engine's `resolve` reads it.
-  if (
-    !('toneVersion' in out) &&
-    typeof out.shadows === 'number' &&
-    (full.toneVersion ?? 1) >= SHADOWS_TRAVEL_TONE_VERSION
-  )
+  if (!('toneVersion' in out) && typeof out.shadows === 'number' && full.toneVersion === TONE_VERSION)
     out.shadows = shadowsAmountV21(out.shadows);
   return out;
 }
@@ -151,10 +147,10 @@ export function defaultSettingsOf(full: Partial<Adjustments>, base: Partial<Adju
  * hands them to a new edit: without their own tone version their Shadows
  * are an amount (`defaultSettingsOf`), re-expressed as the new edit's slider
  * value. */
-export function resolvedDefaultSettings(settings: Record<string, unknown>): Record<string, unknown> {
-  if ('toneVersion' in settings || typeof settings.shadows !== 'number') return settings;
-  const shadows = TONE_VERSION >= SHADOWS_TRAVEL_TONE_VERSION ? shadowsValueV21(settings.shadows) : settings.shadows;
-  return { ...settings, shadows, toneVersion: TONE_VERSION };
+export function resolvedDefaultSettings(settings: Record<string, unknown>, isRaw = true): Record<string, unknown> {
+  if ('toneVersion' in settings) return translatedTone(settings as Partial<Adjustments>, isRaw);
+  if (typeof settings.shadows !== 'number') return settings;
+  return { ...settings, shadows: shadowsValueV21(settings.shadows), toneVersion: TONE_VERSION };
 }
 
 /** A preset's or style's settings as a default: applied to a neutral new
@@ -197,6 +193,7 @@ export function toolDefaultSettings(current: Adjustments, keys: string[], isRaw:
     isNew: true,
     replaceLayers: true
   }) as Record<string, unknown>;
+  if (['whites', 'shadows', 'blacks'].some((key) => key in picked)) picked.toneVersion = TONE_VERSION;
   return Object.fromEntries(
     Object.entries(picked)
       .filter(([key, value]) => isDefaultKey(key) && value !== undefined)
@@ -261,19 +258,6 @@ export function withCameraDefault(
   return { ...defaults, cameras };
 }
 
-/** A default's `own` settings with a tool's `settings` saved over them: when
- * the tool names a tone version, Shadows it does not set keep the amount
- * they render (`own`'s version, version 20's value without one). */
-function withKeptShadows(own: Record<string, unknown>, settings: Record<string, unknown>): Record<string, unknown> {
-  const merged = { ...own, ...settings };
-  const to = settings.toneVersion;
-  if (typeof to === 'number' && !('shadows' in settings) && typeof own.shadows === 'number') {
-    const from = typeof own.toneVersion === 'number' ? own.toneVersion : SHADOWS_TRAVEL_TONE_VERSION - 1;
-    merged.shadows = toneSliderIn('shadows', own.shadows, from, to);
-  }
-  return merged;
-}
-
 /** `defaults` with a tool's `settings` saved into the camera's (body's)
  * default, key by key (Capture One's per-tool camera defaults); a new
  * entry joins the more general defaults. */
@@ -281,7 +265,8 @@ export function withCameraToolDefault(
   defaults: DevelopDefaults,
   camera: CameraIdentity,
   level: 'camera' | 'body',
-  settings: Record<string, unknown>
+  settings: Record<string, unknown>,
+  isRaw = true
 ): DevelopDefaults {
   const cameras = [...(defaults.cameras ?? [])];
   const at = entryIndex(defaults, camera, level);
@@ -290,7 +275,10 @@ export function withCameraToolDefault(
     ...namesOf(defaults, at, camera),
     ...(level === 'body' && camera.serial ? { serial: camera.serial } : {}),
     ...(own?.name ? { name: own.name } : {}),
-    settings: withKeptShadows(own?.settings ?? {}, structuredClone(settings)),
+    settings: {
+      ...resolvedDefaultSettings(own?.settings ?? {}, isRaw),
+      ...resolvedDefaultSettings(structuredClone(settings), isRaw)
+    },
     inherit: own ? own.inherit : true
   };
   if (at >= 0) cameras[at] = entry;

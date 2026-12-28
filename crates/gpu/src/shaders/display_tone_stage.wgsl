@@ -26,9 +26,9 @@ fn apply_tonal_adjustments(
     var rgb = color;
     // The tone versions shader.wgsl gives functions of their own
     // (`apply_tonal_adjustments_v12`, `_v13`), chosen as its callers did.
-    let shadows_v13 = SHADOWS_V13 && adjustments.global.tone_version > 12.5;
+    let shadows_v13 = SHADOWS_V13;
     var whites_v12 = shadows_v13;
-    if (WHITES_V12 && adjustments.global.tone_version > 11.5) {
+    if (WHITES_V12) {
         whites_v12 = true;
     }
 
@@ -49,7 +49,7 @@ fn apply_tonal_adjustments(
         // One `cr_whites` for every response (shader.wgsl calls it from
         // `whites_v10_lower`, `whites_v12_lower` and here).
         let input = select(rgb, floored, negative);
-        let lower = amount < 0.0 && adjustments.global.tone_version > 9.5;
+        let lower = amount < 0.0;
         var base = input;
         if (lower) {
             let r = exp2(whites_offset_log);
@@ -128,7 +128,7 @@ fn apply_tonal_adjustments(
         let level_ratio = safe_blurred_luma / safe_pixel_luma;
         let level_snap = smoothstep(0.001, 0.004, abs(log(level_ratio)));
         var level_luma = safe_pixel_luma * pow(level_ratio, level_snap);
-        let v6 = sh > 0.0 && adjustments.global.tone_version > 5.5;
+        let v6 = sh > 0.0;
         let tonal_level = level_luma;
         // Faded in (quadratically) over Shadows 0 … +SH_V6_FADE, so raising
         // Shadows from 0 does not switch the level of Blacks' (shared) gain

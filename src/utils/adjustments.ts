@@ -840,37 +840,7 @@ export interface Adjustments extends Omit<RecipeKeys, HeldRecipeKey>, Required<P
    * recipes that set `colorNoiseReduction` = the earlier cross-bilateral
    * filter. */
   colorNoiseVersion?: number;
-  /** Tone-slider response (crates/engine/src/image_processing.rs
-   * `TONE_VERSION`): 2 = Shadows above +50 reaches further into the
-   * quarter-tones and lowered Highlights is refitted; 3 = lowered
-   * Highlights also adapts to the image key (reaches further in dark
-   * frames); 4 = and lowers less on frames of bright key (snow, overcast
-   * skies, white rooms); 5 = and keeps the detail of lowered bright areas
-   * (clouds, lit walls); 6 = and raised Shadows keeps the local contrast of
-   * the shadows it lifts; 7 = and lowered Highlights stays between Capture
-   * One's and Camera Raw's reach on night frames; 8 = and raised Whites
-   * sets the white point (brightest tones to white, midtones barely
-   * lifted); 9 = and lowered Blacks sets a black point on the display
-   * lightness (the darks keep their texture, tones above L* 30 stay);
-   * 10 = and lowered Whites keeps the bright areas' texture (gain at an
-   * edge-aware local base level); 11 = and the RAW look's brightest tones
-   * approach white gradually instead of clipping to it (the RAW's top EVs
-   * keep their gradation); 12 = and lowered Whites reaches only the bright
-   * tones (L* 40 and up, weighted towards white); 13 = and raised Shadows
-   * lifts the midtones less and keeps the shadows' texture as it is (no
-   * texture boost); 14 = and lowered Highlights leaves no light rim at
-   * strong edges (its local base is edge-aware); 15 = and Contrast's
-   * pivot sits lower (raising darkens the lower midtones less, lowering
-   * lifts L* 40–50 less); 16 = and lowered Blacks'
-   * black point reaches into the midtones (fading out by L* 80), as
-   * Capture One's Black does; 17 = and raised Whites move at the reference
-   * editors' pace (+50 as their +50); 18 = and lowered Blacks move at
-   * Capture One's pace on the RAW look (−50 as before, −100 reaches its
-   * −100, version 16's −100 at −72); 19 = and raised Shadows leaves no
-   * light rim on the bright side of strong edges (its level does not fall
-   * below the tonal blur's); 1 or missing on
-   * recipes that used either before it = the earlier response. Photo-wide
-   * (layers follow it). */
+  /** Stored slider values have been translated to today’s travel. */
   toneVersion?: number;
   /** Clarity response (crates/engine/src/image_processing.rs
    * `CLARITY_VERSION`): 2 = the medium-scale band against an edge-aware base
@@ -1637,10 +1607,6 @@ export const MULTISCALE_COLOR_NOISE_VERSION = 2;
 /** The tone-slider response new edits start with (notes: reference/highlight-recovery-gfx.md). */
 export const TONE_VERSION = 30;
 
-/** The tone-slider response from which raised Whites move at the reference
- * editors' pace (`whites_amount_v17` in crates/engine/src/image_processing.rs). */
-export const WHITES_TRAVEL_TONE_VERSION = 17;
-
 /** The Whites amount version 17 renders for the slider value `value` (as the
  * engine's `whites_amount_v17`: lowered Whites as the value, raised through a
  * monotone cubic through (0, 0), (50, 74), (100, 100)). */
@@ -1672,55 +1638,6 @@ export function whitesValueV17(amount: number): number {
   const rounded = Math.round(value * 1e6) / 1e6;
   return Math.abs(whitesAmountV17(rounded) - target) <= 1e-9 ? rounded : value;
 }
-
-/** The tone-slider response from which raised Shadows move at Camera Raw's
- * pace (`shadows_amount_v21` in crates/engine/src/image_processing.rs). */
-export const SHADOWS_TRAVEL_TONE_VERSION = 21;
-
-/** The tone-slider response from which lowered Whites cap a pixel's offset
- * above its base (`WHITES_EDGE_CAP_TONE_VERSION` in
- * crates/engine/src/recipe_versions.rs). */
-export const WHITES_EDGE_CAP_TONE_VERSION = 22;
-
-/** The tone-slider response from which raised Shadows and lowered
- * Highlights add a per-pixel anchor term to their gain
- * (`PIXEL_ANCHOR_TONE_VERSION` in crates/engine/src/recipe_versions.rs). */
-export const PIXEL_ANCHOR_TONE_VERSION = 23;
-
-/** The tone-slider response from which lowered Highlights fall back to its
- * per-pixel response beside strong edges, so lit shapes on a dark ground keep
- * no rim (`HIGHLIGHTS_EDGE_FALLBACK_TONE_VERSION` in
- * crates/engine/src/recipe_versions.rs). */
-export const HIGHLIGHTS_EDGE_FALLBACK_TONE_VERSION = 24;
-
-/** The tone-slider response from which raised Blacks and lowered Whites read
- * their level beside strong edges from the pixel's own side
- * (`EDGE_LEVEL_TONE_VERSION` in crates/engine/src/recipe_versions.rs). */
-export const EDGE_LEVEL_TONE_VERSION = 25;
-
-/** The tone-slider response from which raised Shadows lifts less after
- * lowered Exposure (`SHADOWS_EXPOSURE_TONE_VERSION` in
- * crates/engine/src/recipe_versions.rs). */
-export const SHADOWS_EXPOSURE_TONE_VERSION = 26;
-
-/** The tone-slider response from which raised Shadows reads its level with
- * the pixel's surroundings in view (`SHADOWS_REGION_TONE_VERSION` in
- * crates/engine/src/recipe_versions.rs). */
-export const SHADOWS_REGION_TONE_VERSION = 27;
-
-/** The tone-slider response from which raised Shadows uses version 28's
- * deep-shadow lift, median-key adaptation and unbounded dark-area level
- * (`SHADOWS_DEEP_TONE_VERSION` in crates/engine/src/recipe_versions.rs). */
-export const SHADOWS_DEEP_TONE_VERSION = 28;
-
-/** The tone-slider response from which the RAW look's raised Whites and
- * lowered Blacks use version 29's adaptive per-channel model
- * (`ADAPTIVE_WHITES_BLACKS_TONE_VERSION` in crates/engine/src/recipe_versions.rs). */
-export const ADAPTIVE_WHITES_BLACKS_TONE_VERSION = 29;
-/** Tone version from which the RAW look's lowered Highlights and raised
- * Shadows get a global correction towards Camera Raw
- * (`HIGHLIGHTS_SHADOWS_TONE_VERSION` in crates/engine/src/recipe_versions.rs). */
-export const HIGHLIGHTS_SHADOWS_TONE_VERSION = 30;
 
 const SHADOWS_V21_KNOTS: [number, number, number][] = [
   [0, 0, 1.61],
@@ -1764,10 +1681,6 @@ export function shadowsValueV21(amount: number): number {
   return Math.abs(shadowsAmountV21(rounded) - target) <= 1e-9 ? rounded : value;
 }
 
-/** The tone-slider response from which lowered Blacks move at Capture One's
- * pace on the RAW look (`blacks_amount_v18` in crates/engine/src/image_processing.rs). */
-export const BLACKS_TRAVEL_TONE_VERSION = 18;
-
 const BLACKS_V16_EASE = 2.32;
 
 /** The Blacks amount version 18 renders for the slider value `value` on the
@@ -1804,16 +1717,10 @@ export function blacksValueV18(amount: number): number {
   return Math.abs(blacksAmountV18(rounded) - target) <= 1e-9 ? rounded : value;
 }
 
-/** The Blacks amount tone version `tone` renders for `value` (the engine's `ToneVersion::blacks_amount`). */
-export const blacksAmount = (value: number, tone: number): number =>
-  tone >= BLACKS_TRAVEL_TONE_VERSION ? blacksAmountV18(value) : value;
-
-/** The slider value tone version `tone` renders the Blacks amount `amount`
- * with (the engine's `ToneVersion::blacks_value`; deeper than its reach: −100). */
-export const blacksValue = (amount: number, tone: number): number =>
-  tone >= BLACKS_TRAVEL_TONE_VERSION ? blacksValueV18(amount) : Math.max(amount, -100);
-
-const toneOf = (recipe?: Partial<Adjustments>) => recipe?.toneVersion ?? 1;
+const toneOf = (recipe?: Partial<Adjustments>) => {
+  const version = recipe?.toneVersion;
+  return typeof version === 'number' && Number.isInteger(version) && version > 0 ? version : 1;
+};
 
 /** Whether Blacks on a photo with `recipe` sets the RAW look's black point,
  * the response whose travel tone version 18 changes (the engine's
@@ -1863,25 +1770,68 @@ export const withPortableWhites = <T extends Partial<Adjustments>>(
   const keyed = Object.prototype.hasOwnProperty.call(settings, 'toneVersion');
   const tone = keyed ? toneOf(settings) : toneOf(source);
   const blackPoint = blacksSetBlackPoint({ toneMapper: settings.toneMapper ?? source?.toneMapper }, sourceIsRaw);
-  const out = blackPoint ? mapSlider(settings, 'blacks', (value) => blacksAmount(value, tone)) : settings;
+  const out = blackPoint
+    ? mapSlider(settings, 'blacks', (value) => (tone >= 18 ? blacksAmountV18(value) : value))
+    : settings;
   if (keyed) return out;
-  const whites = tone < WHITES_TRAVEL_TONE_VERSION ? out : mapSlider(out, 'whites', whitesAmountV17);
-  return tone < SHADOWS_TRAVEL_TONE_VERSION ? whites : mapSlider(whites, 'shadows', shadowsAmountV21);
+  const whites = tone < 17 ? out : mapSlider(out, 'whites', whitesAmountV17);
+  return tone < 21 ? whites : mapSlider(whites, 'shadows', shadowsAmountV21);
 };
 
-/** Carried settings (`withPortableWhites`) as `destination` reads them: its
- * own and its layers' Whites and Shadows re-expressed in its tone-slider
- * response (as the engine's `express_pasted_whites` does for the photos it
- * writes); settings that name their `toneVersion` mean that version's. */
+/** A saved recipe and a keyed preset use slider values. Unkeyed portable
+ * Whites and Shadows are amounts. Blacks in a preset are always amounts. */
+export function translatedTone<T extends Partial<Adjustments>>(settings: T, raw: boolean, portable = false): T {
+  const version = toneOf(settings);
+  let out = version < 17 ? mapSlider(settings, 'whites', whitesValueV17) : settings;
+  if (version < 21) out = mapSlider(out, 'shadows', shadowsValueV21);
+  if (!portable && version < 18 && blacksSetBlackPoint(settings, raw)) out = mapSlider(out, 'blacks', blacksValueV18);
+  return (portable && !('toneVersion' in settings)) || version === TONE_VERSION
+    ? out
+    : { ...out, toneVersion: TONE_VERSION };
+}
+
+/** Style removal compares exact values before restoring the old ones.
+ * Keep its record and the stored Before in the same units as the edit. */
+export function translatedEdit(edit: Adjustments, raw: boolean): Adjustments {
+  if (edit.toneVersion === TONE_VERSION) return edit;
+  const out = translatedTone(edit, raw);
+  const defaults = edit.developDefaultsSettings;
+  if (defaults && 'toneVersion' in defaults)
+    out.developDefaultsSettings = { ...translatedTone(defaults as Partial<Adjustments>, raw) };
+  const style = (edit as Adjustments & { appliedStyle?: import('./appliedStyle').AppliedStyle }).appliedStyle;
+  if (!Array.isArray(style?.changes)) return out;
+  const changes = style.changes.map((change) => ({ ...change }));
+  for (const side of ['from', 'to', 'full'] as const) {
+    const values = new Map(style.changes.filter((c) => c.path?.length === 1).map((c) => [c.path[0], c[side] ?? c.to]));
+    const sliders = translatedTone(
+      {
+        toneVersion: edit.toneVersion,
+        toneMapper: edit.toneMapper,
+        ...Object.fromEntries(
+          [...values].filter(([key]) => ['toneVersion', 'toneMapper', 'whites', 'blacks', 'shadows'].includes(key))
+        )
+      } as Partial<Adjustments>,
+      raw
+    );
+    for (const change of changes) {
+      const key = change.path?.[0];
+      if (
+        change.path?.length === 1 &&
+        (key === 'whites' || key === 'blacks' || key === 'shadows') &&
+        typeof change[side] === 'number'
+      )
+        change[side] = sliders[key];
+    }
+  }
+  return Object.assign(out, {
+    appliedStyle: { ...style, changes: changes.filter((c) => c.path?.length !== 1 || c.path[0] !== 'toneVersion') }
+  });
+}
+
 export const withCarriedWhitesFor = <T extends Partial<Adjustments>>(
   settings: T,
-  destination?: Partial<Adjustments>
-): T => {
-  if (Object.prototype.hasOwnProperty.call(settings, 'toneVersion')) return settings;
-  const tone = toneOf(destination);
-  const whites = tone < WHITES_TRAVEL_TONE_VERSION ? settings : mapSlider(settings, 'whites', whitesValueV17);
-  return tone < SHADOWS_TRAVEL_TONE_VERSION ? whites : mapSlider(whites, 'shadows', shadowsValueV21);
-};
+  _destination?: Partial<Adjustments>
+): T => translatedTone(settings, false, true);
 
 /** Carried settings' Blacks (amounts, `withPortableWhites`) as the photo
  * `destination` (`destinationIsRaw`: a RAW file) renders them once they are
@@ -1894,22 +1844,12 @@ export const withCarriedBlacksFor = <T extends Partial<Adjustments>>(
   destination: Partial<Adjustments> | undefined,
   destinationIsRaw: boolean
 ): T => {
-  const tone = Object.prototype.hasOwnProperty.call(settings, 'toneVersion') ? toneOf(settings) : toneOf(destination);
   const blackPoint = blacksSetBlackPoint(
     { toneMapper: settings.toneMapper ?? destination?.toneMapper },
     destinationIsRaw
   );
-  return mapSlider(settings, 'blacks', (value) => (blackPoint ? blacksValue(value, tone) : Math.max(value, -100)));
+  return mapSlider(settings, 'blacks', (value) => (blackPoint ? blacksValueV18(value) : Math.max(value, -100)));
 };
-
-/** The response a recipe without `toneVersion` takes when nothing in it
- * renders differently: 5, the last that leaves Whites, Blacks and Clarity
- * as they were. The engine adds Whites, Blacks and Clarity of its own to
- * some phone DNGs (Camera Raw's phone defaults, `baseline_exposure.rs`),
- * which the recipe does not show; version 6 reads Clarity's base more
- * precisely, 8 and 9 change raised Whites and lowered Blacks (versions 6 and
- * 7 otherwise change only raised Shadows and lowered Highlights). */
-export const KEYLESS_TONE_VERSION = 5;
 
 /** The Clarity response new edits start with (notes: parity-gaps/G06-presence.md). */
 export const CLARITY_VERSION = 5;
@@ -2733,32 +2673,6 @@ const loadedAiDenoiseVersion = (loaded: Partial<Adjustments>, isRaw: boolean): n
   return loaded.aiDenoiseVersion ?? undefined;
 };
 
-/** The tone-slider response of a saved recipe: its own; else the current
- * one for a new recipe (`isNewRecipe`); else `KEYLESS_TONE_VERSION` when nothing in it renders differently
- * with it (no raised Shadows, no lowered Highlights, no raised Whites, no
- * lowered Blacks and no Clarity on the photo or a layer), the earlier one
- * otherwise (missing key). */
-const loadedToneVersion = (loaded: Partial<Adjustments>): number | undefined => {
-  if (loaded.toneVersion !== undefined && loaded.toneVersion !== null) {
-    return loaded.toneVersion;
-  }
-  // Versions 2 to 7 change raised Shadows and lowered Highlights, 8 raised
-  // Whites, 9 lowered Blacks, 10 lowered Whites; 6 also reads Clarity's base more precisely (a rounding-level
-  // change).
-  const differs = (
-    values:
-      { shadows?: unknown; highlights?: unknown; whites?: unknown; blacks?: unknown; clarity?: unknown } | undefined
-  ) =>
-    ((values?.shadows as number | undefined) ?? 0) > 0 ||
-    ((values?.highlights as number | undefined) ?? 0) < 0 ||
-    ((values?.whites as number | undefined) ?? 0) > 0 ||
-    ((values?.blacks as number | undefined) ?? 0) < 0 ||
-    ((values?.clarity as number | undefined) ?? 0) !== 0;
-  const rendersDifferently = differs(loaded) || (loaded.masks ?? []).some((mask) => differs(mask?.adjustments));
-  if (isNewRecipe(loaded)) return TONE_VERSION;
-  return rendersDifferently ? undefined : KEYLESS_TONE_VERSION;
-};
-
 /** The Clarity response of a saved recipe: its own; else the current one
  * when it uses no Clarity (on the photo or a layer), else the first one,
  * stated (1 renders as the missing key does), so Clarity copied from it
@@ -2912,6 +2826,8 @@ export const normalizeLoadedAdjustments = (loadedAdjustments: Adjustments, isRaw
     return initialAdjustmentsFor(isRaw);
   }
 
+  if (!isNewRecipe(loadedAdjustments)) loadedAdjustments = translatedEdit(loadedAdjustments, isRaw);
+
   const normalizeSubMasks = (subMasks: StoredSubMask[] | undefined): SubMask[] => {
     return (subMasks || []).map((subMask: StoredSubMask) => ({
       visible: true,
@@ -2991,7 +2907,7 @@ export const normalizeLoadedAdjustments = (loadedAdjustments: Adjustments, isRaw
       // where it has a LUT, else the newest (a new edit's).
       lutVersion: loadedAdjustments.lutVersion ?? (loadedAdjustments.lutPath ? 1 : LUT_VERSION),
       colorNoiseVersion: loadedColorNoiseVersion(loadedAdjustments, isRaw),
-      toneVersion: loadedToneVersion(loadedAdjustments),
+      toneVersion: TONE_VERSION,
       clarityVersion: loadedClarityVersion(loadedAdjustments),
       temperatureVersion: loadedWhiteBalanceVersion(loadedAdjustments, 'temperature'),
       tintVersion: loadedWhiteBalanceVersion(loadedAdjustments, 'tint'),
