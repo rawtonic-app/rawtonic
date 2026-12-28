@@ -616,6 +616,7 @@ describe('the wheel', () => {
 
 describe('a drag over the photo', () => {
   it("moves the value at the pixel rate (Alt a tenth) and swallows the photo's own click", () => {
+    vi.useFakeTimers();
     hook();
     const viewer = document.createElement('div');
     viewer.className = 'studio-viewer';
@@ -635,12 +636,14 @@ describe('a drag over the photo', () => {
     expect(clicks).not.toHaveBeenCalled();
     up('w', 'KeyW');
     window.removeEventListener('click', clicks);
+    vi.advanceTimersByTime(500); // Expire swallowNextClick even without a browser click.
     viewer.remove();
   });
 });
 
 describe('a drag in many small moves', () => {
   it('ends where one big move ends, and back again', () => {
+    vi.useFakeTimers();
     hook();
     const viewer = document.createElement('div');
     viewer.className = 'studio-viewer';
@@ -653,6 +656,7 @@ describe('a drag in many small moves', () => {
     expect(editor().adjustments.contrast).toBe(0);
     fireEvent.pointerUp(viewer, { clientX: 0 });
     up('w', 'KeyW');
+    vi.advanceTimersByTime(500); // Expire swallowNextClick even without a browser click.
     viewer.remove();
   });
 });
@@ -660,6 +664,7 @@ describe('a drag in many small moves', () => {
 describe('a Kelvin drag', () => {
   it('adds up on the slider track, not on rounded Kelvin', () => {
     setKelvinTarget(PATH, { temperature: 5200, tint: 8 });
+    vi.useFakeTimers();
     hook();
     const viewer = document.createElement('div');
     viewer.className = 'studio-viewer';
@@ -677,10 +682,12 @@ describe('a Kelvin drag', () => {
     const big = dragged([40]);
     const small = dragged(Array(40).fill(1));
     expect(small).toBe(big);
+    vi.advanceTimersByTime(500); // Expire swallowNextClick even without a browser click.
     viewer.remove();
   });
 
   it('starts again from a value an arrow, the wheel or Space set during the drag', () => {
+    vi.useFakeTimers();
     hook();
     const viewer = document.createElement('div');
     viewer.className = 'studio-viewer';
@@ -698,6 +705,7 @@ describe('a Kelvin drag', () => {
     expect(editor().adjustments.contrast).toBe(7);
     fireEvent.pointerUp(viewer, { clientX: 48 });
     up('w', 'KeyW');
+    vi.advanceTimersByTime(500); // Expire swallowNextClick even without a browser click.
     viewer.remove();
   });
 });
