@@ -534,7 +534,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   goToHistoryIndex: (index) => {
     // Flushing at the 50-entry limit can shift indexes. Keep the clicked entry.
-    const target = useEditorStore.getState().history[index];
+    const target = get().history[index];
     if (!target) return;
     debouncedSetHistory.flush();
     if (groupHistory && get().history.includes(target)) return groupHistory(target);

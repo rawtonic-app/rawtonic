@@ -1209,7 +1209,7 @@ async function replaceRecipes(
 ): Promise<string[]> {
   const paths = recipes.map((recipe) => recipe.path);
   paths.forEach((path) => globalImageCache.delete(path));
-  // The editor's own save of a travelled entry comes after: the same recipe.
+  const linked = shown.skipOpen ? useEditorStore.getState() : null;
   const { changes, failed } = await recipeWrite(
     paths,
     () =>
@@ -1223,8 +1223,26 @@ async function replaceRecipes(
   const written = changes.map((change) => change.path);
   written.forEach((path) => unsavedRecipes.delete(path));
   recipeWritten(written, null);
-  for (const { path, adjustments } of recipes)
-    if (failed.includes(path)) unsavedRecipes.set(path, (adjustments ?? null) as Adjustments | null);
+  for (const { path, adjustments } of recipes) {
+    if (!failed.includes(path)) continue;
+    // The batch stays on the same stack for another Undo/Redo. If its
+    // linked editor entry moved first, put it back too. Never roll back
+    // an intervening edit or queue the rejected move for a later flush.
+    const now = useEditorStore.getState();
+    const undoing = shown.direction === 'undo';
+    if (
+      linked?.selectedImage?.path === path &&
+      now.selectedImage?.path === path &&
+      now.history === linked.history &&
+      now.adjustments === linked.adjustments &&
+      !now.historyPending &&
+      editUndoOrder(now.history, now.historyIndex + (undoing ? 1 : 0)) === shown.order
+    ) {
+      markLoadedRecipe(now.history[now.historyIndex + (undoing ? 1 : -1)]);
+      if (undoing) now.redo();
+      else now.undo();
+    } else unsavedRecipes.set(path, (adjustments ?? null) as Adjustments | null);
+  }
   await showWrittenRecipes(written, shown);
   return written;
 }

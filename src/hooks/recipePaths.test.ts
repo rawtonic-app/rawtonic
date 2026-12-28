@@ -586,3 +586,30 @@ it('retries a target opened meanwhile without creating a second step', async () 
   await act(() => undo());
   expect(stored).toEqual(before);
 });
+
+it('keeps the open recipe visible after a failed restore until Undo succeeds', async () => {
+  const before = startGroup();
+  await act(async () => {
+    updateAdjustments({ exposure: 0.8 });
+    await saveOpen(source);
+    failOnce(Invokes.ReplaceRecipes, source);
+    await undo();
+  });
+  expect(useEditorStore.getState().adjustments.exposure).toBe(stored.get(source)?.exposure);
+  await act(async () => {
+    expect(await flushRecipeSaves()).toEqual([]);
+    expect(stored.get(source)?.exposure).toBe(0.8);
+    await undo();
+  });
+  expect(stored).toEqual(before);
+  expect(useEditorStore.getState().historyIndex).toBe(0);
+  await act(async () => {
+    failOnce(Invokes.ReplaceRecipes, source);
+    await redo();
+  });
+  expect(useEditorStore.getState().historyIndex).toBe(0);
+  expect(stored.get(source)).toEqual(edited);
+  await act(() => redo());
+  expect(useEditorStore.getState().historyIndex).toBe(1);
+  expect(stored.get(source)?.exposure).toBe(0.8);
+});
