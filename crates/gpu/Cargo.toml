@@ -8,6 +8,7 @@ description = "Rawtonic's wgpu develop pipeline: GpuProcessor, shader variants, 
 
 [features]
 default = []
+test-support = []
 performance-profiling = [
     "wgpu/counters",
     "rawtonic-engine/performance-profiling",
@@ -43,6 +44,7 @@ tempfile = { workspace = true }
 windows-sys = { version = "0.61", features = ["Win32_System_LibraryLoader"] }
 
 [dev-dependencies]
+rawtonic-gpu = { path = ".", version = "0.1.0", features = ["test-support"] }
 moxcms = "0.8"
 base64 = { workspace = true }
 rawtonic-engine = { path = "../engine", version = "0.1.0", features = ["test-support"] }

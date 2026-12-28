@@ -189,6 +189,14 @@ frontend_typecheck() {
 
 frontend_gates() {
   [ "$FRONTEND" != 1 ] || run "frontend: tests" npm test --silent
+  frontend_after_tests
+}
+
+linux_frontend_tests() {
+  [ "$FRONTEND" != 1 ] || run "frontend: tests" npm test --silent -- --maxWorkers=50%
+}
+
+frontend_after_tests() {
   ui_shots_step
   [ "$FRONTEND" != 1 ] || run "frontend: production build" frontend_build
 }
@@ -374,7 +382,20 @@ collect_failures=1
 run_parallel frontend_quick_gates frontend_typecheck rust_quick_gates repository_quick_gates script_quick_gates
 
 collect_failures=0
-if [ "$BRIEF" = 1 ]; then
+if [ "$BRIEF" = 1 ] && [ "$RUST" = 1 ] && [ "$QUICK" = 0 ] &&
+    [ -z "${CI:-}" ] && [ "$(uname -s)" = Linux ] &&
+    { [ "$FRONTEND" = 1 ] || [ "$RELAY" = 1 ]; }; then
+  # Leave half the CPUs for the relay and the script tests. Even at six
+  # frontend workers on twelve CPUs, adding nextest timed out a relay test.
+  # The long UI screenshot pass can still run alongside Rust.
+  run_parallel linux_frontend_tests other_gates
+  # Nextest ignores libtest's thread budget by default. Respect the
+  # caller's allocation while the browser runs alongside the Rust tests.
+  if [ -n "${RUST_TEST_THREADS:-}" ] && [ -z "${NEXTEST_TEST_THREADS:-}" ]; then
+    export NEXTEST_TEST_THREADS="$RUST_TEST_THREADS"
+  fi
+  run_parallel frontend_after_tests rust_gates
+elif [ "$BRIEF" = 1 ]; then
   # One Cargo lane, inheriting CARGO_BUILD_JOBS and the caller's host build lock.
   run_parallel frontend_gates rust_gates other_gates
 else
