@@ -1159,12 +1159,20 @@ fn create_virtual_copy_blocking(
 /// `source_sidecar_path` starts with: its sidecar, or for an offline
 /// photograph the library's, without snapshots and EXIF of its own
 /// (`without_own_exif`). Written through the library, which keeps the copy
-/// (offline it is kept there only).
+/// (offline it is kept there only). An error when its edits are there and
+/// cannot be read: the copy would start without them.
 pub(crate) fn new_copy_state(source_sidecar_path: &Path) -> Result<Vec<u8>, String> {
-    let source_state = fs::read(source_sidecar_path).ok().or_else(|| {
+    let file = crate::session_bridge::check_sidecar(source_sidecar_path)
+        .and_then(|()| rawtonic_fs::read_optional(source_sidecar_path));
+    let in_library = || {
         crate::session_bridge::read_editor_sidecar(source_sidecar_path)
             .and_then(|state| serde_json::to_vec_pretty(&state).ok())
-    });
+    };
+    let source_state = match file {
+        Ok(Some(bytes)) => Some(bytes),
+        Ok(None) => in_library(),
+        Err(e) => Some(in_library().ok_or_else(|| crate::exif_processing::unreadable_edits(e))?),
+    };
     match source_state {
         Some(bytes) => without_own_exif(without_snapshots(bytes)?),
         None => serde_json::to_vec_pretty(&ImageMetadata::default()).map_err(|e| e.to_string()),

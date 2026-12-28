@@ -105,6 +105,7 @@ import { editUndoOrder, historyOrders, nextUndoOrder, setHistoryOrders } from '.
 import { withSourceFrameOf } from '../utils/sourceFrame';
 import { withFrameSize } from '../utils/frameSize';
 import { quickTilesFor } from '../utils/gridInView';
+import { editsShown, readSavedEdits, unreadableEdits } from '../utils/unreadableEdits';
 import { errorCode } from '../shared/ipc/errors';
 import {
   allPhotoWritesSettled,
@@ -206,7 +207,8 @@ function saveEditorRecipe(
   edited: Adjustments,
   epoch: number,
   updateThumbnail: boolean,
-  cameraCropKnown: boolean | undefined
+  cameraCropKnown: boolean | undefined,
+  unreadable: string | undefined
 ): Promise<Adjustments | undefined> {
   scheduledSave = null;
   // With the size of the photo it was edited on (utils/frameSize.ts).
@@ -221,8 +223,14 @@ function saveEditorRecipe(
   }
   return submitPhotoWrite(
     [path],
-    () =>
-      invoke<EditorSave | null>(Invokes.SaveMetadataAndUpdateThumbnail, {
+    () => {
+      // Shown without its saved edits: this recipe must not replace them. Not
+      // kept either: written later, it would.
+      if (unreadable) {
+        noteWriteError(`Failed to save changes: ${unreadable}`);
+        return Promise.resolve(adjustmentsToSave);
+      }
+      return invoke<EditorSave | null>(Invokes.SaveMetadataAndUpdateThumbnail, {
         path,
         adjustments: adjustmentsToSave,
         ...(cameraCropKnown === undefined ? {} : { cameraCropKnown }),
@@ -234,6 +242,7 @@ function saveEditorRecipe(
           if (saved?.cropMissing) noteCropMissing([path]);
           noteSidecarUnwritten(path, saved);
           if (epoch === libraryEpoch) unsavedRecipes.delete(path);
+          editsShown(path);
           recipeWritten([path], null);
           return undefined;
         },
@@ -248,7 +257,8 @@ function saveEditorRecipe(
           noteWriteError(`Failed to save changes: ${err}`);
           return adjustmentsToSave;
         }
-      ),
+      );
+    },
     { kind: 'recipe', failedOf: (unsaved) => (unsaved ? [path] : []) }
   );
 }
@@ -269,7 +279,10 @@ export const debouncedSave = Object.assign(
       image?.path === path && image.isRaw && image.cameraCrops !== undefined
         ? Boolean(image.cameraCrops?.length)
         : undefined;
-    return debouncedEditorSave(path, adjustmentsToSave, libraryEpoch, updateThumbnail, cameraCropKnown);
+    // Decided now: by the time this save runs, the photo may be open again
+    // with its edits. (An edit kept from before was made on them.)
+    const unreadable = unsavedRecipes.has(path) ? undefined : unreadableEdits(path);
+    return debouncedEditorSave(path, adjustmentsToSave, libraryEpoch, updateThumbnail, cameraCropKnown, unreadable);
   },
   {
     flush: () => debouncedEditorSave.flush(),
@@ -1072,7 +1085,7 @@ async function showWrittenRecipes(written: string[], shown?: RecipeShown) {
     isCurrentEditorImage(selectedImage.path)
   ) {
     const { path, isRaw, width, height } = selectedImage;
-    const meta = await invoke<ImageMetadata>(Invokes.LoadMetadata, { path });
+    const meta = await readSavedEdits(path);
     // As loading makes it (a never-edited one: its defaults, useImageLoader).
     const saved = meta.adjustments ?? null;
     // The open photo's camera data serve only when they were read (its saved
@@ -1094,7 +1107,11 @@ async function showWrittenRecipes(written: string[], shown?: RecipeShown) {
       const normalized = editorRecipe(saved, !!isRaw, width, height, camera, crops, defaults);
       rememberOpenedRecipe(path, { saved, camera, crops, defaults, width, height, shown: normalized });
       const { adjustments, pushHistory } = useEditorStore.getState();
-      if (!sameAdjustmentValue(normalized, adjustments)) {
+      if (editsShown(path)) {
+        debouncedSetHistory.cancel();
+        useEditorStore.getState().setEditor({ adjustments: normalized });
+        useEditorStore.getState().resetHistory(normalized);
+      } else if (!sameAdjustmentValue(normalized, adjustments)) {
         debouncedSetHistory.flush();
         if (shown?.direction === 'undo') {
           // The recipe before the step goes under the current entry, which
@@ -1844,12 +1861,13 @@ export function useEditorActions() {
           const updated = pathsToUpdate.filter((path) => !failed.includes(path));
           updated.forEach((path) => unsavedRecipes.delete(path));
           if (selectedImage && updated.includes(selectedImage.path) && isCurrentEditorImage(selectedImage.path)) {
-            const meta = await invoke<ImageMetadata>(Invokes.LoadMetadata, { path: selectedImage.path });
+            const meta = await readSavedEdits(selectedImage.path);
             if (isCurrentEditorImage(selectedImage.path) && meta.adjustments && !meta.adjustments.is_null) {
               const normalized = normalizeLoadedAdjustments(meta.adjustments, selectedImage.isRaw);
               debouncedSetHistory.flush();
               setEditor({ adjustments: normalized });
-              useEditorStore.getState().pushHistory(normalized, openOrder);
+              if (editsShown(selectedImage.path)) useEditorStore.getState().resetHistory(normalized);
+              else useEditorStore.getState().pushHistory(normalized, openOrder);
             }
           }
           if (
@@ -1879,9 +1897,9 @@ export function useEditorActions() {
 
   /** Applies some adjustments to `paths` (default: the selection, else the open
    * photo), saving each recipe after its pending save; resolves once saved.
-   * `openingNow`: the open photograph has only just been selected (its
-   * loader has not read its recipe yet), so it may be written too; it then
-   * reads its recipe after this write. `pasteFrom`: copied or synced from
+   * An open photograph still loading is written like the others: its loader
+   * reads its recipe again after this write (useImageLoader), so it never
+   * shows the one before. `pasteFrom`: copied or synced from
    * that photograph, so the layers join each photograph's own and their AI
    * detections wait for each photograph (`masks::paste_layers`);
    * `replaceLayers`: they replace them (Edit all selected). Resolves with
@@ -1891,7 +1909,6 @@ export function useEditorActions() {
       partial: Partial<Adjustments>,
       paths?: string[],
       {
-        openingNow = false,
         pasteFrom,
         replaceLayers = false,
         asChosen = false,
@@ -1901,7 +1918,6 @@ export function useEditorActions() {
         quiet = false
       }: {
         quiet?: boolean;
-        openingNow?: boolean;
         pasteFrom?: string | null;
         replaceLayers?: boolean;
         asChosen?: boolean;
@@ -1944,7 +1960,6 @@ export function useEditorActions() {
       const pathsToUpdate =
         paths || (multiSelectedPaths.length > 0 ? multiSelectedPaths : selectedImage ? [selectedImage.path] : []);
       if (pathsToUpdate.length === 0) return;
-      if (!openingNow && selectedImage && !selectedImage.isReady && pathsToUpdate.includes(selectedImage.path)) return;
 
       pathsToUpdate.forEach((p) => globalImageCache.delete(p));
 
@@ -1963,6 +1978,8 @@ export function useEditorActions() {
       const pastedOntoOpen = Boolean(open && (paste || presetWithAiMasks || style));
       /** The open photograph's writes before the paste (the batch waits for them). */
       let openSaved: Promise<unknown> | undefined;
+      /** The open photograph when it could not take the paste (told already). */
+      let openNotPasted: string[] = [];
       // The open photograph's History entry for this edit (its own step,
       // made at once) is its part of the batch's undo step.
       debouncedSetHistory.flush();
@@ -1984,6 +2001,9 @@ export function useEditorActions() {
         // detections as paste. Save the open photo through its editor only:
         // a parallel batch write could replace a newly completed detection.
         const merged = style && !styleHere ? null : pastedOpen(open, current, adjustmentsToApply, paste, styleHere);
+        // (Nor one shown without its saved edits: its save is refused.)
+        const refused = !unsavedRecipes.has(open.path) && unreadableEdits(open.path);
+        if (merged ? refused : !(style && !styleHere)) openNotPasted = [open.path];
         if (merged) {
           // (Taking a style back leaves the lens: it is the photo's own.)
           const unresolved = withPastedLensUnresolved(merged, current, adjustmentsToApply);
@@ -2039,12 +2059,13 @@ export function useEditorActions() {
         queueOpenSelections(open.path);
       }
       const others = pastedOntoOpen ? pathsToUpdate.filter((path) => path !== open!.path) : pathsToUpdate;
-      if (others.length === 0) return Promise.resolve([] as string[]);
+      if (others.length === 0) return Promise.resolve(openNotPasted);
       const openOrder = open && currentEditOrder() !== orderBefore ? currentEditOrder() : undefined;
       // The open photograph's own part, so the step can also take it back
-      // once another photograph is open.
+      // once another photograph is open. (Not one shown without its saved
+      // edits: its save is refused, and this would replace them.)
       const openChange =
-        open && openOrder !== undefined && pastedOntoOpen
+        open && openOrder !== undefined && pastedOntoOpen && !unreadableEdits(open.path)
           ? { path: open.path, before: openBefore, after: useEditorStore.getState().adjustments }
           : undefined;
       // A photograph opened meanwhile reads its recipe after this write.
@@ -2086,14 +2107,10 @@ export function useEditorActions() {
           const updated = others.filter((path) => !failed.includes(path));
           updated.forEach((path) => unsavedRecipes.delete(path));
           recipeWritten(updated, Object.keys(adjustmentsToApply));
-          if (
-            !pastedOntoOpen &&
-            selectedImage &&
-            updated.includes(selectedImage.path) &&
-            isCurrentEditorImage(selectedImage.path)
-          ) {
-            invoke<ImageMetadata>(Invokes.LoadMetadata, { path: selectedImage.path }).then((meta) => {
-              if (isCurrentEditorImage(selectedImage.path) && meta.adjustments) {
+          // (One that was still loading reads its whole recipe itself.)
+          if (open && !pastedOntoOpen && updated.includes(open.path) && isCurrentEditorImage(open.path)) {
+            invoke<ImageMetadata>(Invokes.LoadMetadata, { path: open.path }).then((meta) => {
+              if (isCurrentEditorImage(open.path) && meta.adjustments) {
                 setAdjustments((prev: Adjustments) => ({
                   ...prev,
                   lensMaker: meta.adjustments!.lensMaker,
@@ -2103,11 +2120,11 @@ export function useEditorActions() {
               }
             });
           }
-          return failed;
+          return [...openNotPasted, ...failed];
         })
         .catch((err) => {
           if (!quiet) notify.error(`Failed to paste adjustments: ${err}`);
-          return others;
+          return [...openNotPasted, ...others];
         });
     },
     [setAdjustments]
@@ -2162,13 +2179,15 @@ export function useEditorActions() {
   const handlePasteAdjustments = useCallback(
     (paths?: string[]) => {
       const { copiedAdjustments, copiedFrom } = useEditorStore.getState();
-      const { setProcess } = useProcessStore.getState();
-      if (!copiedAdjustments) return;
-      if (Object.keys(copiedAdjustments).length > 0) {
-        applyAdjustmentsToPaths(copiedAdjustments, paths, { pasteFrom: copiedFrom, asChosen: true });
-        noteTool('copySettings');
-      }
-      setProcess({ isPasted: true });
+      if (!copiedAdjustments || Object.keys(copiedAdjustments).length === 0) return;
+      // Said to be pasted once every photograph is written (those that are
+      // not are named by the write).
+      void applyAdjustmentsToPaths(copiedAdjustments, paths, { pasteFrom: copiedFrom, asChosen: true })?.then(
+        (failed) => {
+          if (failed.length === 0) useProcessStore.getState().setProcess({ isPasted: true });
+        }
+      );
+      noteTool('copySettings');
     },
     [applyAdjustmentsToPaths]
   );

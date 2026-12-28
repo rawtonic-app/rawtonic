@@ -28,6 +28,7 @@ import {
 } from '../utils/duplicates';
 import { sourceOf } from '../entities/photo/photoRef';
 import { CONTENT_INDEX_DONE, CONTENT_INDEX_PROGRESS, type ContentIndexProgress } from '../utils/contentSearch';
+import { UNREADABLE_EDITS_MARKER } from '../utils/unreadableEdits';
 
 const fileName = (path: string) => {
   const file = sourceOf(path);
@@ -373,7 +374,9 @@ function showUnsavedWrites(fresh: boolean) {
   const unsaved = [...unsavedWrites.keys()];
   const reasons = [...new Set([...unsavedWrites.values()].flatMap((kinds) => [...kinds.values()]).filter(Boolean))];
   const replaced = unsaved.filter((path) =>
-    [...unsavedWrites.get(path)!.values()].some((reason) => reason.includes(FILE_REPLACED_MARKER))
+    [...unsavedWrites.get(path)!.values()].some(
+      (reason) => reason.includes(FILE_REPLACED_MARKER) || reason.includes(UNREADABLE_EDITS_MARKER)
+    )
   );
   const full = reasons.map(libraryFullNotice).find((notice) => notice !== undefined);
   const reload = reloadPhoto;

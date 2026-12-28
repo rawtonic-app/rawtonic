@@ -640,8 +640,23 @@ pub(crate) fn merge_sidecar_extensions(disk: &Value, state: &mut Value) -> bool 
     changed
 }
 
+/// An error, naming the file, when the sidecar at `path` is there but cannot
+/// be read or is damaged.
+pub(crate) fn check_sidecar(path: &Path) -> io::Result<()> {
+    let named = |e: &dyn std::fmt::Display| io::Error::other(format!("{}: {e}", path.display()));
+    match rawtonic_fs::read_optional(path) {
+        Ok(Some(bytes)) => serde_json::from_slice::<serde::de::IgnoredAny>(&bytes)
+            .map(|_| ())
+            .map_err(|e| named(&e)),
+        Ok(None) => Ok(()),
+        Err(e) => Err(named(&e)),
+    }
+}
+
 /// Writes an editor sidecar: through the library that holds the photograph
-/// (committed first), then the sidecar beside it. An error after the
+/// (committed first), then the sidecar beside it. A sidecar that is there
+/// but cannot be read is never replaced, unless the library holds the edits
+/// it is derived from. An error after the
 /// library committed a photograph's own recipe is a
 /// [`DerivedSidecarUnwritten`].
 pub fn write_editor_sidecar(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> io::Result<()> {
@@ -655,6 +670,15 @@ pub fn write_editor_sidecar(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> 
         && let Some(message) = file_replaced_since_open(&source)
     {
         return Err(io::Error::other(message));
+    }
+    // (One evicted to the cloud is not downloaded for this.)
+    if !crate::file_management::is_cloud_placeholder(path)
+        && let Err(e) = check_sidecar(path)
+        && read_editor_sidecar_now(path).is_none()
+    {
+        return Err(io::Error::other(crate::exif_processing::unreadable_edits(
+            e,
+        )));
     }
     if let Some((source, copy)) = copy_for_sidecar(path)
         && let Some(dir) = library_for(&source)
