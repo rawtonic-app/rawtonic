@@ -2428,9 +2428,6 @@
       "speed": "Geschwindigkeit",
       "title": "Maussteuerung",
       "zoom": "Zoom-Geschwindigkeitsfaktor",
-      "zoomClick": "Foto auf 100% zoomen",
-      "zoomClickDesc": "Foto im Editor bei Mausklick auf 100% zoomen",
-      "zoomClickInfo": "Klicke auf das Foto, um sofort auf 100 % (1:1 Pixel) zu zoomen und Schärfe und Rauschen zu beurteilen. Wenn ausgeschaltet, zoomt jeder Klick eine Stufe näher heran.",
       "zoomDesc": "Passe an, wie schnell das Foto beim Scrollen oder Zusammenziehen zoomt."
     },
     "data": {

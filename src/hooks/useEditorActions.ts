@@ -91,7 +91,7 @@ import { globalImageCache } from '../utils/ImageLRUCache';
 import { registerLibrarySwitchReset, registerQuitCheck, registerQuitFlush } from '../utils/quit';
 import { draftFor, flushSliderDraft, renderDraft, updateDraft } from '../utils/sliderDraft';
 import { saveFailure } from './useLibraryActions';
-import { clampViewerZoom, MAX_ZOOM_LEVEL, zoomFrame } from '../utils/viewerDisplay';
+import { clampViewerZoom, zoomFrame, zoomTransformScale } from '../utils/viewerDisplay';
 import { noteTool } from '../components/contribute/usageStats';
 import {
   recipeBatchAction,
@@ -2260,20 +2260,17 @@ export function useEditorActions() {
 
     // What the viewer fits (the crop, or in the crop tool the whole frame in
     // its box) and its size at fit; a zoom level counts its pixels.
-    const { image, fitted } = zoomFrame(
+    const frame = zoomFrame(
       originalSize,
       adjustments,
       baseRenderSize,
       useUIStore.getState().activePanel === Panel.Crop
     );
 
-    // No lower bound here but fit (below): a large photograph in a small
-    // view (a multi view cell) fits at well under 10 %, and a floor there
-    // zoomed it in past its cell.
-    const targetZoomPercent = Math.min(MAX_ZOOM_LEVEL, fitToWindow ? 0 : zoomValue / dpr);
-    // The transform's scale: 1 is fit.
-    const transformZoom =
-      fitToWindow || !(image.width > 0 && fitted.width > 0) ? 1.0 : (targetZoomPercent * image.width) / fitted.width;
+    // The transform's scale: 1 is fit. No lower bound here but fit (below): a
+    // large photograph in a small view (a multi view cell) fits at well under
+    // 10 %, and a floor there zoomed it in past its cell.
+    const transformZoom = fitToWindow ? 1.0 : zoomTransformScale(zoomValue, dpr, frame);
     // Never below fit (zoom 1, with the proof margin when it is on) but
     // for a zoom menu level below it.
     const { zoomRequests } = useEditorStore.getState();

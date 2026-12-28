@@ -29,20 +29,21 @@ export function clampCenter(area: [number, number], shown: [number, number], zoo
   return { scale: zoom.scale, center: [axis(0), axis(1)] };
 }
 
-/** Fit ↔ 100 % at `point` (device px in the window): zooming in keeps the
- * photograph point under the pointer where it was (Lightroom's click). */
+/** Fit ↔ `scale` (1 = 100 %, device px per photograph px) at `point` (device
+ * px in the window): zooming in keeps the photograph point under the pointer
+ * where it was (Lightroom's click). */
 export function toggleAt(
   area: [number, number],
   shown: [number, number],
   zoom: Zoom | null,
-  point: [number, number]
+  point: [number, number],
+  scale = 1
 ): Zoom | null {
   if (zoom) return null;
   const fit = fitRect(area, shown);
   if (fit[2] <= 0 || fit[3] <= 0) return null;
   const u = Math.min(1, Math.max(0, (point[0] - fit[0]) / fit[2]));
   const v = Math.min(1, Math.max(0, (point[1] - fit[1]) / fit[3]));
-  const scale = 1;
   const center: [number, number] = [
     u - (point[0] - area[0] / 2) / (shown[0] * scale),
     v - (point[1] - area[1] / 2) / (shown[1] * scale)
