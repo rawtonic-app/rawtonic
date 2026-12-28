@@ -74,7 +74,12 @@ import {
   type CameraLens
 } from '../utils/neverEdited';
 import { cameraCropFor, withCameraCrop, type CameraCrops } from '../utils/cameraCrop';
-import { isUneditedTransition, markOpenedAspectRefinement, shownNotEdited } from '../utils/shownNotEdited';
+import {
+  markLoadedRecipe,
+  isUneditedTransition,
+  markOpenedAspectRefinement,
+  shownNotEdited
+} from '../utils/shownNotEdited';
 import {
   DEVELOP_DEFAULTS_KEY,
   DEVELOP_DEFAULTS_SETTINGS_KEY,
@@ -486,6 +491,22 @@ type OpenedRecipe = {
 let openedRecipe: ({ path: string } & OpenedRecipe) | null = null;
 export function rememberOpenedRecipe(path: string, opened: OpenedRecipe) {
   openedRecipe = { path, ...opened };
+}
+
+export interface EditAllStep {
+  order?: number;
+  primary?: RecipeSnapshot;
+}
+
+/** Keep the actual saved shape, including absence, when a batch starts
+ * from the recipe shown on opening the photo. */
+export function beforeBatch(path: string, shown: Adjustments) {
+  if (openedRecipe?.path !== path || openedRecipe.shown !== shown) {
+    const image = useEditorStore.getState().selectedImage;
+    return image?.path === path ? withFrameSize(shown, image.width, image.height) : shown;
+  }
+  const saved = openedRecipe.saved as Adjustments & { is_null?: boolean };
+  return saved && !saved.is_null ? saved : null;
 }
 
 /** A proxy's default aspect can differ slightly from the full source's. */
@@ -1107,6 +1128,7 @@ async function showWrittenRecipes(written: string[], shown?: RecipeShown) {
       const normalized = editorRecipe(saved, !!isRaw, width, height, camera, crops, defaults);
       rememberOpenedRecipe(path, { saved, camera, crops, defaults, width, height, shown: normalized });
       const { adjustments, pushHistory } = useEditorStore.getState();
+      markLoadedRecipe(normalized);
       if (editsShown(path)) {
         debouncedSetHistory.cancel();
         useEditorStore.getState().setEditor({ adjustments: normalized });
@@ -1306,13 +1328,17 @@ function commitDraft(path: string, adjustments: Adjustments) {
  * resolve later and the batch's undo step holds the recipe as pasted, so a
  * late replacement would disagree with both. Its spots keep the editor's
  * carry (no warp), as before. */
-let spotRefinement = true;
-function withoutSpotRefinement(run: () => void) {
-  spotRefinement = false;
+// A batch updates its open participant synchronously. Edit All must not
+// spread that update a second time onto a different set of photographs.
+let applyingBatch = false;
+export const applyingRecipeBatch = () => applyingBatch;
+function showBatchEdit(run: () => void) {
+  const previous = applyingBatch;
+  applyingBatch = true;
   try {
     run();
   } finally {
-    spotRefinement = true;
+    applyingBatch = previous;
   }
 }
 
@@ -1326,7 +1352,7 @@ function refineCarriedSpots(
   height: number | undefined
 ) {
   if (
-    !spotRefinement ||
+    applyingBatch ||
     !width ||
     !height ||
     carried === previous ||
@@ -1810,7 +1836,7 @@ export function useEditorActions() {
             // One undoable step, as in Capture One and Lightroom.
             debouncedSetHistory.flush();
             pushHistory(resetData, openOrder);
-            setEditor({ adjustments: resetData });
+            showBatchEdit(() => setEditor({ adjustments: resetData }));
             if (selectedImage.isRaw) void withResetLensDefault(selectedImage.path, resetData);
           }
         })
@@ -1865,7 +1891,7 @@ export function useEditorActions() {
             if (isCurrentEditorImage(selectedImage.path) && meta.adjustments && !meta.adjustments.is_null) {
               const normalized = normalizeLoadedAdjustments(meta.adjustments, selectedImage.isRaw);
               debouncedSetHistory.flush();
-              setEditor({ adjustments: normalized });
+              showBatchEdit(() => setEditor({ adjustments: normalized }));
               if (editsShown(selectedImage.path)) useEditorStore.getState().resetHistory(normalized);
               else useEditorStore.getState().pushHistory(normalized, openOrder);
             }
@@ -1915,6 +1941,7 @@ export function useEditorActions() {
         style = null,
         label,
         undoStep = true,
+        editAll,
         quiet = false
       }: {
         quiet?: boolean;
@@ -1924,8 +1951,8 @@ export function useEditorActions() {
         style?: StyleOp | null;
         /** Its undo step's name (default: by `style` and `pasteFrom`). */
         label?: BatchLabel;
-        /** One undo step for the photographs written (Edit all selected:
-         * no, an undo of the primary's edit reaches them as an edit). */
+        /** The primary's own entry when spreading an Edit All step. */
+        editAll?: EditAllStep;
         undoStep?: boolean;
       } = {}
     ) => {
@@ -2029,7 +2056,7 @@ export function useEditorActions() {
               )
             : unresolved;
           debouncedSetHistory.flush();
-          withoutSpotRefinement(() => setAdjustments(() => next));
+          showBatchEdit(() => setAdjustments(() => next));
           // Its own step also during a drag (not one of its moves).
           flushSliderDraft();
           debouncedSetHistory.flush();
@@ -2047,7 +2074,7 @@ export function useEditorActions() {
         // Onto the recipe with its look's reading moved where that renders
         // alike, as the backend writes the others; a preset's LUT choice
         // brings its own reading.
-        withoutSpotRefinement(() => setAdjustments((prev) => ({ ...prev, ...values })));
+        showBatchEdit(() => setAdjustments((prev) => ({ ...prev, ...values })));
         // Its History entry now, so it is the open photograph's part of the
         // batch's undo step (not a later step of its own).
         debouncedSetHistory.flush();
@@ -2060,14 +2087,15 @@ export function useEditorActions() {
       }
       const others = pastedOntoOpen ? pathsToUpdate.filter((path) => path !== open!.path) : pathsToUpdate;
       if (others.length === 0) return Promise.resolve(openNotPasted);
-      const openOrder = open && currentEditOrder() !== orderBefore ? currentEditOrder() : undefined;
+      const openOrder = editAll?.order ?? (open && currentEditOrder() !== orderBefore ? currentEditOrder() : undefined);
       // The open photograph's own part, so the step can also take it back
       // once another photograph is open. (Not one shown without its saved
       // edits: its save is refused, and this would replace them.)
       const openChange =
-        open && openOrder !== undefined && pastedOntoOpen && !unreadableEdits(open.path)
+        editAll?.primary ??
+        (open && openOrder !== undefined && pastedOntoOpen && !unreadableEdits(open.path)
           ? { path: open.path, before: openBefore, after: useEditorStore.getState().adjustments }
-          : undefined;
+          : undefined);
       // A photograph opened meanwhile reads its recipe after this write.
       const writeBatch = (step?: number) =>
         recipeWrite(
@@ -2092,14 +2120,11 @@ export function useEditorActions() {
         );
       const written = undoStep
         ? recipeBatchAction(
-            label ?? (style ? 'style' : pasteFrom ? 'paste' : 'apply'),
-            (step) =>
-              writeBatch(step).then((batch) => ({
-                ...batch,
-                changes: openChange ? [...batch.changes, openChange] : batch.changes
-              })),
+            label ?? (editAll ? 'sync' : style ? 'style' : pasteFrom ? 'paste' : 'apply'),
+            writeBatch,
             openChange ? [...others, openChange.path] : others,
-            openOrder
+            openOrder,
+            openChange
           )
         : writeBatch().then(({ failed }) => failed);
       return written
