@@ -75,7 +75,7 @@ import {
 import { useContextMenu } from '../../context/ContextMenuContext';
 import { viewerBackgroundMenu } from './editor/viewerBackgroundMenu';
 import { createCropSelection } from './editor/cropSelection';
-import { watchDevicePixelRatio } from '../../hooks/useDevicePixelRatio';
+import { useDevicePixelRatio, watchDevicePixelRatio } from '../../hooks/useDevicePixelRatio';
 
 /** A CSS colour token as normalised RGBA: `#rrggbb` (the shade tokens) or `rgb(r, g, b)`. */
 const parseRgb = (rgbStr: string): [number, number, number, number] => {
@@ -522,6 +522,19 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
   );
   const imageRenderSize = useImageRenderSize(imageContainerRef, croppedDimensions, proofMargin);
   const imageRenderSizeRef = useRef(imageRenderSize);
+  const zoomDpr = useDevicePixelRatio();
+  const zoomFitScale = useMemo(() => {
+    const { image, fitted } = zoomFrame(originalSize, adjustments, imageRenderSize, isCropping);
+    return image.width > 0 ? fitted.width / image.width : 0;
+  }, [originalSize, adjustments, imageRenderSize, isCropping]);
+  const zoomVisible = Boolean(selectedImage && zoomFitScale > 0);
+  useLayoutEffect(() => {
+    setEditor({
+      viewerZoom: zoomVisible ? { scale: transformState.scale, fitScale: zoomFitScale, dpr: zoomDpr } : null
+    });
+  }, [setEditor, zoomVisible, transformState.scale, zoomFitScale, zoomDpr]);
+  useLayoutEffect(() => () => setEditor({ viewerZoom: null }), [setEditor]);
+
   // The rectangle the viewer shows the photograph in, in the viewer's CSS px:
   // the fitted crop, or in the crop tool the whole turned frame in its own box
   // (`zoomFrame`, centred). Empty before a photograph is laid out.
@@ -621,22 +634,19 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
       return { minScale, maxScale: 20, pixelatedScale: 20 };
     }
 
-    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     // The transform's scale at 100 %, for what the viewer fits: the crop, or
     // in the crop tool the whole frame in its box (as handleZoomChange).
-    const { image, fitted } = zoomFrame(originalSize, adjustments, imageRenderSize, isCropping);
-    const scaleFor100Percent =
-      image.width > 0 && fitted.width > 0 ? image.width / fitted.width : 1 / imageRenderSize.scale;
+    const scaleFor100Percent = 1 / (zoomFitScale || imageRenderSize.scale);
 
     // Up to the zoom menu's 1600 %; from 200 % (two device px per
     // photograph px) the pixels are drawn sharp (nearest), but never at fit
     // (`drawsSharpPixels`).
     return {
       minScale,
-      maxScale: Math.max(20, (MAX_ZOOM_LEVEL / dpr) * scaleFor100Percent),
-      pixelatedScale: (SHARP_PIXELS_FROM_ZOOM / dpr) * scaleFor100Percent
+      maxScale: Math.max(20, (MAX_ZOOM_LEVEL / zoomDpr) * scaleFor100Percent),
+      pixelatedScale: (SHARP_PIXELS_FROM_ZOOM / zoomDpr) * scaleFor100Percent
     };
-  }, [selectedImage, imageRenderSize, originalSize, targetZoom, adjustments, isCropping]);
+  }, [selectedImage, imageRenderSize.scale, originalSize, targetZoom, zoomDpr, zoomFitScale]);
 
   const minScaleRef = useRef(transformConfig.minScale);
   const maxScaleRef = useRef(transformConfig.maxScale);

@@ -9,6 +9,7 @@ import { useSettingsStore } from '../../store/useSettingsStore';
 import { shortcutHint } from '../../utils/keyboardUtils';
 import { captureInfoParts } from '../../utils/captureInfo';
 import { ZOOM_LEVELS, zoomLevelLabel } from '../../utils/viewerDisplay';
+import { isOneToOne } from '../../utils/pixelSnap';
 import { rememberZoomLevel } from '../../utils/zoomLevel';
 import { readoutColor, readoutValues, usePointerSampleStore } from '../../utils/pointerSample';
 
@@ -49,6 +50,41 @@ export function chooseZoomLevel(onZoom: ZoomHandler, level: number): void {
   onZoom(level, false, true);
 }
 
+/** Fit and actual pixels use the live transform in Develop and the loupe. */
+export function ZoomButtons({ onZoom, loupe = false }: { onZoom: ZoomHandler; loupe?: boolean }) {
+  const { t } = useTranslation();
+  const fit = useEditorStore((s) => atFit(s.viewerZoom));
+  const actual = useEditorStore((s) => {
+    const zoom = s.viewerZoom;
+    return zoom !== null && isOneToOne(zoom.scale, zoom.fitScale, zoom.dpr);
+  });
+  const className = loupe ? undefined : 'studio-viewer-fit';
+  return (
+    <>
+      <button
+        className={className}
+        title={t('studio.workspace.withShortcut', { label: t('studio.workspace.viewer.fitTitle'), shortcut: ',' })}
+        aria-pressed={fit}
+        onClick={() => onZoom(1, true)}
+      >
+        {t('studio.workspace.viewer.fit')}
+      </button>
+      <button
+        className={className}
+        title={t('studio.workspace.withShortcut', { label: t('studio.workspace.viewer.actualPixels'), shortcut: '.' })}
+        aria-pressed={actual}
+        onClick={() => chooseZoomLevel(onZoom, 1)}
+      >
+        100%
+      </button>
+    </>
+  );
+}
+
+function atFit(zoom: ReturnType<typeof useEditorStore.getState>['viewerZoom']): boolean {
+  return zoom !== null && Math.abs(zoom.scale - 1) < 0.001;
+}
+
 /**
  * The viewer bar's zoom menu: Fit and every level (ZOOM_LEVELS), below fit
  * too. It hands the focus back after a choice, so Z, Space and the other
@@ -56,6 +92,11 @@ export function chooseZoomLevel(onZoom: ZoomHandler, level: number): void {
  */
 export function ZoomSelect({ onZoom }: { onZoom: ZoomHandler }) {
   const { t } = useTranslation();
+  const label = useEditorStore((s) => {
+    const zoom = s.viewerZoom;
+    if (!zoom) return t('studio.workspace.viewer.zoom');
+    return atFit(zoom) ? t('studio.workspace.viewer.fit') : zoomLevelLabel(zoom.scale * zoom.fitScale * zoom.dpr);
+  });
   return (
     <select
       className="studio-zoom-select"
@@ -69,8 +110,10 @@ export function ZoomSelect({ onZoom }: { onZoom: ZoomHandler }) {
         else if (value) chooseZoomLevel(onZoom, Number(value));
       }}
     >
+      {/* Keep a separate value for the readout: the current level remains
+          selectable and still hands focus back to the viewer. */}
       <option value="" disabled>
-        {t('studio.workspace.viewer.zoom')}
+        {label}
       </option>
       <option value="fit">{t('studio.workspace.viewer.fit')}</option>
       {ZOOM_LEVELS.map((level) => (
@@ -132,10 +175,9 @@ export function PointerReadout() {
 }
 
 /**
- * The viewer bar's ⋯ (always shown since VISCALM1): Camera preview, Proof
- * margin, Fit, 100 % and the zoom levels (`zoomOnly`, the loupe's bar: without
- * the first two). The bar itself leaves out the zoom
- * list and the two toggles while they are off, and Fit and 100 % once it runs
+ * The viewer bar's ⋯: Camera preview, Proof margin, Fit, 100 % and the
+ * zoom levels. The loupe's menu only offers zoom levels. Develop's bar leaves
+ * out both toggles while off, and Fit and 100 % once it runs
  * short (useFitOneRow's level 4, UX4-07), so none of them becomes unreachable.
  */
 export function ViewerOverflowMenu({ onZoom, zoomOnly = false }: { onZoom: ZoomHandler; zoomOnly?: boolean }) {

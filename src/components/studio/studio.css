@@ -2045,13 +2045,11 @@
   .studio-layer-select {
   max-width: 110px;
 }
-/* VISCALM1: the rarely used viewer controls live in the bar's ⋯ menu at
-   every width: the zoom list, Camera preview and Proof margin. A toggle that
+/* VISCALM1: Camera preview and Proof margin live in the bar's ⋯ menu. A toggle that
    is on stays in the bar, so its state is visible and one click turns it off. */
 .studio-viewer-toolbar .studio-viewer-overflow {
   display: inline-flex;
 }
-.studio-viewer-toolbar .studio-zoom-select,
 .studio-viewer-toolbar :is(.studio-camera-preview-toggle, .studio-proof-margin-toggle):not([aria-pressed='true']),
 .studio-viewer-toolbar:is([data-collapse='3'], [data-collapse='4'], [data-collapse='5'])
   :is(.studio-camera-preview-toggle, .studio-proof-margin-toggle),
@@ -2084,9 +2082,11 @@
   font-size: 10px;
   max-width: 70px;
 }
-/* Shown only in a wide viewer: room for the longer translations of "Zoom". */
 .studio-viewer-toolbar .studio-zoom-select {
-  max-width: 90px;
+  flex: 0 0 76px;
+  width: 76px;
+  max-width: 76px;
+  font-variant-numeric: tabular-nums;
 }
 .studio-toolbar-divider {
   height: 16px;
