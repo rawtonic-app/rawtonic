@@ -8,7 +8,20 @@ import { useEditorStore } from '../store/useEditorStore';
 import { useMultiViewStore } from '../store/useMultiViewStore';
 import { isRawPhoto } from '../store/useLibraryStore';
 import { useSettingsStore } from '../store/useSettingsStore';
-import { onRecipeWritten, registerRecipeFlush, useEditorActions } from './useEditorActions';
+import { useCatalogUndoStore } from '../utils/appUndo';
+import { unreadableEdits } from '../utils/unreadableEdits';
+import { withFrameSize } from '../utils/frameSize';
+import { editUndoOrder } from '../utils/undoOrder';
+import { isUneditedTransition } from '../utils/shownNotEdited';
+import {
+  type EditAllStep,
+  applyingRecipeBatch,
+  beforeBatch,
+  debouncedSetHistory,
+  onRecipeWritten,
+  registerRecipeFlush,
+  useEditorActions
+} from './useEditorActions';
 import { changedCopyableKeys } from '../utils/multiView';
 import { samePhotograph, withoutDetections } from '../utils/settingsClipboard';
 import { frameDrawnMasks } from '../utils/maskGeometry';
@@ -75,6 +88,7 @@ const writing = new Set<Promise<unknown>>();
 const gathered = new Set<() => void>();
 
 interface FailedWrite {
+  order?: number;
   from: string;
   /** Per photograph not saved: the settings still not written to it. */
   unsaved: Map<string, Partial<Adjustments>>;
@@ -101,6 +115,13 @@ function forget(id: number) {
   failedWrites.delete(id);
   notify.dismiss(noticeId(id));
 }
+
+// Undo also cancels retries for targets this step never wrote.
+useCatalogUndoStore.subscribe((state, previous) => {
+  const undone = state.future.at(-1);
+  if (!undone || undone === previous.future.at(-1)) return;
+  for (const [id, failed] of failedWrites) if (failed.order === undone.order) forget(id);
+});
 
 /** Sends a failed write again, to the photographs not saved, with the
  * settings each still lacks. */
@@ -165,19 +186,25 @@ onRecipeWritten((path, keys) => {
 
 /** Writes `changes` from `from` to `others`; what fails is shown and kept
  * as not saved (`failedWrites`). */
-function writeToOthers(apply: ApplyToOthers, changes: Partial<Adjustments>, others: string[], from: string) {
+function writeToOthers(
+  apply: ApplyToOthers,
+  changes: Partial<Adjustments>,
+  others: string[],
+  from: string,
+  editAll?: EditAllStep
+) {
   const done = apply(changes, others, {
     pasteFrom: from,
     replaceLayers: true,
     quiet: true,
-    undoStep: false
+    editAll
   });
   if (!done) return null;
   const settled = done.then((notWritten) => {
     const paths = others.filter((path) => notWritten.includes(path));
     if (paths.length === 0) return;
     const id = ++failures;
-    const failed = { from, unsaved: new Map(paths.map((path) => [path, changes])), apply };
+    const failed = { order: editAll?.order, from, unsaved: new Map(paths.map((path) => [path, changes])), apply };
     failedWrites.set(id, failed);
     noticeFailed(id, failed);
   });
@@ -210,7 +237,7 @@ registerLibrarySwitchReset(() => {
  * (primary) photograph is applied to the other `selection` photographs as
  * pasting adjustments does: the same values of the copyable keys it changed,
  * drawn masks framed for each photograph. The primary keeps its own undo
- * history; the others are saved like a paste.
+ * history entry, linked to the snapshots returned by the batch write.
  */
 export function useEditAllSelected(enabled: boolean, selection: string[]) {
   const { applyAdjustmentsToPaths } = useEditorActions();
@@ -233,7 +260,8 @@ export function useEditAllSelected(enabled: boolean, selection: string[]) {
     // A library switch is past its barrier: edits made now belong to the
     // library being left and are not written into the next one.
     let switching = false;
-    let source: { path: string; adjustments: Adjustments; width?: number; height?: number } | null = null;
+    let primaryBefore: Adjustments | null = null;
+    let source: { path: string; adjustments: Adjustments; width: number; height: number } | null = null;
     // Live: while the primary is edited the other cells follow, developed
     // natively between the primary's frames (multi_view.rs live_step).
     let sent = 'null';
@@ -294,7 +322,7 @@ export function useEditAllSelected(enabled: boolean, selection: string[]) {
       if (wait <= 0) sendLiveNow();
       else liveTimer = setTimeout(sendLiveNow, wait);
     };
-    const flush = debounce(() => {
+    const write = (order?: number) => {
       if (switching) {
         console.warn('Dropped Edit all selected changes made while the library was switched.');
         pending = {};
@@ -303,6 +331,8 @@ export function useEditAllSelected(enabled: boolean, selection: string[]) {
       }
       const changes = pending;
       const from = source;
+      const before = primaryBefore;
+      primaryBefore = null;
       const others = [...targets].filter((path) => path !== from?.path);
       pending = {};
       targets = new Set();
@@ -350,7 +380,13 @@ export function useEditAllSelected(enabled: boolean, selection: string[]) {
           from.adjustments
         ),
         others,
-        from.path
+        from.path,
+        {
+          order,
+          primary: unreadableEdits(from.path)
+            ? undefined
+            : { path: from.path, before, after: withFrameSize(from.adjustments, from.width, from.height) }
+        }
       );
       if (!done) {
         // Nothing was written: the cells show their recipes again.
@@ -366,8 +402,18 @@ export function useEditAllSelected(enabled: boolean, selection: string[]) {
         useMultiViewStore.getState().recipesSaved();
         sendLive();
       });
+    };
+    // A pause during a held drag is not a history boundary. Keep showing
+    // the live patch until the editor commits its single step.
+    const flush = debounce(() => {
+      if (!useEditorStore.getState().historyPending) write();
     }, EDIT_ALL_SETTLE_MS);
-    const writeGathered = () => flush.flush();
+    const writeGathered = () => {
+      if (!targets.size) return;
+      debouncedSetHistory.flush();
+      flush.cancel();
+      write();
+    };
     gathered.add(writeGathered);
     // Past the barrier: written or discarded; nothing gathered from now
     // until the switch ends is written into the next library.
@@ -384,8 +430,22 @@ export function useEditAllSelected(enabled: boolean, selection: string[]) {
       if (switching) return;
       // Another primary: what the last one gathered is written now, before
       // the new one's loader reads its recipe (it may be one of the others).
-      if (state.selectedImage?.path !== previous.selectedImage?.path) flush.flush();
-      if (state.adjustments === previous.adjustments) return;
+      if (state.selectedImage?.path !== previous.selectedImage?.path) writeGathered();
+      if (
+        targets.size &&
+        source &&
+        state.history !== previous.history &&
+        state.history[state.historyIndex] === state.adjustments &&
+        previous.historyPending
+      ) {
+        source.adjustments = state.adjustments;
+        flush.cancel();
+        write(editUndoOrder(state.history, state.historyIndex) || undefined);
+      }
+      if (state.adjustments === previous.adjustments || applyingRecipeBatch()) return;
+      // Undo and redo already travel the batch, even if the selection changed.
+      if (state.historyIndex !== previous.historyIndex || isUneditedTransition(previous.adjustments, state.adjustments))
+        return;
       const image = state.selectedImage;
       // Only edits: not a photograph being opened or its recipe arriving,
       // nor the loader adapting the recipe as it updates the photograph
@@ -435,7 +495,8 @@ export function useEditAllSelected(enabled: boolean, selection: string[]) {
         }
       }
       if (Object.keys(changed).length === 0) return;
-      if (source && source.path !== image.path) flush.flush();
+      if (source && source.path !== image.path) writeGathered();
+      if (!targets.size) primaryBefore = beforeBatch(image.path, previous.adjustments);
       source = { path: image.path, adjustments: state.adjustments, width: image.width, height: image.height };
       pending = { ...pending, ...changed };
       selectionRef.current.forEach((path) => {
@@ -448,10 +509,11 @@ export function useEditAllSelected(enabled: boolean, selection: string[]) {
       sendLive();
     });
     return () => {
-      unsubscribe();
       // Switching it off keeps what was already done (for the photographs
       // selected when it was done; what fails is kept for the next flush).
-      flush.flush();
+      writeGathered();
+      unsubscribe();
+      flush.cancel();
       gathered.delete(writeGathered);
       unregisterReset();
       if (liveTimer !== null) clearTimeout(liveTimer);
