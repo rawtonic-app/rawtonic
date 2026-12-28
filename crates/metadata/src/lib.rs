@@ -29,12 +29,14 @@ pub const CRS: &str = "http://ns.adobe.com/camera-raw-settings/1.0/";
 pub const LIGHTROOM_HDR_KEY: &str = "lightroomHdr";
 
 /// The ISO above 65,535 a file's EXIF states. PhotographicSensitivity has 16
-/// bits (65,535 meaning "or more"), so such a value is in ISOSpeed or
-/// RecommendedExposureIndex, whichever `sensitivity_type` names first. `None`
-/// when PhotographicSensitivity says a lower value or no field says more.
+/// bits (65,535 meaning "or more"), so such a value is in ISOSpeed,
+/// RecommendedExposureIndex or StandardOutputSensitivity, the one
+/// `sensitivity_type` names first. `None` when PhotographicSensitivity says a
+/// lower value or no field says more.
 pub fn iso_above_65535(
     sensitivity: Option<u32>,
     sensitivity_type: Option<u32>,
+    standard_output_sensitivity: Option<u32>,
     recommended_exposure_index: Option<u32>,
     iso_speed: Option<u32>,
 ) -> Option<u32> {
@@ -42,11 +44,16 @@ pub fn iso_above_65535(
     if sensitivity.is_some_and(|v| v > 0 && v < LIMIT) {
         return None;
     }
-    // Type 2: PhotographicSensitivity records the recommended exposure index.
-    let longer = if sensitivity_type == Some(2) {
-        [recommended_exposure_index, iso_speed]
-    } else {
-        [iso_speed, recommended_exposure_index]
+    let (standard, index, speed) = (
+        standard_output_sensitivity,
+        recommended_exposure_index,
+        iso_speed,
+    );
+    let longer = match sensitivity_type {
+        // The types whose first field is the standard output sensitivity.
+        Some(1 | 4 | 5 | 7) => [standard, index, speed],
+        Some(2) => [index, speed, standard],
+        _ => [speed, index, standard],
     };
     longer
         .into_iter()

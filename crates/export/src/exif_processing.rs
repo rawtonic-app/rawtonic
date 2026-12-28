@@ -1063,6 +1063,7 @@ fn extract_metadata_from_exif(
     if let Some(iso) = rawtonic_metadata::iso_above_65535(
         exif.iso_speed_ratings.map(u32::from),
         exif.sensitivity_type.map(u32::from),
+        None,
         exif.recommended_exposure_index,
         exif.iso_speed,
     ) {
@@ -1976,6 +1977,8 @@ struct SourceSensitivity {
     sensitivity: Option<u32>,
     /// SensitivityType.
     kind: Option<u32>,
+    /// StandardOutputSensitivity, which the RAW decoder does not read.
+    standard: Option<u32>,
     /// RecommendedExposureIndex.
     index: Option<u32>,
     /// ISOSpeed.
@@ -1991,20 +1994,28 @@ impl SourceSensitivity {
         Self {
             sensitivity: get(exif::Tag::PhotographicSensitivity),
             kind: get(exif::Tag::SensitivityType),
+            standard: get(exif::Tag::StandardOutputSensitivity),
             index: get(exif::Tag::RecommendedExposureIndex),
             speed: get(exif::Tag::ISOSpeed),
         }
     }
 
     fn above_65535(self) -> Option<u32> {
-        rawtonic_metadata::iso_above_65535(self.sensitivity, self.kind, self.index, self.speed)
+        rawtonic_metadata::iso_above_65535(
+            self.sensitivity,
+            self.kind,
+            self.standard,
+            self.index,
+            self.speed,
+        )
     }
 }
 
-/// Writes PhotographicSensitivity from `iso`, the source's value. Above 65,535,
-/// which its 16 bits cannot hold, it is written as 65,535 with the source's
-/// SensitivityType, RecommendedExposureIndex and ISOSpeed, as far as it has
-/// them.
+/// Writes PhotographicSensitivity from `iso`, the source's value. Where a value
+/// is above 65,535, which its 16 bits cannot hold, it keeps a lower one the
+/// source states there, else it is 65,535, and the source's SensitivityType,
+/// StandardOutputSensitivity, RecommendedExposureIndex and ISOSpeed go with
+/// it, as far as it has them.
 fn set_sensitivity(metadata: &mut Metadata, iso: Option<u32>, source: SourceSensitivity) {
     if source.above_65535().is_none() && iso.is_none_or(|v| v <= u32::from(u16::MAX)) {
         if let Some(iso) = iso {
@@ -2012,9 +2023,16 @@ fn set_sensitivity(metadata: &mut Metadata, iso: Option<u32>, source: SourceSens
         }
         return;
     }
-    metadata.set_tag(ExifTag::ISO(vec![u16::MAX]));
+    let short = source
+        .sensitivity
+        .and_then(|v| u16::try_from(v).ok())
+        .filter(|&v| v > 0);
+    metadata.set_tag(ExifTag::ISO(vec![short.unwrap_or(u16::MAX)]));
     if let Some(kind) = source.kind.and_then(|v| u16::try_from(v).ok()) {
         metadata.set_tag(ExifTag::SensitivityType(vec![kind]));
+    }
+    if let Some(standard) = source.standard {
+        metadata.set_tag(ExifTag::StandardOutputSensitivity(vec![standard]));
     }
     if let Some(index) = source.index {
         metadata.set_tag(ExifTag::RecommendedExposureIndex(vec![index]));
@@ -2085,6 +2103,7 @@ fn apply_decoder_exif(metadata: &mut Metadata, meta: RawMetadata) {
     let sensitivity = SourceSensitivity {
         sensitivity: exif.iso_speed_ratings.map(u32::from),
         kind: exif.sensitivity_type.map(u32::from),
+        standard: None,
         index: exif.recommended_exposure_index,
         speed: exif.iso_speed,
     };
@@ -2428,7 +2447,7 @@ fn jpeg_exif_is_essential(tag: u16, group: ExifTagGroup) -> bool {
                 | 0x0132 | 0x013b | 0x8298 | 0x8769 | 0x8825 | 0xa005
                 // Exposure, ISO, date/time original/digitised with sub-seconds and
                 // offsets, focal length, flash, colour space, size, lens.
-                | 0x829a | 0x829d | 0x8822 | 0x8827 | 0x8830 | 0x8832 | 0x8833 | 0x9003 | 0x9004 | 0x9010
+                | 0x829a | 0x829d | 0x8822 | 0x8827 | 0x8830 | 0x8831 | 0x8832 | 0x8833 | 0x9003 | 0x9004 | 0x9010
                 | 0x9011 | 0x9012 | 0x9201 | 0x9202 | 0x9203 | 0x9204 | 0x9207
                 | 0x9208 | 0x9209 | 0x920a | 0x9290 | 0x9291 | 0x9292 | 0xa001
                 | 0xa002 | 0xa003 | 0xa402 | 0xa403 | 0xa404 | 0xa405 | 0xa406

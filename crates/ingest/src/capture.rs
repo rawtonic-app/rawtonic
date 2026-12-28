@@ -1174,6 +1174,7 @@ fn apply_raw(capture: &mut Capture, metadata: &rawler::decoders::RawMetadata) {
         rawtonic_metadata::iso_above_65535(
             exif.iso_speed_ratings.map(u32::from),
             exif.sensitivity_type.map(u32::from),
+            None,
             exif.recommended_exposure_index,
             exif.iso_speed,
         ),
@@ -1273,6 +1274,7 @@ fn apply_exif(capture: &mut Capture, exif: &exif::Exif) {
         rawtonic_metadata::iso_above_65535(
             number(Tag::PhotographicSensitivity),
             number(Tag::SensitivityType),
+            number(Tag::StandardOutputSensitivity),
             number(Tag::RecommendedExposureIndex),
             number(Tag::ISOSpeed),
         ),

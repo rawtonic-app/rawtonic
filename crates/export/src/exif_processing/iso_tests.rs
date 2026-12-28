@@ -12,6 +12,8 @@ struct Tags {
     kind: Option<u32>,
     index: Option<u32>,
     speed: Option<u32>,
+    /// StandardOutputSensitivity.
+    standard: Option<u32>,
 }
 
 fn tags(
@@ -25,16 +27,22 @@ fn tags(
         kind,
         index,
         speed,
+        standard: None,
     }
 }
 
 /// What the source states, what its export carries, and the ISO shown.
-fn cases() -> [(Tags, Tags, &'static str); 7] {
+fn cases() -> [(Tags, Tags, &'static str); 8] {
     let only = |iso| tags(Some(iso), None, None, None);
     let index = tags(Some(65_535), Some(2), Some(102_400), None);
     let speed = tags(Some(65_535), Some(3), None, Some(204_800));
     let both = tags(Some(65_535), Some(6), Some(102_400), Some(102_400));
+    let standard = Tags {
+        standard: Some(102_400),
+        ..tags(Some(65_535), Some(1), None, None)
+    };
     [
+        (standard, standard, "102400"),
         (
             tags(None, None, None, Some(102_400)),
             tags(Some(65_535), None, None, Some(102_400)),
@@ -75,6 +83,9 @@ fn source_bytes(source: Tags) -> Vec<u8> {
     if let Some(v) = source.speed {
         metadata.set_tag(ExifTag::ISOSpeed(vec![v]));
     }
+    if let Some(v) = source.standard {
+        metadata.set_tag(ExifTag::StandardOutputSensitivity(vec![v]));
+    }
     let mut bytes = Vec::new();
     image::DynamicImage::ImageRgb8(image::RgbImage::new(4, 4))
         .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Tiff)
@@ -97,12 +108,13 @@ fn exported(metadata: &ExportMetadata, extension: &str, format: image::ImageForm
         exif.get_field(tag, exif::In::PRIMARY)
             .and_then(|f| f.value.get_uint(0))
     };
-    tags(
-        get(exif::Tag::PhotographicSensitivity),
-        get(exif::Tag::SensitivityType),
-        get(exif::Tag::RecommendedExposureIndex),
-        get(exif::Tag::ISOSpeed),
-    )
+    Tags {
+        sensitivity: get(exif::Tag::PhotographicSensitivity),
+        kind: get(exif::Tag::SensitivityType),
+        index: get(exif::Tag::RecommendedExposureIndex),
+        speed: get(exif::Tag::ISOSpeed),
+        standard: get(exif::Tag::StandardOutputSensitivity),
+    }
 }
 
 const FORMATS: [(&str, image::ImageFormat); 3] = [
@@ -156,7 +168,14 @@ fn decoded(source: Tags) -> RawMetadata {
 
 #[test]
 fn an_export_from_decoder_metadata_carries_the_stated_sensitivity() {
-    for (source, expected, _) in cases() {
+    // A PhotographicSensitivity below the limit stays beside a higher
+    // ISOSpeed, which its type does not name.
+    let below = tags(Some(51_200), Some(2), Some(51_200), Some(102_400));
+    // The decoder reads no StandardOutputSensitivity.
+    let decodable = cases()
+        .into_iter()
+        .filter(|(source, ..)| source.standard.is_none());
+    for (source, expected, _) in decodable.chain([(below, below, "")]) {
         let mut exif = Metadata::new();
         apply_decoder_exif(&mut exif, decoded(source));
         let metadata = ExportMetadata {
@@ -186,7 +205,9 @@ fn the_shown_sensitivity_is_the_real_one() {
                 .or_else(|| map.get("ISOSpeed"));
             assert_eq!(read.map(String::as_str), Some(shown), "{source:?} {path}");
         }
-        let map = exif_data_with("photo.cr3", b"no generic EXIF", &|| Some(decoded(source)));
-        assert_eq!(map["PhotographicSensitivity"], shown, "{source:?} decoder");
+        if source.standard.is_none() {
+            let map = exif_data_with("photo.cr3", b"no generic EXIF", &|| Some(decoded(source)));
+            assert_eq!(map["PhotographicSensitivity"], shown, "{source:?} decoder");
+        }
     }
 }
