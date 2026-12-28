@@ -46,6 +46,20 @@
 //! (`note_fallback_failed`) releases the exclusion: the next start tries
 //! the left-out backends again, once, rather than staying without a GPU.
 //!
+//! A window's start does not wait for that next start when it can help it
+//! (GPURETRY1: a run killed during the first compile on NVIDIA under Linux
+//! left the next start with OpenGL only, which did not start there, so no
+//! photo could be developed): it tries the left-out backends itself, right
+//! after the others failed (`begin_retry_in_start`). That is the
+//! `Retrying` step brought forward, with the flag written as at any start,
+//! and `retried_in_start` saved before it: while that stands, no start does
+//! it again, so after a crash in it the next start runs without a GPU, with
+//! its message and the way out, instead of crashing once more. The mark goes
+//! at the first start after a run with nothing left out ended without a
+//! crash, not once the first display variant is ready: a driver may crash in
+//! a compile after it, at every start (issue #1403). The user's own reset or
+//! choice removes it too; a quit during the attempt is no crash.
+//!
 //! Earlier versions switched the preference to OpenGL silently after such a
 //! crash; a start that finds OpenGL set says so once.
 
@@ -400,6 +414,11 @@ pub(crate) struct GuardState {
     /// next start tries the left-out ones again (`note_fallback_failed`).
     #[serde(default)]
     pub fallback_failed: bool,
+    /// The backends (comma list) a start tried again itself after the
+    /// others failed (`begin_retry_in_start`), until a run with nothing left
+    /// out ended without a crash: no start does so again meanwhile.
+    #[serde(default)]
+    pub retried_in_start: String,
     /// The processing backend preference when the fallback began: a
     /// different choice made since ends it.
     #[serde(default)]
@@ -478,6 +497,8 @@ pub(crate) fn decide(
     let mut notice = None;
     let avoided = parse(&next.avoid);
     let fallback_failed = std::mem::take(&mut next.fallback_failed);
+    // The previous run left nothing out, and tried nothing again.
+    let was_clean = next.step == Step::Clean;
     match crash {
         Some(crash) => {
             let left_out = avoided | crash.backends;
@@ -536,6 +557,11 @@ pub(crate) fn decide(
             if next.step == Step::Clean {
                 next = GuardState {
                     gl_checked: next.gl_checked,
+                    retried_in_start: if was_clean {
+                        String::new()
+                    } else {
+                        next.retried_in_start
+                    },
                     ..GuardState::default()
                 };
             }
@@ -635,6 +661,34 @@ pub(crate) fn note_fallback_failed(config_dir: &Path) {
     }
 }
 
+/// The window's start could start no backend while the guard left
+/// `left_out` out: whether it may try those now, in the same start. If so
+/// that is saved first (`Step::Retrying`, `retried_in_start`), so a crash in
+/// it is met by the next start as a crashed retry, which never tries again
+/// by itself. An error (nothing could be saved) means no retry.
+pub(crate) fn begin_retry_in_start(config_dir: &Path, left_out: Backends) -> Result<bool, String> {
+    let path = state_path(config_dir);
+    let _lock = lock_state(&path)?;
+    let state = read_state(&path);
+    let leaves_out = matches!(state.step, Step::FellBack | Step::Kept)
+        && !left_out.is_empty()
+        && parse(&state.avoid).contains(left_out);
+    if !leaves_out || !state.retried_in_start.is_empty() {
+        return Ok(false);
+    }
+    write_state(
+        &path,
+        &GuardState {
+            step: Step::Retrying,
+            kept_at_once: false,
+            fallback_failed: false,
+            retried_in_start: names(left_out),
+            ..state
+        },
+    )?;
+    Ok(true)
+}
+
 /// What is left out while another process starts its GPU (its flag is not
 /// a crash): the state's current set, nothing advanced.
 /// After a start whose fallback could not start (`fallback_failed`) nothing
@@ -716,19 +770,21 @@ fn write_state(path: &Path, state: &GuardState) -> Result<(), String> {
     rawtonic_fs::atomic_write(path, bytes).map_err(|e| e.to_string())
 }
 
-/// A usable Vulkan processor at window startup supersedes its crash record.
+/// A usable Vulkan processor at window startup supersedes its crash record,
+/// and so does one on any backend a start tried again itself
+/// (`retried_in_start`; that mark stays, the run may still crash).
 /// Keep exclusions for other backends if they have not recovered.
 pub(crate) fn note_backend_started(
     path: &Path,
     backend: wgpu::Backend,
     ready: impl FnOnce() -> bool,
 ) -> Result<bool, String> {
-    if backend != wgpu::Backend::Vulkan {
-        return Ok(false);
-    }
     let state = read_state(path);
     let mut avoided = parse(&state.avoid);
-    if !avoided.contains(Backends::VULKAN) || !ready() {
+    let started = Backends::from(backend);
+    let recovers =
+        backend == wgpu::Backend::Vulkan || parse(&state.retried_in_start).contains(started);
+    if !recovers || !avoided.contains(started) || !ready() {
         return Ok(false);
     }
     // Shader compilation can take minutes. Lock only for the final
@@ -737,10 +793,11 @@ pub(crate) fn note_backend_started(
     if read_state(path) != state {
         return Ok(false);
     }
-    avoided.remove(Backends::VULKAN);
+    avoided.remove(started);
     let next = if avoided.is_empty() {
         GuardState {
             gl_checked: state.gl_checked,
+            retried_in_start: state.retried_in_start,
             ..GuardState::default()
         }
     } else {
@@ -1985,6 +2042,70 @@ mod tests {
             ..GuardState::default()
         };
         assert_eq!(fallback_failed(&retry_state), None);
+    }
+
+    /// Windows, the kept fallback: DX12 was left out, Vulkan does not start.
+    /// The retry in the same start clears DX12 once it started, unlike a
+    /// DX12 start that was no such retry.
+    #[test]
+    fn a_retry_in_the_same_start_clears_the_backend_that_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = state_path(dir.path());
+        let kept = GuardState {
+            step: Step::Kept,
+            avoid: "dx12".into(),
+            crashed: "dx12".into(),
+            kept_at_once: true,
+            gl_checked: true,
+            ..GuardState::default()
+        };
+        write_state(&path, &kept).unwrap();
+        assert!(!note_backend_started(&path, wgpu::Backend::Dx12, || true).unwrap());
+        assert_eq!(begin_retry_in_start(dir.path(), Backends::DX12), Ok(true));
+        assert_eq!(
+            for_headless_run(dir.path(), WINDOWS).avoid,
+            Backends::empty()
+        );
+        // Not a second time, and Vulkan starting says nothing about DX12.
+        assert_eq!(begin_retry_in_start(dir.path(), Backends::DX12), Ok(false));
+        assert!(!note_backend_started(&path, wgpu::Backend::Vulkan, || true).unwrap());
+        assert!(!note_backend_started(&path, wgpu::Backend::Dx12, || false).unwrap());
+        assert_eq!(read_state(&path).retried_in_start, "dx12");
+        assert!(note_backend_started(&path, wgpu::Backend::Dx12, || true).unwrap());
+        let started = GuardState {
+            gl_checked: true,
+            retried_in_start: "dx12".into(),
+            ..GuardState::default()
+        };
+        assert_eq!(read_state(&path), started);
+        // That run ended without a crash: forgotten at the next start.
+        assert_eq!(
+            windows_start(&started, None).next,
+            GuardState {
+                gl_checked: true,
+                ..GuardState::default()
+            }
+        );
+    }
+
+    /// A state saved before `retried_in_start` existed reads as "not tried",
+    /// everything else unchanged.
+    #[test]
+    fn an_earlier_versions_state_allows_the_retry_in_the_same_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = state_path(dir.path());
+        std::fs::write(
+            &path,
+            r#"{"step":"kept","avoid":"vulkan","crashed":"vulkan","crashedStage":"compile","crashedOn":"2026-12-20","keptAtOnce":true,"fallbackFailed":false,"preference":null,"glChecked":true}"#,
+        )
+        .unwrap();
+        let state = read_state(&path);
+        assert_eq!(
+            (state.step, state.retried_in_start.as_str()),
+            (Step::Kept, "")
+        );
+        assert_eq!(windows_start(&state, None).avoid, Backends::VULKAN);
+        assert_eq!(begin_retry_in_start(dir.path(), Backends::VULKAN), Ok(true));
     }
 
     /// With no other backend left (macOS: Metal only) there is nothing to
