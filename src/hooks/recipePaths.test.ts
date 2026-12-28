@@ -1,0 +1,373 @@
+// @vitest-environment jsdom
+import '../i18n';
+import { act, cleanup, renderHook } from '@testing-library/react';
+import { invoke } from '@tauri-apps/api/core';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { Invokes } from '../components/ui/AppProperties';
+import { useCopySettingsDialog } from '../components/studio/CopySettingsDialog';
+import { Mask, SubMaskMode } from '../components/panel/right/Masks';
+import { useEditorStore } from '../store/useEditorStore';
+import { useUIStore } from '../store/useUIStore';
+import { useLibraryStore } from '../store/useLibraryStore';
+import {
+  initialAdjustmentsFor,
+  INITIAL_MASK_ADJUSTMENTS,
+  MASK_VERSION,
+  withPresetVersions,
+  type Adjustments
+} from '../utils/adjustments';
+import { undo, useCatalogUndoStore } from '../utils/appUndo';
+import { shapeFrame } from '../utils/maskGeometry';
+import { editorRecipe } from '../utils/neverEdited';
+import { expressPastedSettings } from '../utils/pastedVersions';
+import { newEditResponses, pasteInto, SETTINGS_GROUPS, RESPONSE_KEYS } from '../utils/settingsClipboard';
+import versions from '../../crates/engine/tests/fixtures/version-keys.json';
+import {
+  debouncedSave,
+  debouncedSetHistory,
+  flushRecipeSaves,
+  rememberOpenedRecipe,
+  updateAdjustments,
+  useEditorActions
+} from './useEditorActions';
+import { useEditAllSelected } from './useEditAllSelected';
+import { collectPresetAdjustments } from './usePresets';
+
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
+vi.mock('../activity/notify', () => ({
+  notify: { error: vi.fn(), info: vi.fn(), warning: vi.fn(), isActive: vi.fn(), update: vi.fn() }
+}));
+
+const source = '/source.dng';
+const targets = ['/first.dng', '/second.dng'];
+const selection = [source, ...targets];
+const width = 4000;
+const height = 3000;
+const defaults = initialAdjustmentsFor(true);
+const edited = { ...defaults, exposure: 0.2, shadows: 10, aspectRatio: width / height };
+const aspectRatio = 1;
+const mask: NonNullable<Adjustments['masks']>[number] = {
+  id: 'layer',
+  name: 'Radial light',
+  invert: false,
+  opacity: 100,
+  visible: true,
+  maskVersion: MASK_VERSION,
+  adjustments: { ...INITIAL_MASK_ADJUSTMENTS, exposure: 0.5 },
+  subMasks: [
+    {
+      id: 'radial',
+      type: Mask.Radial,
+      mode: SubMaskMode.Additive,
+      visible: true,
+      invert: false,
+      opacity: 100,
+      parameters: {
+        centerX: 1200,
+        centerY: 1250,
+        radiusX: 250,
+        radiusY: 150,
+        rotation: 0,
+        frame: shapeFrame(edited, width, height)!
+      }
+    }
+  ]
+};
+
+const cases = [
+  { name: 'tone', group: 'exposure', patch: { exposure: 0.8 } },
+  { name: 'colour', group: 'presence', patch: { saturation: 22 } },
+  {
+    name: 'crop',
+    group: 'cropAspectRatio',
+    patch: { crop: { unit: 'px', x: 500, y: 200, width: 2000, height: 2000 }, aspectRatio }
+  },
+  { name: 'lens', group: 'lensCorrection', patch: { lensDistortionAmount: 40 } },
+  {
+    name: 'noise reduction',
+    group: 'noiseReduction',
+    patch: { lumaNoiseReduction: 32, colorNoiseReduction: 37 },
+    responses: true
+  },
+  { name: 'drawn mask', patch: { masks: [mask] } },
+  { name: 'reset to default', group: 'exposure', patch: { exposure: 0 } }
+] satisfies { name: string; group?: string; patch: Partial<Adjustments>; responses?: boolean }[];
+
+type Recipe = Partial<Adjustments> | null;
+type Paste = {
+  source: string;
+  replaceLayers?: boolean;
+  asChosen?: boolean;
+  newEdit?: ReturnType<typeof newEditResponses>;
+};
+type Request = {
+  path: string;
+  paths: string[];
+  adjustments: Partial<Adjustments>;
+  changes: { path: string; adjustments: Recipe }[];
+  paste?: Paste;
+};
+
+const rawVersions = versions.photo.filter(({ newEdit }) => newEdit === 'all' || newEdit === 'raw');
+const newRawRecipe = {
+  ...Object.fromEntries(rawVersions.map(({ key, current }) => [key, current])),
+  lumaNoiseReduction: 5
+};
+
+let stored: Map<string, Recipe>;
+const wire = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+
+function write(path: string, after: Recipe) {
+  expect(stored.has(path), path).toBe(true);
+  const before = stored.get(path)!;
+  stored.set(path, wire(after));
+  return { path, before, after };
+}
+
+function open(path: string, saved: Recipe, paths: string[]) {
+  const shown = editorRecipe(saved, true, width, height, null);
+  rememberOpenedRecipe(path, { saved, shown, camera: null, width, height });
+  useEditorStore.setState({
+    selectedImage: { path, isReady: true, isRaw: true, width, height, exif: {}, thumbnailUrl: '' },
+    adjustments: shown,
+    history: [shown],
+    historyIndex: 0,
+    historyPending: false
+  });
+  useLibraryStore.setState({ libraryActivePath: path, multiSelectedPaths: paths });
+}
+
+async function saveOpen(path: string) {
+  // As in recipeWorkflow, drive the editor save explicitly at the IPC seam.
+  debouncedSave(path, useEditorStore.getState().adjustments);
+  expect(await flushRecipeSaves()).toEqual([]);
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  stored = new Map();
+  useUIStore.setState({ activeView: 'editor' });
+  useCatalogUndoStore.setState({ past: [], future: [] });
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    const { path, paths, adjustments, changes, paste } = wire(args ?? {}) as Request;
+    switch (command) {
+      case Invokes.SaveMetadataAndUpdateThumbnail:
+        write(path, adjustments);
+        return null;
+      case Invokes.LoadMetadata:
+        return { adjustments: stored.get(path) ?? null, exif: {} };
+      case Invokes.ReplaceRecipes:
+        return { changes: changes.map(({ path, adjustments }) => write(path, adjustments)) };
+      case Invokes.ApplyAdjustmentsToPaths:
+        return {
+          changes: paths.map((path) => {
+            const before = stored.get(path)!;
+            // The batch command merges in Rust. Use the open editor's
+            // counterparts to model the response, including sparse JSON.
+            const base = before ?? { ...paste?.newEdit?.raw, ...newRawRecipe };
+            const incoming = paste?.asChosen
+              ? adjustments
+              : expressPastedSettings(adjustments, {
+                  recipe: base,
+                  isNew: before === null,
+                  isRaw: true,
+                  replaceLayers: paste?.replaceLayers ?? false
+                });
+            const merged = pasteInto(before as Adjustments | null, incoming, {
+              samePhoto: false,
+              replaceLayers: paste?.replaceLayers ?? false,
+              newEdit: before === null ? base : undefined,
+              keepNulls: !paste
+            });
+            expect(merged).not.toBeNull();
+            return write(path, merged);
+          })
+        };
+      default:
+        return null;
+    }
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  debouncedSave.cancel();
+  debouncedSetHistory.cancel();
+  useCopySettingsDialog.getState().close();
+  vi.clearAllTimers();
+  vi.useRealTimers();
+  vi.clearAllMocks();
+});
+
+// Expected differences for this matrix:
+// - A picker transports crop only when selected, and a preset only when
+//   saved with geometry. This matrix opts in to both.
+// - A tool preset omits values at their default, preserving the target's own.
+// - The single editor writes a full recipe and frame size; the batch has a
+//   sparse recipe. All photos here have the same size. Check the effective
+//   recipe after loading and version presence on the raw JSON separately.
+// - Edit All replaces the target's mask stack; paste, sync and presets add
+//   layers. The matrix gives both ways an empty initial stack.
+function compare(actual: Recipe, expected: Recipe) {
+  expect(actual).not.toBeNull();
+  const { frameSize, ...shown } = editorRecipe(actual, true, width, height, null);
+  const { frameSize: editorSize, ...reference } = editorRecipe(expected, true, width, height, null);
+  if (frameSize) expect(frameSize).toEqual(editorSize ?? { width, height });
+  expect(shown).toEqual(reference);
+  for (const { key } of rawVersions) {
+    expect(actual, key).toHaveProperty(key, (expected as Record<string, unknown>)[key]);
+  }
+}
+
+for (const { name, group, patch, responses } of cases) {
+  for (const [state, before] of [
+    ['edited', edited],
+    ['unopened RAW', null]
+  ] as const) {
+    it(`${name} on ${state}: open edit, paste, preset, sync, Edit All and batch undo`, async () => {
+      const { result } = renderHook(useEditorActions);
+      const choose = () => {
+        const keys = group ? SETTINGS_GROUPS.find(({ label }) => label.endsWith(`.${group}`))!.keys : ['masks'];
+        const request = useCopySettingsDialog.getState().request!;
+        request.onChoose({
+          keys: responses ? [...keys, ...RESPONSE_KEYS] : keys,
+          layerIds: patch.masks?.map(({ id }) => id) ?? []
+        });
+        useCopySettingsDialog.getState().close();
+      };
+      const start = () => {
+        stored = new Map(targets.map((path) => [path, wire(before)]));
+        useCatalogUndoStore.setState({ past: [], future: [] });
+      };
+
+      start();
+      act(() => {
+        open(targets[0], before, [targets[0]]);
+        // A previously unopened RAW is already at 0. Move the slider
+        // first, then reset it before the editor's first save.
+        if (name === 'reset to default' && before === null) updateAdjustments({ exposure: 0.2 });
+        updateAdjustments(patch);
+      });
+      await act(() => saveOpen(targets[0]));
+      const expected = stored.get(targets[0])!;
+      expect(expected).toMatchObject(patch);
+
+      for (const way of ['paste', 'preset', 'sync', 'Edit All'] as const) {
+        start();
+        // The same original values in all selected tool groups; Edit All's
+        // primary needs a moved slider for an actual reset gesture.
+        const sourceBefore = name === 'reset to default' ? { ...defaults, exposure: 0.2 } : null;
+        stored.set(source, sourceBefore);
+        act(() => open(source, sourceBefore, selection));
+        const editAll = renderHook(() => useEditAllSelected(way === 'Edit All', selection));
+        await act(async () => {
+          updateAdjustments(patch);
+          if (way === 'paste') {
+            await result.current.handleCopyAdjustments(source);
+            choose();
+            result.current.handlePasteAdjustments(targets);
+          } else if (way === 'preset') {
+            const current = useEditorStore.getState().adjustments;
+            // Save the moved values from the edited photo with their versions.
+            // The tool preset creator omits settings at their default.
+            const preset = collectPresetAdjustments(current, defaults, {
+              includeMasks: true,
+              includeCropTransform: true,
+              presetType: 'tool',
+              isRaw: true
+            });
+            expect(await result.current.applyAdjustmentsToPaths(withPresetVersions(preset), targets)).toEqual([]);
+          } else if (way === 'sync') {
+            await result.current.handleSyncSettings();
+            choose();
+          }
+          expect(await flushRecipeSaves()).toEqual([]);
+        });
+        editAll.unmount();
+        for (const path of targets) {
+          const actual = stored.get(path)!;
+          try {
+            if (name === 'reset to default' && way === 'preset') {
+              compare(actual, { ...expected, exposure: before?.exposure ?? defaults.exposure });
+            } else {
+              expect(actual).toMatchObject(patch);
+              compare(actual, expected);
+            }
+          } catch (error) {
+            throw new Error(`${way} on ${path}`, { cause: error });
+          }
+        }
+
+        if (way !== 'Edit All') {
+          expect(useCatalogUndoStore.getState().past).toHaveLength(1);
+          await act(() => undo());
+          for (const path of targets) expect(stored.get(path)).toStrictEqual(before);
+        }
+      }
+    });
+  }
+}
+
+// Known failure: Edit All undo uses the primary's old values on every
+// target. It is one edit history, with no snapshot of each target.
+it('known failure: Edit All undo copies the primary’s exposure instead of restoring each target', async () => {
+  stored.set(source, edited);
+  const before = { ...edited, exposure: -0.4 };
+  stored.set(targets[0], before);
+  stored.set(targets[1], null);
+  act(() => open(source, edited, selection));
+  renderHook(() => useEditAllSelected(true, selection));
+  await act(async () => {
+    updateAdjustments({ exposure: 0.8 });
+    debouncedSetHistory.flush();
+    expect(await flushRecipeSaves()).toEqual([]);
+  });
+  for (const path of targets) expect(stored.get(path)).toMatchObject({ exposure: 0.8 });
+
+  await act(async () => {
+    await undo();
+    expect(await flushRecipeSaves()).toEqual([]);
+  });
+  expect(useEditorStore.getState().adjustments.exposure).toBe(edited.exposure);
+  for (const path of targets) expect(stored.get(path)).toMatchObject({ exposure: edited.exposure });
+  expect(vi.mocked(invoke)).not.toHaveBeenCalledWith(Invokes.ReplaceRecipes, expect.anything());
+});
+
+// Known failure: the open participant contributes its editor history
+// entry, so the batch restores a materialized recipe in place of null.
+it('known failures: the first open paste loses camera versions and undo writes a recipe', async () => {
+  const { result } = renderHook(useEditorActions);
+  stored.set(source, edited);
+  stored.set(targets[0], null);
+  stored.set(targets[1], null);
+  await act(async () => {
+    open(source, edited, [source]);
+    await result.current.handleCopyAdjustments(source);
+    useCopySettingsDialog.getState().request!.onChoose({ keys: ['exposure'], layerIds: [] });
+    useCopySettingsDialog.getState().close();
+    open(targets[0], null, targets);
+    result.current.handlePasteAdjustments();
+    await saveOpen(targets[0]);
+  });
+  const openPaste = stored.get(targets[0])!;
+  const closedPaste = stored.get(targets[1])!;
+  expect(openPaste).toMatchObject({ exposure: edited.exposure });
+  // Known failure: the open paste omits both camera lens version keys
+  // that the direct edit and native batch first-edit initialization write.
+  expect(openPaste).not.toHaveProperty('cameraCaVersion');
+  expect(openPaste).not.toHaveProperty('cameraGeometryVersion');
+  compare(
+    {
+      ...openPaste,
+      cameraCaVersion: defaults.cameraCaVersion,
+      cameraGeometryVersion: defaults.cameraGeometryVersion
+    },
+    closedPaste
+  );
+
+  // Switch away before Undo, so it restores both recipes from the batch.
+  act(() => open(source, edited, [source]));
+  await act(() => undo());
+  expect(stored.get(targets[1])).toBeNull();
+  expect(stored.get(targets[0])).toMatchObject({ exposure: defaults.exposure, renderVersion: defaults.renderVersion });
+});
