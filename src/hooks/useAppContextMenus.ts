@@ -65,7 +65,7 @@ import { useContextMenu } from '../context/ContextMenuContext';
 import { canUndo, canRedo, getUndoLabel, getRedoLabel, undo, redo } from '../utils/appUndo';
 import { debouncedSetHistory, useEditorStore } from '../store/useEditorStore';
 import { hasTemporaryDevelopPreview, useScopeReferenceStore } from '../utils/scopeReference';
-import { isRawInLibrary, useLibraryStore } from '../store/useLibraryStore';
+import { useLibraryStore } from '../store/useLibraryStore';
 import { usableSessionFolder } from '../utils/sessionFolders';
 import { useProcessStore } from '../store/useProcessStore';
 import { createVirtualCopy } from './useVirtualCopyCommand';
@@ -80,26 +80,18 @@ import {
   Panel,
   AlbumItem,
   Album,
-  AlbumGroup,
-  ImageMetadata
+  AlbumGroup
 } from '../components/ui/AppProperties';
-import {
-  Color,
-  COLOR_LABELS,
-  initialAdjustmentsFor,
-  normalizeLoadedAdjustments,
-  withPresetVersions
-} from '../utils/adjustments';
+import { Color, COLOR_LABELS, initialAdjustmentsFor, withPresetVersions } from '../utils/adjustments';
 import TaggingSubMenu from '../context/TaggingSubMenu';
 import SessionAlbumSubMenu from '../components/studio/SessionAlbumSubMenu';
 import { exportPreviousState, exportWithPrevious, lastExportSummary } from '../utils/exportPrevious';
 import { EditWithSubMenu, OpenWithSubMenu, editWithOptions, openWithOptions } from '../components/studio/OpenWithMenus';
 import { SESSION_ALBUM_PREFIX, SESSION_ALBUMS_CHANGED } from '../components/studio/StudioAlbums';
-import { isCurrentEditorImage, recipeWrite, useEditorActions } from './useEditorActions';
+import { autoAdjustPaths, useEditorActions } from './useEditorActions';
 import { useSeriesMatchDialog } from '../components/studio/SeriesMatchDialog';
 import { useCaptureTimeDialog } from '../components/studio/CaptureTimeDialog';
-import { saveFailure, useLibraryActions } from './useLibraryActions';
-import { globalImageCache } from '../utils/ImageLRUCache';
+import { useLibraryActions } from './useLibraryActions';
 import { runAutoStraighten } from '../utils/autoStraighten';
 import { previewsMenu } from '../utils/previews';
 import { MISSING_VIEW_ID, offlineMenu } from '../utils/offline';
@@ -122,7 +114,6 @@ import {
   useAutoStackDialog
 } from '../utils/stacks';
 import { isCopy, isCopyOf, sourceOf } from '../entities/photo/photoRef';
-import { editsShown, readSavedEdits, rememberRevision } from '../utils/unreadableEdits';
 
 const MERGE_LIMITS = { panorama: [2, 30], hdr: [2, 9], hdrPanorama: [4, Infinity], focusStack: [2, Infinity] } as const;
 
@@ -731,7 +722,7 @@ export function useAppContextMenus(props: UseAppContextMenusProps) {
       event.preventDefault();
       event.stopPropagation();
 
-      const { selectedImage, copiedAdjustments, setEditor } = useEditorStore.getState();
+      const { selectedImage, copiedAdjustments } = useEditorStore.getState();
       const {
         multiSelectedPaths,
         imageList,
@@ -855,67 +846,6 @@ export function useAppContextMenus(props: UseAppContextMenusProps) {
       const handleCreateVirtualCopy = (sourcePath: string) =>
         createVirtualCopy(sourcePath, props.refreshImageList, props.handleImageSelect);
 
-      const handleApplyAutoAdjustmentsToSelection = () => {
-        if (finalSelection.length === 0) return;
-        if (selectedImage && !selectedImage.isReady && selectedPaths.has(selectedImage.path)) return;
-        finalSelection.forEach((p) => globalImageCache.delete(p));
-
-        // A long command (a decode per photo): it reports each photo's write,
-        // which quitting counts, instead of one answer at the end.
-        recipeWrite(
-          finalSelection,
-          (batch) =>
-            invoke<Record<string, string>>(Invokes.ApplyAutoAdjustmentsToPaths, {
-              paths: finalSelection,
-              ...(batch ? { batch } : {})
-            }).then(
-              (revisions) => ({ failed: [] as string[], revisions }),
-              (err) => {
-                // The photos that were saved still update below.
-                console.error('Failed to apply auto adjustments to paths:', err);
-                const { message, failed } = saveFailure(err, finalSelection);
-                notify.error(t('contextMenus.toasts.failedApplyAuto', { err: message }));
-                return { failed };
-              }
-            ),
-          { kind: 'auto', failedOf: ({ failed }) => failed, batch: true }
-        )
-          .then(async ({ failed }) => {
-            const applied = finalSelection.filter((p) => !failed.includes(p));
-            // The open photograph may have changed meanwhile: its editor
-            // only takes the result while it is still the one open.
-            if (selectedImage && applied.includes(selectedImage.path) && isCurrentEditorImage(selectedImage.path)) {
-              const metadata = await readSavedEdits(selectedImage.path);
-              if (isCurrentEditorImage(selectedImage.path) && metadata.adjustments && !metadata.adjustments.is_null) {
-                const normalized = normalizeLoadedAdjustments(metadata.adjustments, selectedImage.isRaw);
-                rememberRevision(selectedImage.path, metadata.recipeRevision);
-                editsShown(selectedImage.path);
-                setEditor({ adjustments: normalized });
-                useEditorStore.getState().resetHistory(normalized);
-              }
-            }
-            if (
-              libraryActivePath &&
-              applied.includes(libraryActivePath) &&
-              useLibraryStore.getState().libraryActivePath === libraryActivePath
-            ) {
-              const metadata = await invoke<ImageMetadata>(Invokes.LoadMetadata, { path: libraryActivePath });
-              if (
-                useLibraryStore.getState().libraryActivePath === libraryActivePath &&
-                metadata.adjustments &&
-                !metadata.adjustments.is_null
-              ) {
-                const normalized = normalizeLoadedAdjustments(metadata.adjustments, isRawInLibrary(libraryActivePath));
-                setLibrary({ libraryActiveAdjustments: normalized });
-              }
-            }
-          })
-          .catch((err) => {
-            console.error('Failed to apply auto adjustments to paths:', err);
-            notify.error(t('contextMenus.toasts.failedApplyAuto', { err }));
-          });
-      };
-
       const onExportClick = () => {
         setLibrary({ multiSelectedPaths: finalSelection });
         if (activeView === 'editor' && selectedImage && selectedImage.path !== path) {
@@ -1033,7 +963,7 @@ export function useAppContextMenus(props: UseAppContextMenusProps) {
           label: t('contextMenus.editor.productivity'),
           icon: Gauge,
           submenu: [
-            { label: autoAdjustLabel, icon: PencilSparkles, onClick: handleApplyAutoAdjustmentsToSelection },
+            { label: autoAdjustLabel, icon: PencilSparkles, onClick: () => void autoAdjustPaths(finalSelection) },
             {
               label: t('contextMenus.thumbnail.autoLensCorrection', { count: selectionCount }),
               icon: Aperture,

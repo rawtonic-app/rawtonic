@@ -7,6 +7,8 @@ import '../i18n';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
+import type { MouseEvent } from 'react';
+import { useAppContextMenus } from './useAppContextMenus';
 import { useImageLoader } from './useImageLoader';
 import { debouncedSave, debouncedSetHistory, updateAdjustments, useEditorActions } from './useEditorActions';
 import { useEditorStore } from '../store/useEditorStore';
@@ -34,6 +36,9 @@ vi.mock('../activity/notify', () => ({
     update: vi.fn()
   }
 }));
+
+const menus = vi.hoisted(() => ({ showContextMenu: vi.fn() }));
+vi.mock('../context/ContextMenuContext', () => ({ useContextMenu: () => menus }));
 
 type Recipe = Record<string, unknown> | null;
 const photos = ['/a.dng', '/b.dng', '/c.dng'];
@@ -90,6 +95,28 @@ async function backend(command: string, args: Record<string, never>): Promise<un
       );
       return refuses ? { ...written, failure: { message: 'cannot be read', failed: [refuses] } } : written;
     }
+    case Invokes.ApplyAutoAdjustmentsToPaths:
+    case Invokes.ResetAdjustmentsForPaths:
+    case Invokes.ApplyAutoLensCorrectionToPaths: {
+      if (writeGate) await writeGate;
+      const written = write(
+        paths
+          .filter((path) => path !== refuses)
+          .map((path) => ({
+            path,
+            after:
+              command === Invokes.ResetAdjustmentsForPaths
+                ? null
+                : {
+                    ...(sidecars.get(path) ?? {}),
+                    ...(command === Invokes.ApplyAutoAdjustmentsToPaths
+                      ? { exposure: 1.5 }
+                      : { lensCorrectionMode: 'auto' })
+                  }
+          }))
+      );
+      return refuses ? { ...written, failure: { message: `${refuses}: file missing`, failed: [refuses] } } : written;
+    }
     case Invokes.ReplaceRecipes:
       return write(changes.map(({ path, adjustments }) => ({ path, after: adjustments })));
     case Invokes.SaveMetadataAndUpdateThumbnail:
@@ -131,7 +158,18 @@ const copied = (exposure: number) =>
 const start = async () => {
   const hook = renderHook(() => {
     useImageLoader({ current: null });
-    return useEditorActions();
+    const { handleThumbnailContextMenu } = useAppContextMenus({
+      handleImageSelect: vi.fn(),
+      handleBackToLibrary: vi.fn(),
+      handleRenameFiles: vi.fn(),
+      handleImportClick: vi.fn(),
+      handleLibraryRefresh: vi.fn(),
+      refreshAllFolderTrees: vi.fn(),
+      refreshImageList: vi.fn(),
+      executeDelete: vi.fn(),
+      handleTogglePinFolder: vi.fn()
+    });
+    return { ...useEditorActions(), handleThumbnailContextMenu };
   });
   await open('/c.dng');
   expect(decodes.has('/c.dng')).toBe(true);
@@ -456,7 +494,18 @@ it.each(['decode', 'proxy'] as const)(
     writeGate = new Promise((done) => (release = done));
     const hook = renderHook(() => {
       useImageLoader({ current: null });
-      return useEditorActions();
+      const { handleThumbnailContextMenu } = useAppContextMenus({
+        handleImageSelect: vi.fn(),
+        handleBackToLibrary: vi.fn(),
+        handleRenameFiles: vi.fn(),
+        handleImportClick: vi.fn(),
+        handleLibraryRefresh: vi.fn(),
+        refreshAllFolderTrees: vi.fn(),
+        refreshImageList: vi.fn(),
+        executeDelete: vi.fn(),
+        handleTogglePinFolder: vi.fn()
+      });
+      return { ...useEditorActions(), handleThumbnailContextMenu };
     });
     act(() => useEditorStore.setState({ selectedImage: loading('/c.dng') as never }));
     // The backend refuses to write it too; the others are pasted onto.
@@ -585,4 +634,108 @@ it.each([true, false])('counts the full selection when one file cannot take a pa
     resetActivityBridges();
     resetActivityStore();
   }
+});
+
+function runAuto(actions: Awaited<ReturnType<typeof start>>['current']) {
+  actions.handleThumbnailContextMenu({ preventDefault() {}, stopPropagation() {} } as MouseEvent, '/c.dng');
+  type Option = { label?: string; onClick(): void; submenu?: Option[] };
+  const options = menus.showContextMenu.mock.lastCall![2] as Option[];
+  const findAuto = (items: Option[]): Option | undefined => {
+    for (const item of items) {
+      if (item.label === 'Auto adjust photos') return item;
+      const found = item.submenu && findAuto(item.submenu);
+      if (found) return found;
+    }
+  };
+  findAuto(options)!.onClick();
+}
+
+it.each([
+  ['Auto', Invokes.ApplyAutoAdjustmentsToPaths, runAuto, { exposure: 1.5 }],
+  ['Reset', Invokes.ResetAdjustmentsForPaths, (a) => a.handleResetAdjustments(), null],
+  ['Lens', Invokes.ApplyAutoLensCorrectionToPaths, (a) => a.handleAutoLensCorrection(), { lensCorrectionMode: 'auto' }]
+] as const)(
+  '%s writes every selected photo and undoes them in one step while decoding',
+  async (_, command, apply, expected) => {
+    sidecars.set('/c.dng', null);
+    const before = [...sidecars.values()];
+    const actions = await start();
+    act(() => apply(actions.current));
+    await settle();
+    expect(invoke).toHaveBeenCalledWith(command, expect.objectContaining({ paths: photos }));
+    for (const path of photos) {
+      if (expected) expect(sidecars.get(path)).toMatchObject(expected);
+      else expect(sidecars.get(path)).toBeNull();
+    }
+    expect(useEditorStore.getState().selectedImage?.isReady).toBe(false);
+    await act(() => undo());
+    expect([...sidecars.values()]).toEqual(before);
+    await decoded('/c.dng');
+    expect(useEditorStore.getState().adjustments.exposure).toBe(0);
+    expect(sidecars.get('/c.dng')).toBeNull();
+    expect(savesOf('/c.dng')).toHaveLength(0);
+  }
+);
+
+it('runs Auto then Reset in click order, even with Undo requested before either finishes', async () => {
+  const actions = await start();
+  let release!: () => void;
+  writeGate = new Promise((done) => (release = done));
+  act(() => {
+    runAuto(actions.current);
+    actions.current.handleResetAdjustments();
+  });
+  await settle();
+  expect(invoke).toHaveBeenCalledWith(Invokes.ApplyAutoAdjustmentsToPaths, expect.anything());
+  expect(vi.mocked(invoke).mock.calls.some(([command]) => command === Invokes.ResetAdjustmentsForPaths)).toBe(false);
+  await act(async () => {
+    const restored = undo();
+    release();
+    await restored;
+  });
+  expect(exposures()).toEqual([1.5, 1.5, 1.5]);
+  await decoded('/c.dng');
+  expect(useEditorStore.getState().adjustments.exposure).toBe(1.5);
+});
+
+it('keeps a never-edited loading photo without a recipe after paste and undo', async () => {
+  sidecars.set('/c.dng', null);
+  const actions = await start();
+  act(() => actions.current.handlePasteAdjustments());
+  await settle();
+  expect(sidecars.get('/c.dng')?.exposure).toBe(2);
+  await act(() => undo());
+  await decoded('/c.dng');
+  expect(sidecars.get('/c.dng')).toBeNull();
+  expect(savesOf('/c.dng')).toHaveLength(0);
+});
+
+it('reports the photo Auto could not read and undoes only the writes that succeeded', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  refuses = '/b.dng';
+  const before = [...sidecars.values()];
+  const actions = await start();
+  act(() => runAuto(actions.current));
+  await settle();
+  expect(exposures()).toEqual([1.5, -0.1, 1.5]);
+  expect(log).toHaveBeenCalledWith('Failed to apply auto adjustments:', expect.objectContaining({ failed: [refuses] }));
+  await act(() => undo());
+  expect([...sidecars.values()]).toEqual(before);
+  log.mockRestore();
+});
+
+it('undo of Reset restores an edit whose earlier save failed on the open photo', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const actions = await start();
+  await decoded('/c.dng');
+  saveFails = true;
+  await editAndSave(30);
+  saveFails = false;
+  act(() => actions.current.handleResetAdjustments());
+  await settle();
+  expect(sidecars.get('/c.dng')).toBeNull();
+  await act(() => undo());
+  expect(sidecars.get('/c.dng')).toMatchObject({ exposure: -0.2, contrast: 30 });
+  expect(useEditorStore.getState().adjustments).toMatchObject({ exposure: -0.2, contrast: 30 });
+  log.mockRestore();
 });

@@ -1165,6 +1165,39 @@ export async function autoNegativePerFrame(
   return { updated, total, skipped: total - updated };
 }
 
+/** Auto measures every target on the backend and records its actual write,
+ * including those whose Develop preview is still loading. */
+export function autoAdjustPaths(paths: string[]) {
+  if (paths.length === 0) return;
+  const open = useEditorStore.getState().selectedImage;
+  paths.forEach((path) => globalImageCache.delete(path));
+  flushSliderDraft();
+  return recipeBatchAction(
+    'auto',
+    async (step) => {
+      const result = await recipeWrite(
+        paths,
+        (batch) =>
+          recordedBatch(
+            invoke<RecipeBatch>(Invokes.ApplyAutoAdjustmentsToPaths, { paths, batch }),
+            paths,
+            'apply auto adjustments'
+          ),
+        { kind: 'auto', failedOf: recordedFailed, step, batch: true }
+      );
+      const written = result.changes.map(({ path }) => path);
+      recipeWritten(written, null);
+      await showWrittenRecipes(written, {
+        order: step,
+        skipOpen: !open?.isReady || !isCurrentEditorImage(open.path),
+        direction: 'redo'
+      }).catch((error) => noteWriteError(String(error)));
+      return result;
+    },
+    paths
+  ).catch((error) => noteWriteError(String(error)));
+}
+
 /** Shows the recipes `written` on the open photograph (unless `shown`
  * says its editor travelled them itself; a changed one becomes an entry of
  * its History with the step's undo order) and on the Library's active one. */
@@ -1876,17 +1909,17 @@ export function useEditorActions() {
     (paths?: string[], neutral = false) => {
       const { multiSelectedPaths, libraryActivePath, setLibrary } = useLibraryStore.getState();
       const { selectedImage, pushHistory } = useEditorStore.getState();
+      const open = selectedImage?.isReady ? selectedImage : null;
       const pathsToReset = paths || multiSelectedPaths;
       if (pathsToReset.length === 0) return;
-      if (selectedImage && !selectedImage.isReady && pathsToReset.includes(selectedImage.path)) return;
 
       pathsToReset.forEach((p) => globalImageCache.delete(p));
       // The last edit stays a step of its own, before the reset.
+      flushSliderDraft();
       debouncedSetHistory.flush();
       // One undo step for every photo reset; the open one's History entry
       // is its part of it.
-      const openOrder =
-        selectedImage?.isReady && pathsToReset.includes(selectedImage.path) ? nextUndoOrder() : undefined;
+      const openOrder = open && pathsToReset.includes(open.path) ? nextUndoOrder() : undefined;
 
       recipeBatchAction(
         'reset',
@@ -1899,7 +1932,7 @@ export function useEditorActions() {
                 pathsToReset,
                 'reset adjustments'
               ),
-            { kind: 'reset', failedOf: recordedFailed, preserveUnsaved: false, step }
+            { kind: 'reset', failedOf: recordedFailed, step }
           ),
         pathsToReset,
         openOrder
@@ -1913,25 +1946,20 @@ export function useEditorActions() {
             useLibraryStore.getState().libraryActivePath === libraryActivePath
           )
             setLibrary({ libraryActiveAdjustments: { ...INITIAL_ADJUSTMENTS } });
-          if (selectedImage && reset.includes(selectedImage.path) && isCurrentEditorImage(selectedImage.path)) {
-            const aspect =
-              selectedImage.width && selectedImage.height ? selectedImage.width / selectedImage.height : null;
-            const start = { ...initialAdjustmentsFor(!!selectedImage.isRaw), aspectRatio: aspect, aiPatches: [] };
+          if (open && reset.includes(open.path) && isCurrentEditorImage(open.path)) {
+            const aspect = open.width && open.height ? open.width / open.height : null;
+            const start = { ...initialAdjustmentsFor(!!open.isRaw), aspectRatio: aspect, aiPatches: [] };
             const kept = withSourceFrameOf(
-              neutral
-                ? withoutDevelopDefaults(start)
-                : withDevelopDefaults(start, selectedImage.photoDefaults?.resolved),
+              neutral ? withoutDevelopDefaults(start) : withDevelopDefaults(start, open.photoDefaults?.resolved),
               useEditorStore.getState().adjustments
             );
             // Back to the camera's crop of its frame (src/utils/cameraCrop.ts).
-            const resetData = selectedImage.isRaw
-              ? withCameraCrop(kept, selectedImage.cameraCrops, selectedImage.width, selectedImage.height)
-              : kept;
+            const resetData = open.isRaw ? withCameraCrop(kept, open.cameraCrops, open.width, open.height) : kept;
             // One undoable step, as in Capture One and Lightroom.
             debouncedSetHistory.flush();
             pushHistory(resetData, openOrder);
             showBatchEdit(() => setEditor({ adjustments: resetData }));
-            if (selectedImage.isRaw) void withResetLensDefault(selectedImage.path, resetData);
+            if (open.isRaw) void withResetLensDefault(open.path, resetData);
           }
         })
         .catch((err) => notify.error(`Failed to reset adjustments: ${err}`));
@@ -1954,12 +1982,12 @@ export function useEditorActions() {
               : [];
 
       if (pathsToUpdate.length === 0) return;
-      if (selectedImage && !selectedImage.isReady && pathsToUpdate.includes(selectedImage.path)) return;
+      const open = selectedImage?.isReady ? selectedImage : null;
 
       pathsToUpdate.forEach((p) => globalImageCache.delete(p));
+      flushSliderDraft();
       debouncedSetHistory.flush();
-      const openOrder =
-        selectedImage?.isReady && pathsToUpdate.includes(selectedImage.path) ? nextUndoOrder() : undefined;
+      const openOrder = open && pathsToUpdate.includes(open.path) ? nextUndoOrder() : undefined;
 
       recipeBatchAction(
         'lensCorrection',
@@ -1980,14 +2008,15 @@ export function useEditorActions() {
         .then(async (failed) => {
           const updated = pathsToUpdate.filter((path) => !failed.includes(path));
           updated.forEach((path) => unsavedRecipes.delete(path));
-          if (selectedImage && updated.includes(selectedImage.path) && isCurrentEditorImage(selectedImage.path)) {
-            const meta = await readSavedEdits(selectedImage.path);
-            if (isCurrentEditorImage(selectedImage.path) && meta.adjustments && !meta.adjustments.is_null) {
-              const normalized = normalizeLoadedAdjustments(meta.adjustments, selectedImage.isRaw);
+          if (open && updated.includes(open.path) && isCurrentEditorImage(open.path)) {
+            const meta = await readSavedEdits(open.path);
+            if (isCurrentEditorImage(open.path) && meta.adjustments && !meta.adjustments.is_null) {
+              const normalized = normalizeLoadedAdjustments(meta.adjustments, open.isRaw);
               debouncedSetHistory.flush();
+              markLoadedRecipe(normalized);
               showBatchEdit(() => setEditor({ adjustments: normalized }));
-              rememberRevision(selectedImage.path, meta.recipeRevision);
-              if (editsShown(selectedImage.path)) useEditorStore.getState().resetHistory(normalized);
+              rememberRevision(open.path, meta.recipeRevision);
+              if (editsShown(open.path)) useEditorStore.getState().resetHistory(normalized);
               else useEditorStore.getState().pushHistory(normalized, openOrder);
             }
           }

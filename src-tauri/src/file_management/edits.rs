@@ -2094,7 +2094,7 @@ pub async fn apply_auto_adjustments_to_paths(
     paths: Vec<String>,
     batch: Option<String>,
     app_handle: AppHandle,
-) -> Result<HashMap<String, String>, SaveFailure> {
+) -> Result<RecipeBatch, SaveFailure> {
     add_to_thumbnail_queue(
         &app_handle.state::<ThumbnailState>(),
         paths.len(),
@@ -2102,7 +2102,7 @@ pub async fn apply_auto_adjustments_to_paths(
     );
     let total = paths.len();
     let all = paths.clone();
-    let (failures, revisions) = tauri::async_runtime::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || {
         let settle = |path: &str, why: Option<&str>| {
             if let Some(batch) = batch.as_deref() {
                 emit_batch_write_settled(&app_handle, batch, path, why, &[]);
@@ -2123,11 +2123,10 @@ pub async fn apply_auto_adjustments_to_paths(
         )
         .ok();
 
-        let revisions = std::sync::Mutex::new(HashMap::new());
-        let failures = paths
+        let outcomes: Vec<_> = paths
             .par_iter()
-            .filter_map(|path| {
-                let applied = (|| -> Result<(DynamicImage, Option<bool>), String> {
+            .map(|path| {
+                let applied = (|| {
                     let (source_path, sidecar_path) = parse_virtual_path(path);
                     let source_path_str = source_path.to_string_lossy().to_string();
 
@@ -2175,6 +2174,7 @@ pub async fn apply_auto_adjustments_to_paths(
                     let _turn = sidecar_field_edit();
                     let (mut existing_metadata, base) =
                         crate::exif_processing::load_sidecar_to_change(&sidecar_path)?;
+                    let before = existing_metadata.adjustments.clone();
                     crate::camera_crop::start_edit(
                         &mut existing_metadata.adjustments,
                         &source_path,
@@ -2193,13 +2193,13 @@ pub async fn apply_auto_adjustments_to_paths(
                         None,
                     );
 
-                    write_sidecar(path, &mut existing_metadata, base)
-                        .map_err(|error| error.to_string())?;
-
-                    revisions.lock().unwrap().insert(
-                        path.clone(),
-                        written_revision(&existing_metadata.adjustments),
-                    );
+                    let unwritten = match write_sidecar(path, &mut existing_metadata, base) {
+                        Ok(()) => None,
+                        Err(error) => match crate::session_bridge::saved_in_library(&error) {
+                            Some(note) => Some(note.to_string()),
+                            None => return Err(error.to_string()),
+                        },
+                    };
                     if enable_xmp_sync {
                         sync_metadata_to_xmp(
                             &source_path,
@@ -2210,6 +2210,12 @@ pub async fn apply_auto_adjustments_to_paths(
                     Ok((
                         image,
                         is_raw.then(|| rawtonic_engine::negative::is_active(&recipe)),
+                        RecipeChange {
+                            path: path.clone(),
+                            before,
+                            after: existing_metadata.adjustments,
+                        },
+                        unwritten,
                     ))
                 })();
                 if let Err(e) = &applied {
@@ -2219,12 +2225,16 @@ pub async fn apply_auto_adjustments_to_paths(
                 let ticket = tile_tickets::take(path);
                 match &thumb_cache_dir {
                     Ok(thumb_cache_dir) => {
-                        let preloaded = applied.as_ref().ok().map(|(image, raw_transmission)| {
-                            super::thumbnails::PreloadedThumbnailSource {
-                                image,
-                                raw_transmission: *raw_transmission,
-                            }
-                        });
+                        let preloaded =
+                            applied
+                                .as_ref()
+                                .ok()
+                                .map(|(image, raw_transmission, _, _)| {
+                                    super::thumbnails::PreloadedThumbnailSource {
+                                        image,
+                                        raw_transmission: *raw_transmission,
+                                    }
+                                });
                         generate_single_thumbnail_and_publish(
                             path,
                             thumb_cache_dir,
@@ -2242,10 +2252,33 @@ pub async fn apply_auto_adjustments_to_paths(
                 // Its recipe is on disk, or failed: after the thumbnail.
                 settle(path, applied.as_ref().err().map(String::as_str));
 
-                applied.err().map(|e| (path.clone(), e))
+                applied.map(|(_, _, change, unwritten)| (change, unwritten))
             })
-            .collect::<Vec<_>>();
-        (failures, revisions.into_inner().unwrap())
+            .collect();
+
+        let mut edits = SidecarEdits::default();
+        let mut changes = Vec::new();
+        for (path, outcome) in paths.into_iter().zip(outcomes) {
+            match outcome {
+                Ok((change, unwritten)) => {
+                    if let Some(note) = unwritten {
+                        edits.unwritten.push((path, note));
+                    }
+                    changes.push(change);
+                }
+                Err(error) => edits.failures.push((path, error)),
+            }
+        }
+        RecipeBatch {
+            revisions: changes
+                .iter()
+                .map(|change| (change.path.clone(), written_revision(&change.after)))
+                .collect(),
+            unwritten: edits.unwritten_note(total),
+            failure: SaveFailure::check(total, edits.failures).err(),
+            changes,
+            ..RecipeBatch::default()
+        }
     })
     .await
     .map_err(|e| SaveFailure {
@@ -2253,9 +2286,7 @@ pub async fn apply_auto_adjustments_to_paths(
         failed: all,
         culling: Vec::new(),
         keywords: Vec::new(),
-    })?;
-    SaveFailure::check(total, failures)?;
-    Ok(revisions)
+    })
 }
 
 /// A batch save that failed for some photos: which ones, and why. The
