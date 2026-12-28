@@ -28,7 +28,7 @@ import { keptSelectionMatchesSettled } from '../utils/queuedSelections';
 import { recipeStepsSince } from '../utils/appUndo';
 import { globalImageCache, type ImageCacheEntry } from '../utils/ImageLRUCache';
 import { markLoadedRecipe } from '../utils/shownNotEdited';
-import { readSavedEdits, unreadableEdits } from '../utils/unreadableEdits';
+import { editsShown, readSavedEdits, unreadableEdits } from '../utils/unreadableEdits';
 import { aiDenoiseQualityOf } from '../utils/aiDenoise';
 import { performanceDiagnosticsEnabled, reportPerformance } from './usePerformanceDiagnostics';
 
@@ -160,7 +160,12 @@ export function useImageLoader(cachedEditStateRef: React.RefObject<ImageCacheEnt
           useEditorStore.getState().patchesSentToBackend.clear();
           // Native load_image already clears source-dependent caches. Metadata
           // loading does not depend on decoding, so do both in the same round.
-          const readMetadata = () => readSavedEdits(selectedImage.path, true);
+          let editsRead = false;
+          const readMetadata = async () => {
+            const metadata = await readSavedEdits(selectedImage.path);
+            editsRead = true;
+            return metadata;
+          };
           const pendingSave = waitForPendingMetadataSave(selectedImage.path);
           // (null: a failed restore of its never-edited recipe.)
           let unsavedAdjustments: Adjustments | null | undefined;
@@ -330,6 +335,7 @@ export function useImageLoader(cachedEditStateRef: React.RefObject<ImageCacheEnt
             // old source.
             // Not an edit unless it carries edits whose save failed.
             if (unsavedAdjustments === undefined) markLoadedRecipe(initialAdjusts);
+            if (editsRead) editsShown(selectedImage.path);
             setEditor((state) => {
               if (state.selectedImage?.path !== selectedImage.path) return state;
               return {

@@ -276,7 +276,7 @@ fn library_photos_whose_file_decides_are_refused_too() {
         assert!(write_editor_save(&path, json!({"exposure": 0.25}), None).is_err());
         assert_eq!(
             fs::read(&sidecar).unwrap(),
-            SAVED[..60].as_bytes(),
+            &SAVED.as_bytes()[..60],
             "{path}"
         );
     }

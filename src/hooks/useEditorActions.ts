@@ -105,7 +105,7 @@ import { editUndoOrder, historyOrders, nextUndoOrder, setHistoryOrders } from '.
 import { withSourceFrameOf } from '../utils/sourceFrame';
 import { withFrameSize } from '../utils/frameSize';
 import { quickTilesFor } from '../utils/gridInView';
-import { editsReadable, readSavedEdits, unreadableEdits } from '../utils/unreadableEdits';
+import { editsShown, readSavedEdits, unreadableEdits } from '../utils/unreadableEdits';
 import { errorCode } from '../shared/ipc/errors';
 import {
   allPhotoWritesSettled,
@@ -207,7 +207,8 @@ function saveEditorRecipe(
   edited: Adjustments,
   epoch: number,
   updateThumbnail: boolean,
-  cameraCropKnown: boolean | undefined
+  cameraCropKnown: boolean | undefined,
+  unreadable: string | undefined
 ): Promise<Adjustments | undefined> {
   scheduledSave = null;
   // With the size of the photo it was edited on (utils/frameSize.ts).
@@ -224,9 +225,7 @@ function saveEditorRecipe(
     [path],
     () => {
       // Shown without its saved edits: this recipe must not replace them. Not
-      // kept either: written later, it would. (An edit kept from before was
-      // made on them.)
-      const unreadable = unsavedRecipes.has(path) ? undefined : unreadableEdits(path);
+      // kept either: written later, it would.
       if (unreadable) {
         noteWriteError(`Failed to save changes: ${unreadable}`);
         return Promise.resolve(adjustmentsToSave);
@@ -243,7 +242,7 @@ function saveEditorRecipe(
           if (saved?.cropMissing) noteCropMissing([path]);
           noteSidecarUnwritten(path, saved);
           if (epoch === libraryEpoch) unsavedRecipes.delete(path);
-          editsReadable(path);
+          editsShown(path);
           recipeWritten([path], null);
           return undefined;
         },
@@ -280,7 +279,10 @@ export const debouncedSave = Object.assign(
       image?.path === path && image.isRaw && image.cameraCrops !== undefined
         ? Boolean(image.cameraCrops?.length)
         : undefined;
-    return debouncedEditorSave(path, adjustmentsToSave, libraryEpoch, updateThumbnail, cameraCropKnown);
+    // Decided now: by the time this save runs, the photo may be open again
+    // with its edits. (An edit kept from before was made on them.)
+    const unreadable = unsavedRecipes.has(path) ? undefined : unreadableEdits(path);
+    return debouncedEditorSave(path, adjustmentsToSave, libraryEpoch, updateThumbnail, cameraCropKnown, unreadable);
   },
   {
     flush: () => debouncedEditorSave.flush(),
@@ -1105,7 +1107,11 @@ async function showWrittenRecipes(written: string[], shown?: RecipeShown) {
       const normalized = editorRecipe(saved, !!isRaw, width, height, camera, crops, defaults);
       rememberOpenedRecipe(path, { saved, camera, crops, defaults, width, height, shown: normalized });
       const { adjustments, pushHistory } = useEditorStore.getState();
-      if (!sameAdjustmentValue(normalized, adjustments)) {
+      if (editsShown(path)) {
+        debouncedSetHistory.cancel();
+        useEditorStore.getState().setEditor({ adjustments: normalized });
+        useEditorStore.getState().resetHistory(normalized);
+      } else if (!sameAdjustmentValue(normalized, adjustments)) {
         debouncedSetHistory.flush();
         if (shown?.direction === 'undo') {
           // The recipe before the step goes under the current entry, which
@@ -1860,7 +1866,8 @@ export function useEditorActions() {
               const normalized = normalizeLoadedAdjustments(meta.adjustments, selectedImage.isRaw);
               debouncedSetHistory.flush();
               setEditor({ adjustments: normalized });
-              useEditorStore.getState().pushHistory(normalized, openOrder);
+              if (editsShown(selectedImage.path)) useEditorStore.getState().resetHistory(normalized);
+              else useEditorStore.getState().pushHistory(normalized, openOrder);
             }
           }
           if (

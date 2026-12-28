@@ -8,6 +8,7 @@ import { useLibraryStore } from '../store/useLibraryStore';
 import { useScopeReferenceStore } from '../utils/scopeReference';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { useUIStore } from '../store/useUIStore';
+import { readSavedEdits, unreadableEdits } from '../utils/unreadableEdits';
 import { ImageFile } from '../components/ui/AppProperties';
 import { setStacks, type WebStack } from '../store/useStackStore';
 
@@ -167,6 +168,30 @@ it('leaves the next photograph alone when auto adjustments finish after a switch
   expect(invoke).not.toHaveBeenCalledWith('load_metadata', { path: raw });
   expect(useEditorStore.getState().adjustments).toBe(before);
   expect(useEditorStore.getState().history).toBe(history);
+});
+
+it('edits a photo again once auto adjustments have shown its saved edits', async () => {
+  const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const { invoke } = await import('@tauri-apps/api/core');
+  // Opened while its saved edits could not be read.
+  vi.mocked(invoke).mockRejectedValueOnce('The saved edits cannot be read: DSCF0135.RAF.rrdata');
+  await readSavedEdits(raw).catch(() => undefined);
+  expect(unreadableEdits(raw)).toBeDefined();
+  vi.mocked(invoke).mockImplementation((command) =>
+    command === 'load_metadata'
+      ? (Promise.resolve({ adjustments: { exposure: 2 } }) as never)
+      : (Promise.resolve() as never)
+  );
+  useUIStore.setState({ activeView: 'editor' });
+  useEditorStore.getState().setEditor({
+    selectedImage: { path: raw, isReady: true, isRaw: true, width: 6000, height: 4000 } as never
+  });
+  find(openMenu(raw), 'contextMenus.thumbnail.autoAdjust')!.onClick!();
+  await vi.waitFor(() => expect(useEditorStore.getState().adjustments.exposure).toBe(2));
+  expect(useEditorStore.getState().history).toHaveLength(1);
+  // The next slider move is saved.
+  expect(unreadableEdits(raw)).toBeUndefined();
+  errorLog.mockRestore();
 });
 
 it('offers Match Light for the selection with the active photo as reference', async () => {

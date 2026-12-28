@@ -122,7 +122,7 @@ import {
   useAutoStackDialog
 } from '../utils/stacks';
 import { isCopy, isCopyOf, sourceOf } from '../entities/photo/photoRef';
-import { readSavedEdits } from '../utils/unreadableEdits';
+import { editsShown, readSavedEdits } from '../utils/unreadableEdits';
 
 const MERGE_LIMITS = { panorama: [2, 30], hdr: [2, 9], hdrPanorama: [4, Infinity], focusStack: [2, Infinity] } as const;
 
@@ -885,6 +885,7 @@ export function useAppContextMenus(props: UseAppContextMenusProps) {
               const metadata = await readSavedEdits(selectedImage.path);
               if (isCurrentEditorImage(selectedImage.path) && metadata.adjustments && !metadata.adjustments.is_null) {
                 const normalized = normalizeLoadedAdjustments(metadata.adjustments, selectedImage.isRaw);
+                editsShown(selectedImage.path);
                 setEditor({ adjustments: normalized });
                 useEditorStore.getState().resetHistory(normalized);
               }

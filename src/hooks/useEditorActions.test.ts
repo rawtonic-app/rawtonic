@@ -12,6 +12,7 @@ import {
   recipeWrite,
   registerScheduledRecipe,
   pastedOpen,
+  recipesChangedOutside,
   rememberOpenedRecipe,
   startBeforePeek,
   startToolBefore,
@@ -48,7 +49,7 @@ import { cropEditCancelled, cropGestureEnded, cropGestureStarted } from '../util
 
 import { PHOTO_WRITES_SETTLED } from '../utils/photoWrites';
 import { adoptQueuedSelections } from '../utils/queuedSelections';
-import { editsReadable, readSavedEdits } from '../utils/unreadableEdits';
+import { editsShown, readSavedEdits } from '../utils/unreadableEdits';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 vi.mock('../activity/notify', () => ({ notify: { error: vi.fn(), warning: vi.fn() } }));
@@ -440,7 +441,7 @@ it('keeps an open photograph shown without its saved edits out of the undo of a 
   const { undo, useCatalogUndoStore } = await import('../utils/appUndo');
   useCatalogUndoStore.setState(useCatalogUndoStore.getInitialState());
   vi.mocked(invoke).mockRejectedValueOnce('The saved edits cannot be read: /first.dng.rrdata');
-  await readSavedEdits('/first.dng', true).catch(() => undefined);
+  await readSavedEdits('/first.dng').catch(() => undefined);
   useEditorStore.setState({ copiedFrom: '/source.dng' });
   const { result } = renderHook(useEditorActions);
   act(() => {
@@ -456,7 +457,36 @@ it('keeps an open photograph shown without its saved edits out of the undo of a 
   });
   const call = vi.mocked(invoke).mock.calls.find(([command]) => command === Invokes.ReplaceRecipes);
   expect((call?.[1] as { changes: { path: string }[] }).changes.map(({ path }) => path)).toEqual(['/second.dng']);
-  editsReadable('/first.dng');
+  editsShown('/first.dng');
+  errorLog.mockRestore();
+});
+
+it('edits a photo again once a batch has shown its saved edits, but never saves what was made without them', async () => {
+  const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const path = '/first.dng';
+  vi.mocked(invoke).mockRejectedValueOnce('The saved edits cannot be read: /first.dng.rrdata');
+  await readSavedEdits(path).catch(() => undefined);
+  renderHook(useEditorActions);
+  useEditorStore.getState().pushHistory({ ...INITIAL_ADJUSTMENTS, exposure: 2 });
+  // Still waiting when the edits can be read again.
+  debouncedSave(path, { ...INITIAL_ADJUSTMENTS, exposure: 2 });
+  const saved = { ...INITIAL_ADJUSTMENTS, exposure: 1.5, contrast: 10 };
+  const shown = recipesChangedOutside([path]);
+  await finish(Invokes.LoadMetadata, { adjustments: saved });
+  // (The Library's active photograph shows them too.)
+  await finish(Invokes.LoadMetadata, { adjustments: saved });
+  await act(() => shown);
+  expect(useEditorStore.getState().adjustments.exposure).toBe(1.5);
+  expect(useEditorStore.getState().history).toHaveLength(1);
+  debouncedSave.flush();
+  await act(async () => {});
+  const saves = () => pending.filter(({ command }) => command === Invokes.SaveMetadataAndUpdateThumbnail);
+  expect(saves()).toHaveLength(0);
+  debouncedSave(path, { ...saved, exposure: 1.75 });
+  debouncedSave.flush();
+  await act(async () => {});
+  expect(saves()).toHaveLength(1);
+  await finish(Invokes.SaveMetadataAndUpdateThumbnail, undefined);
   errorLog.mockRestore();
 });
 

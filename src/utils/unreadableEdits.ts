@@ -16,17 +16,15 @@ const unreadable = new Map<string, string>();
 /** Why the recipe the editor shows for `path` must not be saved, if so. */
 export const unreadableEdits = (path: string): string | undefined => unreadable.get(path);
 
-/** The editor's recipe of `path` was made from its saved edits after all. */
-export const editsReadable = (path: string): void => void unreadable.delete(path);
+/** The editor shows `path` with its saved edits now; whether it did not
+ * before (its History then holds steps made without them, which must go). */
+export const editsShown = (path: string): boolean => unreadable.delete(path);
 
 /** Reads the saved edits of `path` for the editor to show. A failure is told
- * once and remembered until the photograph is opened again with its edits
- * (`opening`): until then its History holds steps made without them. */
-export async function readSavedEdits(path: string, opening = false): Promise<ImageMetadata> {
+ * once and remembered until the editor shows them (`editsShown`). */
+export async function readSavedEdits(path: string): Promise<ImageMetadata> {
   try {
-    const metadata = await invoke<ImageMetadata>(Invokes.LoadMetadata, { path });
-    if (opening) editsReadable(path);
-    return metadata;
+    return await invoke<ImageMetadata>(Invokes.LoadMetadata, { path });
   } catch (error) {
     const known = unreadable.has(path);
     unreadable.set(path, String(error));
