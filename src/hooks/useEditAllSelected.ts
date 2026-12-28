@@ -8,7 +8,7 @@ import { registerGroupHistory, useEditorStore } from '../store/useEditorStore';
 import { useMultiViewStore } from '../store/useMultiViewStore';
 import { isRawPhoto } from '../store/useLibraryStore';
 import { useSettingsStore } from '../store/useSettingsStore';
-import { redo, undo, useCatalogUndoStore } from '../utils/appUndo';
+import { nonRecipeUndoAvailable, redo, undo, useCatalogUndoStore } from '../utils/appUndo';
 import { unreadableEdits } from '../utils/unreadableEdits';
 import { withFrameSize } from '../utils/frameSize';
 import { editUndoOrder, nextUndoOrder } from '../utils/undoOrder';
@@ -233,29 +233,20 @@ registerLibrarySwitchReset(() => {
   return () => {};
 });
 
-/** Follow exactly the same steps as the keys. A failed write leaves its
- * step in place: stop there, as well as on a switch or a new edit. */
+/** Travel editor steps and their linked batches as the keys do. Stop at
+ * unrelated catalog or file actions, on a failed restore or a new edit. */
 async function travelToEntry(target: Adjustments) {
   const { selectedImage, history } = useEditorStore.getState();
   const index = history.indexOf(target);
   if (index < 0) return;
   while (true) {
     const editor = useEditorStore.getState();
-    const catalog = useCatalogUndoStore.getState();
-    if (editor.selectedImage !== selectedImage || editor.history !== history || catalog.busy || editor.historyPending)
-      return;
+    if (editor.selectedImage !== selectedImage || editor.history !== history || editor.historyPending) return;
     if (editor.historyIndex === index) return;
     const back = editor.historyIndex > index;
-    const stack = back ? 'past' : 'future';
-    const files = back ? 'filesPast' : 'filesFuture';
+    if (nonRecipeUndoAvailable(back ? 'undo' : 'redo')) return;
     await (back ? undo() : redo());
-    const next = useCatalogUndoStore.getState();
-    if (
-      useEditorStore.getState().historyIndex === editor.historyIndex &&
-      next[stack].at(-1) === catalog[stack].at(-1) &&
-      next[files].at(-1) === catalog[files].at(-1)
-    )
-      return;
+    if (useEditorStore.getState().historyIndex === editor.historyIndex) return;
   }
 }
 

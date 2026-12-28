@@ -16,7 +16,7 @@ import {
   withPresetVersions,
   type Adjustments
 } from '../utils/adjustments';
-import { redo, undo, useCatalogUndoStore } from '../utils/appUndo';
+import { catalogAction, redo, undo, useCatalogUndoStore } from '../utils/appUndo';
 import { shapeFrame } from '../utils/maskGeometry';
 import { editorRecipe } from '../utils/neverEdited';
 import { expressPastedSettings } from '../utils/pastedVersions';
@@ -612,4 +612,22 @@ it('keeps the open recipe visible after a failed restore until Undo succeeds', a
   await act(() => redo());
   expect(useEditorStore.getState().historyIndex).toBe(1);
   expect(stored.get(source)?.exposure).toBe(0.8);
+});
+
+it('a History click stops before a rating between two Edit All entries', async () => {
+  startGroup();
+  await act(async () => {
+    updateAdjustments({ exposure: 0.4 });
+    await saveOpen(source);
+    await catalogAction('rating', async () => [
+      { path: source, before: { kind: 'rating', value: 0 }, after: { kind: 'rating', value: 4 } }
+    ]);
+    updateAdjustments({ exposure: 0.8 });
+    await saveOpen(source);
+    await useEditorStore.getState().goToHistoryIndex(0);
+  });
+  expect(invoke).not.toHaveBeenCalledWith('restore_culling', expect.anything());
+  expect(useCatalogUndoStore.getState().past.at(-1)?.action).toBe('rating');
+  expect(useEditorStore.getState().historyIndex).toBe(1);
+  for (const path of selection) expect(stored.get(path)?.exposure).toBe(0.4);
 });
