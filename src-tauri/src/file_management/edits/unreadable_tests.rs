@@ -589,3 +589,140 @@ fn a_rename_failure_keeps_the_damaged_file_in_place() {
     assert_eq!(fs::read(&sidecar).unwrap(), broken);
     assert!(!sidecar.with_added_extension("damaged").exists());
 }
+
+#[test]
+fn two_selection_writes_keep_the_open_and_intermediate_revisions_valid() {
+    let temp = tempfile::tempdir().unwrap();
+    let (_, sidecar) = edited_photo(temp.path(), "selections.jpg");
+    let before = recipe_revision(&json!({"exposure":1}));
+    let first = json!({"exposure":1,"masks":[{"bitmap":"one"}]});
+    let second = json!({"exposure":1,"masks":[{"bitmap":"two"}]});
+    selection_written(&sidecar, before.clone(), &first);
+    selection_written(&sidecar, recipe_revision(&first), &second);
+    check_recipe(&sidecar, &second, Some(&before)).unwrap();
+    check_recipe(&sidecar, &second, Some(&recipe_revision(&first))).unwrap();
+    assert!(check_recipe(&sidecar, &json!({"exposure":2}), Some(&before)).is_err());
+}
+
+#[test]
+fn consecutive_library_saves_use_the_committed_extensions() {
+    use rawtonic_catalog::{Library, Mode};
+    let temp = tempfile::tempdir().unwrap();
+    let _lib = Library::create(temp.path(), "Edits", Mode::Session).unwrap();
+    let (path, sidecar) = edited_photo(&temp.path().join("Capture"), "library.jpg");
+    crate::session_bridge::write_editor_sidecar(&sidecar, SAVED).unwrap();
+    let opened = crate::exif_processing::load_sidecar(&sidecar);
+    let mut disk: Value = serde_json::from_str(SAVED).unwrap();
+    disk["adjustments"]["externalKey"] = json!({"field": 3});
+    fs::write(&sidecar, disk.to_string()).unwrap();
+    let mut revision = recipe_revision(&opened.adjustments);
+    for exposure in [0.25, 0.75] {
+        let (_, receipt) =
+            write_editor_save_from(&path, json!({"exposure":exposure}), None, Some(&revision))
+                .unwrap();
+        let actual = crate::exif_processing::load_sidecar(&sidecar);
+        assert_eq!(
+            actual.adjustments["externalKey"],
+            disk["adjustments"]["externalKey"]
+        );
+        assert_eq!(actual.adjustments["exposure"], exposure);
+        revision = receipt.recipe_revision.unwrap();
+        assert_eq!(revision, recipe_revision(&actual.adjustments));
+    }
+}
+
+#[test]
+fn undo_checks_camera_tiff_before_frame_migration() {
+    use rawtonic_engine::recipe_frame::{TiffFrames, pretend_frames};
+    let temp = tempfile::tempdir().unwrap();
+    let (path, sidecar) = edited_photo(temp.path(), "camera.tiff");
+    pretend_frames(
+        Path::new(&path),
+        TiffFrames {
+            thumbnail: (500, 400),
+            full: (5000, 4000),
+        },
+    );
+    let original = crate::exif_processing::load_sidecar(&sidecar).adjustments;
+    let revision = recipe_revision(&original);
+    let changes = undo_exposure(&path, revision);
+    assert_ne!(changes[0].before, original);
+}
+
+fn undo_exposure(path: &str, revision: String) -> Vec<RecipeChange> {
+    let (changes, edits) = replace_sidecars(
+        &[path.to_string()],
+        None,
+        vec![RecipeReplacement {
+            path: path.to_string(),
+            adjustments: json!({"exposure":-0.25}),
+            recipe_revision: Some(revision),
+        }],
+    );
+    assert!(edits.failures.is_empty(), "{edits:?}");
+    assert_eq!(changes.len(), 1);
+    changes
+}
+
+#[test]
+fn metadata_writes_keep_undo_and_the_next_develop_save_valid() {
+    for kind in ["tags", "exif", "xmp", "snapshot", "copy"] {
+        let temp = tempfile::tempdir().unwrap();
+        let (path, sidecar) = edited_photo(temp.path(), "metadata.jpg");
+        let opened = crate::exif_processing::load_sidecar(&sidecar);
+        let revision = recipe_revision(&opened.adjustments);
+        match kind {
+            "tags" => crate::tagging::store_ai_tags(&sidecar, vec!["beach".into()]).unwrap(),
+            "exif" => crate::file_management::update_exif_of(
+                &path,
+                &HashMap::from([("Artist".into(), "Test".into())]),
+            )
+            .unwrap(),
+            "xmp" => {
+                let xmp = rawtonic_metadata::sidecar_path(Path::new(&path)).unwrap();
+                fs::write(xmp, r#"<x xmp:Rating="3"/>"#).unwrap();
+                load_sidecar_with_xmp(Path::new(&path), &sidecar, true);
+            }
+            "snapshot" => {
+                tauri::async_runtime::block_on(crate::snapshots::snapshot_create(
+                    path.clone(),
+                    "one".into(),
+                    opened.adjustments.clone(),
+                ))
+                .unwrap();
+            }
+            "copy" => {
+                let copy = format!("{path}?vc=abc123");
+                let bytes = crate::file_management::operations::new_copy_state(&sidecar).unwrap();
+                crate::session_bridge::write_editor_sidecar_from(
+                    &parse_virtual_path(&copy).1,
+                    bytes,
+                    &SidecarBase::File(None),
+                )
+                .unwrap();
+                undo_exposure(&copy, revision.clone());
+                save_after_open(&copy);
+            }
+            _ => unreachable!(),
+        }
+        undo_exposure(&path, revision);
+        save_after_open(&path);
+    }
+}
+
+fn save_after_open(path: &str) {
+    let (source, sidecar) = parse_virtual_path(path);
+    let metadata = readable_metadata(&source, &sidecar, false).unwrap();
+    assert_eq!(metadata.adjustments["exposure"], -0.25);
+    write_editor_save_from(
+        path,
+        json!({"exposure":0.5}),
+        None,
+        Some(&recipe_revision(&metadata.adjustments)),
+    )
+    .unwrap();
+    assert_eq!(
+        crate::exif_processing::load_sidecar(&sidecar).adjustments["exposure"],
+        0.5
+    );
+}

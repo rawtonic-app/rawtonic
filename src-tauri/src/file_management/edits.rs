@@ -17,7 +17,7 @@ use crate::formats::is_raw_file;
 use crate::gpu_processing;
 use crate::image_loader;
 use crate::image_processing::ImageMetadata;
-use crate::session_bridge::{SidecarBase, changed_edits, write_editor_sidecar_from};
+use crate::session_bridge::{SidecarBase, changed_edits, write_editor_sidecar_observed};
 use crate::state::thumbnails::ThumbnailState;
 use image::DynamicImage;
 use rawtonic_fs::Canonical;
@@ -165,7 +165,18 @@ static SELECTION_WRITES: std::sync::Mutex<std::collections::VecDeque<SelectionWr
 pub(crate) fn selection_written(path: &Path, before: String, recipe: &Value) {
     let after = written_revision(recipe);
     let mut writes = crate::state::lock::lock_recover(&SELECTION_WRITES);
-    writes.retain(|write| write.path != path);
+    // A second detection may finish before Develop saves. Carry each
+    // possible starting point forward only along an uninterrupted chain.
+    writes.retain_mut(|write| {
+        if write.path != path {
+            return true;
+        }
+        if write.after != before || write.before == before {
+            return false;
+        }
+        write.after.clone_from(&after);
+        true
+    });
     writes.push_back(SelectionWrite {
         path: path.to_owned(),
         before,
@@ -249,7 +260,12 @@ fn write_editor_save_from(
     let json_string = serde_json::to_string_pretty(&metadata).map_err(|e| e.to_string())?;
     // The library committed first: only the file beside the photograph
     // missing is a saved edit with a note, as in a batch save.
-    let sidecar_unwritten = match write_editor_sidecar_from(&sidecar_path, json_string, &base) {
+    let sidecar_unwritten = match write_editor_sidecar_observed(
+        &sidecar_path,
+        json_string,
+        &base,
+        Some(&mut metadata.adjustments),
+    ) {
         Ok(()) => None,
         Err(e) => match crate::session_bridge::saved_in_library(&e) {
             Some(unwritten) => Some(
@@ -862,6 +878,20 @@ fn edit_sidecars(
     xmp: Option<bool>,
     edit: impl Fn(&str, &Path, &Path) -> Result<ImageMetadata, String> + Sync,
 ) -> SidecarEdits {
+    edit_sidecars_checked(photos, xmp, false, |_, _, _| Ok(()), edit).1
+}
+
+/// Check a whole-recipe replacement against the stored recipe before
+/// migrating a camera TIFF. Record undo in the editor's frame and the
+/// actual committed recipe after extension merging, in the same write turn.
+fn edit_sidecars_checked(
+    photos: &(impl BatchPhotos + ?Sized),
+    xmp: Option<bool>,
+    record: bool,
+    check: impl Fn(&str, &Path, &Value) -> Result<(), String> + Sync,
+    edit: impl Fn(&str, &Path, &Path) -> Result<ImageMetadata, String> + Sync,
+) -> (Vec<RecipeChange>, SidecarEdits) {
+    let changes = std::sync::Mutex::new(Vec::new());
     enum Outcome {
         Saved,
         Failed(String),
@@ -873,17 +903,23 @@ fn edit_sidecars(
         .map(|path| {
             let _turn = sidecar_field_edit();
             let (source_path, sidecar_path) = parse_virtual_path(path);
-            let edited =
-                metadata_to_change(&source_path, &sidecar_path).and_then(|(metadata, base)| {
+            let edited = crate::exif_processing::load_sidecar_to_change(&sidecar_path).and_then(
+                |(mut metadata, base)| {
+                    check(path, &sidecar_path, &metadata.adjustments)?;
+                    // Pasting RAW processing versions before migration would
+                    // misidentify the old edit as a full-frame edit.
+                    rawtonic_engine::recipe_frame::conform(&mut metadata.adjustments, &source_path);
+                    let before = record.then(|| metadata.adjustments.clone());
                     crate::exif_processing::reading_as(&sidecar_path, metadata, || {
                         edit(path, &source_path, &sidecar_path)
                     })
-                    .map(|metadata| (metadata, base))
-                });
+                    .map(|metadata| (metadata, base, before))
+                },
+            );
             let outcome = match edited {
                 Err(e) => Outcome::Failed(e),
-                Ok((metadata, base)) => {
-                    let outcome = match write_sidecar(path, &metadata, base) {
+                Ok((mut metadata, base, before)) => {
+                    let outcome = match write_sidecar(path, &mut metadata, base) {
                         Ok(()) => Outcome::Saved,
                         Err(e) => match crate::session_bridge::saved_in_library(&e) {
                             Some(unwritten) => Outcome::Unwritten(unwritten.to_string()),
@@ -894,6 +930,15 @@ fn edit_sidecars(
                         (xmp, matches!(outcome, Outcome::Failed(_)))
                     {
                         sync_metadata_to_xmp(&source_path, &metadata, create_if_missing);
+                    }
+                    if let Some(before) = before
+                        && !matches!(outcome, Outcome::Failed(_))
+                    {
+                        changes.lock().unwrap().push(RecipeChange {
+                            path: path.to_string(),
+                            before,
+                            after: metadata.adjustments,
+                        });
                     }
                     outcome
                 }
@@ -910,27 +955,7 @@ fn edit_sidecars(
             Outcome::Unwritten(e) => edits.unwritten.push((path, e)),
         }
     }
-    edits
-}
-
-/// The photo's editor state for a batch edit to change, read once: the edit
-/// reads it in memory (`exif_processing::reading_as`) and writes it once; a
-/// refused edit writes nothing. An error when it cannot be read
-/// (`load_sidecar_to_change`).
-///
-/// A camera TIFF's edit made on its embedded thumbnail is moved to the full
-/// frame (`recipe_frame::conform`): settings pasted from a RAW (its
-/// processing versions) would otherwise make it read as made on the full
-/// frame.
-fn metadata_to_change(
-    source_path: &Path,
-    sidecar_path: &Path,
-) -> Result<(ImageMetadata, SidecarBase), String> {
-    let (mut metadata, base) = crate::exif_processing::load_sidecar_to_change(sidecar_path)?;
-    if rawtonic_engine::recipe_frame::tiff_frames(source_path).is_some() {
-        rawtonic_engine::recipe_frame::conform(&mut metadata.adjustments, source_path);
-    }
-    Ok((metadata, base))
+    (changes.into_inner().unwrap(), edits)
 }
 
 /// Runs the blocking `work` (which writes the recipes of `paths`) and
@@ -1047,22 +1072,7 @@ pub(crate) fn edit_sidecars_recorded(
     xmp: Option<bool>,
     edit: impl Fn(&str, &Path, &Path) -> Result<ImageMetadata, String> + Sync,
 ) -> (Vec<RecipeChange>, SidecarEdits) {
-    let changes = std::sync::Mutex::new(Vec::new());
-    let edits = edit_sidecars(photos, xmp, |path, source_path, sidecar_path| {
-        let before = crate::exif_processing::load_sidecar(sidecar_path).adjustments;
-        let metadata = edit(path, source_path, sidecar_path)?;
-        changes.lock().unwrap().push(RecipeChange {
-            path: path.to_string(),
-            before,
-            after: metadata.adjustments.clone(),
-        });
-        Ok(metadata)
-    });
-    let mut changes = changes.into_inner().unwrap();
-    // An edit whose save failed was not written (one saved in its library
-    // only was: its undo step holds).
-    changes.retain(|change| !edits.failures.iter().any(|(path, _)| *path == change.path));
-    (changes, edits)
+    edit_sidecars_checked(photos, xmp, true, |_, _, _| Ok(()), edit)
 }
 
 /// `save_then_regenerate` for a recorded batch edit (`edit_sidecars_recorded`).
@@ -1810,6 +1820,36 @@ pub struct RecipeReplacement {
     pub adjustments: Value,
 }
 
+fn replace_sidecars(
+    paths: &(impl BatchPhotos + ?Sized),
+    xmp: Option<bool>,
+    changes: Vec<RecipeReplacement>,
+) -> (Vec<RecipeChange>, SidecarEdits) {
+    let by_path: HashMap<_, _> = changes
+        .into_iter()
+        .map(|c| (c.path, (c.adjustments, c.recipe_revision)))
+        .collect();
+    edit_sidecars_checked(
+        paths,
+        xmp,
+        true,
+        |path, sidecar, stored| {
+            let (_, expected) = by_path.get(path).ok_or("no recipe")?;
+            check_recipe(sidecar, stored, expected.as_deref())
+        },
+        |path, _, sidecar_path| {
+            let mut metadata = crate::exif_processing::load_sidecar(sidecar_path);
+            let mut replacement = by_path[path].0.clone();
+            rawtonic_engine::image_processing::keep_adjustment_extensions(
+                &metadata.adjustments,
+                &mut replacement,
+            );
+            metadata.adjustments = replacement;
+            Ok(metadata)
+        },
+    )
+}
+
 /// Writes each photograph's whole recipe back as it was (the undo and redo
 /// of a batch edit, `RecipeChange`). Writing it again is harmless, so a
 /// partly failed undo can be retried.
@@ -1820,28 +1860,12 @@ pub async fn replace_recipes(
     app_handle: AppHandle,
 ) -> Result<RecipeBatch, String> {
     let paths: Vec<String> = changes.iter().map(|c| c.path.clone()).collect();
-    let by_path: HashMap<_, _> = changes
-        .into_iter()
-        .map(|c| (c.path, (c.adjustments, c.recipe_revision)))
-        .collect();
     let batch = recorded_batch_in_view(
         app_handle,
         paths,
         in_view,
         None,
-        move |app_handle, paths| {
-            edit_sidecars_recorded(paths, xmp_sync(app_handle), |path, _, sidecar_path| {
-                let mut metadata = crate::exif_processing::load_sidecar(sidecar_path);
-                let (mut replacement, expected) = by_path.get(path).ok_or("no recipe")?.clone();
-                check_recipe(sidecar_path, &metadata.adjustments, expected.as_deref())?;
-                rawtonic_engine::image_processing::keep_adjustment_extensions(
-                    &metadata.adjustments,
-                    &mut replacement,
-                );
-                metadata.adjustments = replacement;
-                Ok(metadata)
-            })
-        },
+        move |app_handle, paths| replace_sidecars(paths, xmp_sync(app_handle), changes),
     )
     .await;
     // An undo or redo of a batch apply brings back recipes from before
@@ -2070,7 +2094,7 @@ pub async fn apply_auto_adjustments_to_paths(
     paths: Vec<String>,
     batch: Option<String>,
     app_handle: AppHandle,
-) -> Result<(), SaveFailure> {
+) -> Result<HashMap<String, String>, SaveFailure> {
     add_to_thumbnail_queue(
         &app_handle.state::<ThumbnailState>(),
         paths.len(),
@@ -2078,7 +2102,7 @@ pub async fn apply_auto_adjustments_to_paths(
     );
     let total = paths.len();
     let all = paths.clone();
-    let failures = tauri::async_runtime::spawn_blocking(move || {
+    let (failures, revisions) = tauri::async_runtime::spawn_blocking(move || {
         let settle = |path: &str, why: Option<&str>| {
             if let Some(batch) = batch.as_deref() {
                 emit_batch_write_settled(&app_handle, batch, path, why, &[]);
@@ -2099,7 +2123,8 @@ pub async fn apply_auto_adjustments_to_paths(
         )
         .ok();
 
-        paths
+        let revisions = std::sync::Mutex::new(HashMap::new());
+        let failures = paths
             .par_iter()
             .filter_map(|path| {
                 let applied = (|| -> Result<(DynamicImage, Option<bool>), String> {
@@ -2168,9 +2193,13 @@ pub async fn apply_auto_adjustments_to_paths(
                         None,
                     );
 
-                    write_sidecar(path, &existing_metadata, base)
+                    write_sidecar(path, &mut existing_metadata, base)
                         .map_err(|error| error.to_string())?;
 
+                    revisions.lock().unwrap().insert(
+                        path.clone(),
+                        written_revision(&existing_metadata.adjustments),
+                    );
                     if enable_xmp_sync {
                         sync_metadata_to_xmp(
                             &source_path,
@@ -2215,7 +2244,8 @@ pub async fn apply_auto_adjustments_to_paths(
 
                 applied.err().map(|e| (path.clone(), e))
             })
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>();
+        (failures, revisions.into_inner().unwrap())
     })
     .await
     .map_err(|e| SaveFailure {
@@ -2224,7 +2254,8 @@ pub async fn apply_auto_adjustments_to_paths(
         culling: Vec::new(),
         keywords: Vec::new(),
     })?;
-    SaveFailure::check(total, failures)
+    SaveFailure::check(total, failures)?;
+    Ok(revisions)
 }
 
 /// A batch save that failed for some photos: which ones, and why. The
@@ -2310,16 +2341,25 @@ impl SaveFailure {
 #[cfg(test)]
 fn save_sidecar(path: &str, metadata: &ImageMetadata) -> Result<(), String> {
     let (_, base) = crate::exif_processing::load_sidecar_to_change(&parse_virtual_path(path).1)?;
-    write_sidecar(path, metadata, base).map_err(|e| e.to_string())
+    write_sidecar(path, &mut metadata.clone(), base).map_err(|e| e.to_string())
 }
 
 /// `save_sidecar` with the write's error as it is (`saved_in_library`).
-fn write_sidecar(path: &str, metadata: &ImageMetadata, base: SidecarBase) -> std::io::Result<()> {
+fn write_sidecar(
+    path: &str,
+    metadata: &mut ImageMetadata,
+    base: SidecarBase,
+) -> std::io::Result<()> {
     let (source_path, sidecar_path) = parse_virtual_path(path);
-    let mut metadata = metadata.clone();
-    crate::exif_processing::keep_own_exif(&mut metadata, &source_path);
-    let json_string = serde_json::to_string_pretty(&metadata).map_err(std::io::Error::other)?;
-    write_editor_sidecar_from(&sidecar_path, json_string, &base)
+    let mut sidecar = metadata.clone();
+    crate::exif_processing::keep_own_exif(&mut sidecar, &source_path);
+    let json_string = serde_json::to_string_pretty(&sidecar).map_err(std::io::Error::other)?;
+    write_editor_sidecar_observed(
+        &sidecar_path,
+        json_string,
+        &base,
+        Some(&mut metadata.adjustments),
+    )
 }
 
 static SIDECAR_FIELD_EDITS: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -2693,7 +2733,7 @@ fn write_culling_sidecar(write: CullingWrite, xmp: Option<bool>) -> Result<Culli
         }
         CullingValue::Flag(_) => return Err("Flags must be written as a catalog batch".into()),
     };
-    write_sidecar(&write.path, &metadata, base).map_err(|error| error.to_string())?;
+    write_sidecar(&write.path, &mut metadata, base).map_err(|error| error.to_string())?;
     if let Some(create) = xmp {
         sync_metadata_to_xmp(&source, &metadata, create);
     }

@@ -723,6 +723,18 @@ pub(crate) fn write_editor_sidecar_from(
     bytes: impl AsRef<[u8]>,
     base: &SidecarBase,
 ) -> io::Result<()> {
+    write_editor_sidecar_observed(path, bytes, base, None)
+}
+
+/// Report the recipe actually committed to the library, including any
+/// extensions it adopted. A failure to publish the derived file afterwards
+/// still leaves the editor with that committed recipe.
+pub(crate) fn write_editor_sidecar_observed(
+    path: &Path,
+    bytes: impl AsRef<[u8]>,
+    base: &SidecarBase,
+    committed: Option<&mut Value>,
+) -> io::Result<()> {
     let _lock = WRITE_LOCK.lock().map_err(io_error)?;
     #[cfg(test)]
     BEFORE_SIDECAR_WRITE
@@ -876,6 +888,9 @@ pub(crate) fn write_editor_sidecar_from(
             lib.save_editor_state(&asset.id, &state)
         })
         .map_err(|e| library_io_error(&dir, e))?;
+        if let Some(recipe) = committed {
+            recipe.clone_from(&state["adjustments"]);
+        }
         let version = lib
             .primary_version(&asset.id)
             .map_err(io_error)

@@ -865,19 +865,22 @@ export function useAppContextMenus(props: UseAppContextMenusProps) {
         recipeWrite(
           finalSelection,
           (batch) =>
-            invoke(Invokes.ApplyAutoAdjustmentsToPaths, { paths: finalSelection, ...(batch ? { batch } : {}) }).then(
-              () => [] as string[],
+            invoke<Record<string, string>>(Invokes.ApplyAutoAdjustmentsToPaths, {
+              paths: finalSelection,
+              ...(batch ? { batch } : {})
+            }).then(
+              (revisions) => ({ failed: [] as string[], revisions }),
               (err) => {
                 // The photos that were saved still update below.
                 console.error('Failed to apply auto adjustments to paths:', err);
                 const { message, failed } = saveFailure(err, finalSelection);
                 notify.error(t('contextMenus.toasts.failedApplyAuto', { err: message }));
-                return failed;
+                return { failed };
               }
             ),
-          { kind: 'auto', failedOf: (failed) => failed, batch: true }
+          { kind: 'auto', failedOf: ({ failed }) => failed, batch: true }
         )
-          .then(async (failed) => {
+          .then(async ({ failed }) => {
             const applied = finalSelection.filter((p) => !failed.includes(p));
             // The open photograph may have changed meanwhile: its editor
             // only takes the result while it is still the one open.

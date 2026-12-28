@@ -475,10 +475,9 @@ function recordedBatch(
   paths: string[],
   what: string,
   quiet = false
-): Promise<{ failed: string[]; changes: RecipeSnapshot[] }> {
+): Promise<{ failed: string[]; changes: RecipeSnapshot[]; revisions?: RecipeBatch['revisions'] }> {
   return command.then(
     ({ changes, failure, unwritten, cropMissing, revisions }) => {
-      for (const [path, revision] of Object.entries(revisions ?? {})) rememberRevision(path, revision);
       if (cropMissing?.length && !quiet) noteCropMissing(cropMissing);
       if (failure) {
         console.error(`Failed to ${what}:`, failure);
@@ -493,7 +492,7 @@ function recordedBatch(
         console.warn(`${what}:`, unwritten);
         if (!quiet) notify.warning(unwritten);
       }
-      return { failed: failure?.failed ?? [], changes };
+      return { failed: failure?.failed ?? [], changes, revisions };
     },
     (err) => savedBatch(Promise.reject(err), paths, what, quiet).then((failed) => ({ failed, changes: [] }))
   );
@@ -944,6 +943,15 @@ export function isCurrentEditorImage(path: string): boolean {
   return image?.path === path && image.isReady;
 }
 
+/** Remember only what the command actually wrote. A successful writer
+ * without receipts invalidates the old revision, even for a closed photo.
+ * A failure must leave the previous expectation in force for retries. */
+function writtenRevisions(paths: string[], failed: string[], result?: unknown) {
+  const revisions = (result as Pick<RecipeBatch, 'revisions'> | undefined)?.revisions;
+  const missed = new Set(failed);
+  for (const path of paths) if (!missed.has(path)) rememberRevision(path, revisions?.[path]);
+}
+
 /** How a batch recipe write (`recipeWrite`) is submitted. */
 type RecipeWrite<T> = {
   kind: string;
@@ -980,7 +988,14 @@ export function recipeWrite<T>(
     (id) => {
       // Its tag, from its batch entry (the one quitting finds it by).
       const tag = batch ? (photoBatches().get(id)?.tag ?? '') : '';
-      const run = () => (batch ? countedForQuit(id, mutation(tag)) : mutation(tag));
+      const run = () => {
+        const command = batch ? countedForQuit(id, mutation(tag)) : mutation(tag);
+        // A rejected SaveFailure can still name a partially written selection.
+        return command.catch((error) => {
+          if (Array.isArray(error?.failed)) writtenRevisions(paths, error.failed);
+          throw error;
+        });
+      };
       const unsaved = preserveUnsaved ? paths.filter((path) => unsavedRecipes.has(path)) : [];
       if (unsaved.length === 0) return run();
       // Every retry settles before this write does (or fails): a write after
@@ -1000,7 +1015,17 @@ export function recipeWrite<T>(
         return run();
       });
     },
-    { kind, failedOf, step, batch, after }
+    {
+      kind,
+      step,
+      batch,
+      after,
+      failedOf(result) {
+        const failed = failedOf(result);
+        writtenRevisions(paths, failed, result);
+        return failed;
+      }
+    }
   );
 }
 
@@ -1357,6 +1382,7 @@ export async function closeOpenPhotoForLibraryWrite(): Promise<number> {
 export async function recipesChangedOutside(paths: string[]): Promise<void> {
   if (!paths.length) return;
   paths.forEach((path) => globalImageCache.delete(path));
+  writtenRevisions(paths, []);
   recipeWritten(paths, null);
   await showWrittenRecipes(paths);
 }

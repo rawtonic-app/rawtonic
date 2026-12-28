@@ -463,7 +463,7 @@ async fn for_each_blocking<T: Send + 'static>(
 /// Adds `ai_tags` to the photo's saved tags. Inference takes seconds, and
 /// the user may edit, rate or label the photo meanwhile: the sidecar is read
 /// again here, under the same turn as those edits, and only its tags change.
-fn store_ai_tags(sidecar_path: &Path, ai_tags: Vec<String>) -> Result<(), String> {
+pub(crate) fn store_ai_tags(sidecar_path: &Path, ai_tags: Vec<String>) -> Result<(), String> {
     let _turn = file_management::sidecar_field_edit();
     let (mut metadata, base) = crate::exif_processing::load_sidecar_to_change(sidecar_path)?;
     let mut tags: HashSet<String> = metadata.tags.unwrap_or_default().into_iter().collect();

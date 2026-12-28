@@ -3340,8 +3340,13 @@ pub(crate) fn keep_detected_selections(
     }
     crate::exif_processing::keep_own_exif(&mut metadata, &source_path);
     let json = serde_json::to_string_pretty(&metadata).map_err(|e| e.to_string())?;
-    crate::session_bridge::write_editor_sidecar_from(&sidecar_path, json, &base)
-        .map_err(|e| format!("the selections could not be kept: {e}"))?;
+    crate::session_bridge::write_editor_sidecar_observed(
+        &sidecar_path,
+        json,
+        &base,
+        Some(&mut metadata.adjustments),
+    )
+    .map_err(|e| format!("the selections could not be kept: {e}"))?;
     crate::file_management::selection_written(&sidecar_path, before, &metadata.adjustments);
     Ok(true)
 }
