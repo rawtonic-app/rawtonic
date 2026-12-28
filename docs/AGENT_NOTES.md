@@ -22,6 +22,8 @@ CI (`ci.yml`): a new Linux job belongs in `verify`'s `needs` and its job count, 
 
 ## GPU
 
+When measuring sharpening above Radius 1, isolate the gain and the halo ceiling separately. Both use `scale` in `shader.wgsl`, so changing `radius_gain` alone changes both. Compare each edit with the same unsharpened export on fixed texture and flat areas. Check which path `apply_sharpen` takes first. Even with `sharpenVersion` 9, a RAW without a positive noise estimate skips `apply_sharpen_v9`.
+
 For GPU submission and tile-size benchmarks, start the device through the app or CLI, or use `GpuContext::headless()`. The preview equivalence tests’ `context()` creates its own device without timestamp queries and bypasses the adapter’s short-submission policy. Their render timings cannot measure the cost of those production settings.
 
 Metal compiles our shaders in relaxed math (macOS 15+, `vendor/wgpu-hal/RAWTONIC_PATCH.md` part 3): Apple documents that it preserves NaN and infinity (reassociation stays allowed); on an M4 Pro `0 / 0` stayed NaN and `clamp`/`max` returned the bound for it, but an `x != x` test can still be removed and `tanh` of a large argument is NaN, so clamp such arguments instead of testing for NaN.
