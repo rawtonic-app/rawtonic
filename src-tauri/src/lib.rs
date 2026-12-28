@@ -471,6 +471,12 @@ fn start(args: Vec<String>) {
                 contribute::start_crash_records(app.handle(), keep)
             };
             contribute::note_phase("setup");
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            if !is_headless
+                && let Err(error) = app_quit::install_signal_quit(app.handle())
+            {
+                log::warn!("Could not listen for process shutdown signals: {error}");
+            }
             #[cfg(target_os = "macos")]
             if !is_headless {
                 keyboard_layout::observe_changes(app.handle());

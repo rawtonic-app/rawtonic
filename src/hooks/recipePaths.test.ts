@@ -24,6 +24,7 @@ import { expressPastedSettings } from '../utils/pastedVersions';
 import { newEditResponses, pasteInto, SETTINGS_GROUPS, RESPONSE_KEYS } from '../utils/settingsClipboard';
 import versions from '../../crates/engine/tests/fixtures/version-keys.json';
 import {
+  autoAdjustPaths,
   debouncedSave,
   debouncedSetHistory,
   flushRecipeSaves,
@@ -666,8 +667,8 @@ it.each(['paste', 'sync', 'style', 'preset', 'lens', 'reset', 'auto', 'recipeVal
         return { changes: restored, revisions: Object.fromEntries(disk) };
       }
       if (command === Invokes.ApplyAutoAdjustmentsToPaths) {
-        paths.forEach((p) => changed(p, { exposure: 1.4 }));
-        return Object.fromEntries(disk);
+        const applied = paths.map((p) => changed(p, { exposure: 1.4 }));
+        return { changes: applied, revisions: Object.fromEntries(disk) };
       }
       if (paths) {
         const applied = paths.map((p) =>
@@ -688,6 +689,7 @@ it.each(['paste', 'sync', 'style', 'preset', 'lens', 'reset', 'auto', 'recipeVal
       for (const p of targets) expect(expectedRecipe(p)).toEqual({ recipeRevision: disk.get(p) });
       if (way === 'lens') result.current.handleAutoLensCorrection(targets);
       else if (way === 'reset') result.current.handleResetAdjustments(targets);
+      else if (way === 'auto') await autoAdjustPaths(targets);
       else if (['paste', 'sync', 'style', 'preset'].includes(way)) {
         await result.current.applyAdjustmentsToPaths({ exposure: 0.8 }, targets, {
           pasteFrom: way === 'paste' || way === 'sync' ? source : null,
@@ -698,16 +700,10 @@ it.each(['paste', 'sync', 'style', 'preset', 'lens', 'reset', 'auto', 'recipeVal
         await recipeWrite(
           targets,
           async () => {
-            if (way === 'auto') {
-              const revisions = await invoke<Record<string, string>>(Invokes.ApplyAutoAdjustmentsToPaths, {
-                paths: targets
-              });
-              return { failed: [] as string[], revisions };
-            }
             targets.forEach((p) => changed(p, { exposure: 1.2 }));
             return { failed: [] as string[] };
           },
-          { kind: way, failedOf: ({ failed }) => failed, batch: way === 'auto' || way === 'faceRetouch' }
+          { kind: way, failedOf: ({ failed }) => failed, batch: way === 'faceRetouch' }
         );
       }
       await flushRecipeSaves();

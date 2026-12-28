@@ -14,11 +14,29 @@ use std::path::Path;
 use std::time::Duration;
 
 pub const ARG: &str = "--gpu-idle-compile";
+#[cfg(unix)]
+const PARENT_PIPE_ARG: &str = "--watch-parent-pipe";
 
 /// A helper still running after this ends itself (the app stops it long
-/// before; this covers an app that is gone, where a Windows job object
-/// does not end it, `kill_with_app`).
+/// before; this also bounds a helper invoked directly for diagnostics).
 const LIMIT: Duration = Duration::from_secs(900);
+
+/// The app holds the write end of stdin while it supervises the compile. EOF
+/// ends the helper even if the driver call is still running on its main thread.
+#[cfg(unix)]
+fn watch_parent_pipe() -> std::io::Result<()> {
+    use std::io::Read;
+
+    std::thread::Builder::new()
+        .name("gpu-idle-parent".into())
+        .spawn(|| {
+            let _ = std::io::stdin().read_exact(&mut [0]);
+            // SAFETY: skip driver exit handlers, which could wait on the
+            // compile in the other thread.
+            unsafe { libc::_exit(3) };
+        })?;
+    Ok(())
+}
 
 /// Runs the helper when the process was started as one: its exit code.
 pub fn run_if_asked() -> Option<i32> {
@@ -29,6 +47,10 @@ pub fn run_if_asked() -> Option<i32> {
     let (Some(job), Some(folder)) = (args.next(), args.next()) else {
         return Some(2);
     };
+    #[cfg(unix)]
+    if args.next().as_deref() == Some(PARENT_PIPE_ARG) && watch_parent_pipe().is_err() {
+        return Some(3);
+    }
     let _ = std::thread::Builder::new()
         .name("gpu-idle-compile-limit".into())
         .spawn(|| {
@@ -69,6 +91,10 @@ pub fn register() {
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
+        #[cfg(unix)]
+        command
+            .arg(PARENT_PIPE_ARG)
+            .stdin(std::process::Stdio::piped());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt as _;
@@ -76,6 +102,7 @@ pub fn register() {
             command.creation_flags(CREATE_NO_WINDOW);
         }
         let child = command.spawn()?;
+        #[cfg(windows)]
         kill_with_app(&child);
         Ok(child)
     }));
@@ -84,10 +111,8 @@ pub fn register() {
 /// Puts `child` in a job object the app holds open until it ends, which
 /// kills the job's processes when it closes: a helper ends with the app,
 /// also when the app is killed or crashes, instead of compiling on until
-/// its `LIMIT` (G76/HCF). Helpers run only under a compile limit, which
-/// only AMD's Windows Vulkan driver has; elsewhere a helper of an app that
-/// is gone still ends at its `LIMIT`. Failing that, the helper runs as
-/// before (logged).
+/// its `LIMIT` (G76/HCF). If job assignment fails, the helper still has its
+/// own time limit.
 #[cfg(windows)]
 fn kill_with_app(child: &std::process::Child) {
     use std::os::windows::io::AsRawHandle as _;
@@ -135,5 +160,40 @@ fn kill_with_app(child: &std::process::Child) {
     }
 }
 
-#[cfg(not(windows))]
-fn kill_with_app(_child: &std::process::Child) {}
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+
+    #[test]
+    fn watcher_exits_when_the_parent_pipe_closes() {
+        const CHILD: &str = "RAWTONIC_TEST_GPU_IDLE_PARENT_PIPE";
+        if std::env::var_os(CHILD).is_some() {
+            watch_parent_pipe().unwrap();
+            println!("watching parent pipe");
+            std::thread::sleep(Duration::from_secs(5));
+            panic!("the parent pipe closed without ending the helper");
+        }
+
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "gpu_idle_helper::tests::watcher_exits_when_the_parent_pipe_closes",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let ready = BufReader::new(child.stdout.take().unwrap())
+            .lines()
+            .map_while(Result::ok)
+            .any(|line| line == "watching parent pipe");
+        drop(child.stdin.take());
+        let code = child.wait().unwrap().code();
+        assert!(ready);
+        assert_eq!(code, Some(3));
+    }
+}

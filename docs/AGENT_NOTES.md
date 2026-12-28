@@ -2,6 +2,12 @@
 
 Pitfalls and measurement notes per area, moved verbatim from `AGENTS.md` (2026-12-21) so agents load them only when a task touches the area. The binding rules stay in `AGENTS.md`. Add new notes to the matching part and replace what they correct.
 
+## Quitting
+
+The main-window close asks the webview to flush pending recipes and wait for queued photo writes. Linux and macOS process signals use the same request with a ten-second limit and skip confirmation. To test either signal, launch the QA app in its own Xvfb and data directories, signal only the process you started, and verify both its scratch sidecar and the recipe the next launch loads.
+
+On Unix the idle GPU compiler helper watches the parent's end of its stdin pipe, which closes when the app exits. To exercise it outside the default Windows compile limit, start the app with `RAWTONIC_GPU_COMPILE_CONCURRENCY=1` and quit while the helper is active.
+
 ## Builds and tests
 
 More commands:
@@ -90,7 +96,7 @@ Lensfun mount lookup tries the existing model spellings before joining the model
 
 Every editor sidecar change starts from `load_sidecar_to_change` (batches use `edit_sidecars`). Pass its `SidecarBase` to `write_editor_sidecar_from`. A missing file must still be absent at publication, and a file that returns after a failed read must never be overwritten. Only edits based on the library's own record can regenerate a damaged file. Develop also sends the recipe revision it actually showed or last saved (`src/utils/unreadableEdits.ts`). Never advance that revision from a speculative read or a thumbnail. In `recipeWrite`, update successful targets together, even closed photos. Invalidate a stale revision if there is no receipt. Keep failed targets unchanged. Check whole replacements before camera TIFF frame migration and report the recipe committed after merging library extensions. The digest in a damage notice identifies the file contents to check again before renaming. See `file_management/edits/unreadable_tests.rs` and `src/hooks/pasteWhileLoading.test.ts`.
 
-**A photo still loading may be written to.** A click in the Library loads the photo in the background; a paste, style or undo writes it like the others, never waits for it or skips it. `useImageLoader` publishes a recipe only when no write was submitted after it was read (`lastPhotoWrite`, `withCurrentRecipe`) and otherwise reads it again, so every recipe write must go through `submitPhotoWrite`. Every such read goes through `readSavedEdits`. One that fails after a write fails the load, unless the photo already counted as unreadable: then it opens without its edits and saves nothing. Tests: `src/hooks/pasteWhileLoading.test.ts`.
+**A photo still loading may be written to.** A click in the Library loads the photo in the background; a paste, style, Auto, Reset, lens correction or undo writes it like the others, never waits for it or skips it. `useImageLoader` publishes a recipe only when no write was submitted after it was read (`lastPhotoWrite`, `withCurrentRecipe`) and otherwise reads it again, so every recipe write must go through `submitPhotoWrite`. Every such read goes through `readSavedEdits`. One that fails after a write fails the load, unless the photo already counted as unreadable: then it opens without its edits and saves nothing. Auto reports its recipe writes separately from thumbnail rendering through `WrittenBatch`; a thumbnail waiting for the GPU must not hold up the next command or the loader. Tests: `src/hooks/pasteWhileLoading.test.ts`.
 
 On macOS, a library on a full volume can fail at `PRAGMA journal_mode` with `SQLITE_CANTOPEN` before SQLite can create its WAL or shared-memory file. The catalog only uses this code as evidence of a full drive during WAL setup and with zero free bytes on that volume. To reproduce, use a disposable disk image with a closed library, then fill the image before reopening it.
 

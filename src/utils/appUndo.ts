@@ -94,6 +94,7 @@ export type BatchLabel =
   | 'style'
   | 'lensCorrection'
   | 'apply'
+  | 'auto'
   | 'importEdits'
   | 'sourceGeometry'
   | 'negativeLevels';
@@ -1181,6 +1182,8 @@ function batchLabel(label: BatchLabel | undefined) {
       return i18n.t('undoHistory.lensCorrection');
     case 'apply':
       return i18n.t('undoHistory.apply');
+    case 'auto':
+      return i18n.t('contextMenus.editor.autoAdjust');
     case 'importEdits':
       return i18n.t('undoHistory.importEdits');
     case 'sourceGeometry':

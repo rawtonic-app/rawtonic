@@ -250,7 +250,7 @@ it('puts the auto black point into an untouched luma curve only', async () => {
   expect(useEditorStore.getState().adjustments.curves.luma).toEqual(userLuma);
 });
 
-it('clears a failed-save overlay after an explicit successful reset from Library', async () => {
+it('saves a failed-save overlay before resetting from Library so Undo can restore it', async () => {
   const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.mocked(invoke).mockRejectedValueOnce(new Error('disk full'));
   const unsaved = { ...INITIAL_ADJUSTMENTS, exposure: 3.5 };
@@ -261,7 +261,14 @@ it('clears a failed-save overlay after an explicit successful reset from Library
   expect(await waitForPendingMetadataSave('/failed-reset.dng')).toBe(unsaved);
   const { result } = renderHook(useEditorActions);
   act(() => result.current.handleResetAdjustments(['/failed-reset.dng']));
-  await finish(Invokes.ResetAdjustmentsForPaths, { changes: [] });
+  await finish(Invokes.SaveMetadataAndUpdateThumbnail, {});
+  expect(invoke).toHaveBeenCalledWith(
+    Invokes.SaveMetadataAndUpdateThumbnail,
+    expect.objectContaining({ path: '/failed-reset.dng', adjustments: unsaved })
+  );
+  await finish(Invokes.ResetAdjustmentsForPaths, {
+    changes: [{ path: '/failed-reset.dng', before: unsaved, after: null }]
+  });
   expect(waitForPendingMetadataSave('/failed-reset.dng')).toBeUndefined();
   expect(useEditorStore.getState().selectedImage?.path).toBe('/first.dng');
   expect(useEditorStore.getState().adjustments.exposure).toBe(-2);
