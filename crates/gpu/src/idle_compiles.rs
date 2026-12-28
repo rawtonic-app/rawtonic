@@ -659,7 +659,7 @@ impl IdleCompiles {
             queue.worker = true;
             let this = Arc::clone(self);
             let target = target();
-            rawtonic_runtime::spawn_render_thread("idle-compile", move || this.work(target));
+            super::spawn_compile_thread("idle-compile", move || this.work(target));
         }
         self.changed.notify_all();
     }

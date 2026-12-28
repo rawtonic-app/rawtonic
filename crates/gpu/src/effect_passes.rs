@@ -767,7 +767,7 @@ impl EffectPasses {
         }
         let passes = Arc::clone(self);
         let device = Arc::clone(device);
-        rawtonic_runtime::spawn_render_thread("pipeline-compile", move || {
+        super::spawn_compile_thread("pipeline-compile", move || {
             // Ahead of use: a compile a frame waits for (its detail-cache
             // pass, a drag's grain field pass) takes the small slot first.
             let _ahead = AheadCompile::new();

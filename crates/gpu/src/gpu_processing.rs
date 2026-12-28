@@ -8520,6 +8520,84 @@ impl Drop for CompileWork {
     }
 }
 
+// Linux libtest processes return through libc exit, unlike the GUI and CLI
+// which use _exit. Join all shader workers before the driver unloads, once
+// per process: waiting on every processor drop can block on another live
+// processor's unopened start gate. Include idle and effect workers too.
+#[cfg(all(target_os = "linux", feature = "test-support"))]
+fn spawn_compile_thread(name: &str, work: impl FnOnce() + Send + 'static) {
+    static REGISTER: std::sync::Once = std::sync::Once::new();
+    static THREADS: Mutex<Vec<std::thread::JoinHandle<()>>> = Mutex::new(Vec::new());
+
+    extern "C" fn join_workers() {
+        loop {
+            // A worker can itself start another. Never join under the lock.
+            let next = THREADS.lock().unwrap_or_else(|e| e.into_inner()).pop();
+            let Some(worker) = next else { return };
+            let _ = worker.join();
+        }
+    }
+
+    REGISTER.call_once(|| {
+        // SAFETY: the callback uses only process-lifetime state. Register
+        // after device creation so it runs before the driver's finalizers.
+        assert_eq!(unsafe { libc::atexit(join_workers) }, 0);
+    });
+    let worker = rawtonic_runtime::spawn_render_thread(name, work);
+    // Long suites share one process. Reap completed stacks as we go.
+    let mut threads = THREADS.lock().unwrap_or_else(|e| e.into_inner());
+    threads.push(worker);
+    let finished: Vec<_> = threads.extract_if(.., |t| t.is_finished()).collect();
+    drop(threads);
+    for thread in finished {
+        let _ = thread.join();
+    }
+}
+
+#[cfg(not(all(target_os = "linux", feature = "test-support")))]
+use rawtonic_runtime::spawn_render_thread as spawn_compile_thread;
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn test_process_finishes_compiles_before_driver_shutdown() {
+    const CHILD: &str = "RAWTONIC_TEST_COMPILE_EXIT_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        // Model a compile still in progress when libtest returns. Exit
+        // handlers run in reverse order: release it, join, then unload.
+        static RELEASE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+        static FINISHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        extern "C" fn release() {
+            let _ = RELEASE.set(());
+        }
+        extern "C" fn unload() {
+            if FINISHED.load(std::sync::atomic::Ordering::Acquire) {
+                eprintln!("compile finished before unload");
+            }
+        }
+        // SAFETY: both callbacks use only the static state above.
+        assert_eq!(unsafe { libc::atexit(unload) }, 0);
+        spawn_device_thread("pipeline-compile", || {
+            RELEASE.wait();
+            FINISHED.store(true, std::sync::atomic::Ordering::Release);
+        });
+        assert_eq!(unsafe { libc::atexit(release) }, 0);
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .env(CHILD, "1")
+        .args([
+            "--exact",
+            "gpu_processing::test_process_finishes_compiles_before_driver_shutdown",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("compile finished before unload"),
+        "{output:?}"
+    );
+}
+
 /// Threads started by `spawn_device_thread` that have not ended yet.
 static DEVICE_THREADS: (Mutex<usize>, std::sync::Condvar) =
     (Mutex::new(0), std::sync::Condvar::new());
@@ -8553,7 +8631,7 @@ where
 {
     *DEVICE_THREADS.0.lock().unwrap_or_else(|e| e.into_inner()) += 1;
     let start_work = rawtonic_runtime::driver_compile::in_start_work();
-    rawtonic_runtime::spawn_render_thread(name, move || {
+    spawn_compile_thread(name, move || {
         let _end = DeviceThreadEnd;
         let _start = start_work.then(rawtonic_runtime::driver_compile::start_work);
         f();
