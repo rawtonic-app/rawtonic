@@ -45,7 +45,7 @@ fn cases() -> [(Tags, Tags, &'static str); 8] {
         (standard, standard, "102400"),
         (
             tags(None, None, None, Some(102_400)),
-            tags(Some(65_535), None, None, Some(102_400)),
+            tags(Some(65_535), Some(3), None, Some(102_400)),
             "102400",
         ),
         (index, index, "102400"),
@@ -171,11 +171,13 @@ fn an_export_from_decoder_metadata_carries_the_stated_sensitivity() {
     // A PhotographicSensitivity below the limit stays beside a higher
     // ISOSpeed, which its type does not name.
     let below = tags(Some(51_200), Some(2), Some(51_200), Some(102_400));
+    // Without a type, nothing says what that lower value records.
+    let untyped = tags(Some(51_200), None, None, Some(102_400));
     // The decoder reads no StandardOutputSensitivity.
     let decodable = cases()
         .into_iter()
         .filter(|(source, ..)| source.standard.is_none());
-    for (source, expected, _) in decodable.chain([(below, below, "")]) {
+    for (source, expected, _) in decodable.chain([(below, below, ""), (untyped, untyped, "")]) {
         let mut exif = Metadata::new();
         apply_decoder_exif(&mut exif, decoded(source));
         let metadata = ExportMetadata {
@@ -209,5 +211,65 @@ fn the_shown_sensitivity_is_the_real_one() {
             let map = exif_data_with("photo.cr3", b"no generic EXIF", &|| Some(decoded(source)));
             assert_eq!(map["PhotographicSensitivity"], shown, "{source:?} decoder");
         }
+    }
+}
+
+/// A source without SensitivityType: beside 65,535 the export names the one
+/// that follows from the fields above it, and shows the ISO the source did.
+#[test]
+fn a_missing_type_follows_from_the_fields_above_65535() {
+    let (sos, rei, speed) = (102_400, 128_000, 204_800);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("source.tif");
+    for (kind, standard, index, iso_speed) in [
+        (1, Some(sos), None, None),
+        (2, None, Some(rei), None),
+        (3, None, None, Some(speed)),
+        (4, Some(sos), Some(rei), None),
+        (5, Some(sos), None, Some(speed)),
+        (6, None, Some(rei), Some(speed)),
+        (7, Some(sos), Some(rei), Some(speed)),
+        // A field up to 65,535 is not the one 65,535 stands for.
+        (3, None, Some(3200), Some(speed)),
+    ] {
+        let source = Tags {
+            standard,
+            ..tags(Some(65_535), None, index, iso_speed)
+        };
+        let bytes = source_bytes(source);
+        std::fs::write(&path, &bytes).unwrap();
+        let metadata = export_metadata_with(
+            path.to_str().unwrap(),
+            "tif",
+            OutputColorSpace::Srgb,
+            true,
+            true,
+            false,
+            4,
+            4,
+            false,
+            &|| None,
+            &|| None,
+        )
+        .unwrap();
+        let expected = Tags {
+            kind: Some(kind),
+            ..source
+        };
+        assert_eq!(
+            exported(&metadata, "tif", image::ImageFormat::Tiff),
+            expected,
+            "{source:?}"
+        );
+
+        let mut export = Vec::new();
+        image::DynamicImage::ImageRgb8(image::RgbImage::new(4, 4))
+            .write_to(&mut Cursor::new(&mut export), image::ImageFormat::Tiff)
+            .unwrap();
+        embed_export_metadata(&mut export, "tif", &metadata).unwrap();
+        let shown = |bytes: &[u8]| {
+            exif_data_with("photo.tif", bytes, &|| None)["PhotographicSensitivity"].clone()
+        };
+        assert_eq!(shown(&export), shown(&bytes), "{source:?}");
     }
 }

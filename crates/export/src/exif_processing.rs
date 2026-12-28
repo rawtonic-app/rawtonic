@@ -2015,7 +2015,9 @@ impl SourceSensitivity {
 /// is above 65,535, which its 16 bits cannot hold, it keeps a lower one the
 /// source states there, else it is 65,535, and the source's SensitivityType,
 /// StandardOutputSensitivity, RecommendedExposureIndex and ISOSpeed go with
-/// it, as far as it has them.
+/// it, as far as it has them. A SensitivityType the source lacks follows from
+/// the fields above 65,535 where 65,535 is written, as it stands for each of
+/// them; beside a lower value nothing says which field it records.
 fn set_sensitivity(metadata: &mut Metadata, iso: Option<u32>, source: SourceSensitivity) {
     if source.above_65535().is_none() && iso.is_none_or(|v| v <= u32::from(u16::MAX)) {
         if let Some(iso) = iso {
@@ -2027,8 +2029,30 @@ fn set_sensitivity(metadata: &mut Metadata, iso: Option<u32>, source: SourceSens
         .sensitivity
         .and_then(|v| u16::try_from(v).ok())
         .filter(|&v| v > 0);
-    metadata.set_tag(ExifTag::ISO(vec![short.unwrap_or(u16::MAX)]));
-    if let Some(kind) = source.kind.and_then(|v| u16::try_from(v).ok()) {
+    let written = short.unwrap_or(u16::MAX);
+    metadata.set_tag(ExifTag::ISO(vec![written]));
+    let above = |field: Option<u32>| field.is_some_and(|v| v > u32::from(u16::MAX));
+    let kind = source.kind.and_then(|v| u16::try_from(v).ok()).or_else(|| {
+        if written != u16::MAX {
+            return None;
+        }
+        // (StandardOutputSensitivity, RecommendedExposureIndex, ISOSpeed)
+        match (
+            above(source.standard),
+            above(source.index),
+            above(source.speed),
+        ) {
+            (true, false, false) => Some(1),
+            (false, true, false) => Some(2),
+            (false, false, true) => Some(3),
+            (true, true, false) => Some(4),
+            (true, false, true) => Some(5),
+            (false, true, true) => Some(6),
+            (true, true, true) => Some(7),
+            (false, false, false) => None,
+        }
+    });
+    if let Some(kind) = kind {
         metadata.set_tag(ExifTag::SensitivityType(vec![kind]));
     }
     if let Some(standard) = source.standard {

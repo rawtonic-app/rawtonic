@@ -53,6 +53,9 @@ pub fn iso_above_65535(
         // The types whose first field is the standard output sensitivity.
         Some(1 | 4 | 5 | 7) => [standard, index, speed],
         Some(2) => [index, speed, standard],
+        // Without a type, the order of the type an export derives from the
+        // fields, so both show the same ISO.
+        None => [standard, speed, index],
         _ => [speed, index, standard],
     };
     longer
