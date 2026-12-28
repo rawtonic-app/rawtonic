@@ -12616,6 +12616,18 @@ fn a_reduced_drag_leaves_the_whole_previews_blurs_in_place() {
         )
     };
     prepare_preview_pipeline(&processor, preview_features(&recipe(-40.0)));
+    // Until this pass is compiled a tile is kept without its detail stage, and
+    // both caches fit into the room of 8 GB: a busy machine then kept what this
+    // test expects to go.
+    let detail = detail_slot_of(&recipe(-40.0));
+    let started = Instant::now();
+    while processor.detail_pipeline_slot(detail).is_none() {
+        assert!(
+            started.elapsed().as_secs() < 60,
+            "detail pipeline did not compile"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     let draw = |processor: &GpuProcessor, view: &wgpu::TextureView, size: (u32, u32), hl| {
         let (width, height) = size;
         *processor.display_render_state.lock().unwrap() = None;

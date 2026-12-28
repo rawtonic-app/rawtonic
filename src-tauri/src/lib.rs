@@ -1377,6 +1377,7 @@ fn start(args: Vec<String>) {
             selection_queue::queue_selections,
             selection_queue::adopt_selections,
             file_management::load_metadata,
+            file_management::keep_damaged_edits,
             file_management::load_presets,
             file_management::load_builtin_presets,
             file_management::save_presets,

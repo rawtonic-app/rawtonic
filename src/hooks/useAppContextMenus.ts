@@ -122,7 +122,7 @@ import {
   useAutoStackDialog
 } from '../utils/stacks';
 import { isCopy, isCopyOf, sourceOf } from '../entities/photo/photoRef';
-import { editsShown, readSavedEdits } from '../utils/unreadableEdits';
+import { editsShown, readSavedEdits, rememberRevision } from '../utils/unreadableEdits';
 
 const MERGE_LIMITS = { panorama: [2, 30], hdr: [2, 9], hdrPanorama: [4, Infinity], focusStack: [2, Infinity] } as const;
 
@@ -865,19 +865,22 @@ export function useAppContextMenus(props: UseAppContextMenusProps) {
         recipeWrite(
           finalSelection,
           (batch) =>
-            invoke(Invokes.ApplyAutoAdjustmentsToPaths, { paths: finalSelection, ...(batch ? { batch } : {}) }).then(
-              () => [] as string[],
+            invoke<Record<string, string>>(Invokes.ApplyAutoAdjustmentsToPaths, {
+              paths: finalSelection,
+              ...(batch ? { batch } : {})
+            }).then(
+              (revisions) => ({ failed: [] as string[], revisions }),
               (err) => {
                 // The photos that were saved still update below.
                 console.error('Failed to apply auto adjustments to paths:', err);
                 const { message, failed } = saveFailure(err, finalSelection);
                 notify.error(t('contextMenus.toasts.failedApplyAuto', { err: message }));
-                return failed;
+                return { failed };
               }
             ),
-          { kind: 'auto', failedOf: (failed) => failed, batch: true }
+          { kind: 'auto', failedOf: ({ failed }) => failed, batch: true }
         )
-          .then(async (failed) => {
+          .then(async ({ failed }) => {
             const applied = finalSelection.filter((p) => !failed.includes(p));
             // The open photograph may have changed meanwhile: its editor
             // only takes the result while it is still the one open.
@@ -885,6 +888,7 @@ export function useAppContextMenus(props: UseAppContextMenusProps) {
               const metadata = await readSavedEdits(selectedImage.path);
               if (isCurrentEditorImage(selectedImage.path) && metadata.adjustments && !metadata.adjustments.is_null) {
                 const normalized = normalizeLoadedAdjustments(metadata.adjustments, selectedImage.isRaw);
+                rememberRevision(selectedImage.path, metadata.recipeRevision);
                 editsShown(selectedImage.path);
                 setEditor({ adjustments: normalized });
                 useEditorStore.getState().resetHistory(normalized);

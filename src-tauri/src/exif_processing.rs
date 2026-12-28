@@ -4,8 +4,8 @@
 pub use rawtonic_export::exif_processing::*;
 
 use std::collections::HashMap;
-use std::fs;
 use std::path::Path;
+use std::{fs, io};
 
 use crate::image_processing::ImageMetadata;
 use jiff::Timestamp;
@@ -49,8 +49,48 @@ pub fn load_sidecar(sidecar_path: &Path) -> ImageMetadata {
 /// `load_sidecar` for a change that is written back: a sidecar that is there
 /// but cannot be read (damaged, no permission, a drive that failed for a
 /// moment) is an error, never "no edits", which would then replace it.
-pub(crate) fn load_sidecar_to_change(sidecar_path: &Path) -> Result<ImageMetadata, String> {
-    rawtonic_fs::source_reads::complete(|| load_sidecar(sidecar_path)).map_err(unreadable_edits)
+pub(crate) fn load_sidecar_to_change(
+    sidecar_path: &Path,
+) -> Result<(ImageMetadata, crate::session_bridge::SidecarBase), String> {
+    use crate::session_bridge::SidecarBase;
+    if let Some(value) = crate::session_bridge::read_editor_sidecar(sidecar_path)
+        && value.is_object()
+    {
+        return Ok((
+            rawtonic_export::sidecars::deserialize_editor_state(&value),
+            SidecarBase::Library,
+        ));
+    }
+    // Keep exactly the bytes that were parsed. A legacy EXIF repair can
+    // ride along with this write, never a separate write ahead of it.
+    let library = crate::photo_library::library_of(sidecar_path);
+    let (metadata, _, text) = rawtonic_fs::source_reads::complete(|| {
+        read_sidecar_snapshot(sidecar_path, library.as_deref())
+    })
+    .map_err(|error| unreadable_at(sidecar_path, error))?;
+    let expected = text.map_err(|kind| unreadable_at(sidecar_path, io::Error::from(kind)))?;
+    Ok((metadata, SidecarBase::File(expected)))
+}
+
+pub(crate) fn unreadable_at(path: &Path, error: impl std::fmt::Display) -> String {
+    let mut message = unreadable_edits(error);
+    if let Ok((_, digest)) = damaged_file(path) {
+        message.push_str(&format!(" (damaged edit file {digest})"));
+    }
+    message
+}
+
+/// A temporary read failure, a symlink or a file already repaired must
+/// never qualify for setting aside as a damaged edit.
+pub(crate) fn damaged_file(path: &Path) -> io::Result<(rawtonic_fs::FileStamp, String)> {
+    let stamp = rawtonic_fs::FileStamp::of_file(path)?;
+    let bytes = fs::read(path)?;
+    if serde_json::from_slice::<serde_json::Value>(&bytes).is_ok()
+        || rawtonic_fs::FileStamp::of_file(path)? != stamp
+    {
+        return Err(io::Error::other("The edit file changed. Reload the photo."));
+    }
+    Ok((stamp, rawtonic_fs::sha256_hex(bytes)))
 }
 
 /// What the user is told about saved edits that cannot be read; `error`
@@ -59,7 +99,7 @@ pub(crate) fn load_sidecar_to_change(sidecar_path: &Path) -> Result<ImageMetadat
 pub(crate) fn unreadable_edits(error: impl std::fmt::Display) -> String {
     format!(
         "The saved edits cannot be read, so nothing was written over them ({error}). \
-         Rename that file to edit the photo without them."
+         Reload the photo to read them again."
     )
 }
 
@@ -156,7 +196,10 @@ pub fn load_sidecar_for_edit(
     sidecar_path: &Path,
     source_path: &Path,
 ) -> Result<(ImageMetadata, Option<HashMap<String, String>>), String> {
-    let meta = load_sidecar_to_change(sidecar_path)?;
+    // A batch reads the in-memory state supplied by reading_as. Its
+    // outer edit already holds the matching SidecarBase.
+    let meta = rawtonic_fs::source_reads::complete(|| load_sidecar(sidecar_path))
+        .map_err(|error| unreadable_at(sidecar_path, error))?;
     let shown = shown_exif(source_path, &meta);
     Ok((meta, shown))
 }

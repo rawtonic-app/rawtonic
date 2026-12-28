@@ -135,7 +135,13 @@
     "title": "活动",
     "tryAgain": "重试",
     "writes": {
-      "failed_other": "{{count}} 张照片的更改未保存"
+      "changed": "{{name}} 的编辑内容已更改。请重新加载以查看。",
+      "failed_other": "{{count}} 张照片的更改未保存",
+      "keepFailed": "无法重命名 {{path}} 的编辑文件。未做任何更改。",
+      "kept": "损坏的文件已保留为 {{name}}",
+      "pasted": "已粘贴到 {{total}} 张照片中的 {{done}} 张",
+      "startOver": "保留损坏的文件并重新开始",
+      "unreadable": "无法读取 {{name}} 的编辑内容。未覆盖任何文件。"
     },
     "xmp": {
       "review": "查看"

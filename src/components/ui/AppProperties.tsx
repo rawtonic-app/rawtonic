@@ -285,6 +285,7 @@ export enum Invokes {
   ShowCameraPreview = 'show_camera_preview',
   HideCameraPreview = 'hide_camera_preview',
   LoadMetadata = 'load_metadata',
+  KeepDamagedEdits = 'keep_damaged_edits',
   LoadPresets = 'load_presets',
   LoadBuiltinPresets = 'load_builtin_presets',
   CheckUpdates = 'check_updates',
@@ -902,6 +903,7 @@ export interface Progress {
 
 /** Sidecar metadata from `load_metadata` / `load_image` (`ImageMetadata` in image_processing.rs). */
 export interface ImageMetadata {
+  recipeRevision?: string;
   version: number;
   rating: number;
   /** The stored recipe as saved; `null` when the image has never been edited. */

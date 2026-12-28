@@ -3,7 +3,13 @@ import { act } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { noteWriteError, registerPhotoReload, resetActivityBridges, startActivityBridges } from './bridges';
+import {
+  notePartialPaste,
+  noteWriteError,
+  registerPhotoReload,
+  resetActivityBridges,
+  startActivityBridges
+} from './bridges';
 import { resetActivityStore, useActivityStore } from '../store/useActivityStore';
 import { useEditorStore } from '../store/useEditorStore';
 import { useProcessStore, type ExportJob } from '../store/useProcessStore';
@@ -641,4 +647,78 @@ it('shows the merge report of a library that opened before the panel listened', 
   stop = startActivityBridges();
   await vi.waitFor(() => expect(entry('library:duplicates-merged')).toBeDefined());
   expect(entry('library:duplicates-merged')?.detail).toContain('Canon_R6.CR3');
+});
+
+it.each([true, false])('reports a broken edit file once, with the paste count (read first %s)', async (readFirst) => {
+  const { readSavedEdits, editsShown } = await import('../utils/unreadableEdits');
+  const path = '/bad.jpg';
+  const error = `The saved edits cannot be read: /bad.jpg.rrdata (damaged edit file ${'a'.repeat(64)})`;
+  const reload = vi.fn();
+  const unregister = registerPhotoReload(reload);
+  const read = async () => {
+    vi.mocked(invoke).mockRejectedValueOnce(error);
+    await expect(readSavedEdits(path)).rejects.toEqual(error);
+  };
+  try {
+    if (readFirst) await read();
+    noteWriteError(error);
+    await submitPhotoWrite(['/a.jpg', path, '/b.jpg'], async () => [path], {
+      kind: 'paste',
+      failedOf: (failed) => failed
+    });
+    await act(async () => {});
+    if (!readFirst) await read();
+    notePartialPaste(3, [path]);
+    // The open photo finishes saving beside the batch.
+    await submitPhotoWrite(['/a.jpg'], async () => [], { kind: 'recipe', failedOf: (failed) => failed });
+    await act(async () => {});
+    const failures = useActivityStore.getState().entries.filter((e) => e.status === 'failure');
+    expect(failures).toHaveLength(1);
+    expect(failures[0].detail).toContain('bad.jpg');
+    expect(failures[0].detail).toContain('Pasted on 2 of 3 photos');
+    expect(failures[0].actions?.map((a) => a.label)).toEqual(['Reload', 'Keep the damaged file and start over']);
+    vi.mocked(invoke).mockResolvedValueOnce('bad.jpg.rrdata.damaged' as never);
+    await failures[0].actions![1].run();
+    expect(reload).toHaveBeenCalledWith(path);
+    expect(useActivityStore.getState().entries.some((e) => e.title.includes('bad.jpg.rrdata.damaged'))).toBe(true);
+  } finally {
+    unregister();
+    editsShown(path);
+  }
+});
+
+it('offers only Reload for a changed or temporarily inaccessible file', async () => {
+  const reload = vi.fn();
+  const unregister = registerPhotoReload(reload);
+  noteWriteError('The saved edits changed on disk: a.jpg.rrdata. Reload.');
+  await submitPhotoWrite(['/a.jpg'], async () => ['/a.jpg'], { kind: 'recipe', failedOf: (failed) => failed });
+  await act(async () => {});
+  const failed = entry('write:not-saved')!;
+  expect(failed.actions?.map((a) => a.label)).toEqual(['Reload']);
+  await failed.actions![0].run();
+  expect(reload).toHaveBeenCalledWith('/a.jpg');
+  unregister();
+});
+
+it('keeps the photo open on a failed rename and never offers the action for a temporary read error', async () => {
+  const { readSavedEdits, editsShown } = await import('../utils/unreadableEdits');
+  const reload = vi.fn();
+  const unregister = registerPhotoReload(reload);
+  const path = '/again.jpg';
+  try {
+    vi.mocked(invoke).mockRejectedValueOnce('The saved edits cannot be read: permission denied');
+    await readSavedEdits(path).catch(() => undefined);
+    const failure = () => useActivityStore.getState().entries.find((e) => e.status === 'failure')!;
+    expect(failure().actions?.map((a) => a.label)).toEqual(['Reload']);
+    // Reload can reach a damaged file after the drive becomes readable.
+    vi.mocked(invoke).mockRejectedValueOnce(`The saved edits cannot be read (damaged edit file ${'b'.repeat(64)})`);
+    await readSavedEdits(path).catch(() => undefined);
+    vi.mocked(invoke).mockRejectedValueOnce('permission denied');
+    await failure().actions![1].run();
+    expect(reload).not.toHaveBeenCalled();
+    expect(useActivityStore.getState().entries.some((e) => e.title.includes('Nothing changed'))).toBe(true);
+  } finally {
+    unregister();
+    editsShown(path);
+  }
 });

@@ -28,7 +28,17 @@ import {
 } from '../utils/duplicates';
 import { sourceOf } from '../entities/photo/photoRef';
 import { CONTENT_INDEX_DONE, CONTENT_INDEX_PROGRESS, type ContentIndexProgress } from '../utils/contentSearch';
-import { UNREADABLE_EDITS_MARKER } from '../utils/unreadableEdits';
+export { registerPhotoReload } from '../utils/unreadableEdits';
+import {
+  CHANGED_EDITS_MARKER,
+  UNREADABLE_EDITS_MARKER,
+  WRITES_ID,
+  editErrorDetail,
+  editErrorTitle,
+  readNotice,
+  savedEditActions,
+  followSavedEditMoves
+} from '../utils/unreadableEdits';
 
 const fileName = (path: string) => {
   const file = sourceOf(path);
@@ -273,22 +283,10 @@ const unsavedWrites = new Map<string, Map<string, string>>();
 /** The kind each photograph last failed with (a late reason belongs to it). */
 const lastFailedKind = new Map<string, string>();
 let lastWriteError: string | null = null;
-const WRITES_ID = 'write:not-saved';
 
 /** Part of the message the backend refuses a save or export with when the
  * open photograph's file was replaced on disk (`session_bridge::FILE_REPLACED`). */
 export const FILE_REPLACED_MARKER = 'file was replaced on disk';
-let reloadPhoto: ((path: string) => unknown) | null = null;
-
-/** Registers what Reload does for a photograph whose file was replaced:
- * opens it again (the recipe the refused save kept is applied then). */
-export function registerPhotoReload(reload: (path: string) => unknown): () => void {
-  reloadPhoto = reload;
-  return () => {
-    if (reloadPhoto === reload) reloadPhoto = null;
-  };
-}
-
 /** The reason a failed write gives (the command's own message): for the
  * next failed write, or, with `paths` the write queue already reported, for
  * those photographs at once (a caller that learns why only after the queue
@@ -324,10 +322,11 @@ const SUPERSEDING_WRITES = new Set<string>([
  * supersedes it (`SUPERSEDING_WRITES`) or the user dismisses it. */
 export function syncPhotoWrite(paths: string[], failed: string[], kind: string) {
   const failedSet = new Set(failed);
+  let superseded = false;
   for (const path of paths) {
     if (failedSet.has(path) || !SUPERSEDING_WRITES.has(kind)) continue;
     const kinds = unsavedWrites.get(path);
-    kinds?.delete(kind);
+    if (kinds?.delete(kind)) superseded = true;
     if (kinds && !kinds.size) {
       unsavedWrites.delete(path);
       lastFailedKind.delete(path);
@@ -341,12 +340,30 @@ export function syncPhotoWrite(paths: string[], failed: string[], kind: string) 
     unsavedWrites.set(path, kinds);
     lastFailedKind.set(path, kind);
   }
-  showUnsavedWrites(failed.length > 0);
+  // An unrelated save (also the open photo finishing a paste) does
+  // not change the failure or its count.
+  if (superseded || failed.length) showUnsavedWrites(failed.length > 0);
+}
+
+/** The open photo takes the paste through Develop. Count it together
+ * with the batch, including when only this photo could not be edited. */
+export function notePartialPaste(total: number, failed: string[]) {
+  if (!failed.length || failed.length >= total) return;
+  const text = i18n.t('activity.writes.pasted', { done: total - failed.length, total });
+  const activity = useActivityStore.getState();
+  const failure = activity.entries.find(
+    (entry) =>
+      entry.status === 'failure' &&
+      (entry.id === WRITES_ID || failed.some((path) => entry.id === readNotice(path))) &&
+      entry.paths?.some((path) => failed.includes(path))
+  );
+  if (failure) activity.update(failure.id, { detail: [text, failure.detail].filter(Boolean).join('\n') });
 }
 
 /** After a rename or move: the photographs not saved at their new places
  * (`move`: a path's new place, the same path when it did not move). */
 export function followWriteFailureMoves(move: (path: string) => string) {
+  followSavedEditMoves(move);
   let moved = false;
   for (const [path, kinds] of [...unsavedWrites]) {
     const to = move(path);
@@ -375,23 +392,27 @@ function showUnsavedWrites(fresh: boolean) {
   const reasons = [...new Set([...unsavedWrites.values()].flatMap((kinds) => [...kinds.values()]).filter(Boolean))];
   const replaced = unsaved.filter((path) =>
     [...unsavedWrites.get(path)!.values()].some(
-      (reason) => reason.includes(FILE_REPLACED_MARKER) || reason.includes(UNREADABLE_EDITS_MARKER)
+      (reason) =>
+        reason.includes(FILE_REPLACED_MARKER) ||
+        reason.includes(UNREADABLE_EDITS_MARKER) ||
+        reason.includes(CHANGED_EDITS_MARKER)
     )
   );
   const full = reasons.map(libraryFullNotice).find((notice) => notice !== undefined);
-  const reload = reloadPhoto;
+  for (const path of replaced) activity.resolve(readNotice(path));
   activity.report('failure', {
     id: WRITES_ID,
     source: 'write',
-    title: full?.title ?? i18n.t('activity.writes.failed', { count: unsaved.length }),
-    detail: [names(unsaved), ...reasons.slice(0, 3).map((reason) => libraryFullNotice(reason)?.detail ?? reason)].join(
-      '\n'
-    ),
+    title:
+      full?.title ??
+      (unsaved.length === 1 ? editErrorTitle(unsaved[0], reasons.join('\n')) : undefined) ??
+      i18n.t('activity.writes.failed', { count: unsaved.length }),
+    detail: [
+      names(unsaved),
+      ...reasons.slice(0, 3).map((reason) => libraryFullNotice(reason)?.detail ?? editErrorDetail(reason))
+    ].join('\n'),
     paths: unsaved,
-    actions:
-      replaced.length && reload
-        ? [{ label: i18n.t('ui.errorBoundary.reload'), run: () => replaced.forEach((path) => reload(path)) }]
-        : undefined
+    actions: savedEditActions(replaced, reasons.join('\n'))
   });
 }
 

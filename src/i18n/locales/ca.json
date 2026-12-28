@@ -164,9 +164,15 @@
     "title": "Activitat",
     "tryAgain": "Torna-ho a provar",
     "writes": {
+      "changed": "Les edicions de {{name}} han canviat. Torna a carregar la foto per veure-les.",
       "failed_one": "Els canvis de {{count}} foto no s’han desat",
       "failed_many": "Els canvis de {{count}} fotos no s’han desat",
-      "failed_other": "Els canvis de {{count}} fotos no s’han desat"
+      "failed_other": "Els canvis de {{count}} fotos no s’han desat",
+      "keepFailed": "No s’ha pogut canviar el nom del fitxer d’edicions de {{path}}. No s’ha canviat res.",
+      "kept": "Fitxer malmès conservat com a {{name}}",
+      "pasted": "Ajustos enganxats a {{done}} de {{total}} fotos",
+      "startOver": "Conserva el fitxer malmès i torna a començar",
+      "unreadable": "No es poden llegir les edicions de {{name}}. No s’ha sobreescrit res."
     },
     "xmp": {
       "review": "Revisa"

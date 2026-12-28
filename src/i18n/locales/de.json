@@ -148,8 +148,14 @@
     "title": "Aktivität",
     "tryAgain": "Erneut versuchen",
     "writes": {
+      "changed": "Die Bearbeitungen für {{name}} haben sich geändert. Lade das Foto neu, um sie zu sehen.",
       "failed_one": "Änderungen an {{count}} Foto wurden nicht gespeichert",
-      "failed_other": "Änderungen an {{count}} Fotos wurden nicht gespeichert"
+      "failed_other": "Änderungen an {{count}} Fotos wurden nicht gespeichert",
+      "keepFailed": "Die Bearbeitungsdatei für {{path}} konnte nicht umbenannt werden. Alles bleibt unverändert.",
+      "kept": "Beschädigte Datei als {{name}} behalten",
+      "pasted": "Bei {{done}} von {{total}} Fotos eingefügt",
+      "startOver": "Beschädigte Datei behalten und neu beginnen",
+      "unreadable": "Die Bearbeitungen für {{name}} sind nicht lesbar. Nichts wurde überschrieben."
     },
     "xmp": {
       "review": "Prüfen"

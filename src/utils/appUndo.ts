@@ -746,6 +746,27 @@ export function recipeBatchAction(
   );
 }
 
+/** Complete a partial Edit All step without branching. Reserve the retry's
+ * targets before starting so Undo waits for their receipts too. */
+export function retryRecipeBatch(
+  order: number,
+  paths: string[],
+  work: (order: number) => Promise<{ failed: string[]; changes: RecipeSnapshot[] }>
+) {
+  const step = useCatalogUndoStore.getState().past.find((item) => item.order === order);
+  if (step) currentTargets.set(step, [...new Set([...(currentTargets.get(step) ?? []), ...paths])]);
+  return enqueue(
+    async () => {
+      const { failed, changes } = await work(order);
+      step?.snapshots?.push(...changes);
+      return failed;
+    },
+    'catalog',
+    paths,
+    true
+  );
+}
+
 /** Use XMP of the session bar's XMP status: the sidecars of `paths` that
  * another program changed are read into the library (rating, label, flag,
  * keywords, text and IPTC; never the edit) as one undo step for every photo

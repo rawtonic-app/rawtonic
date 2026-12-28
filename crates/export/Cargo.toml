@@ -74,6 +74,7 @@ base64 = { workspace = true }
 turbojpeg = { workspace = true, features = ["cmake", "require-simd"] }
 
 [dev-dependencies]
+rawtonic-gpu = { path = "../gpu", version = "0.1.0", features = ["test-support"] }
 ciborium = "0.2.2"
 rawtonic-faces = { path = "../faces", version = "0.1.0" }
 rawtonic-segment = { path = "../segment", version = "0.1.0" }

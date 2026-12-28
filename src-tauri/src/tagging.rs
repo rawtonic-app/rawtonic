@@ -463,16 +463,16 @@ async fn for_each_blocking<T: Send + 'static>(
 /// Adds `ai_tags` to the photo's saved tags. Inference takes seconds, and
 /// the user may edit, rate or label the photo meanwhile: the sidecar is read
 /// again here, under the same turn as those edits, and only its tags change.
-fn store_ai_tags(sidecar_path: &Path, ai_tags: Vec<String>) -> Result<(), String> {
+pub(crate) fn store_ai_tags(sidecar_path: &Path, ai_tags: Vec<String>) -> Result<(), String> {
     let _turn = file_management::sidecar_field_edit();
-    let mut metadata = crate::exif_processing::load_sidecar_to_change(sidecar_path)?;
+    let (mut metadata, base) = crate::exif_processing::load_sidecar_to_change(sidecar_path)?;
     let mut tags: HashSet<String> = metadata.tags.unwrap_or_default().into_iter().collect();
     tags.extend(ai_tags);
     let mut tags: Vec<String> = tags.into_iter().collect();
     tags.sort_unstable();
     metadata.tags = Some(tags);
     let json_string = serde_json::to_string_pretty(&metadata).map_err(|e| e.to_string())?;
-    crate::session_bridge::write_editor_sidecar(sidecar_path, json_string)
+    crate::session_bridge::write_editor_sidecar_from(sidecar_path, json_string, &base)
         .map_err(|e| e.to_string())
 }
 
@@ -483,12 +483,14 @@ fn modify_tags_for_path(
 ) -> Result<KeywordChange, String> {
     let (source_path, sidecar_path) = parse_virtual_path(path_str);
 
-    let before = crate::exif_processing::load_sidecar_to_change(&sidecar_path)?.tags;
-    let metadata = change_tags(&source_path, &sidecar_path, modify_fn)?;
+    let (mut metadata, base) = crate::exif_processing::load_sidecar_to_change(&sidecar_path)?;
+    let before = metadata.tags.clone();
+    update_tags(&source_path, &mut metadata, modify_fn);
     let change = KeywordChange::between(path_str, before.as_deref(), metadata.tags.as_deref());
-    crate::session_bridge::write_editor_sidecar(
+    crate::session_bridge::write_editor_sidecar_from(
         &sidecar_path,
         serde_json::to_string_pretty(&metadata).map_err(|e| e.to_string())?,
+        &base,
     )
     .map_err(|e| e.to_string())?;
 
@@ -504,19 +506,28 @@ fn modify_tags_for_path(
 
 /// The metadata of `sidecar_path` with `modify_fn` applied to its tags (sorted
 /// and without doubles; empty tags are none), as a keyword write saves it.
+#[cfg(test)]
 fn change_tags(
     source_path: &Path,
     sidecar_path: &Path,
     modify_fn: impl Fn(&mut Vec<String>),
 ) -> Result<ImageMetadata, String> {
-    let mut metadata = crate::exif_processing::load_sidecar_to_change(sidecar_path)?;
+    let (mut metadata, _) = crate::exif_processing::load_sidecar_to_change(sidecar_path)?;
+    update_tags(source_path, &mut metadata, modify_fn);
+    Ok(metadata)
+}
+
+fn update_tags(
+    source_path: &Path,
+    metadata: &mut ImageMetadata,
+    modify_fn: impl Fn(&mut Vec<String>),
+) {
     let mut tags = metadata.tags.take().unwrap_or_default();
     modify_fn(&mut tags);
     tags.sort_unstable();
     tags.dedup();
     metadata.tags = (!tags.is_empty()).then_some(tags);
-    crate::exif_processing::keep_own_exif(&mut metadata, source_path);
-    Ok(metadata)
+    crate::exif_processing::keep_own_exif(metadata, source_path);
 }
 
 /// Adds `tag` to each of `paths`. A batch save that failed for some
@@ -952,7 +963,9 @@ fn clear_tags_under(
             continue;
         }
         let _turn = file_management::sidecar_field_edit();
-        let mut metadata = crate::exif_processing::load_sidecar(path);
+        let Ok((mut metadata, base)) = crate::exif_processing::load_sidecar_to_change(path) else {
+            continue;
+        };
         let Some(tags) = &mut metadata.tags else {
             continue;
         };
@@ -968,7 +981,7 @@ fn clear_tags_under(
             crate::exif_processing::keep_own_exif(&mut metadata, &source);
         }
         if let Ok(json_string) = serde_json::to_string_pretty(&metadata)
-            && crate::session_bridge::write_editor_sidecar(path, json_string).is_ok()
+            && crate::session_bridge::write_editor_sidecar_from(path, json_string, &base).is_ok()
         {
             updated_count += 1;
             sync_xmp_for_rrdata(path, &metadata, enable_xmp_sync, create_xmp_if_missing);

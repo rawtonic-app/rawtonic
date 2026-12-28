@@ -29,7 +29,7 @@ import { keptSelectionMatchesSettled } from '../utils/queuedSelections';
 import { recipeStepsSince } from '../utils/appUndo';
 import { globalImageCache, type ImageCacheEntry } from '../utils/ImageLRUCache';
 import { markLoadedRecipe } from '../utils/shownNotEdited';
-import { editsShown, readSavedEdits, unreadableEdits } from '../utils/unreadableEdits';
+import { editsShown, readSavedEdits, rememberRevision, unreadableEdits } from '../utils/unreadableEdits';
 import { aiDenoiseQualityOf } from '../utils/aiDenoise';
 import { performanceDiagnosticsEnabled, reportPerformance } from './usePerformanceDiagnostics';
 
@@ -169,12 +169,13 @@ export function useImageLoader(cachedEditStateRef: React.RefObject<ImageCacheEnt
           const readMetadata = (again = false) => {
             // Whether this read (the one whose recipe is shown, not an earlier
             // one) gave the saved edits (src/utils/unreadableEdits.ts).
-            const edits = { read: false };
+            const edits: { read: boolean; revision?: string } = { read: false };
             let knownUnreadable = false;
             const read = async () => {
               knownUnreadable = unreadableEdits(selectedImage.path) !== undefined;
               const metadata = await readSavedEdits(selectedImage.path);
               edits.read = true;
+              edits.revision = metadata?.recipeRevision;
               return metadata;
             };
             // The writes it includes: those submitted before it.
@@ -394,7 +395,10 @@ export function useImageLoader(cachedEditStateRef: React.RefObject<ImageCacheEnt
             // old source.
             // Not an edit unless it carries edits whose save failed.
             if (unsavedAdjustments === undefined) markLoadedRecipe(initialAdjusts);
-            if (reading.edits.read) editsShown(selectedImage.path);
+            if (reading.edits.read && unsavedAdjustments === undefined) {
+              rememberRevision(selectedImage.path, reading.edits.revision);
+              editsShown(selectedImage.path);
+            }
             setEditor((state) => {
               if (state.selectedImage?.path !== selectedImage.path) return state;
               return {
@@ -585,7 +589,12 @@ export function useImageLoader(cachedEditStateRef: React.RefObject<ImageCacheEnt
             const offline = useLibraryStore
               .getState()
               .imageList.some((image) => image.path === selectedImage.path && image.is_offline);
-            if (!offline || useUIStore.getState().activeView === 'editor') {
+            // readSavedEdits already reported a failed re-read after a
+            // paste. Keep the loader's error state, with only that notice.
+            if (
+              unreadableEdits(selectedImage.path) !== String(err) &&
+              (!offline || useUIStore.getState().activeView === 'editor')
+            ) {
               if (isRawPhoto(selectedImage.path) && isDecoderError(err)) {
                 offerCameraHelp(loadErrorText(err, selectedImage.path), {
                   path: selectedImage.path,

@@ -101,7 +101,7 @@ class RenderAll(unittest.TestCase):
 
 class RenderMemory(unittest.TestCase):
     def test_worker_limit_with_low_memory_or_unknown_host(self):
-        for gib, expected in ((0, 1), (8, 1), (9, 2), (13, 2), (14, 4)):
+        for gib, expected in ((0, 1), (11, 1), (12, 2), (13, 2), (14, 3), (16, 3), (17, 4), (18, 4), (20, 4)):
             with self.subTest(gib=gib), patch.object(gate, "available_memory", return_value=gib << 30):
                 self.assertEqual(gate.render_workers(4), expected)
                 self.assertEqual(gate.render_workers(2), min(2, expected))

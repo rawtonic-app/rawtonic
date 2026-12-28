@@ -5686,6 +5686,9 @@ pub struct GpuProcessor {
     /// Frames rendered from the layer sums: (all, with a layer left out).
     #[cfg(test)]
     layer_sum_frames: [std::sync::atomic::AtomicUsize; 2],
+    // Must drop last, after the idle worker and unopened gates are cancelled.
+    #[cfg(all(target_os = "linux", feature = "test-support"))]
+    _test_compiles: test_compiles::Processor,
 }
 
 /// One active job and one replaceable latest pending job. The signal channel
@@ -8520,6 +8523,110 @@ impl Drop for CompileWork {
     }
 }
 
+// Linux test processes return through libc exit. Even an atexit callback
+// can run after driver cleanup has begun (NVIDIA GPU compiler abort), so
+// finish the workers while libtest is still running. The GUI and CLI use
+// _exit and do not build this test support.
+#[cfg(all(target_os = "linux", feature = "test-support"))]
+mod test_compiles {
+    use std::sync::Mutex;
+    use std::thread::JoinHandle;
+
+    struct Workers {
+        processors: usize,
+        threads: Vec<JoinHandle<()>>,
+    }
+
+    static WORKERS: Mutex<Workers> = Mutex::new(Workers {
+        processors: 0,
+        threads: Vec::new(),
+    });
+
+    pub(super) struct Processor;
+
+    impl Processor {
+        pub(super) fn begin() -> Self {
+            WORKERS.lock().unwrap().processors += 1;
+            Self
+        }
+    }
+
+    impl Drop for Processor {
+        fn drop(&mut self) {
+            let mut workers = WORKERS.lock().unwrap();
+            workers.processors -= 1;
+            // Another live processor can still own a closed start gate.
+            // Join outside the lock: a compile can start a nested worker.
+            while workers.processors == 0 {
+                let Some(thread) = workers.threads.pop() else {
+                    break;
+                };
+                drop(workers);
+                let _ = thread.join();
+                workers = WORKERS.lock().unwrap();
+            }
+        }
+    }
+
+    pub(super) fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
+        let thread = rawtonic_runtime::spawn_render_thread(name, work);
+        let mut workers = WORKERS.lock().unwrap();
+        workers.threads.push(thread);
+        // Long suites can keep one processor alive across many renders.
+        let finished: Vec<_> = workers
+            .threads
+            .extract_if(.., |t| t.is_finished())
+            .collect();
+        drop(workers);
+        for thread in finished {
+            let _ = thread.join();
+        }
+    }
+}
+
+#[cfg(not(all(target_os = "linux", feature = "test-support")))]
+use rawtonic_runtime::spawn_render_thread as spawn_compile_thread;
+#[cfg(all(target_os = "linux", feature = "test-support"))]
+use test_compiles::spawn as spawn_compile_thread;
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn test_process_finishes_compiles_before_driver_shutdown() {
+    // Keep the process-wide worker list independent of other libtest cases.
+    const CHILD: &str = "RAWTONIC_TEST_COMPILE_EXIT_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let first = test_compiles::Processor::begin();
+        let last = test_compiles::Processor::begin();
+        let (open, gate) = std::sync::mpsc::channel();
+        let (done, finished) = std::sync::mpsc::channel();
+        spawn_device_thread("pipeline-compile", move || {
+            gate.recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap();
+            spawn_compile_thread("pipeline-compile", move || done.send(()).unwrap());
+        });
+        drop(first);
+        open.send(()).unwrap();
+        drop(last);
+        finished
+            .try_recv()
+            .expect("joined before returning to libtest");
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .env(CHILD, "1")
+        .args([
+            "--exact",
+            "gpu_processing::test_process_finishes_compiles_before_driver_shutdown",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{output:?}"
+    );
+}
+
 /// Threads started by `spawn_device_thread` that have not ended yet.
 static DEVICE_THREADS: (Mutex<usize>, std::sync::Condvar) =
     (Mutex::new(0), std::sync::Condvar::new());
@@ -8553,7 +8660,7 @@ where
 {
     *DEVICE_THREADS.0.lock().unwrap_or_else(|e| e.into_inner()) += 1;
     let start_work = rawtonic_runtime::driver_compile::in_start_work();
-    rawtonic_runtime::spawn_render_thread(name, move || {
+    spawn_compile_thread(name, move || {
         let _end = DeviceThreadEnd;
         let _start = start_work.then(rawtonic_runtime::driver_compile::start_work);
         f();
@@ -9893,6 +10000,8 @@ impl GpuProcessor {
         display_variants: bool,
         small_export_tiles: bool,
     ) -> Result<Self, String> {
+        #[cfg(all(target_os = "linux", feature = "test-support"))]
+        let test_compiles = test_compiles::Processor::begin();
         let device = &context.device;
         const MAX_MASK_BINDINGS: u32 = 1;
 
@@ -10975,6 +11084,8 @@ impl GpuProcessor {
             layer_sums_enabled: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
             layer_sum_frames: Default::default(),
+            #[cfg(all(target_os = "linux", feature = "test-support"))]
+            _test_compiles: test_compiles,
         };
         // RAWs open with the default detail settings: that variant compiles
         // first (above), then `START_PREVIEW_FEATURES`.
