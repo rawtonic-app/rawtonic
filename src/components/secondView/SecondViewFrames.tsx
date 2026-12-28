@@ -6,6 +6,7 @@ import { useEffect, useRef } from 'react';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { Invokes } from '../ui/AppProperties';
 import type { SecondWindowFrame } from '../../store/useSecondWindowStore';
+import { drawsSharpPixels, SHARP_PIXELS_FROM_ZOOM } from '../../utils/viewerDisplay';
 import { fitRect, zoomedRect, type Zoom } from './secondViewZoom';
 
 type Rect = [number, number, number, number];
@@ -74,7 +75,10 @@ function FrameLayer({
     el.style.top = `${placed[1] / d}px`;
     el.style.width = `${placed[2] / d}px`;
     el.style.height = `${placed[3] / d}px`;
-    el.style.imageRendering = exact ? 'pixelated' : '';
+    // Sharp pixels from 200 %, as the native display and Develop.
+    const zoomScale = layout.current.zoom?.scale;
+    const sharp = zoomScale !== undefined && drawsSharpPixels(zoomScale, SHARP_PIXELS_FROM_ZOOM);
+    el.style.imageRendering = exact || sharp ? 'pixelated' : '';
   };
 
   useEffect(() => {

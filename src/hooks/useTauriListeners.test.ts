@@ -5,6 +5,7 @@ import { useTauriListeners } from './useTauriListeners';
 import { useProcessStore } from '../store/useProcessStore';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { debouncedSetHistory, useEditorStore } from '../store/useEditorStore';
+import { historyFor } from '../utils/photoHistory';
 import { CLOSED_MERGE_MODAL, useUIStore } from '../store/useUIStore';
 import type { ImageFile, SelectedImage } from '../components/ui/AppProperties';
 import { invoke } from '@tauri-apps/api/core';
@@ -822,15 +823,15 @@ it('keeps the undo history of an Edit With render decoded again after a save', (
     historyIndex: 1
   });
   act(() => callbacks.get('edit-with-saved')!({ payload: { path: '/s/A_edit.tiff' } }));
-  // The loader starts a new history for the decoded source…
-  act(() => useEditorStore.getState().setEditor({ history: [steps[1]], historyIndex: 0 }));
+  // The loader opens the decoded source with the kept history…
+  act(() => useEditorStore.getState().setEditor(historyFor('/s/A_edit.tiff', steps[1])));
   act(() =>
     useEditorStore.getState().setEditor({
       selectedImage: { path: '/s/A_edit.tiff', isReady: true, isDecoded: true } as SelectedImage
     })
   );
-  // …and the kept one comes back: undo and redo still work.
-  expect(useEditorStore.getState().history).toBe(steps);
+  // …so undo and redo still work.
+  expect(useEditorStore.getState().history).toEqual(steps);
   expect(useEditorStore.getState().historyIndex).toBe(1);
 });
 
@@ -857,7 +858,7 @@ it('keeps an undo step still pending when an Edit With render is decoded again',
   act(() => callbacks.get('edit-with-saved')!({ payload: { path: '/s/A_edit.tiff' } }));
   // Its timer fires while the render decodes.
   act(() => debouncedSetHistory.flush());
-  act(() => useEditorStore.getState().setEditor({ history: [edit], historyIndex: 0 }));
+  act(() => useEditorStore.getState().setEditor(historyFor('/s/A_edit.tiff', edit)));
   act(() =>
     useEditorStore.getState().setEditor({
       selectedImage: { path: '/s/A_edit.tiff', isReady: true, isDecoded: true } as SelectedImage

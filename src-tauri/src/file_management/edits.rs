@@ -120,7 +120,7 @@ fn write_editor_save(
 
     let _turn = sidecar_field_edit();
     let (mut metadata, shown_exif) =
-        crate::exif_processing::load_sidecar_for_edit(&sidecar_path, &source_path);
+        crate::exif_processing::load_sidecar_for_edit(&sidecar_path, &source_path)?;
 
     let mut final_adjustments = adjustments;
     rawtonic_engine::image_processing::keep_adjustment_extensions(
@@ -771,14 +771,11 @@ fn edit_sidecars(
         .map(|path| {
             let _turn = sidecar_field_edit();
             let (source_path, sidecar_path) = parse_virtual_path(path);
-            let edited = match conformed_frame(&source_path, &sidecar_path) {
-                Some(metadata) => {
-                    crate::exif_processing::reading_conformed(&sidecar_path, metadata, || {
-                        edit(path, &source_path, &sidecar_path)
-                    })
-                }
-                None => edit(path, &source_path, &sidecar_path),
-            };
+            let edited = metadata_to_change(&source_path, &sidecar_path).and_then(|metadata| {
+                crate::exif_processing::reading_as(&sidecar_path, metadata, || {
+                    edit(path, &source_path, &sidecar_path)
+                })
+            });
             let outcome = match edited {
                 Err(e) => Outcome::Failed(e),
                 Ok(metadata) => {
@@ -812,17 +809,21 @@ fn edit_sidecars(
     edits
 }
 
-/// A camera TIFF's edit made on its embedded thumbnail, moved to the full
-/// frame (`recipe_frame::conform`), for a batch edit to change: settings
-/// pasted from a RAW (its processing versions) would otherwise make it read
-/// as made on the full frame. The edit reads it in memory and writes it once
-/// (`exif_processing::reading_conformed`); a refused edit writes nothing.
-/// None for other recipes; other files are not read.
-fn conformed_frame(source_path: &Path, sidecar_path: &Path) -> Option<ImageMetadata> {
-    rawtonic_engine::recipe_frame::tiff_frames(source_path)?;
-    let mut metadata = crate::exif_processing::load_sidecar(sidecar_path);
-    rawtonic_engine::recipe_frame::conform(&mut metadata.adjustments, source_path)
-        .then_some(metadata)
+/// The photo's editor state for a batch edit to change, read once: the edit
+/// reads it in memory (`exif_processing::reading_as`) and writes it once; a
+/// refused edit writes nothing. An error when it cannot be read
+/// (`load_sidecar_to_change`).
+///
+/// A camera TIFF's edit made on its embedded thumbnail is moved to the full
+/// frame (`recipe_frame::conform`): settings pasted from a RAW (its
+/// processing versions) would otherwise make it read as made on the full
+/// frame.
+fn metadata_to_change(source_path: &Path, sidecar_path: &Path) -> Result<ImageMetadata, String> {
+    let mut metadata = crate::exif_processing::load_sidecar_to_change(sidecar_path)?;
+    if rawtonic_engine::recipe_frame::tiff_frames(source_path).is_some() {
+        rawtonic_engine::recipe_frame::conform(&mut metadata.adjustments, source_path);
+    }
+    Ok(metadata)
 }
 
 /// Runs the blocking `work` (which writes the recipes of `paths`) and
@@ -1315,7 +1316,7 @@ fn pasted_metadata(
     lens_db: Option<&rawtonic_engine::lens_correction::LensDatabase>,
 ) -> Result<ImageMetadata, String> {
     let (mut existing_metadata, mut shown_exif) =
-        crate::exif_processing::load_sidecar_for_edit(sidecar_path, source_path);
+        crate::exif_processing::load_sidecar_for_edit(sidecar_path, source_path)?;
     let in_cloud = crate::file_management::is_cloud_placeholder(source_path);
     if in_cloud {
         cloud_gate(path, source_path, adjustments, size)?;
@@ -1760,7 +1761,7 @@ fn auto_lens_metadata(
     lens_db: Option<&rawtonic_engine::lens_correction::LensDatabase>,
 ) -> Result<ImageMetadata, String> {
     let (mut existing_metadata, shown_exif) =
-        crate::exif_processing::load_sidecar_for_edit(sidecar_path, source_path);
+        crate::exif_processing::load_sidecar_for_edit(sidecar_path, source_path)?;
 
     crate::camera_crop::start_edit(&mut existing_metadata.adjustments, source_path)?;
 
@@ -1990,7 +1991,8 @@ pub async fn apply_auto_adjustments_to_paths(
                     let (source_path, sidecar_path) = parse_virtual_path(path);
                     let source_path_str = source_path.to_string_lossy().to_string();
 
-                    let recipe = crate::exif_processing::load_sidecar(&sidecar_path).adjustments;
+                    let recipe =
+                        crate::exif_processing::load_sidecar_to_change(&sidecar_path)?.adjustments;
                     let is_raw = crate::formats::is_raw_file(&source_path_str);
                     // A film negative's Auto reads its positive from the full
                     // transmission decode; a cropped photo also needs full
@@ -2030,7 +2032,8 @@ pub async fn apply_auto_adjustments_to_paths(
                     // Read again for the write: the photo may have been
                     // edited or tagged while it was decoded and measured.
                     let _turn = sidecar_field_edit();
-                    let mut existing_metadata = crate::exif_processing::load_sidecar(&sidecar_path);
+                    let mut existing_metadata =
+                        crate::exif_processing::load_sidecar_to_change(&sidecar_path)?;
                     crate::camera_crop::start_edit(
                         &mut existing_metadata.adjustments,
                         &source_path,
@@ -2551,7 +2554,7 @@ fn write_culling_batch(
 fn write_culling_sidecar(write: CullingWrite, xmp: Option<bool>) -> Result<CullingChange, String> {
     let _turn = sidecar_field_edit();
     let (source, sidecar) = parse_virtual_path(&write.path);
-    let mut metadata = crate::exif_processing::load_sidecar(&sidecar);
+    let mut metadata = crate::exif_processing::load_sidecar_to_change(&sidecar)?;
     let before = match &write.value {
         CullingValue::Rating(rating) => {
             Rating::try_from(*rating).map_err(|e| e.to_string())?;
@@ -2615,6 +2618,23 @@ pub async fn load_metadata(path: String, app_handle: AppHandle) -> Result<ImageM
     result
 }
 
+/// The photo's editor state for the editor, which saves its whole recipe
+/// back: an error when saved edits are there and cannot be read.
+fn readable_metadata(source: &Path, sidecar: &Path, xmp: bool) -> Result<ImageMetadata, String> {
+    // A drive that is gone for a moment has no file either. (A library's
+    // photograph is edited offline: the library holds its edits.)
+    if let Some(folder) = sidecar.parent().filter(|folder| !folder.exists())
+        && crate::session_bridge::library_dir_for(source).is_none()
+    {
+        return Err(format!(
+            "The saved edits cannot be read: the folder {} is not there.",
+            folder.display()
+        ));
+    }
+    rawtonic_fs::source_reads::complete(|| load_sidecar_with_xmp(source, sidecar, xmp))
+        .map_err(crate::exif_processing::unreadable_edits)
+}
+
 pub(crate) fn load_metadata_blocking(
     path: String,
     app_handle: AppHandle,
@@ -2623,7 +2643,7 @@ pub(crate) fn load_metadata_blocking(
     let enable_xmp_sync = settings.enable_xmp_sync.unwrap_or(false);
 
     let (source_path, sidecar_path) = parse_virtual_path(&path);
-    let mut metadata = load_sidecar_with_xmp(&source_path, &sidecar_path, enable_xmp_sync);
+    let mut metadata = readable_metadata(&source_path, &sidecar_path, enable_xmp_sync)?;
 
     // For the editor only (not written): its history carries it (see
     // LensLookup::Keep).
@@ -2660,6 +2680,9 @@ fn preloaded_source_matches_recipe(
     }
     true
 }
+
+#[cfg(test)]
+mod unreadable_tests;
 
 #[cfg(test)]
 mod tests {

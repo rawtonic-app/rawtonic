@@ -356,6 +356,18 @@ it("offers Reload for a save refused because the open photo's file was replaced"
   unregister();
 });
 
+it('offers Reload for a save refused because the saved edits cannot be read', async () => {
+  const reload = vi.fn();
+  const unregister = registerPhotoReload(reload);
+  noteWriteError('Failed to save changes: The saved edits cannot be read: /a.dng.rrdata: Input/output error');
+  await submitPhotoWrite(['/a.dng'], async () => ['/a.dng'], { kind: 'recipe', failedOf: (failed) => failed });
+  await act(async () => {});
+  const failed = useActivityStore.getState().entries.find((e) => e.status === 'failure')!;
+  failed.actions![0].run();
+  expect(reload).toHaveBeenCalledWith('/a.dng');
+  unregister();
+});
+
 it('offers no Reload for other save failures', async () => {
   registerPhotoReload(vi.fn());
   noteWriteError('Failed to save changes: disk full');

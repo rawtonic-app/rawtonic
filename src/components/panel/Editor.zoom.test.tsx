@@ -351,7 +351,12 @@ describe('Editor zoom', () => {
 
   it('zooms both side-by-side panes about the point clicked in the before pane', () => {
     useUIStore.setState({ activeView: 'editor', activePanel: null });
-    useEditorStore.setState({ splitView: true, splitOrientation: 'side-by-side' });
+    // 100 % of this photograph is 2x its 400 px fit.
+    useEditorStore.setState({
+      splitView: true,
+      splitOrientation: 'side-by-side',
+      originalSize: { width: 800, height: 600 } as never
+    });
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(400);
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(300);
     const ref = createRef<TransformWrapperHandle>();
@@ -372,7 +377,8 @@ describe('Editor zoom', () => {
 
   it('zooms about the nearest point inside the photograph on a click on empty canvas (ZOOM1)', () => {
     // A 400 x 300 photograph centred in an 800 x 300 viewer: 200 px of empty
-    // canvas sit on each side of it (fit.offsetX = 200).
+    // canvas sit on each side of it (fit.offsetX = 200). 100 % is 2x that fit.
+    useEditorStore.setState({ originalSize: { width: 800, height: 600 } as never });
     Object.assign(fit, {
       width: 400,
       height: 300,
@@ -495,6 +501,8 @@ describe('Editor zoom', () => {
 
     it('moves an empty-canvas click zoom smoothly and monotonically to the photograph edge (ZOOM1, ZOOMSM1)', () => {
       setUp();
+      // 100 % of this photograph is 2x its 500 px fit.
+      useEditorStore.setState({ originalSize: { width: 1000, height: 600 } as never });
       const frames: FrameRequestCallback[] = [];
       vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
       vi.spyOn(performance, 'now').mockReturnValue(1000);

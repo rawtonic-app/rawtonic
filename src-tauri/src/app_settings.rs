@@ -905,8 +905,6 @@ pub struct AppSettings {
     #[serde(default)]
     pub zoom_speed_multiplier: Option<f32>,
     #[serde(default)]
-    pub zoom_photo_to_pixel_click: Option<bool>,
-    #[serde(default)]
     pub keybinds: HashMap<String, Vec<String>>,
     #[serde(default)]
     pub thumbnail_worker_threads: Option<u32>,
@@ -1091,7 +1089,6 @@ impl Default for AppSettings {
             sample_point_format: None,
             canvas_input_mode: Some("mouse".to_string()),
             zoom_speed_multiplier: Some(1.0),
-            zoom_photo_to_pixel_click: Some(false),
             keybinds: HashMap::new(),
             thumbnail_worker_threads: Some(4),
             image_cache_size: Some(5),
@@ -2254,6 +2251,25 @@ mod privacy_persistence_tests {
 
 #[cfg(test)]
 mod privacy_migration_tests {
+    /// Settings saved by a version with the removed "zoom to 100 % on click"
+    /// preference still load, with their other values.
+    #[test]
+    fn settings_with_a_removed_preference_still_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(
+            &path,
+            br#"{"zoomPhotoToPixelClick":false,"zoomSpeedMultiplier":2.0}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            super::load_settings_file(&path)
+                .unwrap()
+                .zoom_speed_multiplier,
+            Some(2.0)
+        );
+    }
+
     #[test]
     fn existing_acknowledgement_moves_out_of_settings() {
         let dir = tempfile::tempdir().unwrap();

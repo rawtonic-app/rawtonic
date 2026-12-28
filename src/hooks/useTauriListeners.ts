@@ -15,6 +15,7 @@ import {
 import { followsExportItems, loadExportItems } from '../components/studio/StudioExportQueue';
 import { offerInterruptedEditWith } from '../components/studio/OpenWithMenus';
 import { debouncedSetHistory, useEditorStore } from '../store/useEditorStore';
+import { keepHistory } from '../utils/photoHistory';
 import { useScopeReferenceStore, type ScopeReferenceStatus } from '../utils/scopeReference';
 import { useUIStore } from '../store/useUIStore';
 import { useActivityStore } from '../store/useActivityStore';
@@ -603,28 +604,22 @@ export function useTauriListeners({
         // Selecting it again does nothing; decoding it again shows the new
         // pixels. The recipe in the editor is saved first (after a slider
         // drag under way ends), so the decode reads it back unchanged.
-        // Its undo history stays: the load starts a new one, which is
-        // replaced by the kept one once the photograph is ready again.
+        // Its undo history stays: the load opens it with the kept one
+        // (none made without its saved edits: photoHistory.ts, `keep`).
         const reload = () => {
           const shown = useEditorStore.getState().selectedImage;
           if (!shown?.isDecoded || sourceOf(shown.path) !== path) return;
           // An undo step still waiting for its debounce goes into the
           // history kept, not into the loader's new one.
           debouncedSetHistory.flush();
-          const { selectedImage, adjustments, history, historyIndex, setEditor } = useEditorStore.getState();
+          const { selectedImage, adjustments, setEditor } = useEditorStore.getState();
           if (!selectedImage) return;
           // No thumbnail from this save: the decode still loaded is the
           // render before the save (the watcher made the new thumbnail).
           debouncedSave(selectedImage.path, adjustments, false);
           debouncedSave.flush();
+          keepHistory();
           setEditor({ selectedImage: { ...selectedImage, isDecoded: false, isReady: false } });
-          const shownPath = selectedImage.path;
-          const stop = useEditorStore.subscribe((state) => {
-            if (state.selectedImage?.path !== shownPath) return stop();
-            if (!state.selectedImage.isReady) return;
-            stop();
-            if (isEffectActive) state.setEditor({ history, historyIndex });
-          });
         };
         if (!useEditorStore.getState().isSliderDragging) reload();
         else {
