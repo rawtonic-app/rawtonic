@@ -790,8 +790,8 @@ def main():
                                       "(e.g. a branch's fork point); a comparison only, never a gate pass")
     ap.add_argument("--against-cli", help="the CLI of --against (else it is built there)")
     ap.add_argument("--jobs", type=int, default=2, help="measurement processes")
-    ap.add_argument("--render-jobs", type=int, choices=range(1, 5), default=1,
-                    help="maximum concurrent CLI exports (default: 1; reduced when available memory is low)")
+    ap.add_argument("--render-jobs", type=int, choices=range(1, 5), default=4,
+                    help="maximum concurrent CLI exports (default: %(default)s, reduced when available memory is low)")
     ap.add_argument("--check-set", action="store_true", help="only check the frozen set's integrity")
     ap.add_argument("--split", default="val", choices=(*logic.GATED_SPLITS, *logic.FRESH_SPLITS),
                     help="val (default) or fresh for development, chk or fresh-check only for a final "
