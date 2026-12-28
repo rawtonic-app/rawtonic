@@ -212,8 +212,11 @@ def render_workers(requested):
     if requested == 1:
         return 1
     free_gib = available_memory() / (1 << 30)
-    # GATEBATCH1 measured about 10 GB for four renderers plus Python, before the measurement workers.
-    return min(requested, 4 if free_gib >= 14 else 2 if free_gib >= 9 else 1)
+    # GATEPAR1 (#1655, notes: benchmark-results/gatepar1-2026-12-28/REPORT.md):
+    # process-tree peaks including measurement workers were 8.54 GB (one export)
+    # and 17.47 GB (four). Linear interpolation gives 11.52 and 14.49 GB for
+    # two and three. Convert decimal GB to GiB, add 0.5 GiB, and round up.
+    return min(requested, 4 if free_gib >= 17 else 3 if free_gib >= 14 else 2 if free_gib >= 12 else 1)
 
 
 def render_all(refs, cli, src, photos, edits, rdir, on_photo_done, workers=1):

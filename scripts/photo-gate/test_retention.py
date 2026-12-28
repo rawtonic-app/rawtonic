@@ -4,14 +4,17 @@ import contextlib
 import fcntl
 import io
 import json
+import multiprocessing as mp
 import os
 import select
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
+from types import ModuleType
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -344,9 +347,7 @@ class Running(Folder):
         self.assertEqual(self.left(), {1})
 
 
-class GateRun(Folder):
-    """A chk run of the real main() with rendering and measuring replaced."""
-
+class GateFixture(Folder):
     def setUp(self):
         super().setUp()
         (self.root / "refs").mkdir()
@@ -357,31 +358,18 @@ class GateRun(Folder):
         baselines = self.root / "checkout"
         baselines.mkdir()
         (baselines / "baseline-chk.json").write_text(json.dumps({"commit": commit(2), "renders": {}}))
-        photos = {"p": {"id": "p", "split": "chk"}}
-        edits = [{"id": "p", "edit": "def", "cr_base": "def"}]
-        self.decided = logic.PASS
-
-        def render(refs, cli, src, photos, edits, rdir, done, workers):
-            self.assertTrue(rdir.is_dir())
-            for d in (rdir, self.base):   # both locked while the gate works
-                with retention._exclusive(self.root, d.name, False) as last:
-                    self.assertIsNone(last)
-            done("p")
-            return {}
+        self.photos = {"p": {"id": "p", "split": "chk"}}
+        self.edits = [{"id": "p", "edit": "def", "cr_base": "def"}]
         for target, attr, value in (
-                (logic, "load_set", lambda *a: (photos, edits)), (logic, "check_set", lambda *a, **k: []),
+                (logic, "load_set", lambda *a: (self.photos, self.edits)), (logic, "check_set", lambda *a, **k: []),
                 (logic, "load_bases", lambda: []),
                 (logic, "baseline_path", lambda split: baselines / f"baseline-{split}.json"),
-                (logic, "decide", lambda *a, **k: (self.decided, [], [], [])),
                 (gate, "git", lambda *a, **k: "" if a[0] == "status" else commit(3)),
                 (gate, "verify_refs", lambda *a: []), (gate, "fetch_raws", lambda *a: []),
                 (gate, "build_cli", lambda *a: Path(__file__)), (gate, "render_set", lambda *a: self.mine),
-                (gate, "render_all", render), (gate, "available_memory", lambda: 16 << 30),
+                (gate, "available_memory", lambda: 20 << 30),
                 (gate, "write_report", lambda *a: None),
-                (gate, "check_log", lambda *a: None),
-                (gate, "measure_photo", lambda job: {"id": "p", "results": {"def": {}}, "base": {}}),
-                (cf, "ProcessPoolExecutor",
-                 lambda max_workers, *, mp_context=None: cf.ThreadPoolExecutor(max_workers=max_workers))):
+                (gate, "check_log", lambda *a: None)):
             self.enterContext(patch.object(target, attr, value))
 
     def gate(self, *args):
@@ -393,6 +381,65 @@ class GateRun(Folder):
             code = gate.main()
         self.release()
         return code, out.getvalue()
+
+
+def measure_in_child(job):
+    pid, edits, _, _, _, _, _, _, photo, _, _ = job
+    if photo.get("measurement_error"):
+        # The production worker catches per-photo failures and sends the error back with the photo ID.
+        return {"id": pid, "error": "measurement failed: synthetic measurement error"}
+    return {"id": pid, "base": {}, "results": {
+        edit: {"start_method": mp.get_start_method(), "worker_pid": os.getpid()} for edit in edits}}
+
+
+class GateSpawn(GateFixture):
+    def test_render_callback_submits_picklable_jobs_to_spawned_worker(self):
+        self.photos["q"] = {"id": "q", "split": "chk", "measurement_error": True}
+        self.edits.append({"id": "q", "edit": "def", "cr_base": "def"})
+        for photo in self.photos.values():
+            photo.update(raw_sha256=photo["id"], ref_w=3, ref_h=2)
+        for edit in self.edits:
+            edit["recipe"] = {}
+
+        def reuse_render(*args):
+            self.assertIsNot(threading.current_thread(), threading.main_thread())
+            return True
+
+        # Stub render reuse and the numeric measurement only. Keep the real
+        # render threads, completion callback, process pool and verdict.
+        with (patch.dict(sys.modules, {"measure": ModuleType("measure")}),
+              patch.object(logic, "gate_recipe", return_value={}),
+              patch.object(gate, "reuse_render", side_effect=reuse_render),
+              patch.object(gate, "measure_photo", measure_in_child)):
+            code, out = self.gate("--src", str(self.root), "--photos", "p,q", "--jobs", "1")
+        self.assertEqual(code, logic.EXIT[logic.FAIL])
+        self.assertIn("FAIL q/def: measurement failed: synthetic measurement error", out)
+        metrics_path, = (self.root / "runs").glob("*/metrics.json")
+        results = json.loads(metrics_path.read_text())["results"]
+        self.assertEqual(results["p/def"]["start_method"], "spawn")
+        self.assertNotEqual(results["p/def"]["worker_pid"], os.getpid())
+
+
+class GateRun(GateFixture):
+    """A chk run with rendering and measuring replaced, to test cleanup."""
+
+    def setUp(self):
+        super().setUp()
+        self.decided = logic.PASS
+
+        def render(refs, cli, src, photos, edits, rdir, done, workers):
+            self.assertTrue(rdir.is_dir())
+            for d in (rdir, self.base):   # both locked while the gate works
+                with retention._exclusive(self.root, d.name, False) as last:
+                    self.assertIsNone(last)
+            done("p")
+            return {}
+
+        self.enterContext(patch.object(logic, "decide", lambda *a, **k: (self.decided, [], [], [])))
+        self.enterContext(patch.object(gate, "render_all", render))
+        self.enterContext(patch.object(gate, "measure_photo", lambda job: {"id": "p", "results": {"def": {}}, "base": {}}))
+        self.enterContext(patch.object(cf, "ProcessPoolExecutor",
+                                       lambda max_workers, **kw: cf.ThreadPoolExecutor(max_workers=max_workers)))
 
     def test_a_pass_cleans_up(self):
         code, out = self.gate()
