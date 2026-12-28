@@ -6,14 +6,17 @@ import concurrent.futures as cf
 import datetime as dt
 import hashlib
 import json
+import multiprocessing as mp
 import os
 import platform
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
 import urllib.request
+from contextlib import nullcontext
 from functools import cache
 from pathlib import Path
 
@@ -189,61 +192,97 @@ def tree_sha256(root):
 
 # ---------------------------------------------------------------- rendering
 
-def render_all(refs, cli, src, photos, edits, rdir, on_photo_done):
-    """Render every photo x edit missing in rdir (16-bit PNG at the reference's size); calls
-    on_photo_done(photo id) once all of a photo's edits are there. Returns {key: error}."""
+def available_memory():
+    """Reclaimable plus free memory in bytes, or zero if the host cannot tell us."""
+    try:
+        if sys.platform == "darwin":
+            pressure = subprocess.check_output(["/usr/bin/memory_pressure", "-Q"], text=True, timeout=2)
+            line = next(line for line in pressure.splitlines() if line.startswith("System-wide memory free percentage:"))
+            return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") * int(line.split()[-1].rstrip("%")) // 100
+        if sys.platform == "linux":
+            line = next(line for line in Path("/proc/meminfo").read_text().splitlines()
+                        if line.startswith("MemAvailable:"))
+            return int(line.split()[1]) * 1024
+    except (OSError, ValueError, StopIteration, subprocess.SubprocessError):
+        pass
+    return 0
+
+
+def render_workers(requested):
+    if requested == 1:
+        return 1
+    free_gib = available_memory() / (1 << 30)
+    # GATEBATCH1 measured about 10 GB for four renderers plus Python, before the measurement workers.
+    return min(requested, 4 if free_gib >= 14 else 2 if free_gib >= 9 else 1)
+
+
+def render_all(refs, cli, src, photos, edits, rdir, on_photo_done, workers=1):
+    """Render missing edits; notify the caller in photo order, after all edits of a photo succeed."""
     import measure
+
     base = logic.gate_recipe(src)
     lensfun = src / "src-tauri/lensfun_db"
     lensfun_sha = tree_sha256(lensfun)
     work = refs / "work"
     work.mkdir(exist_ok=True)
-    errors = {}
+    twins = same_cli_sets(refs, rdir)
     by_photo = {}
     for e in edits:
         by_photo.setdefault(e["id"], []).append(e)
-    t0 = time.time()
-    done = reused = 0
-    twins = same_cli_sets(refs, rdir)
-    for pid in sorted(by_photo):
+
+    def render_one(e):
+        pid, edit = e["id"], e["edit"]
         p = photos[pid]
-        for e in by_photo[pid]:
-            out = rdir / pid / f"{e['edit']}.png"
-            rec = dict(base)
-            rec.update(e["recipe"])
-            recipe_text = json.dumps(rec, sort_keys=True)
-            # every input the export reads besides the binary itself: recipe, Lensfun data, source RAW
-            key = hashlib.sha256("\n".join([hashlib.sha256(recipe_text.encode()).hexdigest(), lensfun_sha,
-                                            p["raw_sha256"]]).encode()).hexdigest()
-            key_p = out.with_suffix(".inputs")
-            if out.exists() and key_p.exists() and key_p.read_text() == key:
-                continue
-            if out.exists():   # a render set's folder is named by its inputs: never replace a render in it
-                errors[(pid, e["edit"])] = f"{out} exists with other inputs (render set corrupted; move it away)"
-                continue
-            out.parent.mkdir(parents=True, exist_ok=True)
-            if reuse_render(twins, pid, e["edit"], key, out, max(p["ref_w"], p["ref_h"])):
-                reused += 1
-                continue
-            rp = work / f"{pid}.{e['edit']}.recipe.json"
+        out = rdir / pid / f"{edit}.png"
+        recipe_text = json.dumps({**base, **e["recipe"]}, sort_keys=True)
+        # Every input besides the binary itself: recipe, Lensfun data and source RAW.
+        key = hashlib.sha256("\n".join([hashlib.sha256(recipe_text.encode()).hexdigest(), lensfun_sha,
+                                        p["raw_sha256"]]).encode()).hexdigest()
+        key_p = out.with_suffix(".inputs")
+        if out.exists():
+            if key_p.exists() and key_p.read_text() == key:
+                return "cached"
+            raise RuntimeError(f"{out} exists with other inputs (render set corrupted; move it away)")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        long_edge = max(p["ref_w"], p["ref_h"])
+        if reuse_render(twins, pid, edit, key, out, long_edge):
+            return "reused"
+        with tempfile.TemporaryDirectory(dir=work) as tmp:
+            rp = Path(tmp) / "recipe.json"
             rp.write_text(recipe_text)
-            tif = work / f"{pid}.{e['edit']}.tif"
-            tif.unlink(missing_ok=True)
+            tif = Path(tmp) / "render.tif"
             r = subprocess.run([str(cli), "export", str(raw_path(refs, p)), "--output", str(tif), "--format", "tiff",
                                 "--tiff-bit-depth", "16", "--adjustments", str(rp), "--lensfun-db", str(lensfun)],
                                capture_output=True, text=True)
-            rp.unlink(missing_ok=True)
             if r.returncode or not tif.exists():
-                errors[(pid, e["edit"])] = "render failed: " + (r.stderr or r.stdout or "no output").strip()[-300:]
-                tif.unlink(missing_ok=True)
-                continue
+                raise RuntimeError("render failed: " + (r.stderr or r.stdout or "no output").strip()[-300:])
             im = measure.load16(tif)
-            tif.unlink(missing_ok=True)
-            measure.save16(out, measure.reduce_to(im, max(p["ref_w"], p["ref_h"])))
+            # A key without a PNG can be retried even if interrupted during PNG publication.
             key_p.write_text(key)
-            done += 1
-        if not any(k[0] == pid for k in errors):
-            on_photo_done(pid)
+            measure.save16(out, measure.reduce_to(im, long_edge))
+        return "rendered"
+
+    def outcome(e):
+        try:
+            return render_one(e), None
+        except Exception as error:
+            return None, f"{type(error).__name__}: {error}"
+
+    errors = {}
+    done = reused = 0
+    t0 = time.time()
+    with cf.ThreadPoolExecutor(max_workers=workers) if workers > 1 else nullcontext() as pool:
+        ordered_map = pool.map if pool else map
+        for pid, photo_edits in sorted(by_photo.items()):
+            complete = True
+            for e, (status, error) in zip(photo_edits, ordered_map(outcome, photo_edits), strict=True):
+                if error is not None:
+                    errors[(pid, e["edit"])] = error
+                    complete = False
+                done += status == "rendered"
+                reused += status == "reused"
+            if complete:
+                on_photo_done(pid)
     if done or reused:
         log(f"rendered {done} photo x edits in {time.time() - t0:.0f} s; reused {reused} identical renders of the same CLI")
     return errors
@@ -750,7 +789,9 @@ def main():
     ap.add_argument("--against", help="compare with this checkout's renders instead of the blessed baseline "
                                       "(e.g. a branch's fork point); a comparison only, never a gate pass")
     ap.add_argument("--against-cli", help="the CLI of --against (else it is built there)")
-    ap.add_argument("--jobs", type=int, default=2, help="measurement processes (rendering is one process)")
+    ap.add_argument("--jobs", type=int, default=2, help="measurement processes")
+    ap.add_argument("--render-jobs", type=int, choices=range(1, 5), default=4,
+                    help="maximum concurrent CLI exports (default: %(default)s, reduced when available memory is low)")
     ap.add_argument("--check-set", action="store_true", help="only check the frozen set's integrity")
     ap.add_argument("--split", default="val", choices=(*logic.GATED_SPLITS, *logic.FRESH_SPLITS),
                     help="val (default) or fresh for development, chk or fresh-check only for a final "
@@ -912,6 +953,8 @@ def main():
             print(f"photo-gate: FAIL: no renders of baseline {baseline['commit'][:12]} on this host; "
                   "run scripts/photo-gate.sh --rebuild-baseline once")
             return logic.EXIT[logic.FAIL]
+    workers = render_workers(a.render_jobs)
+    log(f"render jobs: {workers} of {a.render_jobs} requested")
     if a.against:
         asrc = Path(a.against).resolve()
         acli = snapshot_cli(Path(a.against_cli), refs) if a.against_cli else build_cli(asrc, refs)
@@ -921,7 +964,7 @@ def main():
         base_dir.mkdir(parents=True, exist_ok=True)
         (base_dir / "about.json").write_text(json.dumps({"commit": acommit, "cli_sha256": sha256_file(acli)}))
         log(f"rendering the comparison checkout {asrc} ({acommit[:10]})")
-        aerr = render_all(refs, acli, asrc, photos, run_edits, base_dir, lambda pid: None)
+        aerr = render_all(refs, acli, asrc, photos, run_edits, base_dir, lambda pid: None, workers)
         if aerr:
             print("photo-gate: FAIL: the comparison checkout did not render:\n  " +
                   "\n  ".join(f"{k[0]}/{k[1]}: {v}" for k, v in sorted(aerr.items())[:10]))
@@ -942,14 +985,16 @@ def main():
         edits_of.setdefault(e["id"], []).append(e["edit"])
         bases_of.setdefault(e["id"], {})[e["edit"]] = e["cr_base"]
     own = a.holdout or a.rebuild_baseline or base_dir is None
-    with cf.ProcessPoolExecutor(max_workers=max(1, a.jobs)) as pool:
+    # The pool starts lazily from the callback. Forking while render threads exist is unsafe.
+    pool_options = {"mp_context": mp.get_context("spawn")} if workers > 1 else {}
+    with cf.ProcessPoolExecutor(max_workers=max(1, a.jobs), **pool_options) as pool:
         futs = {}
 
         def submit(pid):
             futs[pid] = pool.submit(measure_photo, (pid, edits_of[pid], bases_of[pid], str(refs), str(rdir),
                                                     str(base_dir) if base_dir else None, str(run / "crops"), own,
                                                     photos[pid], sources_of.get(pid, {}), source_root))
-        errors = render_all(refs, cli, src, photos, run_edits, rdir, submit)
+        errors = render_all(refs, cli, src, photos, run_edits, rdir, submit, workers)
         for pid, f in futs.items():
             outs[pid] = f.result()
     results, base = {}, {}
