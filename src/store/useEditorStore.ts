@@ -73,6 +73,9 @@ interface EditorState {
   /** Counts the zoom commands (Fit, 100 %, zoom in/out, from the keys or the
    * toolbar), also one that asks for the zoom the viewer already shows. */
   zoomRequests: number;
+  /** The live transform and its fitted CSS pixels per photo pixel, only for
+   * the zoom controls. The settled transform is kept separately in zoom. */
+  viewerZoom: { scale: number; fitScale: number; dpr: number } | null;
   /** Preview target at one device pixel per photo pixel or closer. */
   browserFullZoom: boolean;
   /** Counts finished (not dragged) preview frames, native or JPEG. */
@@ -353,6 +356,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   finalRegion: null,
   viewSettled: 0,
   zoomRequests: 0,
+  viewerZoom: null,
   browserFullZoom: false,
   previewFrames: 0,
   uncroppedAdjustedPreviewUrl: null,

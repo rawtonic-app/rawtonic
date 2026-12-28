@@ -2085,24 +2085,26 @@ pub(crate) fn face_retouch_failure(path: &str, reason: &str) -> SaveFailure {
     }
 }
 
-/// Decodes each photo for its auto adjustments, so it waits until every
-/// recipe is written (or failed) and makes the thumbnails from the decoded
-/// photos meanwhile. Each photo's finished write is announced
-/// (`BATCH_WRITE_SETTLED`, tagged `batch`).
+/// Decodes each photo for Auto, then reports its write (`BATCH_WRITE_SETTLED`).
+/// As in other batch edits, thumbnails run separately so a wait for the GPU
+/// cannot keep a photo loading or delay Undo after the recipes are written.
 #[tauri::command]
 pub async fn apply_auto_adjustments_to_paths(
     paths: Vec<String>,
     batch: Option<String>,
     app_handle: AppHandle,
-) -> Result<HashMap<String, String>, SaveFailure> {
+) -> Result<RecipeBatch, SaveFailure> {
+    let (tiles, written) = std::sync::mpsc::channel();
+    let photos = std::sync::Arc::new(WrittenBatch::new(paths, tiles));
     add_to_thumbnail_queue(
         &app_handle.state::<ThumbnailState>(),
-        paths.len(),
+        photos.waiting(),
         &app_handle,
     );
-    let total = paths.len();
-    let all = paths.clone();
-    let (failures, revisions) = tauri::async_runtime::spawn_blocking(move || {
+    regenerate_thumbnails(app_handle.clone(), written, None);
+
+    let work = photos.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
         let settle = |path: &str, why: Option<&str>| {
             if let Some(batch) = batch.as_deref() {
                 emit_batch_write_settled(&app_handle, batch, path, why, &[]);
@@ -2112,22 +2114,11 @@ pub async fn apply_auto_adjustments_to_paths(
         let enable_xmp_sync = settings.enable_xmp_sync.unwrap_or(false);
         let create_xmp_if_missing = settings.create_xmp_if_missing.unwrap_or(false);
 
-        let thumb_cache_dir = resolve_thumbnail_cache_dir(&app_handle);
-        if let Err(e) = &thumb_cache_dir {
-            log::warn!("Unable to initialize thumbnail cache directory: {}", e);
-        }
-
-        let gpu_context = gpu_processing::get_or_init_gpu_context(
-            &app_handle.state::<crate::state::gpu::GpuState>(),
-            &app_handle,
-        )
-        .ok();
-
-        let revisions = std::sync::Mutex::new(HashMap::new());
-        let failures = paths
+        let total = work.len();
+        let outcomes: Vec<_> = work
             .par_iter()
-            .filter_map(|path| {
-                let applied = (|| -> Result<(DynamicImage, Option<bool>), String> {
+            .map(|path| {
+                let applied = (|| {
                     let (source_path, sidecar_path) = parse_virtual_path(path);
                     let source_path_str = source_path.to_string_lossy().to_string();
 
@@ -2175,6 +2166,7 @@ pub async fn apply_auto_adjustments_to_paths(
                     let _turn = sidecar_field_edit();
                     let (mut existing_metadata, base) =
                         crate::exif_processing::load_sidecar_to_change(&sidecar_path)?;
+                    let before = existing_metadata.adjustments.clone();
                     crate::camera_crop::start_edit(
                         &mut existing_metadata.adjustments,
                         &source_path,
@@ -2193,13 +2185,13 @@ pub async fn apply_auto_adjustments_to_paths(
                         None,
                     );
 
-                    write_sidecar(path, &mut existing_metadata, base)
-                        .map_err(|error| error.to_string())?;
-
-                    revisions.lock().unwrap().insert(
-                        path.clone(),
-                        written_revision(&existing_metadata.adjustments),
-                    );
+                    let unwritten = match write_sidecar(path, &mut existing_metadata, base) {
+                        Ok(()) => None,
+                        Err(error) => match crate::session_bridge::saved_in_library(&error) {
+                            Some(note) => Some(note.to_string()),
+                            None => return Err(error.to_string()),
+                        },
+                    };
                     if enable_xmp_sync {
                         sync_metadata_to_xmp(
                             &source_path,
@@ -2208,54 +2200,56 @@ pub async fn apply_auto_adjustments_to_paths(
                         );
                     }
                     Ok((
-                        image,
-                        is_raw.then(|| rawtonic_engine::negative::is_active(&recipe)),
+                        RecipeChange {
+                            path: path.clone(),
+                            before,
+                            after: existing_metadata.adjustments,
+                        },
+                        unwritten,
                     ))
                 })();
                 if let Err(e) = &applied {
                     log::warn!("Failed to apply auto adjustments to {}: {}", path, e);
                 }
 
-                let ticket = tile_tickets::take(path);
-                match &thumb_cache_dir {
-                    Ok(thumb_cache_dir) => {
-                        let preloaded = applied.as_ref().ok().map(|(image, raw_transmission)| {
-                            super::thumbnails::PreloadedThumbnailSource {
-                                image,
-                                raw_transmission: *raw_transmission,
-                            }
-                        });
-                        generate_single_thumbnail_and_publish(
-                            path,
-                            thumb_cache_dir,
-                            gpu_context.as_ref(),
-                            preloaded,
-                            true,
-                            &app_handle,
-                            &settings,
-                            |save| publish_written_tile(&app_handle, path, ticket, save),
-                        );
-                    }
-                    Err(e) => emit_thumbnail_cache_setup_error(&app_handle, path, e),
-                }
-                increment_thumbnail_progress(&app_handle.state::<ThumbnailState>(), &app_handle);
-                // Its recipe is on disk, or failed: after the thumbnail.
                 settle(path, applied.as_ref().err().map(String::as_str));
-
-                applied.err().map(|e| (path.clone(), e))
+                work.written(path);
+                applied
             })
-            .collect::<Vec<_>>();
-        (failures, revisions.into_inner().unwrap())
+            .collect();
+
+        let mut edits = SidecarEdits::default();
+        let mut changes = Vec::new();
+        for (path, outcome) in work.iter().zip(outcomes) {
+            match outcome {
+                Ok((change, unwritten)) => {
+                    if let Some(note) = unwritten {
+                        edits.unwritten.push((path.clone(), note));
+                    }
+                    changes.push(change);
+                }
+                Err(error) => edits.failures.push((path.clone(), error)),
+            }
+        }
+        RecipeBatch {
+            revisions: changes
+                .iter()
+                .map(|change| (change.path.clone(), written_revision(&change.after)))
+                .collect(),
+            unwritten: edits.unwritten_note(total),
+            failure: SaveFailure::check(total, edits.failures).err(),
+            changes,
+            ..RecipeBatch::default()
+        }
     })
-    .await
-    .map_err(|e| SaveFailure {
+    .await;
+    photos.finish();
+    result.map_err(|e| SaveFailure {
         message: format!("Auto adjustments failed: {e}"),
-        failed: all,
+        failed: photos.to_vec(),
         culling: Vec::new(),
         keywords: Vec::new(),
-    })?;
-    SaveFailure::check(total, failures)?;
-    Ok(revisions)
+    })
 }
 
 /// A batch save that failed for some photos: which ones, and why. The

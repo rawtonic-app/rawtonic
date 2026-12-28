@@ -75,7 +75,7 @@ import {
   ViewerCaptureInfo,
   ViewerOverflowMenu,
   ZoomSelect,
-  chooseZoomLevel
+  ZoomButtons
 } from './ViewerControls';
 import { useFitOneRow } from '../../hooks/useFitOneRow';
 import { CameraPreviewButton } from './CameraPreview';
@@ -1584,20 +1584,7 @@ export default function StudioWorkspace(props: Props) {
                 <div className="studio-viewer-side is-end">
                   <CameraPreviewButton />
                   <ProofMarginButton />
-                  <button
-                    className="studio-viewer-fit"
-                    title={withShortcut(t('studio.workspace.viewer.fitTitle'), ',')}
-                    onClick={() => onZoom(1, true)}
-                  >
-                    {t('studio.workspace.viewer.fit')}
-                  </button>
-                  <button
-                    className="studio-viewer-fit"
-                    title={withShortcut(t('studio.workspace.viewer.actualPixels'), '.')}
-                    onClick={() => chooseZoomLevel(onZoom, 1)}
-                  >
-                    100%
-                  </button>
+                  <ZoomButtons onZoom={onZoom} />
                   <ZoomSelect onZoom={onZoom} />
                   <ViewerOverflowMenu onZoom={onZoom} />
                   <button
@@ -1861,18 +1848,7 @@ export default function StudioWorkspace(props: Props) {
                 </button>
                 <div className="studio-viewer-side is-end">
                   <ViewerCaptureInfo />
-                  <button
-                    title={withShortcut(t('studio.workspace.viewer.fitTitle'), ',')}
-                    onClick={() => onZoom(1, true)}
-                  >
-                    {t('studio.workspace.viewer.fit')}
-                  </button>
-                  <button
-                    title={withShortcut(t('studio.workspace.viewer.actualPixels'), '.')}
-                    onClick={() => chooseZoomLevel(onZoom, 1)}
-                  >
-                    100%
-                  </button>
+                  <ZoomButtons onZoom={onZoom} loupe />
                   <ViewerOverflowMenu onZoom={onZoom} zoomOnly />
                   <button
                     aria-label={t('studio.workspace.loupe.fullScreen')}

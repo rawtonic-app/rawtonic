@@ -144,8 +144,8 @@ it('leaves the next photograph alone when auto adjustments finish after a switch
   let finishAuto!: () => void;
   vi.mocked(invoke).mockImplementation((command) => {
     if (command === 'apply_auto_adjustments_to_paths')
-      return new Promise<void>((resolve) => {
-        finishAuto = resolve;
+      return new Promise((resolve) => {
+        finishAuto = () => resolve({ changes: [{ path: raw, before: null, after: { exposure: 2 } }] });
       }) as never;
     if (command === 'load_metadata') return Promise.resolve({ adjustments: { exposure: 2 } }) as never;
     return Promise.resolve() as never;
@@ -180,7 +180,9 @@ it('edits a photo again once auto adjustments have shown its saved edits', async
   vi.mocked(invoke).mockImplementation((command) =>
     command === 'load_metadata'
       ? (Promise.resolve({ adjustments: { exposure: 2 } }) as never)
-      : (Promise.resolve() as never)
+      : command === 'apply_auto_adjustments_to_paths'
+        ? Promise.resolve({ changes: [{ path: raw, before: null, after: { exposure: 2 } }] })
+        : Promise.resolve()
   );
   useUIStore.setState({ activeView: 'editor' });
   useEditorStore.getState().setEditor({
