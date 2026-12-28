@@ -4049,7 +4049,9 @@ mod tests {
         assert_eq!(off["exposure"], 0);
         // (Every save stamps the lens choice.)
         back.as_object_mut().unwrap().remove(LENS_PROFILE_FOR);
-        assert_eq!(back, own);
+        let mut expected = own;
+        expected["toneVersion"] = serde_json::json!(30);
+        assert_eq!(back, expected);
     }
 
     #[test]

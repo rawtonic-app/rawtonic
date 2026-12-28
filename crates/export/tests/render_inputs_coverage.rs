@@ -141,6 +141,7 @@ fn snapshot(recipe: &Value) -> Value {
         &mut js,
         std::path::Path::new(SOURCE),
     );
+    rawtonic_engine::image_processing::translate_tone(&mut js, is_raw);
     let base = BaseImageOptions::default().for_recipe(&js, SOURCE);
     inputs.decode(is_raw, &base, ai_denoise_settings(&js));
     let source = prepare_export_source(SOURCE, source(), None, &js).unwrap();
@@ -387,6 +388,8 @@ fn contexts() -> Vec<(&'static str, Value)> {
     vec![
         ("/colorGrading", json!({"colorGrading": grading.clone()})),
         ("/colorGradingVersion", json!({"colorGrading": grading})),
+        // A saved marker only acts while reading values with changed slider units.
+        ("/toneVersion", json!({"whites":74})),
         ("/regionCurve", json!({"regionCurve": region})),
         (
             "/curves/version",
@@ -426,6 +429,7 @@ fn contexts() -> Vec<(&'static str, Value)> {
 fn special() -> BTreeMap<&'static str, Vec<Value>> {
     BTreeMap::from([
         ("/baseCurve", vec![json!("highContrast"), json!("linear")]),
+        ("/toneVersion", vec![json!(16)]),
         ("/toneMapper", vec![json!("agx"), json!("basic")]),
         (
             "/vignetteStyle",
