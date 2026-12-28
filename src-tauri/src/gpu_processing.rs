@@ -29,9 +29,20 @@ pub fn get_or_init_gpu_context(
     if let Some(context) = &*context_lock {
         return Ok(context.clone());
     }
+    let first_start = gpu.initial_context_start.get().is_none();
     let (context, instance, adapter) =
         start_with_initial_verdict(&gpu.initial_context_start, || {
-            create_context(gpu, app_handle, None)
+            create_context(gpu, app_handle, None).or_else(|error| {
+                // Only a window's run has the flag file.
+                let flag = gpu.crash_flag_path().filter(|_| first_start);
+                retry_left_out(
+                    gpu,
+                    flag.as_deref().and_then(std::path::Path::parent),
+                    rawtonic_gpu::device_start::usable_backends(),
+                    error,
+                    || create_context(gpu, app_handle, None),
+                )
+            })
         })?;
     *lock_recover(&gpu.adapter) = Some((instance, adapter));
     *context_lock = Some(context.clone());
@@ -54,6 +65,42 @@ fn start_with_initial_verdict<T>(
             result
         }
     }
+}
+
+/// A window's first device start failed with `error`: where the start guard
+/// left backends out after a crash, they are tried now, once
+/// (`gpu_start_guard::begin_retry_in_start`). It runs under the context
+/// lock, before the start's verdict is kept: whoever waits for the context
+/// gets this outcome, never the first failure. When it succeeds the start
+/// has nothing to tell; the left-out backends are then the ones this run
+/// uses.
+fn retry_left_out<T>(
+    gpu: &GpuState,
+    config_dir: Option<&std::path::Path>,
+    usable: wgpu::Backends,
+    error: String,
+    start: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    let left_out = gpu.avoid_backends();
+    let Some(config_dir) = config_dir.filter(|_| !left_out.is_empty()) else {
+        return Err(error);
+    };
+    match crate::gpu_start_guard::begin_retry_in_start(config_dir, left_out) {
+        Ok(true) => {}
+        Ok(false) => return Err(error),
+        Err(unsaved) => {
+            log::warn!("Could not save the GPU start state: {unsaved}");
+            return Err(error);
+        }
+    }
+    let names = crate::gpu_start_guard::names(left_out);
+    log::warn!("{error}. Trying {names}, left out after a crash, again in this start.");
+    let notice = gpu.start_notice();
+    gpu.set_start_guard(usable - left_out, None);
+    start().map_err(|again| {
+        gpu.set_start_guard(left_out, notice);
+        format!("{error}; {names} tried again: {again}")
+    })
 }
 
 /// Starts the device, the processor and with it the RAW default display
@@ -154,7 +201,10 @@ fn finish_gpu_start(
     match crate::gpu_start_guard::note_backend_started(&path, backend, || {
         wait(std::time::Duration::from_secs(15 * 60)) && compiled() && current()
     }) {
-        Ok(true) => log::info!("GPU fallback cleared for Vulkan after a successful start."),
+        Ok(true) => log::info!(
+            "GPU fallback cleared for {} after a successful start.",
+            backend.to_str()
+        ),
         Ok(false) => {}
         Err(error) => log::warn!("Could not save the GPU start state: {error}"),
     }
@@ -1461,8 +1511,9 @@ mod surface_change_tests {
 
 #[cfg(test)]
 mod context_start_tests {
-    use super::{finish_gpu_start, start_with_initial_verdict};
-    use crate::gpu_start_guard::{self as guard, FLAG_FILE};
+    use super::{finish_gpu_start, retry_left_out, start_with_initial_verdict};
+    use crate::gpu_start_guard::{self as guard, FLAG_FILE, Step};
+    use crate::state::gpu::GpuState;
     use std::sync::OnceLock;
     use wgpu::{Backend, Backends};
 
@@ -1513,6 +1564,153 @@ mod context_start_tests {
         assert_eq!(guard::read_state(&state).avoid, "vulkan");
         finish_gpu_start(Some(&flag), Backend::Vulkan, wait, || true, || true);
         assert!(guard::read_state(&state).avoid.is_empty());
+    }
+
+    const LINUX: Backends = Backends::VULKAN.union(Backends::GL);
+
+    /// One window start on Linux where OpenGL never starts: `vulkan` is what
+    /// happens on Vulkan. Returns the outcome and what each device start
+    /// left out.
+    fn linux_start(
+        dir: &std::path::Path,
+        vulkan: impl Fn() -> Result<(), String>,
+    ) -> (Result<(), String>, Vec<Backends>, GpuState) {
+        let (decision, _) = guard::at_start(dir, None, true, LINUX, "2026-12-28", |_| false);
+        let gpu = GpuState::default();
+        gpu.set_start_guard(decision.avoid, decision.notice);
+        let tried = std::cell::RefCell::new(Vec::new());
+        let create = || {
+            let avoid = gpu.avoid_backends();
+            tried.borrow_mut().push(avoid);
+            if avoid.contains(Backends::VULKAN) {
+                return Err("gl: Parent device is lost".to_string());
+            }
+            vulkan()
+        };
+        let result = start_with_initial_verdict(&gpu.initial_context_start, || {
+            create().or_else(|error| retry_left_out(&gpu, Some(dir), LINUX, error, create))
+        });
+        // As `start_early` does for a failed start.
+        if result.is_err() && !gpu.avoid_backends().is_empty() {
+            guard::note_fallback_failed(dir);
+        }
+        (result, tried.into_inner(), gpu)
+    }
+
+    fn crashed_in_compile(dir: &std::path::Path) {
+        rawtonic_fs::atomic_write(
+            &dir.join(FLAG_FILE),
+            r#"{"pid":4242,"backends":"vulkan","stage":"compile"}"#,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_start_whose_fallback_fails_tries_the_left_out_backend_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = guard::state_path(dir.path());
+        crashed_in_compile(dir.path());
+        let (result, tried, gpu) = linux_start(dir.path(), || {
+            // Saved before the device starts, so a crash here is known.
+            let saved = guard::read_state(&guard::state_path(dir.path()));
+            assert_eq!(saved.retried_in_start, "vulkan");
+            assert_eq!(saved.step, Step::Retrying);
+            Ok(())
+        });
+        assert_eq!(result, Ok(()));
+        assert_eq!(tried, [Backends::VULKAN, Backends::GL]);
+        // Waiting callers and later ones get the success, and the window
+        // has nothing to tell.
+        assert_eq!(gpu.initial_context_start.get(), Some(&Ok(())));
+        assert_eq!(gpu.start_notice(), None);
+        assert_eq!(gpu.start_error(), None);
+
+        // Its display variant compiled: everything is forgotten, and a kill
+        // during a later start gets the same help again.
+        let flag = dir.path().join(FLAG_FILE);
+        finish_gpu_start(Some(&flag), Backend::Vulkan, |_| true, || true, || true);
+        let saved = guard::read_state(&state);
+        assert_eq!(saved.step, Step::Clean);
+        assert!(saved.avoid.is_empty() && saved.retried_in_start.is_empty());
+        crashed_in_compile(dir.path());
+        assert_eq!(linux_start(dir.path(), || Ok(())).0, Ok(()));
+    }
+
+    #[test]
+    fn a_crash_in_that_retry_is_followed_by_a_start_that_does_not_try() {
+        let dir = tempfile::tempdir().unwrap();
+        crashed_in_compile(dir.path());
+        assert!(linux_start(dir.path(), || Ok(())).0.is_ok());
+        // It crashed before its first display variant.
+        crashed_in_compile(dir.path());
+        let never = || panic!("tried the crashed backend again");
+        let (result, tried, gpu) = linux_start(dir.path(), never);
+        assert_eq!(result, Err("gl: Parent device is lost".into()));
+        assert_eq!(tried, [Backends::VULKAN]);
+        assert!(gpu.start_notice().is_some());
+        // The start after that tries it as before; it crashes once more, and
+        // again a start without a try follows.
+        assert_eq!(linux_start(dir.path(), || Ok(())).1, [Backends::empty()]);
+        crashed_in_compile(dir.path());
+        assert!(linux_start(dir.path(), never).0.is_err());
+        // Then it works: the mark is gone.
+        assert!(linux_start(dir.path(), || Ok(())).0.is_ok());
+        let flag = dir.path().join(FLAG_FILE);
+        finish_gpu_start(Some(&flag), Backend::Vulkan, |_| true, || true, || true);
+        let saved = guard::read_state(&guard::state_path(dir.path()));
+        assert!(saved.avoid.is_empty() && saved.retried_in_start.is_empty());
+    }
+
+    #[test]
+    fn quitting_during_that_retry_is_no_crash() {
+        let dir = tempfile::tempdir().unwrap();
+        crashed_in_compile(dir.path());
+        assert!(linux_start(dir.path(), || Ok(())).0.is_ok());
+        // No flag is left by a quit: the next start uses Vulkan at once, and
+        // the mark stays until it has started.
+        let (result, tried, gpu) = linux_start(dir.path(), || Ok(()));
+        assert_eq!(result, Ok(()));
+        assert_eq!(tried, [Backends::empty()]);
+        assert_eq!(gpu.start_notice(), None);
+        let state = guard::state_path(dir.path());
+        assert_eq!(guard::read_state(&state).retried_in_start, "vulkan");
+        let flag = dir.path().join(FLAG_FILE);
+        finish_gpu_start(Some(&flag), Backend::Vulkan, |_| true, || true, || true);
+        assert!(guard::read_state(&state).retried_in_start.is_empty());
+    }
+
+    #[test]
+    fn a_retry_that_fails_tells_both_failures_and_the_notice() {
+        let dir = tempfile::tempdir().unwrap();
+        crashed_in_compile(dir.path());
+        let (result, tried, gpu) = linux_start(dir.path(), || Err("vulkan: no device".into()));
+        assert_eq!(tried, [Backends::VULKAN, Backends::GL]);
+        let error = result.unwrap_err();
+        assert!(error.contains("Parent device is lost") && error.contains("vulkan: no device"));
+        assert_eq!(gpu.avoid_backends(), Backends::VULKAN);
+        assert!(gpu.start_notice().is_some());
+        // No crash: the next start has every backend.
+        assert_eq!(linux_start(dir.path(), || Ok(())).1, [Backends::empty()]);
+    }
+
+    #[test]
+    fn only_a_window_whose_guard_left_something_out_tries_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let never = || -> Result<(), String> { panic!("tried again") };
+        let gpu = GpuState::default();
+        let failed = || "no adapter".to_string();
+        // Nothing left out.
+        assert!(retry_left_out(&gpu, Some(dir.path()), LINUX, failed(), never).is_err());
+        // A headless run (no flag file).
+        gpu.set_start_guard(Backends::VULKAN, None);
+        assert!(retry_left_out(&gpu, None, LINUX, failed(), never).is_err());
+        // The mark cannot be saved: a crash could repeat without end.
+        crashed_in_compile(dir.path());
+        guard::at_start(dir.path(), None, true, LINUX, "2026-12-28", |_| false);
+        let lock = guard::state_path(dir.path()).with_extension("json.lock");
+        std::fs::remove_file(&lock).unwrap();
+        std::fs::create_dir(&lock).unwrap();
+        assert!(retry_left_out(&gpu, Some(dir.path()), LINUX, failed(), never).is_err());
     }
 
     #[test]
