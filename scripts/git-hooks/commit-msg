@@ -1,0 +1,10 @@
+#!/bin/sh
+# Reject Co-Authored-By trailers in commits made here. Existing commits
+# brought in by a merge are outside this hook's scope.
+# Installation for all worktrees: docs/DEVELOPMENT.md ("Git hooks").
+set -eu
+trailers=$(git -c trailer.separators=: interpret-trailers --parse --no-divider "$1")
+if printf '%s\n' "$trailers" | grep -iq '^Co-Authored-By:'; then
+  echo "commit-msg: remove the Co-Authored-By trailer from the commit message." >&2
+  exit 1
+fi
