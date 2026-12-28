@@ -2085,24 +2085,26 @@ pub(crate) fn face_retouch_failure(path: &str, reason: &str) -> SaveFailure {
     }
 }
 
-/// Decodes each photo for its auto adjustments, so it waits until every
-/// recipe is written (or failed) and makes the thumbnails from the decoded
-/// photos meanwhile. Each photo's finished write is announced
-/// (`BATCH_WRITE_SETTLED`, tagged `batch`).
+/// Decodes each photo for Auto, then reports its write (`BATCH_WRITE_SETTLED`).
+/// As in other batch edits, thumbnails run separately so a wait for the GPU
+/// cannot keep a photo loading or delay Undo after the recipes are written.
 #[tauri::command]
 pub async fn apply_auto_adjustments_to_paths(
     paths: Vec<String>,
     batch: Option<String>,
     app_handle: AppHandle,
 ) -> Result<RecipeBatch, SaveFailure> {
+    let (tiles, written) = std::sync::mpsc::channel();
+    let photos = std::sync::Arc::new(WrittenBatch::new(paths, tiles));
     add_to_thumbnail_queue(
         &app_handle.state::<ThumbnailState>(),
-        paths.len(),
+        photos.waiting(),
         &app_handle,
     );
-    let total = paths.len();
-    let all = paths.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    regenerate_thumbnails(app_handle.clone(), written, None);
+
+    let work = photos.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
         let settle = |path: &str, why: Option<&str>| {
             if let Some(batch) = batch.as_deref() {
                 emit_batch_write_settled(&app_handle, batch, path, why, &[]);
@@ -2112,18 +2114,8 @@ pub async fn apply_auto_adjustments_to_paths(
         let enable_xmp_sync = settings.enable_xmp_sync.unwrap_or(false);
         let create_xmp_if_missing = settings.create_xmp_if_missing.unwrap_or(false);
 
-        let thumb_cache_dir = resolve_thumbnail_cache_dir(&app_handle);
-        if let Err(e) = &thumb_cache_dir {
-            log::warn!("Unable to initialize thumbnail cache directory: {}", e);
-        }
-
-        let gpu_context = gpu_processing::get_or_init_gpu_context(
-            &app_handle.state::<crate::state::gpu::GpuState>(),
-            &app_handle,
-        )
-        .ok();
-
-        let outcomes: Vec<_> = paths
+        let total = work.len();
+        let outcomes: Vec<_> = work
             .par_iter()
             .map(|path| {
                 let applied = (|| {
@@ -2208,8 +2200,6 @@ pub async fn apply_auto_adjustments_to_paths(
                         );
                     }
                     Ok((
-                        image,
-                        is_raw.then(|| rawtonic_engine::negative::is_active(&recipe)),
                         RecipeChange {
                             path: path.clone(),
                             before,
@@ -2222,51 +2212,23 @@ pub async fn apply_auto_adjustments_to_paths(
                     log::warn!("Failed to apply auto adjustments to {}: {}", path, e);
                 }
 
-                let ticket = tile_tickets::take(path);
-                match &thumb_cache_dir {
-                    Ok(thumb_cache_dir) => {
-                        let preloaded =
-                            applied
-                                .as_ref()
-                                .ok()
-                                .map(|(image, raw_transmission, _, _)| {
-                                    super::thumbnails::PreloadedThumbnailSource {
-                                        image,
-                                        raw_transmission: *raw_transmission,
-                                    }
-                                });
-                        generate_single_thumbnail_and_publish(
-                            path,
-                            thumb_cache_dir,
-                            gpu_context.as_ref(),
-                            preloaded,
-                            true,
-                            &app_handle,
-                            &settings,
-                            |save| publish_written_tile(&app_handle, path, ticket, save),
-                        );
-                    }
-                    Err(e) => emit_thumbnail_cache_setup_error(&app_handle, path, e),
-                }
-                increment_thumbnail_progress(&app_handle.state::<ThumbnailState>(), &app_handle);
-                // Its recipe is on disk, or failed: after the thumbnail.
                 settle(path, applied.as_ref().err().map(String::as_str));
-
-                applied.map(|(_, _, change, unwritten)| (change, unwritten))
+                work.written(path);
+                applied
             })
             .collect();
 
         let mut edits = SidecarEdits::default();
         let mut changes = Vec::new();
-        for (path, outcome) in paths.into_iter().zip(outcomes) {
+        for (path, outcome) in work.iter().zip(outcomes) {
             match outcome {
                 Ok((change, unwritten)) => {
                     if let Some(note) = unwritten {
-                        edits.unwritten.push((path, note));
+                        edits.unwritten.push((path.clone(), note));
                     }
                     changes.push(change);
                 }
-                Err(error) => edits.failures.push((path, error)),
+                Err(error) => edits.failures.push((path.clone(), error)),
             }
         }
         RecipeBatch {
@@ -2280,10 +2242,11 @@ pub async fn apply_auto_adjustments_to_paths(
             ..RecipeBatch::default()
         }
     })
-    .await
-    .map_err(|e| SaveFailure {
+    .await;
+    photos.finish();
+    result.map_err(|e| SaveFailure {
         message: format!("Auto adjustments failed: {e}"),
-        failed: all,
+        failed: photos.to_vec(),
         culling: Vec::new(),
         keywords: Vec::new(),
     })
