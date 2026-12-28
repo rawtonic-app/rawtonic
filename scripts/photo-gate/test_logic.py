@@ -1,8 +1,11 @@
 """Tests of the photo gate's decisions and of the frozen set (standard library only; run by scripts/check.sh)."""
 import json
+from collections import Counter
 import sys
 import unittest
 import tempfile
+import threading
+from types import SimpleNamespace
 from unittest.mock import patch
 from pathlib import Path
 
@@ -12,6 +15,99 @@ import detail
 import gate
 import reference_sources
 import series  # noqa: E402
+
+
+class RenderAll(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.rdir = self.root / "renders" / "test"
+        self.rdir.mkdir(parents=True)
+        self.photos = {pid: {"id": pid, "raw_path": f"{pid}.raw", "raw_sha256": pid, "ref_w": 3, "ref_h": 2}
+                       for pid in ("b", "a")}
+        self.edits = [dict(id=pid, edit=str(i), recipe={"exposure": i})
+                      for pid in self.photos for i in range(4)]
+        self.starts = Counter()
+        self.failed_edit = None
+        self.barrier = None
+        self.enterContext(patch.object(logic, "gate_recipe", return_value={}))
+        self.enterContext(patch.object(gate.subprocess, "run", side_effect=self.export))
+        self.enterContext(patch.dict(sys.modules, {"measure": SimpleNamespace(
+            load16=Path.read_bytes, reduce_to=lambda image, _: image, save16=Path.write_bytes)}))
+
+    def export(self, cmd, **kwargs):
+        pid = Path(cmd[2]).stem
+        edit = str(json.loads(Path(cmd[cmd.index("--adjustments") + 1]).read_text())["exposure"])
+        key = pid, edit
+        self.starts[key] += 1
+        if self.barrier:
+            self.barrier.wait(timeout=5)
+        if key == self.failed_edit:
+            return SimpleNamespace(returncode=1, stderr="test export failed", stdout="")
+        Path(cmd[cmd.index("--output") + 1]).write_bytes(f"{pid}/{edit}".encode())
+        return SimpleNamespace(returncode=0)
+
+    def render(self, callback, workers=1):
+        return gate.render_all(self.root, "cli", self.root, self.photos, self.edits, self.rdir, callback, workers)
+
+    def assert_photo(self, pid):
+        for i in range(4):
+            self.assertEqual((self.rdir / pid / f"{i}.png").read_bytes(), f"{pid}/{i}".encode())
+            self.assertTrue((self.rdir / pid / f"{i}.inputs").is_file())
+
+    def test_complete_photos_are_reported_in_order_with_one_two_or_four_workers(self):
+        for workers in (1, 2, 4):
+            with self.subTest(workers=workers):
+                self.rdir = self.root / "renders" / str(workers)
+                self.rdir.mkdir()
+                self.starts.clear()
+                self.barrier = threading.Barrier(workers)
+                measured = []
+
+                def complete(pid):
+                    self.assert_photo(pid)
+                    measured.append(pid)
+
+                self.assertEqual(self.render(complete, workers), {})
+                self.assertEqual(measured, ["a", "b"])
+                self.assertEqual(self.starts, Counter((e["id"], e["edit"]) for e in self.edits))
+
+    def test_failed_edit_is_named_and_other_photos_finish(self):
+        self.failed_edit = ("a", "2")
+        measured = []
+        errors = self.render(measured.append, 4)
+        self.assertEqual(list(errors), [self.failed_edit])
+        self.assertIn("test export failed", errors[self.failed_edit])
+        self.assertEqual(measured, ["b"])
+        self.assert_photo("b")
+        self.assertEqual(self.starts, Counter((e["id"], e["edit"]) for e in self.edits))
+
+    def test_stopped_run_resumes_without_exporting_completed_edits(self):
+        def stop(pid):
+            self.assertEqual(pid, "a")
+            self.assert_photo(pid)
+            raise InterruptedError("paused")
+
+        with self.assertRaisesRegex(InterruptedError, "paused"):
+            self.render(stop, 4)
+        self.assertEqual(set(pid for pid, _ in self.starts), {"a"})
+        # An interruption just before publishing a PNG can leave its inputs key behind.
+        (self.rdir / "b").mkdir()
+        (self.rdir / "b" / "0.inputs").write_text("interrupted")
+        measured = []
+        self.assertEqual(self.render(measured.append, 4), {})
+        self.assertEqual(measured, ["a", "b"])
+        self.assertEqual(self.starts, Counter((e["id"], e["edit"]) for e in self.edits))
+
+
+class RenderMemory(unittest.TestCase):
+    def test_worker_limit_with_low_memory_or_unknown_host(self):
+        for gib, expected in ((0, 1), (8, 1), (9, 2), (13, 2), (14, 4)):
+            with self.subTest(gib=gib), patch.object(gate, "available_memory", return_value=gib << 30):
+                self.assertEqual(gate.render_workers(4), expected)
+                self.assertEqual(gate.render_workers(2), min(2, expected))
+        with patch.object(gate, "available_memory") as available:
+            self.assertEqual(gate.render_workers(1), 1)
+            available.assert_not_called()
 
 
 class ReferenceSourceTests(unittest.TestCase):

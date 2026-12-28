@@ -361,7 +361,7 @@ class GateRun(Folder):
         edits = [{"id": "p", "edit": "def", "cr_base": "def"}]
         self.decided = logic.PASS
 
-        def render(refs, cli, src, photos, edits, rdir, done):
+        def render(refs, cli, src, photos, edits, rdir, done, workers):
             self.assertTrue(rdir.is_dir())
             for d in (rdir, self.base):   # both locked while the gate works
                 with retention._exclusive(self.root, d.name, False) as last:
