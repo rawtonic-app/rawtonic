@@ -162,12 +162,9 @@ const start = async () => {
       handleImageSelect: vi.fn(),
       handleBackToLibrary: vi.fn(),
       handleRenameFiles: vi.fn(),
-      handleImportClick: vi.fn(),
-      handleLibraryRefresh: vi.fn(),
-      refreshAllFolderTrees: vi.fn(),
-      refreshImageList: vi.fn(),
-      executeDelete: vi.fn(),
-      handleTogglePinFolder: vi.fn()
+      handleLibraryRefresh: vi.fn(async () => {}),
+      refreshImageList: vi.fn(async () => {}),
+      executeDelete: vi.fn(async () => {})
     });
     return { ...useEditorActions(), handleThumbnailContextMenu };
   });
@@ -494,18 +491,7 @@ it.each(['decode', 'proxy'] as const)(
     writeGate = new Promise((done) => (release = done));
     const hook = renderHook(() => {
       useImageLoader({ current: null });
-      const { handleThumbnailContextMenu } = useAppContextMenus({
-        handleImageSelect: vi.fn(),
-        handleBackToLibrary: vi.fn(),
-        handleRenameFiles: vi.fn(),
-        handleImportClick: vi.fn(),
-        handleLibraryRefresh: vi.fn(),
-        refreshAllFolderTrees: vi.fn(),
-        refreshImageList: vi.fn(),
-        executeDelete: vi.fn(),
-        handleTogglePinFolder: vi.fn()
-      });
-      return { ...useEditorActions(), handleThumbnailContextMenu };
+      return useEditorActions();
     });
     act(() => useEditorStore.setState({ selectedImage: loading('/c.dng') as never }));
     // The backend refuses to write it too; the others are pasted onto.
@@ -636,7 +622,9 @@ it.each([true, false])('counts the full selection when one file cannot take a pa
   }
 });
 
-function runAuto(actions: Awaited<ReturnType<typeof start>>['current']) {
+type Actions = Awaited<ReturnType<typeof start>>['current'];
+
+function runAuto(actions: Actions) {
   actions.handleThumbnailContextMenu({ preventDefault() {}, stopPropagation() {} } as MouseEvent, '/c.dng');
   type Option = { label?: string; onClick(): void; submenu?: Option[] };
   const options = menus.showContextMenu.mock.lastCall![2] as Option[];
@@ -652,8 +640,13 @@ function runAuto(actions: Awaited<ReturnType<typeof start>>['current']) {
 
 it.each([
   ['Auto', Invokes.ApplyAutoAdjustmentsToPaths, runAuto, { exposure: 1.5 }],
-  ['Reset', Invokes.ResetAdjustmentsForPaths, (a) => a.handleResetAdjustments(), null],
-  ['Lens', Invokes.ApplyAutoLensCorrectionToPaths, (a) => a.handleAutoLensCorrection(), { lensCorrectionMode: 'auto' }]
+  ['Reset', Invokes.ResetAdjustmentsForPaths, (a: Actions) => a.handleResetAdjustments(), null],
+  [
+    'Lens',
+    Invokes.ApplyAutoLensCorrectionToPaths,
+    (a: Actions) => a.handleAutoLensCorrection(),
+    { lensCorrectionMode: 'auto' }
+  ]
 ] as const)(
   '%s writes every selected photo and undoes them in one step while decoding',
   async (_, command, apply, expected) => {
