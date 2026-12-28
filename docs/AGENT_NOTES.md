@@ -76,6 +76,8 @@ The tone sliders place their tables by `camera_raw_black()`, which from tone ver
 
 ## Library and metadata
 
+Lensfun mount lookup tries the existing model spellings before joining the model family and its number (`GFX 100S` → `GFX100S`). Keep that fallback local to mount lookup. Removing spaces everywhere also changes unrelated names and would assign the Phase One P25 back to Mamiya 645 from the back name alone.
+
 On macOS, a library on a full volume can fail at `PRAGMA journal_mode` with `SQLITE_CANTOPEN` before SQLite can create its WAL or shared-memory file. The catalog only uses this code as evidence of a full drive during WAL setup and with zero free bytes on that volume. To reproduce, use a disposable disk image with a closed library, then fill the image before reopening it.
 
 Session root browsing and its folder count share `session_root_exclusion` in `src-tauri/src/file_management/folders.rs`. Resolve the configured and former Output paths once per scan with `Library::output_exclusion`, which shares its matching rule with `Library::in_output_folder`. If the library cannot open, browsing still works and uses the default Output exclusion.

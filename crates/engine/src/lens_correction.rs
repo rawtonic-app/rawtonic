@@ -1193,7 +1193,8 @@ pub fn find_lens_by_camera_mount<'a>(
 /// rawler cleans them). Lensfun names some cameras only with the maker in
 /// front ("Canon PowerShot G3 X", English name "PowerShot G3 X (3:2)"),
 /// where rawler's model is "PowerShot G3 X": that spelling is tried when the
-/// model's own finds none, as `camera_crop_factor` does.
+/// model's own finds none. As a last resort, try joining the model family
+/// and number ("GFX 100S" → "GFX100S"), preserving the rest of the name.
 pub(crate) fn camera_mounts<'a>(db: &'a LensDatabase, maker: &str, model: &str) -> Vec<&'a str> {
     let mounts = |model: &str| -> Vec<&'a str> {
         db.cameras
@@ -1203,11 +1204,22 @@ pub(crate) fn camera_mounts<'a>(db: &'a LensDatabase, maker: &str, model: &str) 
             .filter(|m| !m.is_empty())
             .collect()
     };
-    let own = mounts(model.trim());
+    let model = model.trim();
+    let own = mounts(model);
     if !own.is_empty() {
         return own;
     }
-    mounts(&format!("{} {}", maker.trim(), model.trim()))
+    let prefixed = mounts(&format!("{} {model}", maker.trim()));
+    if !prefixed.is_empty() {
+        return prefixed;
+    }
+    if let Some((family, number)) = model.split_once(' ') {
+        let number = number.trim_start_matches(' ');
+        if number.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+            return mounts(&format!("{family}{number}"));
+        }
+    }
+    Vec::new()
 }
 
 pub fn lens_result(db: &LensDatabase, lens: &Lens) -> (String, String) {
