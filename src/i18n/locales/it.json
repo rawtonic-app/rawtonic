@@ -164,9 +164,15 @@
     "title": "Attività",
     "tryAgain": "Riprova",
     "writes": {
+      "changed": "Le modifiche di {{name}} sono cambiate. Ricarica la foto per vederle.",
       "failed_one": "Le modifiche a {{count}} foto non sono state salvate",
       "failed_many": "Le modifiche a {{count}} foto non sono state salvate",
-      "failed_other": "Le modifiche a {{count}} foto non sono state salvate"
+      "failed_other": "Le modifiche a {{count}} foto non sono state salvate",
+      "keepFailed": "Impossibile rinominare il file delle modifiche di {{path}}. Nulla è cambiato.",
+      "kept": "File danneggiato conservato come {{name}}",
+      "pasted": "Impostazioni incollate su {{done}} foto su {{total}}",
+      "startOver": "Conserva il file danneggiato e ricomincia",
+      "unreadable": "Impossibile leggere le modifiche di {{name}}. Nulla è stato sovrascritto."
     },
     "xmp": {
       "review": "Esamina"

@@ -18,6 +18,10 @@ use std::{
 };
 use tauri::{Emitter, Manager};
 
+#[cfg(test)]
+pub(crate) static BEFORE_SIDECAR_WRITE: Mutex<Vec<(PathBuf, &'static str)>> =
+    Mutex::new(Vec::new());
+
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 static CANCEL_IMPORT: AtomicBool = AtomicBool::new(false);
 static IMPORT_RUNNING: AtomicBool = AtomicBool::new(false);
@@ -601,7 +605,7 @@ fn derived_unwritten(e: io::Error) -> io::Error {
 }
 
 /// Why only the derived sidecar was not written, when `error` (of
-/// [`write_editor_sidecar`]) left the edit saved in the library.
+/// [`write_editor_sidecar_from`]) left the edit saved in the library.
 pub fn saved_in_library(error: &io::Error) -> Option<&io::Error> {
     error
         .get_ref()
@@ -615,12 +619,18 @@ pub fn saved_in_library(error: &io::Error) -> Option<&io::Error> {
 fn keep_sidecar_extensions<'a>(
     path: &Path,
     bytes: &'a [u8],
+    base: &SidecarBase,
 ) -> io::Result<(Value, std::borrow::Cow<'a, [u8]>)> {
     let mut state: Value = serde_json::from_slice(bytes).map_err(io_error)?;
-    let changed = !crate::file_management::is_cloud_placeholder(path)
-        && rawtonic_export::sidecars::read_sidecar_text(path)
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .is_some_and(|disk| merge_sidecar_extensions(&disk, &mut state));
+    let text = match base {
+        // The first library save already read and checked this file.
+        SidecarBase::File(text) => text.clone(),
+        SidecarBase::Library if crate::file_management::is_cloud_placeholder(path) => None,
+        SidecarBase::Library => rawtonic_export::sidecars::read_sidecar_text(path),
+    };
+    let changed = text
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .is_some_and(|disk| merge_sidecar_extensions(&disk, &mut state));
     let bytes = if changed {
         std::borrow::Cow::Owned(serde_json::to_vec_pretty(&state).map_err(io_error)?)
     } else {
@@ -653,15 +663,78 @@ pub(crate) fn check_sidecar(path: &Path) -> io::Result<()> {
     }
 }
 
+/// Authority for a read-modify-write. The library's record wins only
+/// when the edit was actually made on that record. File(None) is an
+/// empty slot, never permission to replace a file that appears later.
+#[derive(Debug)]
+pub(crate) enum SidecarBase {
+    Library,
+    File(Option<std::sync::Arc<str>>),
+}
+
+pub(crate) fn changed_edits(path: &Path) -> io::Error {
+    io::Error::other(format!(
+        "The saved edits changed on disk ({}). Nothing was overwritten. Reload the photo.",
+        path.display()
+    ))
+}
+
+impl SidecarBase {
+    fn publish(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        let Self::File(expected) = self else {
+            return rawtonic_fs::atomic_write(path, bytes).map_err(io_error);
+        };
+        match rawtonic_fs::write_if_unchanged(path, expected.as_deref().map(str::as_bytes), bytes) {
+            Ok(true) => Ok(()),
+            // Only diagnose on failure: the byte comparison replaces the
+            // old second read and parse of every file, including a paste.
+            result => {
+                if let Err(error) = check_sidecar(path) {
+                    return Err(io::Error::other(crate::exif_processing::unreadable_at(
+                        path, error,
+                    )));
+                }
+                match result {
+                    Err(error) => Err(io_error(error)),
+                    _ => Err(changed_edits(path)),
+                }
+            }
+        }
+    }
+}
+
+// Test fixtures sometimes seed the whole editor state directly.
+#[cfg(test)]
+pub fn write_editor_sidecar(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> io::Result<()> {
+    let path = path.as_ref();
+    let (_, base) =
+        crate::exif_processing::load_sidecar_to_change(path).map_err(io::Error::other)?;
+    write_editor_sidecar_from(path, bytes, &base)
+}
+
 /// Writes an editor sidecar: through the library that holds the photograph
 /// (committed first), then the sidecar beside it. A sidecar that is there
 /// but cannot be read is never replaced, unless the library holds the edits
 /// it is derived from. An error after the
 /// library committed a photograph's own recipe is a
 /// [`DerivedSidecarUnwritten`].
-pub fn write_editor_sidecar(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> io::Result<()> {
+pub(crate) fn write_editor_sidecar_from(
+    path: &Path,
+    bytes: impl AsRef<[u8]>,
+    base: &SidecarBase,
+) -> io::Result<()> {
     let _lock = WRITE_LOCK.lock().map_err(io_error)?;
-    let path = path.as_ref();
+    #[cfg(test)]
+    BEFORE_SIDECAR_WRITE
+        .lock()
+        .unwrap()
+        .retain(|(target, content)| {
+            if target != path {
+                return true;
+            }
+            fs::write(path, content).unwrap();
+            false
+        });
     rawtonic_export::sidecars::forget_kept_sidecar(path);
     let bytes = bytes.as_ref();
     if let Some(source) = copy_for_sidecar(path)
@@ -671,14 +744,10 @@ pub fn write_editor_sidecar(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> 
     {
         return Err(io::Error::other(message));
     }
-    // (One evicted to the cloud is not downloaded for this.)
-    if !crate::file_management::is_cloud_placeholder(path)
-        && let Err(e) = check_sidecar(path)
-        && read_editor_sidecar_now(path).is_none()
-    {
-        return Err(io::Error::other(crate::exif_processing::unreadable_edits(
-            e,
-        )));
+    // A copy that has come online, or a library no longer open,
+    // cannot turn a library-based edit into an unconditional file write.
+    if matches!(base, SidecarBase::Library) && read_editor_sidecar_now(path).is_none() {
+        return Err(changed_edits(path));
     }
     if let Some((source, copy)) = copy_for_sidecar(path)
         && let Some(dir) = library_for(&source)
@@ -728,19 +797,17 @@ pub fn write_editor_sidecar(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> 
                         .map(std::borrow::Cow::into_owned)
                 });
             let written = derived.and_then(|derived| {
-                rawtonic_fs::atomic_write(path, &derived)
-                    .map_err(io_error)
-                    .or_else(|e| {
-                        // Replaced, but the folder could not be synced after
-                        // it (a folder that cannot be read): the file holds
-                        // the edit, so it is saved; the library keeps it.
-                        if std::fs::read(path).is_ok_and(|now| now == derived) {
-                            log::warn!("{} written, its folder not synced: {e}", path.display());
-                            Ok(())
-                        } else {
-                            Err(e)
-                        }
-                    })
+                base.publish(path, &derived).or_else(|e| {
+                    // Replaced, but the folder could not be synced after
+                    // it (a folder that cannot be read): the file holds
+                    // the edit, so it is saved; the library keeps it.
+                    if std::fs::read(path).is_ok_and(|now| now == derived) {
+                        log::warn!("{} written, its folder not synced: {e}", path.display());
+                        Ok(())
+                    } else {
+                        Err(e)
+                    }
+                })
             });
             if written.is_err() {
                 let restored = match &previous {
@@ -761,7 +828,7 @@ pub fn write_editor_sidecar(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> 
             }
             return written;
         }
-        return rawtonic_fs::atomic_write(path, bytes).map_err(io_error);
+        return base.publish(path, bytes);
     }
     if let Some(source) = source_for_sidecar(path)
         && let Some(dir) = library_for(&source)
@@ -779,12 +846,20 @@ pub fn write_editor_sidecar(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> 
             .map_err(|e| library_io_error(&dir, e));
         }
         // A virtual copy's sidecar or an unregistered file: a plain file.
-        rawtonic_fs::atomic_write(path, bytes).map_err(io_error)
+        base.publish(path, bytes)
     } else if let Some(source) = source_for_sidecar(path)
         && let Some(dir) = library_for(&source)
     {
         let lib = Library::open(&dir).map_err(io_error)?;
-        let (state, bytes) = keep_sidecar_extensions(path, bytes)?;
+        // A first library save adopts the file. Check before committing
+        // it to SQLite as well as at publication beside the photograph.
+        if let SidecarBase::File(expected) = base
+            && rawtonic_fs::read_optional(path)?.as_deref()
+                != expected.as_deref().map(str::as_bytes)
+        {
+            return Err(changed_edits(path));
+        }
+        let (state, bytes) = keep_sidecar_extensions(path, bytes, base)?;
         // An evicted original is not fingerprinted (macOS would download it):
         // only a photograph the library already has is saved for it.
         let asset = if crate::file_management::is_cloud_placeholder(&source) {
@@ -808,9 +883,7 @@ pub fn write_editor_sidecar(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> 
         let bytes = with_library_snapshots(&lib, Some(&version), &bytes, &state)
             .map_err(derived_unwritten)?;
         // SQLite committed first. A failed derived write can be retried without losing edits.
-        rawtonic_fs::atomic_write(path, &*bytes)
-            .map_err(io_error)
-            .map_err(derived_unwritten)?;
+        base.publish(path, &bytes).map_err(derived_unwritten)?;
         if let Err(e) = lib.sync_xmp(&asset.id) {
             log::warn!(
                 "Edit saved in database; XMP pending for {}: {e}",
@@ -819,7 +892,7 @@ pub fn write_editor_sidecar(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> 
         }
         Ok(())
     } else {
-        rawtonic_fs::atomic_write(path, bytes).map_err(io_error)
+        base.publish(path, bytes)
     }
 }
 

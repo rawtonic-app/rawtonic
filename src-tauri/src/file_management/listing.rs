@@ -507,7 +507,7 @@ pub(crate) fn update_exif_of(path: &str, updates: &HashMap<String, String>) -> R
     let original_path = Path::new(path);
     let primary_path = crate::exif_processing::get_primary_sidecar_path(original_path);
     let turn = super::sidecar_field_edit();
-    let mut metadata = crate::exif_processing::load_sidecar_to_change(&primary_path)
+    let (mut metadata, base) = crate::exif_processing::load_sidecar_to_change(&primary_path)
         .map_err(|e| format!("{path}: {e}"))?;
     crate::exif_processing::keep_own_exif(&mut metadata, original_path);
     let is_capture = |key: &str| CAPTURE_TIME_FIELDS.contains(&key);
@@ -558,7 +558,7 @@ pub(crate) fn update_exif_of(path: &str, updates: &HashMap<String, String>) -> R
     }
 
     let json = serde_json::to_string_pretty(&metadata).map_err(|e| format!("{path}: {e}"))?;
-    crate::session_bridge::write_editor_sidecar(&primary_path, json)
+    crate::session_bridge::write_editor_sidecar_from(&primary_path, json, &base)
         .map_err(|e| format!("{path}: {e}"))?;
     drop(turn);
     // A photograph a library manages says its creator and copyright there

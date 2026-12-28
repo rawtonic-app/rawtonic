@@ -3318,7 +3318,7 @@ pub(crate) fn keep_detected_selections(
     }
     let (source_path, sidecar_path) = parse_virtual_path(path);
     let _turn = crate::file_management::sidecar_field_edit();
-    let mut metadata = crate::exif_processing::load_sidecar_to_change(&sidecar_path)?;
+    let (mut metadata, base) = crate::exif_processing::load_sidecar_to_change(&sidecar_path)?;
     if !accepts(&metadata.adjustments) {
         return Ok(false);
     }
@@ -3330,6 +3330,7 @@ pub(crate) fn keep_detected_selections(
         return Ok(false);
     }
     let frame = detection_frame(&metadata.adjustments, &source_path);
+    let before = crate::file_management::recipe_revision(&metadata.adjustments);
     if !rawtonic_engine::ai_selections::keep_detected_in(
         &mut metadata.adjustments,
         &frame,
@@ -3339,8 +3340,9 @@ pub(crate) fn keep_detected_selections(
     }
     crate::exif_processing::keep_own_exif(&mut metadata, &source_path);
     let json = serde_json::to_string_pretty(&metadata).map_err(|e| e.to_string())?;
-    crate::session_bridge::write_editor_sidecar(&sidecar_path, json)
+    crate::session_bridge::write_editor_sidecar_from(&sidecar_path, json, &base)
         .map_err(|e| format!("the selections could not be kept: {e}"))?;
+    crate::file_management::selection_written(&sidecar_path, before, &metadata.adjustments);
     Ok(true)
 }
 

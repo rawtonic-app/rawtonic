@@ -148,8 +148,14 @@
     "title": "Activity",
     "tryAgain": "Try again",
     "writes": {
+      "changed": "The saved edits for {{name}} changed. Reload to see them.",
       "failed_one": "Changes to {{count}} photo were not saved",
-      "failed_other": "Changes to {{count}} photos were not saved"
+      "failed_other": "Changes to {{count}} photos were not saved",
+      "keepFailed": "Could not rename the edit file for {{path}}. Nothing changed.",
+      "kept": "Damaged file kept as {{name}}",
+      "pasted": "Pasted on {{done}} of {{total}} photos",
+      "startOver": "Keep the damaged file and start over",
+      "unreadable": "Cannot read the saved edits for {{name}}. Nothing was overwritten."
     },
     "xmp": {
       "review": "Review"

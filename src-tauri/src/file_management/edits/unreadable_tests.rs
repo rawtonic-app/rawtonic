@@ -328,3 +328,264 @@ fn an_offline_library_photo_still_opens() {
     let metadata = readable_metadata(&source, &sidecar, false).unwrap();
     assert_eq!(metadata.adjustments["exposure"], 1.5);
 }
+
+fn paste(path: &str, source: &Path, sidecar: &Path) -> Result<ImageMetadata, String> {
+    let from = PasteFrom {
+        source: "from.jpg".into(),
+        replace_layers: false,
+        new_edit: None,
+        as_chosen: true,
+    };
+    pasted_metadata(
+        path,
+        source,
+        sidecar,
+        &json!({"exposure": 0.25}),
+        Some(&from),
+        None,
+        None,
+        None,
+    )
+}
+
+#[test]
+#[ignore = "local timing of the recorded paste, without thumbnail generation"]
+fn time_sidecar_paste() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths: Vec<_> = (0..1000)
+        .map(|i| edited_photo(temp.path(), &format!("{i}.jpg")).0)
+        .collect();
+    let start = std::time::Instant::now();
+    let (changes, edits) = edit_sidecars_recorded(&paths, None, paste);
+    eprintln!("1000 pastes: {:?}", start.elapsed());
+    assert!(edits.failures.is_empty(), "{:?}", edits.failures.first());
+    assert_eq!(changes.len(), 1000);
+    assert!(changes.iter().all(|c| c.after["exposure"] == 0.25));
+}
+
+#[test]
+fn synced_edits_are_not_replaced() {
+    // A sync client restores a valid file after the read, either to an
+    // empty slot or over a different recipe of exactly the same size.
+    let mut overwritten = Vec::new();
+    for missing in [true, false] {
+        for operation in [
+            "develop",
+            "paste/sync",
+            "rating",
+            "label",
+            "reset",
+            "undo",
+            "redo",
+            "retry",
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let (path, sidecar) = edited_photo(temp.path(), "sync.jpg");
+            if missing {
+                fs::remove_file(&sidecar).unwrap();
+            } else {
+                fs::write(&sidecar, SAVED.replace("1.5", "0.5")).unwrap();
+            }
+            crate::session_bridge::BEFORE_SIDECAR_WRITE
+                .lock()
+                .unwrap()
+                .push((sidecar.clone(), SAVED));
+            let result = match operation {
+                "develop" | "retry" => {
+                    write_editor_save(&path, json!({"exposure":0.25}), None).map(|_| ())
+                }
+                "rating" | "label" => write_culling_sidecar(
+                    CullingWrite {
+                        path,
+                        value: if operation == "rating" {
+                            CullingValue::Rating(2)
+                        } else {
+                            CullingValue::Color(Some("red".into()))
+                        },
+                        asset_id: None,
+                        directory: None,
+                    },
+                    None,
+                )
+                .map(|_| ()),
+                _ => {
+                    let (changes, edits) =
+                        edit_sidecars_recorded(&[path], None, |path, source, sidecar| {
+                            if operation == "paste/sync" {
+                                return paste(path, source, sidecar);
+                            }
+                            let mut meta = crate::exif_processing::load_sidecar(sidecar);
+                            meta.adjustments = match operation {
+                                "reset" => reset_recipe(&meta.adjustments, true),
+                                "undo" => Value::Null,
+                                _ => json!({"exposure":0.25}),
+                            };
+                            Ok(meta)
+                        });
+                    assert_eq!(changes.is_empty(), !edits.failures.is_empty());
+                    only_failure(edits)
+                }
+            };
+            if fs::read_to_string(&sidecar).unwrap() != SAVED
+                || !result.is_err_and(|e| e.contains("sync.jpg.rrdata") && e.contains("Reload"))
+            {
+                overwritten.push((missing, operation));
+            }
+        }
+    }
+    assert!(overwritten.is_empty(), "{overwritten:?}");
+}
+
+#[test]
+fn only_damaged_files_offer_start_over() {
+    for damage in DAMAGES {
+        let temp = tempfile::tempdir().unwrap();
+        let (path, sidecar) = edited_photo(temp.path(), "a.jpg");
+        damage.apply(&sidecar);
+        let error = readable_metadata(Path::new(&path), &sidecar, false).unwrap_err();
+        assert_eq!(
+            error.contains("damaged edit file"),
+            matches!(damage, Damage::Empty | Damage::NotText | Damage::CutOff),
+            "{damage:?}: {error}"
+        );
+    }
+}
+
+#[test]
+fn develop_does_not_save_a_recipe_shown_while_the_file_was_missing() {
+    let temp = tempfile::tempdir().unwrap();
+    let (path, sidecar) = edited_photo(temp.path(), "develop.jpg");
+    fs::remove_file(&sidecar).unwrap();
+    let shown = readable_metadata(Path::new(&path), &sidecar, false).unwrap();
+    assert!(shown.adjustments.is_null());
+    fs::write(&sidecar, SAVED).unwrap();
+    let result = write_editor_save_from(
+        &path,
+        json!({"exposure":0.25}),
+        None,
+        Some(&recipe_revision(&shown.adjustments)),
+    );
+    assert_eq!(fs::read_to_string(&sidecar).unwrap(), SAVED);
+    assert!(result.is_err());
+}
+
+#[test]
+fn a_sync_cannot_replace_the_basis_of_a_first_library_save_or_a_copy() {
+    use rawtonic_catalog::{Library, Mode};
+    let temp = tempfile::tempdir().unwrap();
+    let _lib = Library::create(temp.path(), "Sync", Mode::Session).unwrap();
+    let (path, sidecar) = edited_photo(&temp.path().join("Capture"), "library.jpg");
+    fs::remove_file(&sidecar).unwrap();
+    for path in [format!("{path}?vc=abc123"), path] {
+        let (_, sidecar) = parse_virtual_path(&path);
+        crate::session_bridge::BEFORE_SIDECAR_WRITE
+            .lock()
+            .unwrap()
+            .push((sidecar.clone(), SAVED));
+        let (changes, edits) = edit_sidecars_recorded(&[path], None, exposure);
+        assert_eq!(fs::read_to_string(&sidecar).unwrap(), SAVED);
+        assert!(changes.is_empty());
+        assert_eq!(edits.failures.len(), 1);
+        assert_eq!(
+            crate::exif_processing::load_sidecar(&sidecar).adjustments["exposure"],
+            1.5
+        );
+    }
+}
+
+#[test]
+fn start_over_keeps_the_damage_and_any_existing_backup() {
+    let temp = tempfile::tempdir().unwrap();
+    let (path, sidecar) = edited_photo(temp.path(), "start.jpg");
+    Damage::CutOff.apply(&sidecar);
+    let broken = fs::read(&sidecar).unwrap();
+    let digest = rawtonic_fs::sha256_hex(&broken);
+    let backup = sidecar.with_added_extension("damaged");
+    fs::write(&backup, b"previous file").unwrap();
+    let name = keep_damaged_file(&path, &digest).unwrap();
+    assert_eq!(name, "start.jpg.rrdata.damaged.1");
+    assert_eq!(fs::read(temp.path().join(name)).unwrap(), broken);
+    assert_eq!(fs::read(backup).unwrap(), b"previous file");
+    assert!(!sidecar.exists());
+    assert!(
+        readable_metadata(Path::new(&path), &sidecar, false)
+            .unwrap()
+            .adjustments
+            .is_null()
+    );
+    write_editor_save(&path, json!({"exposure":0.25}), None).unwrap();
+    assert_eq!(
+        crate::exif_processing::load_sidecar(&sidecar).adjustments["exposure"],
+        0.25
+    );
+}
+
+#[test]
+fn start_over_refuses_a_file_that_changed_since_the_notice() {
+    let temp = tempfile::tempdir().unwrap();
+    let (path, sidecar) = edited_photo(temp.path(), "start.jpg");
+    let digest = rawtonic_fs::sha256_hex(b"cut off");
+    for current in [SAVED, "different damage"] {
+        fs::write(&sidecar, current).unwrap();
+        assert!(keep_damaged_file(&path, &digest).is_err());
+        assert_eq!(fs::read_to_string(&sidecar).unwrap(), current);
+        assert!(!sidecar.with_added_extension("damaged").exists());
+    }
+    fs::remove_file(&sidecar).unwrap();
+    assert!(keep_damaged_file(&path, &digest).is_err());
+}
+
+#[test]
+fn two_views_keep_independent_fields_and_refuse_only_the_stale_recipe() {
+    let temp = tempfile::tempdir().unwrap();
+    let (path, sidecar) = edited_photo(temp.path(), "open.jpg");
+    let old = recipe_revision(
+        &readable_metadata(Path::new(&path), &sidecar, false)
+            .unwrap()
+            .adjustments,
+    );
+    write_culling_sidecar(
+        CullingWrite {
+            path: path.clone(),
+            value: CullingValue::Rating(3),
+            asset_id: None,
+            directory: None,
+        },
+        None,
+    )
+    .unwrap();
+    let save = |revision: &str, exposure: f64| {
+        write_editor_save_from(
+            &path,
+            json!({"exposure":exposure, "contrast":20}),
+            None,
+            Some(revision),
+        )
+    };
+    let (_, first) = save(&old, 0.25).unwrap();
+    let (_, second) = save(first.recipe_revision.as_deref().unwrap(), 0.1).unwrap();
+    assert!(save(&old, 0.75).is_err());
+    let now = readable_metadata(Path::new(&path), &sidecar, false).unwrap();
+    assert_eq!(now.rating, 3);
+    assert_eq!(now.adjustments["exposure"], 0.1);
+    assert_eq!(
+        Some(recipe_revision(&now.adjustments)),
+        second.recipe_revision
+    );
+    save(&recipe_revision(&now.adjustments), 0.75).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_rename_failure_keeps_the_damaged_file_in_place() {
+    let temp = tempfile::tempdir().unwrap();
+    let (path, sidecar) = edited_photo(temp.path(), "readonly.jpg");
+    Damage::CutOff.apply(&sidecar);
+    let broken = fs::read(&sidecar).unwrap();
+    permit(temp.path(), 0o555);
+    let result = keep_damaged_file(&path, &rawtonic_fs::sha256_hex(&broken));
+    permit(temp.path(), 0o755);
+    assert!(result.is_err());
+    assert_eq!(fs::read(&sidecar).unwrap(), broken);
+    assert!(!sidecar.with_added_extension("damaged").exists());
+}

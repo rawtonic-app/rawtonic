@@ -135,7 +135,13 @@
     "title": "活動",
     "tryAgain": "重試",
     "writes": {
-      "failed_other": "{{count}} 張照片的變更未儲存"
+      "changed": "{{name}} 的編輯內容已變更。請重新載入以查看。",
+      "failed_other": "{{count}} 張照片的變更未儲存",
+      "keepFailed": "無法重新命名 {{path}} 的編輯檔案。未做任何變更。",
+      "kept": "損壞的檔案已保留為 {{name}}",
+      "pasted": "已貼到 {{total}} 張照片中的 {{done}} 張",
+      "startOver": "保留損壞的檔案並重新開始",
+      "unreadable": "無法讀取 {{name}} 的編輯內容。未覆寫任何檔案。"
     },
     "xmp": {
       "review": "檢視"

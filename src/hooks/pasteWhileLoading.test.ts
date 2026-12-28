@@ -415,6 +415,9 @@ it('shows and saves nothing outdated when only the read after the paste fails', 
   await decoded('/c.dng');
   expect(useEditorStore.getState().selectedImage?.isReady).toBe(false);
   expect(useProcessStore.getState().imageErrors['/c.dng']).toContain('disk gone');
+  expect(vi.mocked(notify.error).mock.calls.filter(([message]) => String(message).includes('disk gone'))).toHaveLength(
+    1
+  );
   // The read before the paste gave edits, but none of them is shown: a save
   // stays refused.
   debouncedSave('/c.dng', { ...INITIAL_ADJUSTMENTS, exposure: -0.2 });
@@ -518,4 +521,68 @@ it('saves nothing when the read whose recipe is shown failed, though an earlier 
   await editAndSave(30);
   expect(savesOf('/c.dng')).toHaveLength(0);
   expect(exposures()).toEqual([2, 2, 2]);
+});
+
+it('saves the recipe that was shown against its read revision, and the next against the saved revision', async () => {
+  vi.mocked(invoke).mockImplementation((async (command: string, args: Record<string, never>) => {
+    const result = await backend(command, args);
+    if (command === Invokes.LoadMetadata) return { ...(result as object), recipeRevision: 'opened' };
+    if (command === Invokes.SaveMetadataAndUpdateThumbnail) return { recipeRevision: 'written' };
+    return result;
+  }) as never);
+  await start();
+  await decoded('/c.dng');
+  await editAndSave(20);
+  await editAndSave(40);
+  expect(savesOf('/c.dng').map(([, args]) => (args as { recipeRevision?: string }).recipeRevision)).toEqual([
+    'opened',
+    'written'
+  ]);
+});
+
+it('reloads the saved recipe after a conflict even on a retry of a failed editor save', async () => {
+  const { flushRecipeSaves } = await import('./useEditorActions');
+  const path = '/c.dng';
+  await start();
+  await decoded(path);
+  saveFails = true;
+  await editAndSave(45);
+  saveFails = false;
+  sidecars.set(path, { ...INITIAL_ADJUSTMENTS, exposure: 1.5, contrast: 20 });
+  vi.mocked(invoke).mockImplementation((async (command: string, args: Record<string, never>) => {
+    if (command === Invokes.SaveMetadataAndUpdateThumbnail)
+      throw 'The saved edits changed on disk: c.dng.rrdata. Reload.';
+    return backend(command, args);
+  }) as never);
+  await act(async () => {
+    expect(await flushRecipeSaves()).toContain(path);
+  });
+  act(() => useEditorStore.setState({ selectedImage: null }));
+  await open(path);
+  await decoded(path);
+  expect(useEditorStore.getState().adjustments).toMatchObject({ exposure: 1.5, contrast: 20 });
+});
+
+it.each([true, false])('counts the full selection when one file cannot take a paste (open ready %s)', async (ready) => {
+  const { resetActivityBridges, startActivityBridges } = await import('../activity/bridges');
+  const { resetActivityStore, useActivityStore } = await import('../store/useActivityStore');
+  resetActivityStore();
+  resetActivityBridges();
+  const stop = startActivityBridges();
+  try {
+    const actions = await start();
+    if (ready) await decoded('/c.dng');
+    refuses = '/b.dng';
+    act(() => actions.current.handlePasteAdjustments());
+    await settle();
+    const failures = useActivityStore.getState().entries.filter((entry) => entry.status === 'failure');
+    expect(failures).toHaveLength(1);
+    expect(failures[0].detail).toContain('Pasted on 2 of 3 photos');
+    expect(failures[0].detail).toContain('b.dng');
+    expect(useProcessStore.getState().isPasted).toBe(false);
+  } finally {
+    stop();
+    resetActivityBridges();
+    resetActivityStore();
+  }
 });

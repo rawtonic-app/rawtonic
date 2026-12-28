@@ -17,6 +17,7 @@ use crate::formats::is_raw_file;
 use crate::gpu_processing;
 use crate::image_loader;
 use crate::image_processing::ImageMetadata;
+use crate::session_bridge::{SidecarBase, changed_edits, write_editor_sidecar_from};
 use crate::state::thumbnails::ThumbnailState;
 use image::DynamicImage;
 use rawtonic_fs::Canonical;
@@ -49,18 +50,26 @@ pub async fn save_metadata_and_update_thumbnail(
     adjustments: Value,
     update_thumbnail: Option<bool>,
     camera_crop_known: Option<bool>,
+    recipe_revision: Option<String>,
     app_handle: AppHandle,
 ) -> Result<EditorSave, String> {
     tauri::async_runtime::spawn_blocking(move || {
         // A caller whose loaded decode is stale (an Edit With render another
         // program saved) asks for the recipe alone.
         if update_thumbnail == Some(false) {
-            return save_metadata_blocking(&path, adjustments, camera_crop_known, &app_handle);
+            return save_metadata_blocking(
+                &path,
+                adjustments,
+                camera_crop_known,
+                recipe_revision,
+                &app_handle,
+            );
         }
         save_metadata_and_update_thumbnail_blocking(
             path,
             adjustments,
             camera_crop_known,
+            recipe_revision,
             app_handle,
         )
     })
@@ -71,6 +80,8 @@ pub async fn save_metadata_and_update_thumbnail(
 /// What an editor save tells the webview.
 #[derive(Debug, Default, serde::Serialize, PartialEq)]
 pub struct EditorSave {
+    #[serde(rename = "recipeRevision", skip_serializing_if = "Option::is_none")]
+    pub recipe_revision: Option<String>,
     /// The photograph's first edit was written without the camera's crop:
     /// its original is in the cloud and nothing cached the crop
     /// (`missing_camera_crops`, as a batch apply reports it).
@@ -91,10 +102,16 @@ fn save_metadata_blocking(
     path: &str,
     adjustments: Value,
     camera_crop_known: Option<bool>,
+    recipe_revision: Option<String>,
     app_handle: &AppHandle,
 ) -> Result<EditorSave, String> {
     let (source_path, _) = parse_virtual_path(path);
-    let (metadata, saved) = write_editor_save(path, adjustments, camera_crop_known)?;
+    let (metadata, saved) = write_editor_save_from(
+        path,
+        adjustments,
+        camera_crop_known,
+        recipe_revision.as_deref(),
+    )?;
 
     if let Ok(settings) = crate::state::settings::try_current(app_handle)
         && settings.enable_xmp_sync.unwrap_or(false)
@@ -108,19 +125,96 @@ fn save_metadata_blocking(
     Ok(saved)
 }
 
-/// Writes `adjustments` as the recipe of `path` (`save_metadata_blocking`)
-/// and gives the editor state written; its EXIF only the user's own
-/// overrides (`keep_own_exif`).
+// Develop replaces the whole recipe it showed, but applies it to
+// freshly read tags, ratings and snapshots. A change to those alone
+// must not make the editor stale. No revision is stored in the file.
+pub(crate) fn recipe_revision(recipe: &Value) -> String {
+    let mut bytes = Vec::new();
+    if let Some(fields) = recipe.as_object() {
+        for (key, value) in fields {
+            if key != "colorLabel" && key != "rating" {
+                serde_json::to_writer(&mut bytes, &(key, value)).expect("JSON recipe");
+            }
+        }
+    } else if !recipe.is_null() {
+        serde_json::to_writer(&mut bytes, recipe).expect("JSON recipe");
+    }
+    rawtonic_fs::sha256_hex(bytes)
+}
+
+/// A JSON number can round to a neighbouring double on parsing. Use
+/// what a subsequent read of this write will see, without disk I/O.
+fn written_revision(recipe: &Value) -> String {
+    let text = serde_json::to_vec(recipe).expect("JSON recipe");
+    serde_json::from_slice(&text)
+        .map_or_else(|_| recipe_revision(recipe), |read| recipe_revision(&read))
+}
+
+// A background detection fills in selections requested by this recipe.
+// Its editor adopts the bitmaps without reloading (queuedSelections.ts).
+// Accept only that exact transition, never any other change to a mask.
+struct SelectionWrite {
+    path: std::path::PathBuf,
+    before: String,
+    after: String,
+}
+
+static SELECTION_WRITES: std::sync::Mutex<std::collections::VecDeque<SelectionWrite>> =
+    std::sync::Mutex::new(std::collections::VecDeque::new());
+
+pub(crate) fn selection_written(path: &Path, before: String, recipe: &Value) {
+    let after = written_revision(recipe);
+    let mut writes = crate::state::lock::lock_recover(&SELECTION_WRITES);
+    writes.retain(|write| write.path != path);
+    writes.push_back(SelectionWrite {
+        path: path.to_owned(),
+        before,
+        after,
+    });
+    if writes.len() > 1024 {
+        writes.pop_front();
+    }
+}
+
+fn check_recipe(path: &Path, recipe: &Value, expected: Option<&str>) -> Result<(), String> {
+    let Some(expected) = expected else {
+        return Ok(());
+    };
+    let current = recipe_revision(recipe);
+    if expected != current
+        && !crate::state::lock::lock_recover(&SELECTION_WRITES)
+            .iter()
+            .any(|write| write.path == path && write.before == expected && write.after == current)
+    {
+        return Err(changed_edits(path).to_string());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 fn write_editor_save(
     path: &str,
     adjustments: Value,
     camera_crop_known: Option<bool>,
 ) -> Result<(ImageMetadata, EditorSave), String> {
+    write_editor_save_from(path, adjustments, camera_crop_known, None)
+}
+
+/// Writes `adjustments` as the recipe of `path` (`save_metadata_blocking`)
+/// and gives the editor state written; its EXIF only the user's own
+/// overrides (`keep_own_exif`).
+fn write_editor_save_from(
+    path: &str,
+    adjustments: Value,
+    camera_crop_known: Option<bool>,
+    expected: Option<&str>,
+) -> Result<(ImageMetadata, EditorSave), String> {
     let (source_path, sidecar_path) = parse_virtual_path(path);
 
     let _turn = sidecar_field_edit();
-    let (mut metadata, shown_exif) =
-        crate::exif_processing::load_sidecar_for_edit(&sidecar_path, &source_path)?;
+    let (mut metadata, base) = crate::exif_processing::load_sidecar_to_change(&sidecar_path)?;
+    check_recipe(&sidecar_path, &metadata.adjustments, expected)?;
+    let shown_exif = crate::exif_processing::shown_exif(&source_path, &metadata);
 
     let mut final_adjustments = adjustments;
     rawtonic_engine::image_processing::keep_adjustment_extensions(
@@ -155,25 +249,26 @@ fn write_editor_save(
     let json_string = serde_json::to_string_pretty(&metadata).map_err(|e| e.to_string())?;
     // The library committed first: only the file beside the photograph
     // missing is a saved edit with a note, as in a batch save.
-    let sidecar_unwritten =
-        match crate::session_bridge::write_editor_sidecar(&sidecar_path, json_string) {
-            Ok(()) => None,
-            Err(e) => match crate::session_bridge::saved_in_library(&e) {
-                Some(unwritten) => Some(
-                    SidecarEdits {
-                        unwritten: vec![(path.to_string(), unwritten.to_string())],
-                        ..SidecarEdits::default()
-                    }
-                    .unwritten_note(1)
-                    .unwrap_or_default(),
-                ),
-                None => return Err(e.to_string()),
-            },
-        };
+    let sidecar_unwritten = match write_editor_sidecar_from(&sidecar_path, json_string, &base) {
+        Ok(()) => None,
+        Err(e) => match crate::session_bridge::saved_in_library(&e) {
+            Some(unwritten) => Some(
+                SidecarEdits {
+                    unwritten: vec![(path.to_string(), unwritten.to_string())],
+                    ..SidecarEdits::default()
+                }
+                .unwritten_note(1)
+                .unwrap_or_default(),
+            ),
+            None => return Err(e.to_string()),
+        },
+    };
 
+    let revision = written_revision(&metadata.adjustments);
     Ok((
         metadata,
         EditorSave {
+            recipe_revision: Some(revision),
             crop_missing,
             sidecar_unwritten,
         },
@@ -298,10 +393,17 @@ pub(crate) fn save_metadata_and_update_thumbnail_blocking(
     path: String,
     adjustments: Value,
     camera_crop_known: Option<bool>,
+    recipe_revision: Option<String>,
     app_handle: AppHandle,
 ) -> Result<EditorSave, String> {
     let want_negative = rawtonic_engine::negative::is_active(&adjustments);
-    let saved = save_metadata_blocking(&path, adjustments, camera_crop_known, &app_handle)?;
+    let saved = save_metadata_blocking(
+        &path,
+        adjustments,
+        camera_crop_known,
+        recipe_revision,
+        &app_handle,
+    )?;
     if saved.sidecar_unwritten.is_some() {
         // A thumbnail is drawn from the sidecar file, which kept the edit
         // before: rendering it now would show that and could clear the
@@ -771,15 +873,17 @@ fn edit_sidecars(
         .map(|path| {
             let _turn = sidecar_field_edit();
             let (source_path, sidecar_path) = parse_virtual_path(path);
-            let edited = metadata_to_change(&source_path, &sidecar_path).and_then(|metadata| {
-                crate::exif_processing::reading_as(&sidecar_path, metadata, || {
-                    edit(path, &source_path, &sidecar_path)
-                })
-            });
+            let edited =
+                metadata_to_change(&source_path, &sidecar_path).and_then(|(metadata, base)| {
+                    crate::exif_processing::reading_as(&sidecar_path, metadata, || {
+                        edit(path, &source_path, &sidecar_path)
+                    })
+                    .map(|metadata| (metadata, base))
+                });
             let outcome = match edited {
                 Err(e) => Outcome::Failed(e),
-                Ok(metadata) => {
-                    let outcome = match write_sidecar(path, &metadata) {
+                Ok((metadata, base)) => {
+                    let outcome = match write_sidecar(path, &metadata, base) {
                         Ok(()) => Outcome::Saved,
                         Err(e) => match crate::session_bridge::saved_in_library(&e) {
                             Some(unwritten) => Outcome::Unwritten(unwritten.to_string()),
@@ -818,12 +922,15 @@ fn edit_sidecars(
 /// frame (`recipe_frame::conform`): settings pasted from a RAW (its
 /// processing versions) would otherwise make it read as made on the full
 /// frame.
-fn metadata_to_change(source_path: &Path, sidecar_path: &Path) -> Result<ImageMetadata, String> {
-    let mut metadata = crate::exif_processing::load_sidecar_to_change(sidecar_path)?;
+fn metadata_to_change(
+    source_path: &Path,
+    sidecar_path: &Path,
+) -> Result<(ImageMetadata, SidecarBase), String> {
+    let (mut metadata, base) = crate::exif_processing::load_sidecar_to_change(sidecar_path)?;
     if rawtonic_engine::recipe_frame::tiff_frames(source_path).is_some() {
         rawtonic_engine::recipe_frame::conform(&mut metadata.adjustments, source_path);
     }
-    Ok(metadata)
+    Ok((metadata, base))
 }
 
 /// Runs the blocking `work` (which writes the recipes of `paths`) and
@@ -882,6 +989,7 @@ pub struct RecipeChange {
 /// could not be written (they are among `changes`: their undo step holds).
 #[derive(serde::Serialize, Debug, Default)]
 pub struct RecipeBatch {
+    pub revisions: HashMap<String, String>,
     pub changes: Vec<RecipeChange>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failure: Option<SaveFailure>,
@@ -992,6 +1100,10 @@ async fn recorded_batch_in_view(
     .await;
     let changes = std::mem::take(&mut *recorded.lock().unwrap());
     RecipeBatch {
+        revisions: changes
+            .iter()
+            .map(|c| (c.path.clone(), written_revision(&c.after)))
+            .collect(),
         crop_missing: missing_camera_crops(&changes),
         changes,
         failure: result.err(),
@@ -1692,6 +1804,8 @@ fn reset_recipe(adjustments: &Value, neutral: bool) -> Value {
 /// One photograph's whole recipe for `replace_recipes`.
 #[derive(serde::Deserialize, Debug, Clone)]
 pub struct RecipeReplacement {
+    #[serde(rename = "recipeRevision")]
+    pub recipe_revision: Option<String>,
     pub path: String,
     pub adjustments: Value,
 }
@@ -1706,9 +1820,9 @@ pub async fn replace_recipes(
     app_handle: AppHandle,
 ) -> Result<RecipeBatch, String> {
     let paths: Vec<String> = changes.iter().map(|c| c.path.clone()).collect();
-    let by_path: HashMap<String, Value> = changes
+    let by_path: HashMap<_, _> = changes
         .into_iter()
-        .map(|c| (c.path, c.adjustments))
+        .map(|c| (c.path, (c.adjustments, c.recipe_revision)))
         .collect();
     let batch = recorded_batch_in_view(
         app_handle,
@@ -1718,7 +1832,8 @@ pub async fn replace_recipes(
         move |app_handle, paths| {
             edit_sidecars_recorded(paths, xmp_sync(app_handle), |path, _, sidecar_path| {
                 let mut metadata = crate::exif_processing::load_sidecar(sidecar_path);
-                let mut replacement = by_path.get(path).ok_or("no recipe")?.clone();
+                let (mut replacement, expected) = by_path.get(path).ok_or("no recipe")?.clone();
+                check_recipe(sidecar_path, &metadata.adjustments, expected.as_deref())?;
                 rawtonic_engine::image_processing::keep_adjustment_extensions(
                     &metadata.adjustments,
                     &mut replacement,
@@ -1991,8 +2106,9 @@ pub async fn apply_auto_adjustments_to_paths(
                     let (source_path, sidecar_path) = parse_virtual_path(path);
                     let source_path_str = source_path.to_string_lossy().to_string();
 
-                    let recipe =
-                        crate::exif_processing::load_sidecar_to_change(&sidecar_path)?.adjustments;
+                    let recipe = crate::exif_processing::load_sidecar_to_change(&sidecar_path)?
+                        .0
+                        .adjustments;
                     let is_raw = crate::formats::is_raw_file(&source_path_str);
                     // A film negative's Auto reads its positive from the full
                     // transmission decode; a cropped photo also needs full
@@ -2032,7 +2148,7 @@ pub async fn apply_auto_adjustments_to_paths(
                     // Read again for the write: the photo may have been
                     // edited or tagged while it was decoded and measured.
                     let _turn = sidecar_field_edit();
-                    let mut existing_metadata =
+                    let (mut existing_metadata, base) =
                         crate::exif_processing::load_sidecar_to_change(&sidecar_path)?;
                     crate::camera_crop::start_edit(
                         &mut existing_metadata.adjustments,
@@ -2052,7 +2168,8 @@ pub async fn apply_auto_adjustments_to_paths(
                         None,
                     );
 
-                    save_sidecar(path, &existing_metadata)?;
+                    write_sidecar(path, &existing_metadata, base)
+                        .map_err(|error| error.to_string())?;
 
                     if enable_xmp_sync {
                         sync_metadata_to_xmp(
@@ -2190,17 +2307,19 @@ impl SaveFailure {
 }
 
 /// Writes `metadata` as the editor sidecar of the virtual path `path`.
+#[cfg(test)]
 fn save_sidecar(path: &str, metadata: &ImageMetadata) -> Result<(), String> {
-    write_sidecar(path, metadata).map_err(|e| e.to_string())
+    let (_, base) = crate::exif_processing::load_sidecar_to_change(&parse_virtual_path(path).1)?;
+    write_sidecar(path, metadata, base).map_err(|e| e.to_string())
 }
 
 /// `save_sidecar` with the write's error as it is (`saved_in_library`).
-fn write_sidecar(path: &str, metadata: &ImageMetadata) -> std::io::Result<()> {
+fn write_sidecar(path: &str, metadata: &ImageMetadata, base: SidecarBase) -> std::io::Result<()> {
     let (source_path, sidecar_path) = parse_virtual_path(path);
     let mut metadata = metadata.clone();
     crate::exif_processing::keep_own_exif(&mut metadata, &source_path);
     let json_string = serde_json::to_string_pretty(&metadata).map_err(std::io::Error::other)?;
-    crate::session_bridge::write_editor_sidecar(&sidecar_path, json_string)
+    write_editor_sidecar_from(&sidecar_path, json_string, &base)
 }
 
 static SIDECAR_FIELD_EDITS: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -2554,7 +2673,7 @@ fn write_culling_batch(
 fn write_culling_sidecar(write: CullingWrite, xmp: Option<bool>) -> Result<CullingChange, String> {
     let _turn = sidecar_field_edit();
     let (source, sidecar) = parse_virtual_path(&write.path);
-    let mut metadata = crate::exif_processing::load_sidecar_to_change(&sidecar)?;
+    let (mut metadata, base) = crate::exif_processing::load_sidecar_to_change(&sidecar)?;
     let before = match &write.value {
         CullingValue::Rating(rating) => {
             Rating::try_from(*rating).map_err(|e| e.to_string())?;
@@ -2574,7 +2693,7 @@ fn write_culling_sidecar(write: CullingWrite, xmp: Option<bool>) -> Result<Culli
         }
         CullingValue::Flag(_) => return Err("Flags must be written as a catalog batch".into()),
     };
-    save_sidecar(&write.path, &metadata)?;
+    write_sidecar(&write.path, &metadata, base).map_err(|error| error.to_string())?;
     if let Some(create) = xmp {
         sync_metadata_to_xmp(&source, &metadata, create);
     }
@@ -2597,7 +2716,7 @@ fn write_culling_sidecar(write: CullingWrite, xmp: Option<bool>) -> Result<Culli
 
 /// Off the main thread (see `save_metadata_and_update_thumbnail`).
 #[tauri::command]
-pub async fn load_metadata(path: String, app_handle: AppHandle) -> Result<ImageMetadata, String> {
+pub async fn load_metadata(path: String, app_handle: AppHandle) -> Result<LoadedMetadata, String> {
     #[cfg(feature = "performance-profiling")]
     let received = std::time::SystemTime::now();
     let result =
@@ -2618,6 +2737,63 @@ pub async fn load_metadata(path: String, app_handle: AppHandle) -> Result<ImageM
     result
 }
 
+/// The explicit recovery action in the unreadable-edits notice. Confirm
+/// the very same damage again under both editor and file writer locks.
+#[tauri::command]
+pub async fn keep_damaged_edits(path: String, digest: String) -> Result<String, String> {
+    super::blocking(move || keep_damaged_file(&path, &digest).map_err(|error| error.to_string()))
+        .await?
+}
+
+fn keep_damaged_file(path: &str, digest: &str) -> std::io::Result<String> {
+    let (source, sidecar) = parse_virtual_path(path);
+    let _edit = sidecar_field_edit();
+    let _write = crate::session_bridge::write_turn();
+    if source.parent() != sidecar.parent()
+        || !source.is_file()
+        || rawtonic_fs::same_file(&source, &sidecar)
+        || crate::session_bridge::read_editor_sidecar(&sidecar).is_some()
+    {
+        return Err(changed_edits(&sidecar));
+    }
+    let (stamp, current) = crate::exif_processing::damaged_file(&sidecar)?;
+    if current != digest {
+        return Err(changed_edits(&sidecar));
+    }
+    for number in 0.. {
+        let extension = if number == 0 {
+            "damaged".into()
+        } else {
+            format!("damaged.{number}")
+        };
+        let backup = sidecar.with_added_extension(extension);
+        if rawtonic_fs::FileStamp::of_file(&sidecar)? != stamp {
+            return Err(changed_edits(&sidecar));
+        }
+        match rawtonic_fs::rename_no_clobber(&sidecar, &backup) {
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+            Ok(_) => {
+                rawtonic_export::sidecars::forget_kept_sidecar(&sidecar);
+                if let Some(dir) = backup.parent()
+                    && let Err(error) = rawtonic_fs::sync_dir(dir)
+                {
+                    log::warn!(
+                        "Saved {}, but could not sync the folder: {error}",
+                        backup.display()
+                    );
+                }
+                return Ok(backup
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned());
+            }
+        }
+    }
+    unreachable!()
+}
+
 /// The photo's editor state for the editor, which saves its whole recipe
 /// back: an error when saved edits are there and cannot be read.
 fn readable_metadata(source: &Path, sidecar: &Path, xmp: bool) -> Result<ImageMetadata, String> {
@@ -2632,18 +2808,27 @@ fn readable_metadata(source: &Path, sidecar: &Path, xmp: bool) -> Result<ImageMe
         ));
     }
     rawtonic_fs::source_reads::complete(|| load_sidecar_with_xmp(source, sidecar, xmp))
-        .map_err(crate::exif_processing::unreadable_edits)
+        .map_err(|error| crate::exif_processing::unreadable_at(sidecar, error))
+}
+
+#[derive(serde::Serialize)]
+pub struct LoadedMetadata {
+    #[serde(flatten)]
+    metadata: ImageMetadata,
+    #[serde(rename = "recipeRevision")]
+    revision: String,
 }
 
 pub(crate) fn load_metadata_blocking(
     path: String,
     app_handle: AppHandle,
-) -> Result<ImageMetadata, String> {
+) -> Result<LoadedMetadata, String> {
     let settings = crate::state::settings::current(&app_handle);
     let enable_xmp_sync = settings.enable_xmp_sync.unwrap_or(false);
 
     let (source_path, sidecar_path) = parse_virtual_path(&path);
     let mut metadata = readable_metadata(&source_path, &sidecar_path, enable_xmp_sync)?;
+    let revision = recipe_revision(&metadata.adjustments);
 
     // For the editor only (not written): its history carries it (see
     // LensLookup::Keep).
@@ -2657,7 +2842,7 @@ pub(crate) fn load_metadata_blocking(
         &mut metadata.adjustments,
         &source_path,
     );
-    Ok(metadata)
+    Ok(LoadedMetadata { metadata, revision })
 }
 
 /// Whether `loaded` (`original_image`) may stand in for the saved recipe's
@@ -5465,12 +5650,18 @@ mod tests {
                 .unwrap()
         );
         let stored = crate::exif_processing::load_sidecar(&sidecar).adjustments;
+        let before = recipe_revision(&stored);
         assert!(stored["masks"][0]["subMasks"][0]["parameters"]["maskDataBase64"].is_null());
         // Without AI Denoise it is kept.
         assert!(
             crate::export_processing::keep_detected_selections(&paths[0], &found, |_| true)
                 .unwrap()
         );
+        let mut adopted = crate::exif_processing::load_sidecar(&sidecar).adjustments;
+        check_recipe(&sidecar, &adopted, Some(&before)).unwrap();
+        adopted["exposure"] = serde_json::json!(0.5);
+        assert!(check_recipe(&sidecar, &adopted, Some(&before)).is_err());
+        write_editor_save_from(&paths[0], adopted, None, Some(&before)).unwrap();
     }
 
     /// A RAF whose previews were made before a RAF's aspect ratio was read
