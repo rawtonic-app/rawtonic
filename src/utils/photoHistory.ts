@@ -141,6 +141,14 @@ function keep(path: string, history: Adjustments[], index: number) {
   while (kept.size > KEPT_PHOTOS) kept.delete(kept.keys().next().value!);
 }
 
+/** Keeps the History of the open photograph, which is about to load again:
+ * it opens with it like one opened again (`historyFor`), with the batch
+ * edits written onto it meanwhile. */
+export function keepHistory() {
+  const { selectedImage, history, historyIndex } = useEditorStore.getState();
+  if (selectedImage?.isReady && history.length > 1) keep(selectedImage.path, history, historyIndex);
+}
+
 // A loaded photograph's History is kept when another one opens (or it
 // closes); one still loading has none of its own yet.
 useEditorStore.subscribe((state, previous) => {
