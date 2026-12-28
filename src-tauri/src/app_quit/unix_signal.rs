@@ -10,7 +10,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Runtime};
 
-const GRACE: Duration = Duration::from_secs(2);
+// Syncing a write to a busy drive can take several seconds. A second signal
+// still ends the process immediately.
+const GRACE: Duration = Duration::from_secs(10);
 
 static SIGNAL_SEEN: AtomicBool = AtomicBool::new(false);
 static SIGNAL_FD: AtomicI32 = AtomicI32::new(-1);

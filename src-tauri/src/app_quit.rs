@@ -7,8 +7,8 @@
 //! `cancel_quit(requestId, allowQuitAnyway)` when a save failed.
 //!
 //! No elapsed time ends a quit requested from the UI (decision
-//! 2026-10-29, QUIT-CONTRACT-DECISION.md). A request the editor did not take within
-//! `ACK_TIMEOUT`, or that made no saving progress for `SAVE_TIMEOUT`, is
+//! 2026-10-29, QUIT-CONTRACT-DECISION.md). A request the editor did not take
+//! within `ACK_TIMEOUT`, or that made no saving progress for `SAVE_TIMEOUT`, is
 //! cancelled instead: the app stays open, keeps saving what is queued, and
 //! the editor is told (`app-quit-cancelled`, payload
 //! `{requestId, reason}`) to show a keep-open warning. The editor answers
