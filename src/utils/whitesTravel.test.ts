@@ -29,7 +29,7 @@ describe('Whites carried between photos', () => {
     expect(whitesAmountV17(onto17.whites!)).toBeCloseTo(50, 9);
   });
 
-  it("preserves the migrated destination layer when pasting", () => {
+  it('preserves the migrated destination layer when pasting', () => {
     const source = recipe({ toneVersion: 17, whites: 50 });
     const destination = normalizeLoadedAdjustments(recipe({ toneVersion: 16, whites: 0, masks: [layer(74)] }), true);
     const carried = withCarriedWhitesFor(withPortableWhites({ whites: 50 }, source, true), destination);

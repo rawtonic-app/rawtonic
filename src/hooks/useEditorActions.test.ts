@@ -1957,7 +1957,7 @@ describe('pasted version keys onto a never-edited open photo', () => {
     await act(async () => {});
   });
 
-  it("translates an old style as a never-edited closed photo does", async () => {
+  it('translates an old style as a never-edited closed photo does', async () => {
     const { result } = renderHook(useEditorActions);
     const shown = { ...useEditorStore.getState().adjustments, toneVersion: 17 };
     useEditorStore.setState({ adjustments: shown, history: [shown], historyIndex: 0 });

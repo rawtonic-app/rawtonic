@@ -31,7 +31,7 @@ describe('Shadows carried between photos', () => {
     expect(onto21.shadows).toBe(50);
   });
 
-  it("preserves the migrated destination layer when pasting", () => {
+  it('preserves the migrated destination layer when pasting', () => {
     const source = recipe({ toneVersion: 21, shadows: 50 });
     const destination = normalizeLoadedAdjustments(recipe({ toneVersion: 20, shadows: 0, masks: [layer(61)] }), true);
     const carried = withCarriedWhitesFor(withPortableWhites({ shadows: 50 }, source, true), destination);
