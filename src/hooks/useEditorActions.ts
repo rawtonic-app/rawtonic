@@ -1324,17 +1324,6 @@ function commitDraft(path: string, adjustments: Adjustments) {
   });
 }
 
-/** The editor's own carry of heal and clone spots (`keepDrawnMasksOnPhoto`)
- * cannot compute the lens and perspective warp, which decides where a spot
- * stands and how wide it is in the photo. When an edit that turns, flips or
- * straightens the photo carried spots, the backend carries them again with
- * the engine's numbers (`keep_spots_on_photo`, as for a paste) and they
- * replace the editor's, in the recipe and in its history step, unless the
- * recipe has moved on since. */
-/** A paste onto the open photo is not refined afterwards: its lens settings
- * resolve later and the batch's undo step holds the recipe as pasted, so a
- * late replacement would disagree with both. Its spots keep the editor's
- * carry (no warp), as before. */
 // A batch updates its open participant synchronously. Edit All must not
 // spread that update a second time onto a different set of photographs.
 let applyingBatch = false;
@@ -1349,6 +1338,17 @@ function showBatchEdit(run: () => void) {
   }
 }
 
+/** The editor's own carry of heal and clone spots (`keepDrawnMasksOnPhoto`)
+ * cannot compute the lens and perspective warp, which decides where a spot
+ * stands and how wide it is in the photo. When an edit that turns, flips or
+ * straightens the photo carried spots, the backend carries them again with
+ * the engine's numbers (`keep_spots_on_photo`, as for a paste) and they
+ * replace the editor's, in the recipe and in its history step, unless the
+ * recipe has moved on since. */
+/** A paste onto the open photo is not refined afterwards: its lens settings
+ * resolve later and the batch's undo step holds the recipe as pasted, so a
+ * late replacement would disagree with both. Its spots keep the editor's
+ * carry (no warp), as before. */
 function refineCarriedSpots(
   path: string,
   previous: Adjustments,

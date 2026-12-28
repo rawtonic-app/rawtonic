@@ -30,6 +30,7 @@ import {
   updateAdjustments,
   useEditorActions
 } from './useEditorActions';
+import { createRelightLight } from '../utils/relight';
 import { useEditAllSelected } from './useEditAllSelected';
 import { collectPresetAdjustments } from './usePresets';
 
@@ -462,4 +463,39 @@ it('writes one batch for a drag even if it pauses while held', async () => {
   expect(useCatalogUndoStore.getState().past).toHaveLength(1);
   await act(() => undo());
   for (const path of selection) expect(stored.get(path)).toBeNull();
+});
+
+function startGroup(enabled = true, paths = selection) {
+  stored.set(source, edited);
+  stored.set(targets[0], { ...edited, exposure: -0.4 });
+  stored.set(targets[1], null);
+  act(() => open(source, edited, selection));
+  renderHook(() => useEditAllSelected(enabled, paths));
+  return new Map(stored);
+}
+
+it.each(['context reset', 'paused Relight'])('links a direct History push for %s to one batch', async (gesture) => {
+  const before = startGroup();
+  await act(async () => {
+    const editor = useEditorStore.getState();
+    if (gesture === 'context reset') {
+      editor.pushHistory(defaults);
+      editor.setEditor({ adjustments: defaults });
+    } else {
+      const light = createRelightLight();
+      editor.setEditor({ isSliderDragging: true });
+      editor.setEditor({ adjustments: { ...edited, relightLights: [light] } });
+      await vi.advanceTimersByTimeAsync(900);
+      editor.setEditor({ adjustments: { ...edited, relightLights: [{ ...light, x: 0.2 }] } });
+      debouncedSetHistory.cancel();
+      editor.pushHistory(useEditorStore.getState().adjustments);
+      editor.setEditor({ isSliderDragging: false });
+    }
+    await saveOpen(source);
+  });
+  expect(useCatalogUndoStore.getState().past).toHaveLength(1);
+  expect(stored.get(targets[1])).not.toBeNull();
+  await act(() => undo());
+  expect(stored).toEqual(before);
+  expect(useEditorStore.getState().historyIndex).toBe(0);
 });

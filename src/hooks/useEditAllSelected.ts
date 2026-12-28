@@ -406,7 +406,8 @@ export function useEditAllSelected(enabled: boolean, selection: string[]) {
     // A pause during a held drag is not a history boundary. Keep showing
     // the live patch until the editor commits its single step.
     const flush = debounce(() => {
-      if (!useEditorStore.getState().historyPending) write();
+      const { historyPending, isSliderDragging } = useEditorStore.getState();
+      if (!historyPending && !isSliderDragging) write();
     }, EDIT_ALL_SETTLE_MS);
     const writeGathered = () => {
       if (!targets.size) return;
@@ -436,7 +437,7 @@ export function useEditAllSelected(enabled: boolean, selection: string[]) {
         source &&
         state.history !== previous.history &&
         state.history[state.historyIndex] === state.adjustments &&
-        previous.historyPending
+        editUndoOrder(state.history, state.historyIndex) !== editUndoOrder(previous.history, previous.historyIndex)
       ) {
         source.adjustments = state.adjustments;
         flush.cancel();
@@ -505,7 +506,13 @@ export function useEditAllSelected(enabled: boolean, selection: string[]) {
         // Opened before the write, it must read its recipe, not a cached one.
         globalImageCache.delete(path);
       });
-      flush();
+      // Reset pushes before setting adjustments. Relight pushes afterwards
+      // (handled above). Both share the editor entry's order with the batch.
+      const order = editUndoOrder(state.history, state.historyIndex);
+      if (order && state.history[state.historyIndex] === state.adjustments) {
+        flush.cancel();
+        write(order);
+      } else flush();
       sendLive();
     });
     return () => {
