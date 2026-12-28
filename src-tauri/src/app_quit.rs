@@ -6,8 +6,8 @@
 //! `finish_quit(requestId, false)` when everything is on disk, or with
 //! `cancel_quit(requestId, allowQuitAnyway)` when a save failed.
 //!
-//! No elapsed time ends the app (decision 2026-10-29,
-//! QUIT-CONTRACT-DECISION.md). A request the editor did not take within
+//! No elapsed time ends a quit requested from the UI (decision
+//! 2026-10-29, QUIT-CONTRACT-DECISION.md). A request the editor did not take within
 //! `ACK_TIMEOUT`, or that made no saving progress for `SAVE_TIMEOUT`, is
 //! cancelled instead: the app stays open, keeps saving what is queued, and
 //! the editor is told (`app-quit-cancelled`, payload
@@ -22,6 +22,10 @@
 //! cannot interleave. Every call names its request; an answer to a
 //! cancelled or replaced request changes nothing, not even after a newer
 //! request started. The commands return whether they accepted the call.
+//!
+//! SIGTERM and SIGINT on Linux and macOS use the same save request. The
+//! signal's watchdog replaces the ordinary deadlines. Once the editor is
+//! done checking its writes, it cannot hold the process open with a dialog.
 //!
 //! macOS terminating the app from outside its menu (Dock Quit, log out,
 //! restart, shut down) asks the app delegate `applicationShouldTerminate:`,
@@ -40,6 +44,11 @@ use std::sync::atomic::Ordering;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod unix_signal;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) use unix_signal::install as install_signal_quit;
 
 /// The webview did not take the request (not loaded, hung).
 const ACK_TIMEOUT: Duration = Duration::from_secs(3);
@@ -135,6 +144,8 @@ struct QuitState {
     /// stays unique). `0` before the first request.
     generation: u64,
     phase: Phase,
+    /// An external process signal has its own deadline and cannot be cancelled.
+    signal_quit: bool,
 }
 
 impl QuitState {
@@ -142,6 +153,7 @@ impl QuitState {
         QuitState {
             generation: 0,
             phase: Phase::Idle,
+            signal_quit: false,
         }
     }
 
@@ -163,6 +175,18 @@ impl QuitState {
         let id = self.next_id();
         self.phase = Phase::WaitingAck { id, at: now };
         Some(id)
+    }
+
+    /// Reuses a drain already underway. If a dialog was pending, its answer
+    /// is no longer valid and the editor gets a fresh request.
+    #[cfg(any(target_os = "linux", target_os = "macos", test))]
+    fn begin_signal_quit(&mut self, now: Instant) -> Option<u64> {
+        self.signal_quit = true;
+        self.begin(now)
+    }
+
+    fn finish_signal_quit_after_drain(&mut self, id: u64) -> bool {
+        self.signal_quit && self.finish(id, false)
     }
 
     /// `quit_saving`: the editor took the request, or a photo write
@@ -198,7 +222,7 @@ impl QuitState {
     /// request ends. Only a live request of this id; returns whether the
     /// call was accepted.
     fn cancel(&mut self, id: u64, allow_quit_anyway: bool) -> bool {
-        if self.phase.live_id() != Some(id) {
+        if self.signal_quit || self.phase.live_id() != Some(id) {
             return false;
         }
         self.next_id();
@@ -233,6 +257,9 @@ impl QuitState {
     /// moment, end the request because it ran out, or stop because the
     /// request is no longer waiting or saving.
     fn watch(&mut self, id: u64, now: Instant) -> Watch {
+        if self.signal_quit {
+            return Watch::Done;
+        }
         let Some(deadline) = self
             .phase
             .deadline()
@@ -249,7 +276,9 @@ impl QuitState {
     /// The editor could not be asked (the event did not go out): its
     /// request ends, and nothing quits.
     fn abort(&mut self, id: u64) -> bool {
-        if !matches!(self.phase, Phase::WaitingAck { id: other, .. } if other == id) {
+        if self.signal_quit
+            || !matches!(self.phase, Phase::WaitingAck { id: other, .. } if other == id)
+        {
             return false;
         }
         self.next_id();
@@ -307,6 +336,18 @@ pub fn request_quit<R: Runtime>(app: &AppHandle<R>) {
     let Some(id) = lock().begin(Instant::now()) else {
         return;
     };
+    ask_editor_to_quit(app, id, true);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn request_quit_from_signal<R: Runtime>(app: &AppHandle<R>) {
+    let Some(id) = lock().begin_signal_quit(Instant::now()) else {
+        return;
+    };
+    ask_editor_to_quit(app, id, false);
+}
+
+fn ask_editor_to_quit<R: Runtime>(app: &AppHandle<R>, id: u64, run_normal_deadline: bool) {
     // The user ends the app: however it ends from here (its first shader
     // compile may hold the quit, or the system may end it), that is no GPU
     // start crash (G76). A request that ends without quitting gives the
@@ -319,11 +360,12 @@ pub fn request_quit<R: Runtime>(app: &AppHandle<R>) {
     );
     if let Err(e) = asked {
         log::warn!("Could not ask the editor to save before quitting: {e}");
-        // Nobody can answer it: the request ends, and the app stays open.
+        // A normal quit stays open if nobody can answer. A process signal
+        // still has its own deadline.
         if lock().abort(id) {
             emit_cancelled(app, id, CancelReason::NotAcknowledged);
         }
-    } else {
+    } else if run_normal_deadline {
         run_deadline(app, id);
     }
 }
@@ -403,7 +445,16 @@ pub(crate) fn finish_quit(app_handle: AppHandle, request_id: u64, force: bool) -
 /// the request was the live one.
 #[tauri::command]
 pub(crate) fn cancel_quit(app_handle: AppHandle, request_id: u64, allow_quit_anyway: bool) -> bool {
-    let accepted = lock().cancel(request_id, allow_quit_anyway);
+    let mut state = lock();
+    // A request to show a confirmation arrives only after the webview finished
+    // draining its writes. A process signal must proceed without the dialog.
+    if allow_quit_anyway && state.finish_signal_quit_after_drain(request_id) {
+        drop(state);
+        exit(&app_handle);
+        return false;
+    }
+    let accepted = state.cancel(request_id, allow_quit_anyway);
+    drop(state);
     if accepted {
         // The app stays open (also while "Quit Anyway" waits, whose quit
         // is a clean exit): a driver crash counts again.
@@ -499,6 +550,28 @@ mod tests {
         let mut state = requested(true);
         assert!(state.cancel(1, true));
         state
+    }
+
+    #[test]
+    fn a_signal_keeps_an_in_progress_drain_and_skips_confirmation() {
+        let mut state = requested(true);
+        assert_eq!(state.begin_signal_quit(t(1)), None);
+        assert_eq!(state.watch(1, t(40)), Watch::Done);
+        assert!(!state.cancel(1, false));
+        assert!(!state.cancel(1, true));
+        assert!(!state.finish_signal_quit_after_drain(2));
+        assert!(state.finish_signal_quit_after_drain(1));
+        assert_eq!(state.phase, Phase::Quitting);
+    }
+
+    #[test]
+    fn a_signal_replaces_a_pending_confirmation_and_can_finish_normally() {
+        let mut state = decided();
+        let id = state.begin_signal_quit(t(1)).unwrap();
+        assert_ne!(id, 1);
+        assert!(!state.finish(1, true));
+        assert!(state.saving(id, t(1)));
+        assert!(state.finish(id, false));
     }
 
     #[test]

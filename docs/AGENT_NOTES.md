@@ -2,6 +2,10 @@
 
 Pitfalls and measurement notes per area, moved verbatim from `AGENTS.md` (2026-12-21) so agents load them only when a task touches the area. The binding rules stay in `AGENTS.md`. Add new notes to the matching part and replace what they correct.
 
+## Quitting
+
+The main-window close asks the webview to flush pending recipes and wait for queued photo writes. Linux and macOS process signals use the same request with a two-second limit and skip confirmation. To test either signal, launch the QA app in its own Xvfb and data directories, signal only the process you started, and verify both its scratch sidecar and the recipe the next launch loads.
+
 ## Builds and tests
 
 More commands:
