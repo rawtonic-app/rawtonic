@@ -369,21 +369,36 @@ pub(crate) fn compute_thumbnail_cache_hash(
         adjustments_bytes,
         crate::preview_proxy::ENGINE_VERSION,
     )?;
-    // Only saved RAW presets without a mode used to skip the lens default.
-    // Keep the pre-fix key available to the offline fallback.
-    if preset_tile(path_str, adjustments_bytes) {
-        let mut hasher = blake3::Hasher::new();
-        hasher.update(key.as_bytes());
-        hasher.update(b"\0preset-lens-default-v1");
-        return Some(hasher.finalize().to_hex().to_string());
+    let Ok(recipe) = serde_json::from_slice::<serde_json::Value>(adjustments_bytes) else {
+        return Some(key);
+    };
+    let key = with_preset_lens_key(path_str, &recipe, key);
+    // Reading an older edit changes its response without rewriting its
+    // bytes. Even an exposure-only edit can have a different white tail.
+    if translated_tile(&recipe) {
+        return Some(tile_key_with_tag(&key, b"\0tone-translate-v1"));
     }
     Some(key)
 }
 
-fn preset_tile(path_str: &str, adjustments_bytes: &[u8]) -> bool {
-    is_raw_file(&parse_virtual_path(path_str).0)
-        && serde_json::from_slice(adjustments_bytes)
-            .is_ok_and(|recipe| saved_without_lens_mode(&recipe))
+fn translated_tile(recipe: &serde_json::Value) -> bool {
+    use rawtonic_engine::image_processing::{TONE_VERSION, TONE_VERSION_KEY, is_new_recipe};
+    !is_new_recipe(recipe) && recipe[TONE_VERSION_KEY].as_u64().unwrap_or(1) < TONE_VERSION
+}
+
+fn tile_key_with_tag(key: &str, tag: &[u8]) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(key.as_bytes());
+    hasher.update(tag);
+    hasher.finalize().to_hex().to_string()
+}
+
+fn with_preset_lens_key(path_str: &str, recipe: &serde_json::Value, key: String) -> String {
+    if is_raw_file(&parse_virtual_path(path_str).0) && saved_without_lens_mode(recipe) {
+        tile_key_with_tag(&key, b"\0preset-lens-default-v1")
+    } else {
+        key
+    }
 }
 
 fn saved_without_lens_mode(recipe: &serde_json::Value) -> bool {
@@ -3258,10 +3273,19 @@ fn preferred_thumbnail_hash<'a>(
 fn older_tile_keys(path_str: &str, adjustments_bytes: &[u8]) -> Vec<String> {
     let engine = crate::preview_proxy::ENGINE_VERSION;
     let mut keys = older_tile_keys_of_engine(path_str, adjustments_bytes, engine);
-    if preset_tile(path_str, adjustments_bytes)
+    // An unavailable original may have only its last saved tile. Include
+    // both the pre-translation key and, for presets, the pre-lens key.
+    if let Ok(recipe) = serde_json::from_slice::<serde_json::Value>(adjustments_bytes)
+        && !rawtonic_engine::image_processing::is_new_recipe(&recipe)
         && let Some(key) = thumbnail_hash_for_engine(path_str, adjustments_bytes, engine)
     {
-        keys.insert(0, key);
+        let before = with_preset_lens_key(path_str, &recipe, key.clone());
+        if key != before {
+            keys.insert(0, key);
+        }
+        if translated_tile(&recipe) {
+            keys.insert(0, before);
+        }
     }
     keys
 }
@@ -7140,6 +7164,45 @@ mod thumbnail_queue_tests {
     }
 
     #[test]
+    fn saved_edits_refresh_tiles_when_the_tone_response_changes() {
+        let temp = tempfile::tempdir().unwrap();
+        for name in ["saved.ARW", "saved.jpg"] {
+            let source = temp.path().join(name);
+            rawtonic_fs::atomic_write(&source, b"tile key fixture").unwrap();
+            let path = source.to_str().unwrap();
+            let cases: &[(&[u8], bool)] = &[
+                (br#"{"lensCorrectionMode":"manual","highlights":-40}"#, true),
+                (br#"{"lensCorrectionMode":"manual","toneVersion":29,"shadows":40}"#, true),
+                (
+                    br#"{"lensCorrectionMode":"manual","toneVersion":16,"masks":[{"adjustments":{"whites":74}}]}"#,
+                    true,
+                ),
+                (br#"{"lensCorrectionMode":"manual","toneVersion":30,"shadows":40}"#, false),
+                (b"null", false),
+                (b"{}", false),
+            ];
+            for &(recipe, refresh) in cases {
+                let before =
+                    thumbnail_hash_for_engine(path, recipe, crate::preview_proxy::ENGINE_VERSION)
+                        .unwrap();
+                let now = compute_thumbnail_cache_hash(path, recipe).unwrap();
+                assert_eq!(
+                    now != before,
+                    refresh,
+                    "{name} {}",
+                    String::from_utf8_lossy(recipe)
+                );
+                if refresh {
+                    assert!(
+                        older_tile_keys(path, recipe).contains(&before),
+                        "keep the old tile available offline"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn raw_thumbnail_cache_renders_tone_slider_recipes_again() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("source.ARW");
@@ -7165,8 +7228,8 @@ mod thumbnail_queue_tests {
             hasher.finalize().to_hex().to_string()
         };
         for adjustments in [
-            br#"{"lensCorrectionMode":"manual","exposure":1}"#.as_slice(),
-            br#"{"lensCorrectionMode":"manual","contrast":0,"shadows":0,"whites":0,"blacks":0,"highlights":-40}"#,
+            br#"{"toneVersion":30,"lensCorrectionMode":"manual","exposure":1}"#.as_slice(),
+            br#"{"toneVersion":30,"lensCorrectionMode":"manual","contrast":0,"shadows":0,"whites":0,"blacks":0,"highlights":-40}"#,
         ] {
             assert_eq!(
                 compute_thumbnail_cache_hash(path_str, adjustments).unwrap(),
@@ -7176,17 +7239,17 @@ mod thumbnail_queue_tests {
         }
         // Never-edited RAWs (no lens mode) render with the current defaults
         // (lens profile, render version): made again when those change.
-        for adjustments in [b"null".as_slice(), br#"{"exposure":1}"#] {
+        for adjustments in [b"null".as_slice(), br#"{"toneVersion":30,"exposure":1}"#] {
             assert_ne!(
                 compute_thumbnail_cache_hash(path_str, adjustments).unwrap(),
                 previous_hash(adjustments)
             );
         }
         for adjustments in [
-            br#"{"lensCorrectionMode":"manual","contrast":20}"#.as_slice(),
-            br#"{"lensCorrectionMode":"manual","shadows":-30}"#,
-            br#"{"lensCorrectionMode":"manual","whites":-100}"#,
-            br#"{"lensCorrectionMode":"manual","blacks":5}"#,
+            br#"{"toneVersion":30,"lensCorrectionMode":"manual","contrast":20}"#.as_slice(),
+            br#"{"toneVersion":30,"lensCorrectionMode":"manual","shadows":-30}"#,
+            br#"{"toneVersion":30,"lensCorrectionMode":"manual","whites":-100}"#,
+            br#"{"toneVersion":30,"lensCorrectionMode":"manual","blacks":5}"#,
         ] {
             assert_ne!(
                 compute_thumbnail_cache_hash(path_str, adjustments).unwrap(),
@@ -7276,10 +7339,10 @@ mod thumbnail_queue_tests {
         for adjustments in [
             b"".as_slice(),
             b"null",
-            br#"{"exposure":1}"#,
-            br#"{"masks":[]}"#,
-            br#"{"masks":null}"#,
-            br#"{"masks":{}}"#,
+            br#"{"toneVersion":30,"exposure":1}"#,
+            br#"{"toneVersion":30,"masks":[]}"#,
+            br#"{"toneVersion":30,"masks":null}"#,
+            br#"{"toneVersion":30,"masks":{}}"#,
         ] {
             assert_eq!(
                 compute_thumbnail_cache_hash(path_str, adjustments).unwrap(),
@@ -7290,9 +7353,9 @@ mod thumbnail_queue_tests {
         // The epoch also applies to empty/hidden/malformed definitions in a
         // nonempty array, since skipped-layer handling is part of this change.
         for adjustments in [
-            br#"{"masks":[{}]}"#.as_slice(),
-            br#"{"masks":[{"visible":false,"subMasks":[]}]}"#,
-            br#"{"masks":[{"visible":true,"subMasks":[]}]}"#,
+            br#"{"toneVersion":30,"masks":[{}]}"#.as_slice(),
+            br#"{"toneVersion":30,"masks":[{"visible":false,"subMasks":[]}]}"#,
+            br#"{"toneVersion":30,"masks":[{"visible":true,"subMasks":[]}]}"#,
         ] {
             assert_ne!(
                 compute_thumbnail_cache_hash(path_str, adjustments).unwrap(),
@@ -7654,6 +7717,7 @@ mod face_retouch_thumbnail_tests {
             hasher.finalize().to_hex().to_string()
         };
         let (_, mut recipe) = skin_and_recipe();
+        recipe["toneVersion"] = json!(30);
         recipe["faceRetouch"]["frame"] = json!(rawtonic_engine::face_retouch::frame_key(&recipe));
         let current = serde_json::to_vec(&recipe).unwrap();
         assert_eq!(
@@ -7808,7 +7872,7 @@ mod face_retouch_thumbnail_tests {
             new
         );
         // An edited ORF with a saved lens mode and other RAWs keep their keys.
-        let edited = br#"{"exposure":0.5,"lensCorrectionMode":"manual"}"#;
+        let edited = br#"{"toneVersion":30,"exposure":0.5,"lensCorrectionMode":"manual"}"#;
         assert_eq!(
             compute_thumbnail_cache_hash(path, edited),
             thumbnail_hash_before_orf_preview(path, edited, crate::preview_proxy::ENGINE_VERSION)
@@ -7925,7 +7989,8 @@ mod face_retouch_thumbnail_tests {
         std::fs::create_dir_all(source.parent().unwrap()).unwrap();
         std::fs::write(&source, b"source unchanged").unwrap();
         let path = source.to_str().unwrap();
-        let bytes = serde_json::to_vec(&json!({"lensCorrectionMode": "manual"})).unwrap();
+        let bytes =
+            serde_json::to_vec(&json!({"toneVersion":30,"lensCorrectionMode": "manual"})).unwrap();
         // Developed from the RAW: a new key, so the tile is made again.
         assert_ne!(
             compute_thumbnail_cache_hash(path, &bytes),
@@ -7993,8 +8058,8 @@ mod face_retouch_thumbnail_tests {
         let source = temp.join("Capture/photo.RAF");
         std::fs::create_dir_all(source.parent().unwrap()).unwrap();
         std::fs::write(&source, b"source unchanged").unwrap();
-        let master = br#"{"colorNoiseVersion":1,"lensCorrectionMode":"manual"}"#;
-        let copy = br#"{"colorNoiseVersion":9,"lensCorrectionMode":"manual"}"#;
+        let master = br#"{"toneVersion":30,"colorNoiseVersion":1,"lensCorrectionMode":"manual"}"#;
+        let copy = br#"{"toneVersion":30,"colorNoiseVersion":9,"lensCorrectionMode":"manual"}"#;
         std::fs::write(
             temp.join("Capture/photo.RAF.rrdata"),
             format!(
