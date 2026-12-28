@@ -16,7 +16,7 @@ import {
   withPresetVersions,
   type Adjustments
 } from '../utils/adjustments';
-import { undo, useCatalogUndoStore } from '../utils/appUndo';
+import { redo, undo, useCatalogUndoStore } from '../utils/appUndo';
 import { shapeFrame } from '../utils/maskGeometry';
 import { editorRecipe } from '../utils/neverEdited';
 import { expressPastedSettings } from '../utils/pastedVersions';
@@ -35,7 +35,7 @@ import { collectPresetAdjustments } from './usePresets';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 vi.mock('../activity/notify', () => ({
-  notify: { error: vi.fn(), info: vi.fn(), warning: vi.fn(), isActive: vi.fn(), update: vi.fn() }
+  notify: { error: vi.fn(), dismiss: vi.fn(), info: vi.fn(), warning: vi.fn(), isActive: vi.fn(), update: vi.fn() }
 }));
 
 const source = '/source.dng';
@@ -298,19 +298,15 @@ for (const { name, group, patch, responses } of cases) {
           }
         }
 
-        if (way !== 'Edit All') {
-          expect(useCatalogUndoStore.getState().past).toHaveLength(1);
-          await act(() => undo());
-          for (const path of targets) expect(stored.get(path)).toStrictEqual(before);
-        }
+        expect(useCatalogUndoStore.getState().past).toHaveLength(1);
+        await act(() => undo());
+        for (const path of targets) expect(stored.get(path)).toStrictEqual(before);
       }
     });
   }
 }
 
-// Known failure: Edit All undo uses the primary's old values on every
-// target. It is one edit history, with no snapshot of each target.
-it('known failure: Edit All undo copies the primary’s exposure instead of restoring each target', async () => {
+it('Edit All restores each exposure and absent recipe, then redoes the same selection', async () => {
   stored.set(source, edited);
   const before = { ...edited, exposure: -0.4 };
   stored.set(targets[0], before);
@@ -329,13 +325,13 @@ it('known failure: Edit All undo copies the primary’s exposure instead of rest
     expect(await flushRecipeSaves()).toEqual([]);
   });
   expect(useEditorStore.getState().adjustments.exposure).toBe(edited.exposure);
-  for (const path of targets) expect(stored.get(path)).toMatchObject({ exposure: edited.exposure });
-  expect(vi.mocked(invoke)).not.toHaveBeenCalledWith(Invokes.ReplaceRecipes, expect.anything());
+  expect(stored.get(targets[0])).toStrictEqual(before);
+  expect(stored.get(targets[1])).toBeNull();
+  await act(() => redo());
+  for (const path of selection) expect(stored.get(path)).toMatchObject({ exposure: 0.8 });
 });
 
-// Known failure: the open participant contributes its editor history
-// entry, so the batch restores a materialized recipe in place of null.
-it('known failures: the first open paste loses camera versions and undo writes a recipe', async () => {
+async function firstPaste() {
   const { result } = renderHook(useEditorActions);
   stored.set(source, edited);
   stored.set(targets[0], null);
@@ -349,25 +345,121 @@ it('known failures: the first open paste loses camera versions and undo writes a
     result.current.handlePasteAdjustments();
     await saveOpen(targets[0]);
   });
-  const openPaste = stored.get(targets[0])!;
-  const closedPaste = stored.get(targets[1])!;
-  expect(openPaste).toMatchObject({ exposure: edited.exposure });
-  // Known failure: the open paste omits both camera lens version keys
-  // that the direct edit and native batch first-edit initialization write.
-  expect(openPaste).not.toHaveProperty('cameraCaVersion');
-  expect(openPaste).not.toHaveProperty('cameraGeometryVersion');
-  compare(
-    {
-      ...openPaste,
-      cameraCaVersion: defaults.cameraCaVersion,
-      cameraGeometryVersion: defaults.cameraGeometryVersion
-    },
-    closedPaste
-  );
+}
 
+it('the first open paste keeps the same camera versions as a closed paste', async () => {
+  await firstPaste();
+  compare(stored.get(targets[0])!, stored.get(targets[1])!);
+});
+
+it('undo of the first paste restores no recipe after switching photos', async () => {
+  await firstPaste();
   // Switch away before Undo, so it restores both recipes from the batch.
   act(() => open(source, edited, [source]));
   await act(() => undo());
   expect(stored.get(targets[1])).toBeNull();
-  expect(stored.get(targets[0])).toMatchObject({ exposure: defaults.exposure, renderVersion: defaults.renderVersion });
+  expect(stored.get(targets[0])).toBeNull();
+});
+
+it('travels two Edit All steps with masks after changing the selection and opening a target', async () => {
+  const before = { ...edited, masks: [mask] };
+  stored.set(source, null);
+  stored.set(targets[0], before);
+  stored.set(targets[1], null);
+  act(() => open(source, null, selection));
+  const hook = renderHook((paths) => useEditAllSelected(true, paths), { initialProps: selection });
+  await act(async () => {
+    updateAdjustments({ masks: [{ ...mask, id: 'replacement' }] });
+    debouncedSetHistory.flush();
+    await saveOpen(source);
+  });
+  const first = new Map(stored);
+  expect(first.get(targets[0])?.masks).toHaveLength(1);
+  expect(first.get(targets[0])?.masks).not.toEqual(before.masks);
+  await act(async () => {
+    updateAdjustments({ exposure: 0.7 });
+    await saveOpen(source);
+  });
+  const second = new Map(stored);
+  hook.rerender([targets[0], '/other.dng']);
+  act(() => open(targets[0], stored.get(targets[0])!, [targets[0], '/other.dng']));
+  await act(() => undo());
+  expect(stored).toEqual(first);
+  await act(() => undo());
+  expect(stored.get(source)).toBeNull();
+  expect(stored.get(targets[0])).toStrictEqual(before);
+  expect(stored.get(targets[1])).toBeNull();
+  await act(() => redo());
+  await act(() => redo());
+  await act(async () => {
+    expect(await flushRecipeSaves()).toEqual([]);
+  });
+  expect(stored).toEqual(second);
+});
+
+it('waits for a pending Edit All write and undoes only the targets it wrote', async () => {
+  for (const path of selection) stored.set(path, null);
+  act(() => open(source, null, selection));
+  renderHook(() => useEditAllSelected(true, selection));
+  const original = vi.mocked(invoke).getMockImplementation()!;
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command !== Invokes.ApplyAdjustmentsToPaths) return original(command, args);
+    await pending;
+    return { changes: [write(targets[0], { exposure: 0.8 })], failure: { message: 'offline', failed: [targets[1]] } };
+  });
+  await act(async () => {
+    updateAdjustments({ exposure: 0.8 });
+    const travelling = undo();
+    expect(useCatalogUndoStore.getState().busy).toBe(true);
+    release();
+    await travelling;
+    expect(await flushRecipeSaves()).toEqual([]);
+  });
+  const restores = vi.mocked(invoke).mock.calls.filter(([command]) => command === Invokes.ReplaceRecipes);
+  expect(restores).toHaveLength(1);
+  expect((restores[0][1] as Request).changes.map(({ path }) => path).sort()).toEqual([targets[0], source]);
+  for (const path of selection) expect(stored.get(path)).toBeNull();
+});
+
+it('keeps a paste over Edit All as its own step while Edit All stays on', async () => {
+  for (const path of selection) stored.set(path, null);
+  act(() => open(source, null, selection));
+  renderHook(() => useEditAllSelected(true, selection));
+  const { result } = renderHook(useEditorActions);
+  await act(async () => {
+    updateAdjustments({ exposure: 0.8 });
+    await saveOpen(source);
+    await result.current.applyAdjustmentsToPaths({ exposure: 0.1 }, selection, { pasteFrom: '/clipboard.dng' });
+    await saveOpen(source);
+  });
+  expect(useCatalogUndoStore.getState().past).toHaveLength(2);
+  await act(() => undo());
+  for (const path of selection) expect(stored.get(path)?.exposure).toBe(0.8);
+  await act(() => undo());
+  for (const path of selection) expect(stored.get(path)).toBeNull();
+});
+
+it('writes one batch for a drag even if it pauses while held', async () => {
+  for (const path of selection) stored.set(path, null);
+  act(() => open(source, null, selection));
+  renderHook(() => useEditAllSelected(true, selection));
+  await act(async () => {
+    useEditorStore.setState({ isSliderDragging: true });
+    updateAdjustments({ exposure: 0.4 });
+    await vi.advanceTimersByTimeAsync(900);
+    updateAdjustments({ exposure: 0.7 });
+    useEditorStore.setState({ isSliderDragging: false });
+    await vi.advanceTimersByTimeAsync(600);
+    expect(await flushRecipeSaves()).toEqual([]);
+  });
+  expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === Invokes.ApplyAdjustmentsToPaths)).toHaveLength(
+    1
+  );
+  expect(useCatalogUndoStore.getState().past).toHaveLength(1);
+  await act(() => undo());
+  for (const path of selection) expect(stored.get(path)).toBeNull();
 });
