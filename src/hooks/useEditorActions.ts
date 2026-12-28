@@ -2094,7 +2094,11 @@ export function useEditorActions() {
       const openChange =
         editAll?.primary ??
         (open && openOrder !== undefined && pastedOntoOpen && !unreadableEdits(open.path)
-          ? { path: open.path, before: openBefore, after: useEditorStore.getState().adjustments }
+          ? {
+              path: open.path,
+              before: beforeBatch(open.path, openBefore),
+              after: withFrameSize(useEditorStore.getState().adjustments, open.width, open.height)
+            }
           : undefined);
       // A photograph opened meanwhile reads its recipe after this write.
       const writeBatch = (step?: number) =>

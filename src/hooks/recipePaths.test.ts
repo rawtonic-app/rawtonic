@@ -331,9 +331,7 @@ it('Edit All restores each exposure and absent recipe, then redoes the same sele
   for (const path of selection) expect(stored.get(path)).toMatchObject({ exposure: 0.8 });
 });
 
-// Known failure: the open participant contributes its editor history
-// entry, so the batch restores a materialized recipe in place of null.
-it('known failures: the first open paste loses camera versions and undo writes a recipe', async () => {
+async function firstPaste() {
   const { result } = renderHook(useEditorActions);
   stored.set(source, edited);
   stored.set(targets[0], null);
@@ -347,6 +345,10 @@ it('known failures: the first open paste loses camera versions and undo writes a
     result.current.handlePasteAdjustments();
     await saveOpen(targets[0]);
   });
+}
+
+it('known failure: the first open paste loses camera versions', async () => {
+  await firstPaste();
   const openPaste = stored.get(targets[0])!;
   const closedPaste = stored.get(targets[1])!;
   expect(openPaste).toMatchObject({ exposure: edited.exposure });
@@ -362,12 +364,15 @@ it('known failures: the first open paste loses camera versions and undo writes a
     },
     closedPaste
   );
+});
 
+it('undo of the first paste restores no recipe after switching photos', async () => {
+  await firstPaste();
   // Switch away before Undo, so it restores both recipes from the batch.
   act(() => open(source, edited, [source]));
   await act(() => undo());
   expect(stored.get(targets[1])).toBeNull();
-  expect(stored.get(targets[0])).toMatchObject({ exposure: defaults.exposure, renderVersion: defaults.renderVersion });
+  expect(stored.get(targets[0])).toBeNull();
 });
 
 it('travels two Edit All steps with masks after changing the selection and opening a target', async () => {
