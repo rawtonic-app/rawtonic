@@ -28,6 +28,33 @@ pub const CRS: &str = "http://ns.adobe.com/camera-raw-settings/1.0/";
 /// renders SDR only; the sidecar writer writes them back as `crs:` attributes.
 pub const LIGHTROOM_HDR_KEY: &str = "lightroomHdr";
 
+/// The ISO above 65,535 a file's EXIF states. PhotographicSensitivity has 16
+/// bits (65,535 meaning "or more"), so such a value is in ISOSpeed or
+/// RecommendedExposureIndex, whichever `sensitivity_type` names first. `None`
+/// when PhotographicSensitivity says a lower value or no field says more.
+pub fn iso_above_65535(
+    sensitivity: Option<u32>,
+    sensitivity_type: Option<u32>,
+    recommended_exposure_index: Option<u32>,
+    iso_speed: Option<u32>,
+) -> Option<u32> {
+    const LIMIT: u32 = 65_535;
+    if sensitivity.is_some_and(|v| v > 0 && v < LIMIT) {
+        return None;
+    }
+    // Type 2: PhotographicSensitivity records the recommended exposure index.
+    let longer = if sensitivity_type == Some(2) {
+        [recommended_exposure_index, iso_speed]
+    } else {
+        [iso_speed, recommended_exposure_index]
+    };
+    longer
+        .into_iter()
+        .chain([sensitivity])
+        .flatten()
+        .find(|&v| v > LIMIT)
+}
+
 /// Whether a `crs:` setting belongs to Lightroom's HDR edit (HDR mode, its
 /// headroom and the SDR rendition's sliders).
 pub fn is_lightroom_hdr_name(name: &str) -> bool {
