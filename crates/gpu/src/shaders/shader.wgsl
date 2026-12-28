@@ -8516,6 +8516,139 @@ const SHARPEN_EDGE_SPREAD: f32 = 0.03;
 const SHARPEN_EDGE_DAMP: f32 = 1.0;
 const SHARPEN_EDGE_AMOUNT: f32 = 2.0;
 
+// The fine kernel (Radius <= 1), its Detail tilt, and the independently
+// limited band from Radius 1 to the requested radius share one neighbourhood.
+// The spread is accumulated about zero for older responses, about the centre
+// sample for the noise gate (8 and 9). Near the noise floor subtracting
+// two large moments lost enough precision to change output codes (SH8C).
+struct SharpenSamples {
+    blur_sum: f32,
+    blur_w: f32,
+    blur_w2: f32,
+    dev_sum: f32,
+    dev_sq: f32,
+    wide_sum: f32,
+    wide_w: f32,
+    brightest: f32,
+    m_sum: f32,
+    m_sq: f32,
+    m_w: f32,
+    band: f32,
+}
+
+fn sharpen_samples(
+    coords: vec2<i32>, is_raw: u32, centre: f32, detail_scale: f32,
+    reach: i32, sigma: f32, wide_den: f32, narrow_fir: vec4<f32>, wide_fir: vec4<f32>,
+    tilt_active: bool, mask_sigma: f32,
+) -> SharpenSamples {
+    let dims = vec2<i32>(input_dims()) - vec2<i32>(1);
+    let offset = adjustments.global.sharpen_radius_offset;
+    var s: SharpenSamples;
+    s.brightest = centre;
+    // Keep the order of operations for existing renders at Radius 1 or below.
+    if (offset <= 0.0) {
+        for (var sy = -reach; sy <= reach; sy++) {
+            for (var sx = -reach; sx <= reach; sx++) {
+                let w = select(
+                    sharpen_weight(narrow_fir, exp(-f32(sx * sx + sy * sy) / (2.0 * sigma * sigma)), sx, sy),
+                    exp(-f32(sx * sx + sy * sy) / (2.0 * sigma * sigma)),
+                    LEGACY_DETAIL_SCALE,
+                );
+                let c = clamp(coords + vec2<i32>(sx, sy), vec2<i32>(0), dims);
+                let p = sharpen_perc(load_input(c).rgb, is_raw);
+                s.blur_sum += p * w;
+                s.dev_sum += (p - centre) * w;
+                s.dev_sq += (p - centre) * (p - centre) * w;
+                s.blur_w += w;
+                s.blur_w2 += w * w;
+                s.brightest = max(s.brightest, p);
+                if (tilt_active) {
+                    let w2 = select(
+                        sharpen_weight(wide_fir, exp(-f32(sx * sx + sy * sy) / wide_den), sx, sy),
+                        exp(-f32(sx * sx + sy * sy) / (8.0 * sigma * sigma)),
+                        LEGACY_DETAIL_SCALE,
+                    );
+                    s.wide_sum += p * w2;
+                    s.wide_w += w2;
+                }
+                if (mask_sigma > 0.0) {
+                    let wm = exp(-f32(sx * sx + sy * sy) / (2.0 * mask_sigma * mask_sigma));
+                    s.m_sum += (p - centre) * wm;
+                    s.m_sq += (p - centre) * (p - centre) * wm;
+                    s.m_w += wm;
+                }
+            }
+        }
+        return s;
+    }
+
+    // Only the extra blur follows Radius above 1. Use the same scale and
+    // reduced-view taps as the fine kernel. Only the extra blur sees the
+    // outer samples, never the spread, mask, highlights or Detail tilt.
+    let radius = 1.0 + offset;
+    let full_sigma = SHARPEN_RADIUS * radius;
+    let full_reach = sharpen_reach(radius, false, full_sigma);
+    let outer_sigma = select(sharpen_sigma(full_sigma, detail_scale, full_reach),
+        max(full_sigma * detail_scale, 0.25), LEGACY_DETAIL_SCALE);
+    let fir = sharpen_fir(full_sigma, full_reach, detail_scale);
+    let outer_reach = max(sharpen_reach(radius, false, outer_sigma),
+        select(0, 3, !LEGACY_DETAIL_SCALE && fir.x > 0.5));
+    let extent = max(reach, outer_reach);
+    var outer_sum = 0.0;
+    var outer_w = 0.0;
+    // Horizontal mirror pairs share all three weights. Count x = 0 once.
+    for (var y = -extent; y <= extent; y++) {
+        for (var x = 0; x <= extent; x++) {
+            let p = sharpen_perc(load_input(clamp(coords + vec2<i32>(x, y), vec2<i32>(0), dims)).rgb, is_raw);
+            let q = sharpen_perc(load_input(clamp(coords + vec2<i32>(-x, y), vec2<i32>(0), dims)).rgb, is_raw);
+            let n = select(2.0, 1.0, x == 0);
+            let both = select(p + q, p, x == 0);
+            let distance = max(x, abs(y));
+            let d2 = f32(x * x + y * y);
+            if (distance <= outer_reach) {
+                let gauss = exp(-d2 / (2.0 * outer_sigma * outer_sigma));
+                let wo = select(sharpen_weight(fir, gauss, x, y), gauss, LEGACY_DETAIL_SCALE);
+                outer_sum += both * wo;
+                outer_w += n * wo;
+            }
+            if (distance > reach) { continue; }
+            let gauss = exp(-d2 / (2.0 * sigma * sigma));
+            let w = select(sharpen_weight(narrow_fir, gauss, x, y), gauss, LEGACY_DETAIL_SCALE);
+            let dev = (p - centre) + select(q - centre, 0.0, x == 0);
+            let sq = (p - centre) * (p - centre) + select((q - centre) * (q - centre), 0.0, x == 0);
+            s.blur_sum += both * w;
+            s.blur_w += n * w;
+            s.blur_w2 += n * w * w;
+            s.dev_sum += dev * w;
+            s.dev_sq += sq * w;
+            s.brightest = max(s.brightest, max(p, q));
+            if (tilt_active) {
+                let w2 = select(sharpen_weight(wide_fir, exp(-d2 / wide_den), x, y),
+                    exp(-d2 / (8.0 * sigma * sigma)), LEGACY_DETAIL_SCALE);
+                s.wide_sum += both * w2;
+                s.wide_w += n * w2;
+            }
+            if (mask_sigma > 0.0) {
+                let wm = exp(-d2 / (2.0 * mask_sigma * mask_sigma));
+                s.m_sum += dev * wm;
+                s.m_sq += sq * wm;
+                s.m_w += n * wm;
+            }
+        }
+    }
+    s.band = (s.blur_sum / s.blur_w - outer_sum / outer_w)
+        * select(1.0, nr_fine_keep * (1.0 - nr_speck_sharpen), nr_active);
+    return s;
+}
+
+// A separate soft ceiling on the wider band keeps it from using up the
+// fine detail's allowance. The band rises with Detail to compensate for
+// stronger edge damping. Amount 150 maps to 3.75 times Amount 40.
+fn sharpen_radius_band(band: f32, amount_ratio: f32, detail_up: f32) -> f32 {
+    let strength = amount_ratio / 3.75 * (1.0 + 4.0 * detail_up) / 5.0;
+    return strength * 0.7 * band / (1.0 + abs(band) * 0.7 / 0.03);
+}
+
 fn apply_sharpen(
     color: vec3<f32>,
     b1_in: vec3<f32>,
@@ -8653,7 +8786,7 @@ fn apply_sharpen_extended(
     // Lightroom's Radius (0.5-3), Detail (0-100) and Masking (0-100), kept
     // as offsets from its defaults 1.0 / 25 / 0 (fitted to Camera Raw,
     // notes: reference/detail.md).
-    let radius = 1.0 + adjustments.global.sharpen_radius_offset;
+    let radius = 1.0 + min(adjustments.global.sharpen_radius_offset, 0.0);
     let detail = (adjustments.global.sharpen_detail_offset) / 25.0;
     let masking = adjustments.global.sharpen_masking;
     let detail_scale = select(1.0, adjustments.global.detail_scale, adjustments.global.detail_scale > 0.0);
@@ -8683,41 +8816,13 @@ fn apply_sharpen_extended(
         radius > 1.0,
     );
     let reach = select(max(scaled_reach, select(0, 3, narrow_fir.x > 0.5 || wide_fir.x > 0.5)), scaled_reach, LEGACY_DETAIL_SCALE);
-    var wide_sum = 0.0;
-    var wide_w = 0.0;
-
-    let dims_s = vec2<i32>(input_dims()) - vec2<i32>(1);
-    var blur_sum = 0.0;
-    var blur_sq = 0.0;
-    var blur_w = 0.0;
-    for (var sy = -reach; sy <= reach; sy = sy + 1) {
-        for (var sx = -reach; sx <= reach; sx = sx + 1) {
-            let w = select(
-                sharpen_weight(narrow_fir, exp(-f32(sx * sx + sy * sy) / (2.0 * sigma * sigma)), sx, sy),
-                exp(-f32(sx * sx + sy * sy) / (2.0 * sigma * sigma)),
-                LEGACY_DETAIL_SCALE,
-            );
-            let c = clamp(coords_i + vec2<i32>(sx, sy), vec2<i32>(0), dims_s);
-            let p = sharpen_perc(load_input(c).rgb, is_raw);
-            blur_sum += p * w;
-            blur_sq += p * p * w;
-            blur_w += w;
-            if (tilt != 0.0) {
-                let w2 = select(
-                    sharpen_weight(wide_fir, exp(-f32(sx * sx + sy * sy) / wide_den), sx, sy),
-                    exp(-f32(sx * sx + sy * sy) / (8.0 * sigma * sigma)),
-                    LEGACY_DETAIL_SCALE,
-                );
-                wide_sum += p * w2;
-                wide_w += w2;
-            }
-        }
-    }
-    var d = sharpen_detail(l, blur_sum / blur_w, is_raw);
+    let samples = sharpen_samples(coords_i, is_raw, 0.0, detail_scale, reach, sigma, wide_den,
+        narrow_fir, wide_fir, tilt != 0.0, 0.0);
+    var d = sharpen_detail(l, samples.blur_sum / samples.blur_w, is_raw);
     if (tilt != 0.0) {
         // The band of the input around the pixel, kept where noise
         // reduction kept the detail.
-        let band = (blur_sum / blur_w - wide_sum / wide_w) * select(1.0, nr_fine_keep, nr_active);
+        let band = (samples.blur_sum / samples.blur_w - samples.wide_sum / samples.wide_w) * select(1.0, nr_fine_keep, nr_active);
         d -= tilt * band;
     }
     let t_gate = max(threshold * SHARPEN_THRESHOLD_SCALE, 1e-4);
@@ -8725,8 +8830,8 @@ fn apply_sharpen_extended(
     // Masking: sharpen only where the neighbourhood varies more than a
     // threshold that rises with the slider (edges, not flat areas or noise).
     if (masking > 0.0) {
-        let mean = blur_sum / blur_w;
-        let spread = sqrt(max(blur_sq / blur_w - mean * mean, 0.0));
+        let mean = samples.blur_sum / samples.blur_w;
+        let spread = sqrt(max(samples.dev_sq / samples.blur_w - mean * mean, 0.0));
         let t_mask = masking * sqrt(masking / 50.0) * SHARPEN_MASK_SCALE;
         gate *= smoothstep(0.5 * t_mask, 1.5 * t_mask, spread);
         if (SHARPEN_VIEW && adjustments.global.show_clipping == SHARPEN_VIEW_MASK) {
@@ -8734,8 +8839,8 @@ fn apply_sharpen_extended(
         }
     }
     if (detail > 0.0) {
-        let mean_e = blur_sum / blur_w;
-        let spread_e = sqrt(max(blur_sq / blur_w - mean_e * mean_e, 0.0));
+        let mean_e = samples.blur_sum / samples.blur_w;
+        let spread_e = sqrt(max(samples.dev_sq / samples.blur_w - mean_e * mean_e, 0.0));
         let excess = max(spread_e / SHARPEN_EDGE_SPREAD - 1.0, 0.0);
         gate /= 1.0 + SHARPEN_EDGE_DAMP * detail / 3.0 * pow(amount / 0.8, SHARPEN_EDGE_AMOUNT) * excess;
     }
@@ -8752,7 +8857,11 @@ fn apply_sharpen_extended(
     let detail_gain = select(exp2(SHARPEN_DETAIL_GAIN_LOW * detail), pow(1.0 + detail, SHARPEN_DETAIL_GAIN_HIGH), detail > 0.0);
     let strength = amount * (1.0 + SHARPEN_PROGRESSION * amount) * SHARPEN_GAIN
         * detail_gain * radius_gain * pow(1.0 + max(detail, 0.0), SHARPEN_DETAIL_FINE);
-    let l_sharp = max(l + limited * gate * strength, l * 0.4);
+    var weighted = limited * gate * strength;
+    if (adjustments.global.sharpen_radius_offset > 0.0) {
+        weighted += gate * sharpen_radius_band(samples.band, amount / 0.8, clamp(detail / 3.0, 0.0, 1.0));
+    }
+    let l_sharp = max(l + weighted, l * 0.4);
     let shadow_floor_lr = select(0.03, 0.10, is_raw == 1u);
     let protect = smoothstep(0.0, shadow_floor_lr, l) * (1.0 - smoothstep(0.92, 1.0, l));
     let l_out = max(mix(l, l_sharp, protect), 0.0);
@@ -8812,6 +8921,21 @@ const SHARPEN_V3_HIGHLIGHT_LO: f32 = 0.4;
 const SHARPEN_V3_HIGHLIGHT_HI: f32 = 0.65;
 const SHARPEN_V3_HIGHLIGHT_LIFT: f32 = 1.0;
 
+
+// Finish the fine response before adding the coarse one. Combining the
+// deltas first lets relaxed math regroup the tone weighting on Metal and
+// changes even Radius 1 exports.
+fn sharpen_weighted(delta: f32, gate: f32, l: f32, band: f32, r: f32, detail_up: f32) -> f32 {
+    let tone = select(1.0, smoothstep(SHARPEN_V3_SHADOW_LO, SHARPEN_V3_SHADOW_HI, l)
+        * (1.0 + SHARPEN_V3_HIGHLIGHT_LIFT * smoothstep(SHARPEN_V3_HIGHLIGHT_LO, SHARPEN_V3_HIGHLIGHT_HI, l)),
+        adjustments.global.sharpen_falloff.w >= 3.0);
+    var weighted = delta * gate * tone;
+    if (adjustments.global.sharpen_radius_offset > 0.0) {
+        weighted += tone * gate * sharpen_radius_band(band, r, detail_up);
+    }
+    return weighted;
+}
+
 fn apply_sharpen_v2(
     color: vec3<f32>,
     coords_i: vec2<i32>,
@@ -8825,7 +8949,7 @@ fn apply_sharpen_v2(
     }
     let l = select(get_luma(color_enc), sqrt(max(get_luma(color), 0.0)), is_raw == 1u);
 
-    let radius = 1.0 + adjustments.global.sharpen_radius_offset;
+    let radius = 1.0 + min(adjustments.global.sharpen_radius_offset, 0.0);
     let detail = adjustments.global.sharpen_detail_offset / 25.0;
     let masking = adjustments.global.sharpen_masking;
     let detail_scale = select(1.0, adjustments.global.detail_scale, adjustments.global.detail_scale > 0.0);
@@ -8857,44 +8981,17 @@ fn apply_sharpen_v2(
     let scaled_reach = sharpen_reach(radius, tilt_active, sigma);
     let reach = select(max(scaled_reach, select(0, 3, narrow_fir.x > 0.5 || wide_fir.x > 0.5)), scaled_reach, LEGACY_DETAIL_SCALE);
 
-    let dims_s = vec2<i32>(input_dims()) - vec2<i32>(1);
-    var blur_sum = 0.0;
-    var blur_sq = 0.0;
-    var blur_w = 0.0;
-    var wide_sum = 0.0;
-    var wide_w = 0.0;
-    for (var sy = -reach; sy <= reach; sy = sy + 1) {
-        for (var sx = -reach; sx <= reach; sx = sx + 1) {
-            let w = select(
-                sharpen_weight(narrow_fir, exp(-f32(sx * sx + sy * sy) / (2.0 * sigma * sigma)), sx, sy),
-                exp(-f32(sx * sx + sy * sy) / (2.0 * sigma * sigma)),
-                LEGACY_DETAIL_SCALE,
-            );
-            let c = clamp(coords_i + vec2<i32>(sx, sy), vec2<i32>(0), dims_s);
-            let p = sharpen_perc(load_input(c).rgb, is_raw);
-            blur_sum += p * w;
-            blur_sq += p * p * w;
-            blur_w += w;
-            if (tilt_active) {
-                let w2 = select(
-                    sharpen_weight(wide_fir, exp(-f32(sx * sx + sy * sy) / wide_den), sx, sy),
-                    exp(-f32(sx * sx + sy * sy) / (8.0 * sigma * sigma)),
-                    LEGACY_DETAIL_SCALE,
-                );
-                wide_sum += p * w2;
-                wide_w += w2;
-            }
-        }
-    }
-    let mean = blur_sum / blur_w;
+    let samples = sharpen_samples(coords_i, is_raw, 0.0, detail_scale, reach, sigma, wide_den,
+        narrow_fir, wide_fir, tilt_active, 0.0);
+    let mean = samples.blur_sum / samples.blur_w;
     var d = sharpen_detail(l, mean, is_raw);
     if (tilt_active) {
-        let band = (mean - wide_sum / wide_w) * select(1.0, nr_fine_keep, nr_active);
+        let band = (mean - samples.wide_sum / samples.wide_w) * select(1.0, nr_fine_keep, nr_active);
         d -= tilt * band;
     }
     let t_gate = max(threshold * SHARPEN_THRESHOLD_SCALE, 1e-4);
     var gate = smoothstep(t_gate * 0.2, t_gate, abs(d));
-    let spread = sqrt(max(blur_sq / blur_w - mean * mean, 0.0));
+    let spread = sqrt(max(samples.dev_sq / samples.blur_w - mean * mean, 0.0));
     if (masking > 0.0) {
         let t_mask = masking * sqrt(masking / 50.0) * SHARPEN_MASK_SCALE;
         gate *= smoothstep(0.5 * t_mask, 1.5 * t_mask, spread);
@@ -8925,11 +9022,7 @@ fn apply_sharpen_v2(
     let knee = 1.0 + (SHARPEN_DETAIL_KNEE - 1.0) * detail_up;
     let x = gain * d;
     let delta = x / pow(1.0 + pow(abs(x) / ceiling, knee), 1.0 / knee);
-    var weighted = delta * gate;
-    if (adjustments.global.sharpen_falloff.w >= 3.0) {
-        weighted *= smoothstep(SHARPEN_V3_SHADOW_LO, SHARPEN_V3_SHADOW_HI, l)
-            * (1.0 + SHARPEN_V3_HIGHLIGHT_LIFT * smoothstep(SHARPEN_V3_HIGHLIGHT_LO, SHARPEN_V3_HIGHLIGHT_HI, l));
-    }
+    let weighted = sharpen_weighted(delta, gate, l, samples.band, r, detail_up);
     let l_sharp = max(l + weighted, l * 0.4);
     let shadow_floor_lr = select(0.03, 0.10, is_raw == 1u);
     let protect = smoothstep(0.0, shadow_floor_lr, l) * (1.0 - smoothstep(0.92, 1.0, l));
@@ -8975,7 +9068,7 @@ fn apply_sharpen_v4(
     }
     let l = select(get_luma(color_enc), sqrt(max(get_luma(color), 0.0)), is_raw == 1u);
 
-    let radius = 1.0 + adjustments.global.sharpen_radius_offset;
+    let radius = 1.0 + min(adjustments.global.sharpen_radius_offset, 0.0);
     let detail = adjustments.global.sharpen_detail_offset / 25.0;
     let masking = adjustments.global.sharpen_masking;
     let detail_scale = select(1.0, adjustments.global.detail_scale, adjustments.global.detail_scale > 0.0);
@@ -9008,50 +9101,16 @@ fn apply_sharpen_v4(
     let reach = select(max(scaled_reach, select(0, 3, narrow_fir.x > 0.5 || wide_fir.x > 0.5)), scaled_reach, LEGACY_DETAIL_SCALE);
 
     let dims_s = vec2<i32>(input_dims()) - vec2<i32>(1);
-    var blur_sum = 0.0;
-    var blur_sq = 0.0;
-    var blur_w = 0.0;
-    var wide_sum = 0.0;
-    var wide_w = 0.0;
-    // Masking's neighbourhood: every pixel of the loop below, and beyond
-    // it a sparse grid (see the masking step).
     let mask_sigma = max(SHARPEN_V4_MASK_SIGMA * detail_scale, 0.5);
-    var m_sum = 0.0;
-    var m_sq = 0.0;
-    var m_w = 0.0;
-    for (var sy = -reach; sy <= reach; sy = sy + 1) {
-        for (var sx = -reach; sx <= reach; sx = sx + 1) {
-            let w = select(
-                sharpen_weight(narrow_fir, exp(-f32(sx * sx + sy * sy) / (2.0 * sigma * sigma)), sx, sy),
-                exp(-f32(sx * sx + sy * sy) / (2.0 * sigma * sigma)),
-                LEGACY_DETAIL_SCALE,
-            );
-            let c = clamp(coords_i + vec2<i32>(sx, sy), vec2<i32>(0), dims_s);
-            let p = sharpen_perc(load_input(c).rgb, is_raw);
-            blur_sum += p * w;
-            blur_sq += p * p * w;
-            blur_w += w;
-            if (tilt_active) {
-                let w2 = select(
-                    sharpen_weight(wide_fir, exp(-f32(sx * sx + sy * sy) / wide_den), sx, sy),
-                    exp(-f32(sx * sx + sy * sy) / (8.0 * sigma * sigma)),
-                    LEGACY_DETAIL_SCALE,
-                );
-                wide_sum += p * w2;
-                wide_w += w2;
-            }
-            if (masking > 0.0) {
-                let wm = exp(-f32(sx * sx + sy * sy) / (2.0 * mask_sigma * mask_sigma));
-                m_sum += p * wm;
-                m_sq += p * p * wm;
-                m_w += wm;
-            }
-        }
-    }
-    let mean = blur_sum / blur_w;
+    let samples = sharpen_samples(coords_i, is_raw, 0.0, detail_scale, reach, sigma, wide_den,
+        narrow_fir, wide_fir, tilt_active, select(0.0, mask_sigma, masking > 0.0));
+    var m_sum = samples.m_sum;
+    var m_sq = samples.m_sq;
+    var m_w = samples.m_w;
+    let mean = samples.blur_sum / samples.blur_w;
     var d = sharpen_detail(l, mean, is_raw);
     if (tilt_active) {
-        let band = (mean - wide_sum / wide_w) * select(1.0, nr_fine_keep, nr_active);
+        let band = (mean - samples.wide_sum / samples.wide_w) * select(1.0, nr_fine_keep, nr_active);
         d -= tilt * band;
     }
     // Response 4: Radius 1's kernel high-pass share over this one's (1 at
@@ -9069,11 +9128,11 @@ fn apply_sharpen_v4(
         if (!LEGACY_DETAIL_SCALE && fir_1.x > 0.5) {
             w_1 = sharpen_fir_sum(fir_1);
         }
-        kernel_ratio = max((1.0 - 1.0 / w_1) / max(1.0 - 1.0 / blur_w, 1e-3), 1.0);
+        kernel_ratio = max((1.0 - 1.0 / w_1) / max(1.0 - 1.0 / samples.blur_w, 1e-3), 1.0);
     }
     let t_gate = max(threshold * SHARPEN_THRESHOLD_SCALE, 1e-4) / kernel_ratio;
     var gate = smoothstep(t_gate * 0.2, t_gate, abs(d));
-    let spread = sqrt(max(blur_sq / blur_w - mean * mean, 0.0));
+    let spread = sqrt(max(samples.dev_sq / samples.blur_w - mean * mean, 0.0));
     if (masking > 0.0) {
         // Outside the dense core, from σ 2 px on: every other point of the
         // even grid (alternating by row), each weighted for the 8 pixels it
@@ -9129,9 +9188,7 @@ fn apply_sharpen_v4(
     let knee = 1.0 + (SHARPEN_DETAIL_KNEE - 1.0) * detail_up;
     let x = gain * d;
     let delta = x / pow(1.0 + pow(abs(x) / ceiling, knee), 1.0 / knee);
-    var weighted = delta * gate;
-    weighted *= smoothstep(SHARPEN_V3_SHADOW_LO, SHARPEN_V3_SHADOW_HI, l)
-        * (1.0 + SHARPEN_V3_HIGHLIGHT_LIFT * smoothstep(SHARPEN_V3_HIGHLIGHT_LO, SHARPEN_V3_HIGHLIGHT_HI, l));
+    let weighted = sharpen_weighted(delta, gate, l, samples.band, r, detail_up);
     let l_sharp = max(l + weighted, l * 0.4);
     let shadow_floor_lr = select(0.03, 0.10, is_raw == 1u);
     let protect = smoothstep(0.0, shadow_floor_lr, l) * (1.0 - smoothstep(0.92, 1.0, l));
@@ -9166,7 +9223,7 @@ fn apply_sharpen_v5(
     }
     let l = select(get_luma(color_enc), sqrt(max(get_luma(color), 0.0)), is_raw == 1u);
 
-    let radius = 1.0 + adjustments.global.sharpen_radius_offset;
+    let radius = 1.0 + min(adjustments.global.sharpen_radius_offset, 0.0);
     let detail = adjustments.global.sharpen_detail_offset / 25.0;
     let masking = adjustments.global.sharpen_masking;
     let detail_scale = select(1.0, adjustments.global.detail_scale, adjustments.global.detail_scale > 0.0);
@@ -9199,50 +9256,16 @@ fn apply_sharpen_v5(
     let reach = select(max(scaled_reach, select(0, 3, narrow_fir.x > 0.5 || wide_fir.x > 0.5)), scaled_reach, LEGACY_DETAIL_SCALE);
 
     let dims_s = vec2<i32>(input_dims()) - vec2<i32>(1);
-    var blur_sum = 0.0;
-    var blur_sq = 0.0;
-    var blur_w = 0.0;
-    var wide_sum = 0.0;
-    var wide_w = 0.0;
-    // Masking's neighbourhood: every pixel of the loop below, and beyond
-    // it a sparse grid (see the masking step).
     let mask_sigma = max(SHARPEN_V4_MASK_SIGMA * detail_scale, 0.5);
-    var m_sum = 0.0;
-    var m_sq = 0.0;
-    var m_w = 0.0;
-    for (var sy = -reach; sy <= reach; sy = sy + 1) {
-        for (var sx = -reach; sx <= reach; sx = sx + 1) {
-            let w = select(
-                sharpen_weight(narrow_fir, exp(-f32(sx * sx + sy * sy) / (2.0 * sigma * sigma)), sx, sy),
-                exp(-f32(sx * sx + sy * sy) / (2.0 * sigma * sigma)),
-                LEGACY_DETAIL_SCALE,
-            );
-            let c = clamp(coords_i + vec2<i32>(sx, sy), vec2<i32>(0), dims_s);
-            let p = sharpen_perc(load_input(c).rgb, is_raw);
-            blur_sum += p * w;
-            blur_sq += p * p * w;
-            blur_w += w;
-            if (tilt_active) {
-                let w2 = select(
-                    sharpen_weight(wide_fir, exp(-f32(sx * sx + sy * sy) / wide_den), sx, sy),
-                    exp(-f32(sx * sx + sy * sy) / (8.0 * sigma * sigma)),
-                    LEGACY_DETAIL_SCALE,
-                );
-                wide_sum += p * w2;
-                wide_w += w2;
-            }
-            if (masking > 0.0) {
-                let wm = exp(-f32(sx * sx + sy * sy) / (2.0 * mask_sigma * mask_sigma));
-                m_sum += p * wm;
-                m_sq += p * p * wm;
-                m_w += wm;
-            }
-        }
-    }
-    let mean = blur_sum / blur_w;
+    let samples = sharpen_samples(coords_i, is_raw, 0.0, detail_scale, reach, sigma, wide_den,
+        narrow_fir, wide_fir, tilt_active, select(0.0, mask_sigma, masking > 0.0));
+    var m_sum = samples.m_sum;
+    var m_sq = samples.m_sq;
+    var m_w = samples.m_w;
+    let mean = samples.blur_sum / samples.blur_w;
     var d = sharpen_detail(l, mean, is_raw);
     if (tilt_active) {
-        let band = (mean - wide_sum / wide_w) * select(1.0, nr_fine_keep, nr_active);
+        let band = (mean - samples.wide_sum / samples.wide_w) * select(1.0, nr_fine_keep, nr_active);
         d -= tilt * band;
     }
     // Response 4: Radius 1's kernel high-pass share over this one's (1 at
@@ -9260,11 +9283,11 @@ fn apply_sharpen_v5(
         if (!LEGACY_DETAIL_SCALE && fir_1.x > 0.5) {
             w_1 = sharpen_fir_sum(fir_1);
         }
-        kernel_ratio = max((1.0 - 1.0 / w_1) / max(1.0 - 1.0 / blur_w, 1e-3), 1.0);
+        kernel_ratio = max((1.0 - 1.0 / w_1) / max(1.0 - 1.0 / samples.blur_w, 1e-3), 1.0);
     }
     let t_gate = max(threshold * SHARPEN_THRESHOLD_SCALE, 1e-4) / kernel_ratio;
     var gate = smoothstep(t_gate * 0.2, t_gate, abs(d));
-    let spread = sqrt(max(blur_sq / blur_w - mean * mean, 0.0));
+    let spread = sqrt(max(samples.dev_sq / samples.blur_w - mean * mean, 0.0));
     if (masking > 0.0) {
         // Outside the dense core, from σ 2 px on: every other point of the
         // even grid (alternating by row), each weighted for the 8 pixels it
@@ -9323,9 +9346,7 @@ fn apply_sharpen_v5(
     let knee = 1.0 + (SHARPEN_DETAIL_KNEE - 1.0) * detail_up;
     let x = gain * d;
     let delta = x / pow(1.0 + pow(abs(x) / ceiling, knee), 1.0 / knee);
-    var weighted = delta * gate;
-    weighted *= smoothstep(SHARPEN_V3_SHADOW_LO, SHARPEN_V3_SHADOW_HI, l)
-        * (1.0 + SHARPEN_V3_HIGHLIGHT_LIFT * smoothstep(SHARPEN_V3_HIGHLIGHT_LO, SHARPEN_V3_HIGHLIGHT_HI, l));
+    let weighted = sharpen_weighted(delta, gate, l, samples.band, r, detail_up);
     let l_sharp = max(l + weighted, l * 0.4);
     let shadow_floor_lr = select(0.03, 0.10, is_raw == 1u);
     let protect = smoothstep(0.0, shadow_floor_lr, l) * (1.0 - smoothstep(0.92, 1.0, l));
@@ -9387,7 +9408,7 @@ fn apply_sharpen_v7(
     }
     let l = select(get_luma(color_enc), sqrt(max(get_luma(color), 0.0)), is_raw == 1u);
 
-    let radius = 1.0 + adjustments.global.sharpen_radius_offset;
+    let radius = 1.0 + min(adjustments.global.sharpen_radius_offset, 0.0);
     let detail = adjustments.global.sharpen_detail_offset / 25.0;
     let masking = adjustments.global.sharpen_masking;
     let detail_scale = select(1.0, adjustments.global.detail_scale, adjustments.global.detail_scale > 0.0);
@@ -9420,50 +9441,16 @@ fn apply_sharpen_v7(
     let reach = select(max(scaled_reach, select(0, 3, narrow_fir.x > 0.5 || wide_fir.x > 0.5)), scaled_reach, LEGACY_DETAIL_SCALE);
 
     let dims_s = vec2<i32>(input_dims()) - vec2<i32>(1);
-    var blur_sum = 0.0;
-    var blur_sq = 0.0;
-    var blur_w = 0.0;
-    var wide_sum = 0.0;
-    var wide_w = 0.0;
-    // Masking's neighbourhood: every pixel of the loop below, and beyond
-    // it a sparse grid (see the masking step).
     let mask_sigma = max(SHARPEN_V4_MASK_SIGMA * detail_scale, 0.5);
-    var m_sum = 0.0;
-    var m_sq = 0.0;
-    var m_w = 0.0;
-    for (var sy = -reach; sy <= reach; sy = sy + 1) {
-        for (var sx = -reach; sx <= reach; sx = sx + 1) {
-            let w = select(
-                sharpen_weight(narrow_fir, exp(-f32(sx * sx + sy * sy) / (2.0 * sigma * sigma)), sx, sy),
-                exp(-f32(sx * sx + sy * sy) / (2.0 * sigma * sigma)),
-                LEGACY_DETAIL_SCALE,
-            );
-            let c = clamp(coords_i + vec2<i32>(sx, sy), vec2<i32>(0), dims_s);
-            let p = sharpen_perc(load_input(c).rgb, is_raw);
-            blur_sum += p * w;
-            blur_sq += p * p * w;
-            blur_w += w;
-            if (tilt_active) {
-                let w2 = select(
-                    sharpen_weight(wide_fir, exp(-f32(sx * sx + sy * sy) / wide_den), sx, sy),
-                    exp(-f32(sx * sx + sy * sy) / (8.0 * sigma * sigma)),
-                    LEGACY_DETAIL_SCALE,
-                );
-                wide_sum += p * w2;
-                wide_w += w2;
-            }
-            if (masking > 0.0) {
-                let wm = exp(-f32(sx * sx + sy * sy) / (2.0 * mask_sigma * mask_sigma));
-                m_sum += p * wm;
-                m_sq += p * p * wm;
-                m_w += wm;
-            }
-        }
-    }
-    let mean = blur_sum / blur_w;
+    let samples = sharpen_samples(coords_i, is_raw, 0.0, detail_scale, reach, sigma, wide_den,
+        narrow_fir, wide_fir, tilt_active, select(0.0, mask_sigma, masking > 0.0));
+    var m_sum = samples.m_sum;
+    var m_sq = samples.m_sq;
+    var m_w = samples.m_w;
+    let mean = samples.blur_sum / samples.blur_w;
     var d = sharpen_detail(l, mean, is_raw);
     if (tilt_active) {
-        let band = (mean - wide_sum / wide_w) * select(1.0, nr_fine_keep, nr_active);
+        let band = (mean - samples.wide_sum / samples.wide_w) * select(1.0, nr_fine_keep, nr_active);
         d -= tilt * band;
     }
     // Response 4: Radius 1's kernel high-pass share over this one's (1 at
@@ -9481,11 +9468,11 @@ fn apply_sharpen_v7(
         if (!LEGACY_DETAIL_SCALE && fir_1.x > 0.5) {
             w_1 = sharpen_fir_sum(fir_1);
         }
-        kernel_ratio = max((1.0 - 1.0 / w_1) / max(1.0 - 1.0 / blur_w, 1e-3), 1.0);
+        kernel_ratio = max((1.0 - 1.0 / w_1) / max(1.0 - 1.0 / samples.blur_w, 1e-3), 1.0);
     }
     let t_gate = max(threshold * SHARPEN_THRESHOLD_SCALE, 1e-4) / kernel_ratio;
     var gate = smoothstep(t_gate * 0.2, t_gate, abs(d));
-    let spread = sqrt(max(blur_sq / blur_w - mean * mean, 0.0));
+    let spread = sqrt(max(samples.dev_sq / samples.blur_w - mean * mean, 0.0));
     if (masking > 0.0) {
         // Outside the dense core, from σ 2 px on: every other point of the
         // even grid (alternating by row), each weighted for the 8 pixels it
@@ -9551,9 +9538,7 @@ fn apply_sharpen_v7(
     let knee = 1.0 + (SHARPEN_DETAIL_KNEE - 1.0) * detail_up;
     let x = gain * d;
     let delta = x / pow(1.0 + pow(abs(x) / ceiling, knee), 1.0 / knee);
-    var weighted = delta * gate;
-    weighted *= smoothstep(SHARPEN_V3_SHADOW_LO, SHARPEN_V3_SHADOW_HI, l)
-        * (1.0 + SHARPEN_V3_HIGHLIGHT_LIFT * smoothstep(SHARPEN_V3_HIGHLIGHT_LO, SHARPEN_V3_HIGHLIGHT_HI, l));
+    let weighted = sharpen_weighted(delta, gate, l, samples.band, r, detail_up);
     let l_sharp = max(l + weighted, l * 0.4);
     let shadow_floor_lr = select(0.03, 0.10, is_raw == 1u);
     let protect = smoothstep(0.0, shadow_floor_lr, l) * (1.0 - smoothstep(0.92, 1.0, l));
@@ -9594,7 +9579,7 @@ fn apply_sharpen_v8(
     }
     let l = select(get_luma(color_enc), sqrt(max(get_luma(color), 0.0)), is_raw == 1u);
 
-    let radius = 1.0 + adjustments.global.sharpen_radius_offset;
+    let radius = 1.0 + min(adjustments.global.sharpen_radius_offset, 0.0);
     let detail = adjustments.global.sharpen_detail_offset / 25.0;
     let masking = adjustments.global.sharpen_masking;
     let detail_scale = select(1.0, adjustments.global.detail_scale, adjustments.global.detail_scale > 0.0);
@@ -9627,61 +9612,19 @@ fn apply_sharpen_v8(
     let reach = select(max(scaled_reach, select(0, 3, narrow_fir.x > 0.5 || wide_fir.x > 0.5)), scaled_reach, LEGACY_DETAIL_SCALE);
 
     let dims_s = vec2<i32>(input_dims()) - vec2<i32>(1);
-    // The spreads are summed around this pixel's own value, not around 0:
-    // there the mean of squares less the squared mean cancels down to the
-    // noise floor, and the rounding differences between the detail cache's
-    // pipeline and a frame's became whole output codes (SH8C).
-    let centre = sharpen_perc(load_input(clamp(coords_i, vec2<i32>(0), dims_s)).rgb, is_raw);
-    var blur_sum = 0.0;
-    var dev_sum = 0.0;
-    var dev_sq = 0.0;
-    var blur_w = 0.0;
-    var blur_w2 = 0.0;
-    var wide_sum = 0.0;
-    var wide_w = 0.0;
-    // Masking's neighbourhood: every pixel of the loop below, and beyond
-    // it a sparse grid (see the masking step).
     let mask_sigma = max(SHARPEN_V4_MASK_SIGMA * detail_scale, 0.5);
-    var m_sum = 0.0;
-    var m_sq = 0.0;
-    var m_w = 0.0;
-    for (var sy = -reach; sy <= reach; sy = sy + 1) {
-        for (var sx = -reach; sx <= reach; sx = sx + 1) {
-            let w = select(
-                sharpen_weight(narrow_fir, exp(-f32(sx * sx + sy * sy) / (2.0 * sigma * sigma)), sx, sy),
-                exp(-f32(sx * sx + sy * sy) / (2.0 * sigma * sigma)),
-                LEGACY_DETAIL_SCALE,
-            );
-            let c = clamp(coords_i + vec2<i32>(sx, sy), vec2<i32>(0), dims_s);
-            let p = sharpen_perc(load_input(c).rgb, is_raw);
-            blur_sum += p * w;
-            dev_sum += (p - centre) * w;
-            dev_sq += (p - centre) * (p - centre) * w;
-            blur_w += w;
-            blur_w2 += w * w;
-            if (tilt_active) {
-                let w2 = select(
-                    sharpen_weight(wide_fir, exp(-f32(sx * sx + sy * sy) / wide_den), sx, sy),
-                    exp(-f32(sx * sx + sy * sy) / (8.0 * sigma * sigma)),
-                    LEGACY_DETAIL_SCALE,
-                );
-                wide_sum += p * w2;
-                wide_w += w2;
-            }
-            if (masking > 0.0) {
-                let wm = exp(-f32(sx * sx + sy * sy) / (2.0 * mask_sigma * mask_sigma));
-                m_sum += (p - centre) * wm;
-                m_sq += (p - centre) * (p - centre) * wm;
-                m_w += wm;
-            }
-        }
-    }
-    let mean = blur_sum / blur_w;
-    let dev_mean = dev_sum / blur_w;
-    let kernel_var = max(dev_sq / blur_w - dev_mean * dev_mean, 0.0);
+    let centre = sharpen_perc(load_input(clamp(coords_i, vec2<i32>(0), dims_s)).rgb, is_raw);
+    let samples = sharpen_samples(coords_i, is_raw, centre, detail_scale, reach, sigma, wide_den,
+        narrow_fir, wide_fir, tilt_active, select(0.0, mask_sigma, masking > 0.0));
+    var m_sum = samples.m_sum;
+    var m_sq = samples.m_sq;
+    var m_w = samples.m_w;
+    let mean = samples.blur_sum / samples.blur_w;
+    let dev_mean = samples.dev_sum / samples.blur_w;
+    let kernel_var = max(samples.dev_sq / samples.blur_w - dev_mean * dev_mean, 0.0);
     var d = sharpen_detail(l, mean, is_raw);
     if (tilt_active) {
-        let band = (mean - wide_sum / wide_w) * select(1.0, nr_fine_keep, nr_active);
+        let band = (mean - samples.wide_sum / samples.wide_w) * select(1.0, nr_fine_keep, nr_active);
         d -= tilt * band;
     }
     // Response 4: Radius 1's kernel high-pass share over this one's (1 at
@@ -9699,7 +9642,7 @@ fn apply_sharpen_v8(
         if (!LEGACY_DETAIL_SCALE && fir_1.x > 0.5) {
             w_1 = sharpen_fir_sum(fir_1);
         }
-        kernel_ratio = max((1.0 - 1.0 / w_1) / max(1.0 - 1.0 / blur_w, 1e-3), 1.0);
+        kernel_ratio = max((1.0 - 1.0 / w_1) / max(1.0 - 1.0 / samples.blur_w, 1e-3), 1.0);
     }
     let t_gate = max(threshold * SHARPEN_THRESHOLD_SCALE, 1e-4) / kernel_ratio;
     var gate = smoothstep(t_gate * 0.2, t_gate, abs(d));
@@ -9720,7 +9663,7 @@ fn apply_sharpen_v8(
     if (noise > 0.0) {
         // The spread over the sharpening kernel (as `spread` below) against
         // the spread white noise of the photo's level has over it.
-        let kernel_noise = noise * sqrt(max(1.0 - blur_w2 / (blur_w * blur_w), 1e-3));
+        let kernel_noise = noise * sqrt(max(1.0 - samples.blur_w2 / (samples.blur_w * samples.blur_w), 1e-3));
         let above = sqrt(max(kernel_var - SHARPEN_V8_NOISE_FLOOR * kernel_noise * kernel_noise, 0.0));
         let qn = above * sharpen_v7_tone_weight(mean) / (SHARPEN_V8_GATE_HALF * kernel_noise);
         let qn3 = qn * qn * qn;
@@ -9795,9 +9738,7 @@ fn apply_sharpen_v8(
     let knee = 1.0 + (SHARPEN_DETAIL_KNEE - 1.0) * detail_up;
     let x = gain * d;
     let delta = x / pow(1.0 + pow(abs(x) / ceiling, knee), 1.0 / knee);
-    var weighted = delta * gate;
-    weighted *= smoothstep(SHARPEN_V3_SHADOW_LO, SHARPEN_V3_SHADOW_HI, l)
-        * (1.0 + SHARPEN_V3_HIGHLIGHT_LIFT * smoothstep(SHARPEN_V3_HIGHLIGHT_LO, SHARPEN_V3_HIGHLIGHT_HI, l));
+    let weighted = sharpen_weighted(delta, gate, l, samples.band, r, detail_up);
     let l_sharp = max(l + weighted, l * 0.4);
     let shadow_floor_lr = select(0.03, 0.10, is_raw == 1u);
     let protect = smoothstep(0.0, shadow_floor_lr, l) * (1.0 - smoothstep(0.92, 1.0, l));
@@ -9842,7 +9783,7 @@ fn apply_sharpen_v9(
     }
     let l = select(get_luma(color_enc), sqrt(max(get_luma(color), 0.0)), is_raw == 1u);
 
-    let radius = 1.0 + adjustments.global.sharpen_radius_offset;
+    let radius = 1.0 + min(adjustments.global.sharpen_radius_offset, 0.0);
     let detail = adjustments.global.sharpen_detail_offset / 25.0;
     let masking = adjustments.global.sharpen_masking;
     let detail_scale = select(1.0, adjustments.global.detail_scale, adjustments.global.detail_scale > 0.0);
@@ -9875,64 +9816,19 @@ fn apply_sharpen_v9(
     let reach = select(max(scaled_reach, select(0, 3, narrow_fir.x > 0.5 || wide_fir.x > 0.5)), scaled_reach, LEGACY_DETAIL_SCALE);
 
     let dims_s = vec2<i32>(input_dims()) - vec2<i32>(1);
-    // The spreads are summed around this pixel's own value, not around 0:
-    // there the mean of squares less the squared mean cancels down to the
-    // noise floor, and the rounding differences between the detail cache's
-    // pipeline and a frame's became whole output codes (SH8C).
-    let centre = sharpen_perc(load_input(clamp(coords_i, vec2<i32>(0), dims_s)).rgb, is_raw);
-    var blur_sum = 0.0;
-    var dev_sum = 0.0;
-    var dev_sq = 0.0;
-    var blur_w = 0.0;
-    var blur_w2 = 0.0;
-    var wide_sum = 0.0;
-    var wide_w = 0.0;
-    // Masking's neighbourhood: every pixel of the loop below, and beyond
-    // it a sparse grid (see the masking step).
     let mask_sigma = max(SHARPEN_V4_MASK_SIGMA * detail_scale, 0.5);
-    var m_sum = 0.0;
-    var m_sq = 0.0;
-    var m_w = 0.0;
-    // The brightest pixel in the kernel.
-    var brightest = centre;
-    for (var sy = -reach; sy <= reach; sy = sy + 1) {
-        for (var sx = -reach; sx <= reach; sx = sx + 1) {
-            let w = select(
-                sharpen_weight(narrow_fir, exp(-f32(sx * sx + sy * sy) / (2.0 * sigma * sigma)), sx, sy),
-                exp(-f32(sx * sx + sy * sy) / (2.0 * sigma * sigma)),
-                LEGACY_DETAIL_SCALE,
-            );
-            let c = clamp(coords_i + vec2<i32>(sx, sy), vec2<i32>(0), dims_s);
-            let p = sharpen_perc(load_input(c).rgb, is_raw);
-            blur_sum += p * w;
-            dev_sum += (p - centre) * w;
-            dev_sq += (p - centre) * (p - centre) * w;
-            blur_w += w;
-            blur_w2 += w * w;
-            brightest = max(brightest, p);
-            if (tilt_active) {
-                let w2 = select(
-                    sharpen_weight(wide_fir, exp(-f32(sx * sx + sy * sy) / wide_den), sx, sy),
-                    exp(-f32(sx * sx + sy * sy) / (8.0 * sigma * sigma)),
-                    LEGACY_DETAIL_SCALE,
-                );
-                wide_sum += p * w2;
-                wide_w += w2;
-            }
-            if (masking > 0.0) {
-                let wm = exp(-f32(sx * sx + sy * sy) / (2.0 * mask_sigma * mask_sigma));
-                m_sum += (p - centre) * wm;
-                m_sq += (p - centre) * (p - centre) * wm;
-                m_w += wm;
-            }
-        }
-    }
-    let mean = blur_sum / blur_w;
-    let dev_mean = dev_sum / blur_w;
-    let kernel_var = max(dev_sq / blur_w - dev_mean * dev_mean, 0.0);
+    let centre = sharpen_perc(load_input(clamp(coords_i, vec2<i32>(0), dims_s)).rgb, is_raw);
+    let samples = sharpen_samples(coords_i, is_raw, centre, detail_scale, reach, sigma, wide_den,
+        narrow_fir, wide_fir, tilt_active, select(0.0, mask_sigma, masking > 0.0));
+    var m_sum = samples.m_sum;
+    var m_sq = samples.m_sq;
+    var m_w = samples.m_w;
+    let mean = samples.blur_sum / samples.blur_w;
+    let dev_mean = samples.dev_sum / samples.blur_w;
+    let kernel_var = max(samples.dev_sq / samples.blur_w - dev_mean * dev_mean, 0.0);
     var d = sharpen_detail(l, mean, is_raw);
     if (tilt_active) {
-        let band = (mean - wide_sum / wide_w) * select(1.0, nr_fine_keep, nr_active);
+        let band = (mean - samples.wide_sum / samples.wide_w) * select(1.0, nr_fine_keep, nr_active);
         d -= tilt * band;
     }
     // Response 4: Radius 1's kernel high-pass share over this one's (1 at
@@ -9950,7 +9846,7 @@ fn apply_sharpen_v9(
         if (!LEGACY_DETAIL_SCALE && fir_1.x > 0.5) {
             w_1 = sharpen_fir_sum(fir_1);
         }
-        kernel_ratio = max((1.0 - 1.0 / w_1) / max(1.0 - 1.0 / blur_w, 1e-3), 1.0);
+        kernel_ratio = max((1.0 - 1.0 / w_1) / max(1.0 - 1.0 / samples.blur_w, 1e-3), 1.0);
     }
     let t_gate = max(threshold * SHARPEN_THRESHOLD_SCALE, 1e-4) / kernel_ratio;
     var gate = smoothstep(t_gate * 0.2, t_gate, abs(d));
@@ -9971,7 +9867,7 @@ fn apply_sharpen_v9(
     if (noise > 0.0) {
         // The spread over the sharpening kernel (as `spread` below) against
         // the spread white noise of the photo's level has over it.
-        let kernel_noise = noise * sqrt(max(1.0 - blur_w2 / (blur_w * blur_w), 1e-3));
+        let kernel_noise = noise * sqrt(max(1.0 - samples.blur_w2 / (samples.blur_w * samples.blur_w), 1e-3));
         let above = sqrt(max(kernel_var - SHARPEN_V8_NOISE_FLOOR * kernel_noise * kernel_noise, 0.0));
         let qn = above * sharpen_v7_tone_weight(mean) / (SHARPEN_V8_GATE_HALF * kernel_noise);
         let qn3 = qn * qn * qn;
@@ -10046,13 +9942,11 @@ fn apply_sharpen_v9(
     let knee = 1.0 + (SHARPEN_DETAIL_KNEE - 1.0) * detail_up;
     let x = gain * d;
     let delta = x / pow(1.0 + pow(abs(x) / ceiling, knee), 1.0 / knee);
-    var weighted = delta * gate;
-    weighted *= smoothstep(SHARPEN_V3_SHADOW_LO, SHARPEN_V3_SHADOW_HI, l)
-        * (1.0 + SHARPEN_V3_HIGHLIGHT_LIFT * smoothstep(SHARPEN_V3_HIGHLIGHT_LO, SHARPEN_V3_HIGHLIGHT_HI, l));
+    var weighted = sharpen_weighted(delta, gate, l, samples.band, r, detail_up);
     if (weighted < 0.0) {
         // How much flatter the photo's tone curve renders the brightest
         // neighbour's overshoot than this pixel's undershoot.
-        let shown = sharpen_v7_tone_weight(brightest) / max(sharpen_v7_tone_weight(mean), 1e-6);
+        let shown = sharpen_v7_tone_weight(samples.brightest) / max(sharpen_v7_tone_weight(mean), 1e-6);
         let hidden = 1.0 - smoothstep(SHARPEN_V9_HIDDEN_LO, SHARPEN_V9_HIDDEN_HI, shown);
         weighted *= 1.0 - SHARPEN_V9_CLIPPED_UNDERSHOOT * hidden;
     }
