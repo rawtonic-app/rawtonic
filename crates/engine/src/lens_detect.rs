@@ -854,6 +854,51 @@ mod tests {
         detect_lens(&embedded_lens_db(), &LensFacts::from_exif(&exif(fields)))
     }
 
+    #[test]
+    fn gfx_camera_names_find_their_mounts() {
+        let db = embedded_lens_db();
+        for model in ["GFX 100S", "GFX 100S II", "GFX 100 II", "GFX 50S II"] {
+            assert_eq!(
+                camera_mounts(&db, "Fujifilm", model),
+                ["Fujifilm G"],
+                "{model}"
+            );
+        }
+        assert_eq!(
+            camera_mounts(&db, "Fujifilm", "GFX 100RF"),
+            ["fujiGFX100RF"]
+        );
+    }
+
+    #[test]
+    fn gfx_100rf_without_lens_metadata_uses_its_fixed_lens() {
+        let found = detect(&[("Make", "Fujifilm"), ("Model", "GFX 100RF")]);
+        assert_eq!(
+            found.lens,
+            Some((
+                "Fujifilm".into(),
+                "GFX100RF & compatibles (Standard)".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn gfx_100s_offers_its_own_mount_for_an_ambiguous_lens_name() {
+        let db = embedded_lens_db();
+        let facts = LensFacts::from_names("Fujifilm", "45mm", "GFX 100S");
+        let found = detect_lens(&db, &facts);
+        assert_eq!(found.lens, None);
+        assert!(!found.candidates.is_empty());
+        for (maker, name) in found.candidates {
+            let (_, lens) =
+                crate::lens_correction::find_lens_by_display_name(&db, &maker, &name).unwrap();
+            assert!(
+                lens.mount.iter().any(|mount| mount == "Fujifilm G"),
+                "{name}"
+            );
+        }
+    }
+
     /// D800 + AF-S 24-70 f/2.8G: no EXIF LensModel, the name from the
     /// Nikon lens data (G71S d800; the map as the EXIF reader writes it).
     #[test]
