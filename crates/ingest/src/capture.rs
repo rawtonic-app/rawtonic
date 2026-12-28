@@ -1269,16 +1269,15 @@ fn apply_exif(capture: &mut Capture, exif: &exif::Exif) {
         exif.get_field(tag, exif::In::PRIMARY)
             .and_then(|f| f.value.get_uint(0))
     };
-    apply_iso_above_65535(
-        capture,
-        rawtonic_metadata::iso_above_65535(
-            number(Tag::PhotographicSensitivity),
-            number(Tag::SensitivityType),
-            number(Tag::StandardOutputSensitivity),
-            number(Tag::RecommendedExposureIndex),
-            number(Tag::ISOSpeed),
-        ),
-    );
+    // Above 65,535 this reader wins: only it reads StandardOutputSensitivity.
+    capture.iso = rawtonic_metadata::iso_above_65535(
+        number(Tag::PhotographicSensitivity),
+        number(Tag::SensitivityType),
+        number(Tag::StandardOutputSensitivity),
+        number(Tag::RecommendedExposureIndex),
+        number(Tag::ISOSpeed),
+    )
+    .or(capture.iso);
     let ratio = |(n, d): (u32, u32)| n as f64 / d as f64;
     capture.focal_length = capture
         .focal_length
@@ -2141,6 +2140,44 @@ pub(crate) mod tests {
             let expected = (sensitivity.is_some() || expected > 65_535).then_some(expected);
             assert_eq!(read.iso, expected, "EXIF, {metadata:?}");
         }
+    }
+
+    /// The decoder reads no StandardOutputSensitivity, so what the generic
+    /// reader resolves replaces its higher ISOSpeed, as the viewer shows it.
+    #[test]
+    fn iso_above_65535_of_the_generic_reader_wins_over_the_decoder() {
+        let field = |tag, value| exif::Field {
+            tag,
+            ifd_num: exif::In::PRIMARY,
+            value,
+        };
+        let fields = [
+            field(
+                exif::Tag::PhotographicSensitivity,
+                exif::Value::Short(vec![65_535]),
+            ),
+            field(exif::Tag::SensitivityType, exif::Value::Short(vec![1])),
+            field(
+                exif::Tag::StandardOutputSensitivity,
+                exif::Value::Long(vec![102_400]),
+            ),
+            field(exif::Tag::ISOSpeed, exif::Value::Long(vec![204_800])),
+        ];
+        let mut writer = exif::experimental::Writer::new();
+        for field in &fields {
+            writer.push_field(field);
+        }
+        let mut tiff = std::io::Cursor::new(Vec::new());
+        writer.write(&mut tiff, true).unwrap();
+        let exif = exif::Reader::new().read_raw(tiff.into_inner()).unwrap();
+        let mut metadata = rawler::decoders::RawMetadata::default();
+        metadata.exif.iso_speed_ratings = Some(65_535);
+        metadata.exif.sensitivity_type = Some(1);
+        metadata.exif.iso_speed = Some(204_800);
+        let mut capture = Capture::default();
+        apply_raw(&mut capture, &metadata);
+        apply_exif(&mut capture, &exif);
+        assert_eq!(capture.iso, Some(102_400));
     }
 
     /// Metadata past what was read is kept without a capture date too (a
