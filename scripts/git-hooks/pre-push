@@ -1,29 +1,53 @@
 #!/bin/sh
 # Pre-push guard for pushes to GitHub (the repository is public):
-# - every author and committer address must be a noreply address, so no
-#   personal e-mail address (and no commit from the history before the
-#   public start) reaches the remote;
+# - the only reachable root must be the public repository's root;
+# - every author and committer address checked must be a noreply address;
 # - gitleaks, when installed, must find no secrets in the pushed commits.
-# Install (shared by all worktrees): cp scripts/git-hooks/pre-push "$(git rev-parse --git-common-dir)/hooks/"
-remote_url=$2
+# Installation for all worktrees: docs/DEVELOPMENT.md ("Git hooks").
+remote_url=$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')
 case "$remote_url" in
   *github.com*) ;;
   *) exit 0 ;;
 esac
+public_root=793676167f596c1f4aba99c02004c07cea52fbfe
 zero=0000000000000000000000000000000000000000
 status=0
 # shellcheck disable=SC2034  # remote_ref is part of git's input format
 while read -r local_ref local_sha remote_ref remote_sha; do
   [ "$local_sha" = "$zero" ] && continue
+  # Peel tags and walk all parents, even those already in a remote-tracking
+  # ref. Ignore local replacement objects and grafts, which Git does not push.
+  if ! commit=$(git --no-replace-objects rev-parse --verify "$local_sha^{commit}") ||
+    ! roots=$(GIT_GRAFT_FILE=/dev/null git --no-replace-objects rev-list --max-parents=0 "$commit"); then
+    echo "pre-push: could not verify the commit history of $local_ref." >&2
+    status=1
+    continue
+  fi
+  if [ "$roots" != "$public_root" ]; then
+    if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+      echo "pre-push: cannot verify the public root for $local_ref in this shallow clone. Fetch the full history with git fetch --unshallow and retry." >&2
+    else
+      echo "pre-push: $local_ref reaches a root outside the public history." >&2
+      echo "Rebase the branch onto the public history: git rebase --onto origin/main <old base> <branch>" >&2
+    fi
+    status=1
+    continue
+  fi
   # A new branch, or a force push over a remote commit this clone does not
   # have (`git log REMOTE..LOCAL` would fail and check nothing).
-  if [ "$remote_sha" = "$zero" ] || ! git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
-    range="$local_sha --not --remotes=origin"
+  if [ "$remote_sha" = "$zero" ] ||
+    ! remote_commit=$(git --no-replace-objects rev-parse --verify "$remote_sha^{commit}" 2>/dev/null); then
+    range="$commit --not --remotes=origin"
   else
-    range="$remote_sha..$local_sha"
+    range="$remote_commit..$commit"
   fi
-  # shellcheck disable=SC2086
-  bad=$(git log --format='%h %ae %ce' $range | awk '
+  # shellcheck disable=SC2086  # one revision or a revision and two options
+  if ! addresses=$(GIT_GRAFT_FILE=/dev/null git --no-replace-objects log --format='%h %ae %ce' $range); then
+    echo "pre-push: could not verify noreply addresses for $local_ref." >&2
+    status=1
+    continue
+  fi
+  bad=$(printf '%s\n' "$addresses" | awk 'NF &&
     $2 !~ /@users\.noreply\.github\.com$/ || $3 !~ /@users\.noreply\.github\.com$/')
   if [ -n "$bad" ]; then
     echo "pre-push: $local_ref has commits without a noreply address:" >&2
@@ -34,8 +58,8 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     continue
   fi
   if command -v gitleaks >/dev/null 2>&1; then
-    # shellcheck disable=SC2086
-    if ! gitleaks git --no-banner --redact --log-opts="$range" . >/dev/null 2>&1; then
+    if ! GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null \
+      gitleaks git --no-banner --redact --log-opts="$range" . >/dev/null 2>&1; then
       echo "pre-push: gitleaks found possible secrets in $local_ref; run" >&2
       echo "  gitleaks git --log-opts=\"$range\" ." >&2
       status=1

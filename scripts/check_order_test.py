@@ -28,6 +28,7 @@ scripts: macOS packaging test
 scripts: macOS file types test
 scripts: verified review input
 scripts: earlier review round
+scripts: Git hooks test
 scripts: release helpers
 scripts: docs screenshot list
 scripts: photo gate decisions and set
@@ -91,6 +92,12 @@ case "$tool" in
   uname) echo Darwin ;;
 esac
 case "$tool:$*" in
+  'npm:ci --no-audit --no-fund')
+    printf 'frontend install: NODE_ENV=%s\\n' "${NODE_ENV-unset}" >> "$INSTALL_CALLS"
+    ;;
+  'npm:run -s format:check'|'python3:scripts/third_party_licenses.py --check')
+    printf '%s\\n' "$tool:$*" >> "$INSTALL_CALLS"
+    ;;
   'cargo:clippy '*|'npm:test '*|'npm:run -s build'|'npm:ci '*)
     printf '%s\\n' "$tool:$*" >> "$HEAVY_CALLS" ;;
 esac
@@ -115,25 +122,65 @@ class CheckOrderTest(unittest.TestCase):
                      "cargo-deny", "cargo-shear", "x86_64-w64-mingw32-gcc", "shellcheck", "uname"):
             (self.root / "bin" / tool).symlink_to(self.stub)
         for script in ("check_layering.sh", "artefact_gate.sh", "gpu_tests.sh", "bench/ab.sh",
-                       "macos_ci_test.sh", "ship_test.sh", "sccache_env_test.sh"):
+                       "macos_ci_test.sh", "ship_test.sh", "sccache_env_test.sh", "git-hooks_test.sh"):
             (self.root / "scripts" / script).symlink_to(self.stub)
         (self.root / "scripts/sccache_env.sh").touch()
         shutil.copyfile(CHECK, self.root / "scripts/check.sh")
+        (self.root / "package-lock.json").touch()
+        marker = self.root / "node_modules/.package-lock.json"
+        marker.parent.mkdir()
+        marker.touch()
+        os.utime(marker, (2, 2))
+        os.utime(self.root / "package-lock.json", (1, 1))
 
-    def run_check(self, *options, failures="", frontend_only=False, ci=False):
+    def run_check(self, *options, failures="", frontend_only=False, ci=False, frontend=True):
         scope = (
             "FRONTEND=1 RUST=0 DEPS=0 RELAY=0 PIXELS=0 GPU_TESTS=''"
             if frontend_only
             else "FRONTEND=1 RUST=1 DEPS=1 RELAY=1 PIXELS=1 GPU_TESTS=sample"
         )
+        if not frontend:
+            scope = scope.replace("FRONTEND=1", "FRONTEND=0")
         return subprocess.run(
             ["sh", "scripts/check.sh", *options], cwd=self.root, text=True,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60,
             env={**os.environ, "PATH": f"{self.root / 'bin'}:{os.environ['PATH']}",
                  "TMPDIR": str(self.root), "TEST_SCOPE": scope, "FAIL_STEPS": failures,
                  "HEAVY_CALLS": str(self.root / "heavy"), "CI": "1" if ci else "",
+                 "INSTALL_CALLS": str(self.root / "install"), "NODE_ENV": "production",
                  "CHECK_BASE": "origin/main"},
         )
+
+    def test_frontend_install_precedes_checks_only_if_needed(self):
+        marker = self.root / "node_modules/.package-lock.json"
+        calls = self.root / "install"
+        for state, frontend, expected in [
+            ("current", True, False),
+            ("stale", False, False),
+            ("stale", True, True),
+            ("missing", True, True),
+        ]:
+            with self.subTest(state=state, frontend=frontend):
+                if state == "stale":
+                    os.utime(marker, (0, 0))
+                elif state == "missing":
+                    marker.unlink()
+                calls.unlink(missing_ok=True)
+                result = self.run_check("--brief", "--changed", frontend=frontend)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                log = calls.read_text().splitlines()
+                setup = "frontend install: NODE_ENV=unset"
+                if expected:
+                    self.assertEqual(log[0], setup)
+                    self.assertEqual(log.count(setup), 1)
+                else:
+                    self.assertFalse(any(line.startswith("frontend install:") for line in log))
+
+    def test_frontend_install_failure_stops_checks(self):
+        (self.root / "node_modules/.package-lock.json").unlink()
+        result = self.run_check("--brief", failures="npm:ci --no-audit --no-fund")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual((self.root / "install").read_text(), "frontend install: NODE_ENV=unset\n")
 
     def test_step_names_in_each_mode(self):
         full = COMMON + FRONTEND + RUST_AND_RELAY + RUST_TESTS
