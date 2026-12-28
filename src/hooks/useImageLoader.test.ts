@@ -386,6 +386,59 @@ it('preserves the unsaved recipe on reopen after a failed write and reports the 
   errorLog.mockRestore();
 });
 
+it('never saves over edits that could not be read, and shows them once they can', async () => {
+  const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const stopActivity = startActivityBridges();
+  const path = '/unread.dng';
+  const message = 'The saved edits cannot be read: /unread.dng.rrdata: Input/output error';
+  const cached = { current: null };
+  const saves = () => pending.filter(({ command }) => command === Invokes.SaveMetadataAndUpdateThumbnail);
+  const open = () => {
+    useEditorStore.setState({ selectedImage: photo(path), hasRenderedFirstFrame: false });
+    return renderHook(() => useImageLoader(cached));
+  };
+  let view = open();
+  await act(async () => {});
+  const read = pending.find(({ command }) => command === Invokes.LoadMetadata)!;
+  read.settled = true;
+  await act(async () => read.reject(message));
+  await resolve(Invokes.LoadImage, path, nativeResult);
+  // Shown without its edits, and said so.
+  expect(useEditorStore.getState().selectedImage?.isReady).toBe(true);
+  expect(toast.error).toHaveBeenCalledExactlyOnceWith(message, { paths: [path] });
+  await act(async () =>
+    useEditorStore.setState({ finalPreview: { url: 'blob:shown', lossless: false, fullZoom: false } })
+  );
+  expect(cached.current).toBeNull();
+  // An edit is refused and not kept for a later try.
+  debouncedSave(path, { ...INITIAL_ADJUSTMENTS, exposure: 2 });
+  debouncedSave.flush();
+  await act(async () => {});
+  expect(saves()).toHaveLength(0);
+  const failure = useActivityStore.getState().entries.find((entry) => entry.id === 'write:not-saved');
+  expect(failure?.paths).toContain(path);
+  expect(failure?.detail).toContain(message);
+  expect(waitForPendingMetadataSave(path)).toBeUndefined();
+  // Opened again once the drive answers: its edits, which can be edited. The
+  // refused edit is no step Undo could go back to.
+  await act(async () => useEditorStore.getState().pushHistory({ ...INITIAL_ADJUSTMENTS, exposure: 2 }));
+  view.unmount();
+  useEditorStore.setState({ selectedImage: null });
+  view = open();
+  await resolve(Invokes.LoadMetadata, path, { adjustments: { ...INITIAL_ADJUSTMENTS, exposure: 1.5 } });
+  await resolve(Invokes.LoadImage, path, nativeResult);
+  expect(useEditorStore.getState().adjustments.exposure).toBe(1.5);
+  expect(useEditorStore.getState().history).toHaveLength(1);
+  debouncedSave(path, { ...INITIAL_ADJUSTMENTS, exposure: 1.75 });
+  debouncedSave.flush();
+  await act(async () => {});
+  expect(saves()).toHaveLength(1);
+  await resolve(Invokes.SaveMetadataAndUpdateThumbnail, path, undefined);
+  view.unmount();
+  stopActivity();
+  errorLog.mockRestore();
+});
+
 it('starts a never-edited RAW with the camera lens data, but not an edited one', async () => {
   vi.mocked(invoke).mockImplementation((command, args) => {
     if (command === Invokes.ApplyAdjustments) return Promise.resolve(new ArrayBuffer(0));
