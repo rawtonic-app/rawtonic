@@ -164,9 +164,15 @@
     "title": "Atividade",
     "tryAgain": "Tentar novamente",
     "writes": {
+      "changed": "As edições de {{name}} mudaram. Recarregue a foto para as ver.",
       "failed_one": "As alterações a {{count}} foto não foram guardadas",
       "failed_many": "As alterações a {{count}} fotos não foram guardadas",
-      "failed_other": "As alterações a {{count}} fotos não foram guardadas"
+      "failed_other": "As alterações a {{count}} fotos não foram guardadas",
+      "keepFailed": "Não foi possível mudar o nome do ficheiro de edições de {{path}}. Nada foi alterado.",
+      "kept": "Ficheiro danificado guardado como {{name}}",
+      "pasted": "Ajustes colados em {{done}} de {{total}} fotos",
+      "startOver": "Manter o ficheiro danificado e recomeçar",
+      "unreadable": "Não foi possível ler as edições de {{name}}. Nada foi substituído."
     },
     "xmp": {
       "review": "Rever"

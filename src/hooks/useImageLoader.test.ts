@@ -405,7 +405,10 @@ it('never saves over edits that could not be read, and shows them once they can'
   await resolve(Invokes.LoadImage, path, nativeResult);
   // Shown without its edits, and said so.
   expect(useEditorStore.getState().selectedImage?.isReady).toBe(true);
-  expect(toast.error).toHaveBeenCalledExactlyOnceWith(message, { paths: [path] });
+  expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+    'Cannot read the saved edits for unread.dng. Nothing was overwritten.',
+    expect.objectContaining({ detail: message, paths: [path] })
+  );
   await act(async () =>
     useEditorStore.setState({ finalPreview: { url: 'blob:shown', lossless: false, fullZoom: false } })
   );

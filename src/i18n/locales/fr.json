@@ -164,9 +164,15 @@
     "title": "Activité",
     "tryAgain": "Réessayer",
     "writes": {
+      "changed": "Les retouches de {{name}} ont changé. Rechargez la photo pour les voir.",
       "failed_one": "Les modifications de {{count}} photo n’ont pas été enregistrées",
       "failed_many": "Les modifications de {{count}} photos n’ont pas été enregistrées",
-      "failed_other": "Les modifications de {{count}} photos n’ont pas été enregistrées"
+      "failed_other": "Les modifications de {{count}} photos n’ont pas été enregistrées",
+      "keepFailed": "Impossible de renommer le fichier de retouches de {{path}}. Aucune modification.",
+      "kept": "Fichier endommagé conservé sous le nom {{name}}",
+      "pasted": "Réglages collés sur {{done}} photos sur {{total}}",
+      "startOver": "Conserver le fichier endommagé et recommencer",
+      "unreadable": "Impossible de lire les retouches de {{name}}. Rien n’a été écrasé."
     },
     "xmp": {
       "review": "Examiner"

@@ -164,9 +164,15 @@
     "title": "Actividad",
     "tryAgain": "Reintentar",
     "writes": {
+      "changed": "Los ajustes de {{name}} han cambiado. Vuelve a cargar la foto para verlos.",
       "failed_one": "Los cambios de {{count}} foto no se guardaron",
       "failed_many": "Los cambios de {{count}} fotos no se guardaron",
-      "failed_other": "Los cambios de {{count}} fotos no se guardaron"
+      "failed_other": "Los cambios de {{count}} fotos no se guardaron",
+      "keepFailed": "No se pudo cambiar el nombre del archivo de ajustes de {{path}}. No se cambió nada.",
+      "kept": "Archivo dañado conservado como {{name}}",
+      "pasted": "Ajustes pegados en {{done}} de {{total}} fotos",
+      "startOver": "Conservar el archivo dañado y empezar de nuevo",
+      "unreadable": "No se pueden leer los ajustes de {{name}}. No se sobrescribió nada."
     },
     "xmp": {
       "review": "Revisar"

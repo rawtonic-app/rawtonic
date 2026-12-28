@@ -1136,8 +1136,12 @@ fn create_virtual_copy_blocking(
         crate::session_bridge::copy_exists,
         || Uuid::new_v4().to_string()[..6].to_string(),
         |sidecar| {
-            crate::session_bridge::write_editor_sidecar(sidecar, &bytes)
-                .map_err(|e| format!("Failed to copy sidecar file: {}", e))
+            crate::session_bridge::write_editor_sidecar_from(
+                sidecar,
+                &bytes,
+                &crate::session_bridge::SidecarBase::File(None),
+            )
+            .map_err(|e| format!("Failed to copy sidecar file: {}", e))
         },
     )?;
 

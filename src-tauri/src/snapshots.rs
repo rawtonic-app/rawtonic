@@ -5,7 +5,11 @@
 //! sidecar. Restoring one is the editor's (an ordinary, undoable edit).
 use crate::file_management::sidecar_field_edit;
 use crate::image_processing::ImageMetadata;
-use crate::session_bridge::{copy_for_sidecar, library_dir_for, write_editor_sidecar};
+#[cfg(test)]
+use crate::session_bridge::write_editor_sidecar;
+use crate::session_bridge::{
+    SidecarBase, copy_for_sidecar, library_dir_for, write_editor_sidecar_from,
+};
 use anyhow::{Context, Result};
 use rawtonic_catalog::{Library, Snapshot, snapshots};
 use rawtonic_export::sidecars::parse_virtual_path;
@@ -69,17 +73,27 @@ fn in_library(
     // A virtual copy's sidecar decides its edit while the photograph is
     // there: it is read before anything changes (one that cannot be read
     // stops the change) and keeps all but its snapshots.
-    let copy_file: Option<Value> = match (&copy, change.is_some() && source.is_file()) {
-        (Some(_), true) if sidecar.is_file() => Some(
-            serde_json::from_slice(&std::fs::read(sidecar)?)
-                .with_context(|| format!("{} is not a valid editor sidecar", sidecar.display()))?,
-        ),
-        _ => None,
+    let mut base = SidecarBase::Library;
+    let mut copy_file = if copy.is_some() && change.is_some() && source.is_file() {
+        let text = read_text(sidecar)?;
+        let value = text
+            .as_deref()
+            .map(serde_json::from_str::<Value>)
+            .transpose()
+            .with_context(|| format!("{} is not a valid editor sidecar", sidecar.display()))?;
+        base = SidecarBase::File(text);
+        value
+    } else {
+        None
     };
     let mut version = lib.version_for(&asset.id, copy.as_deref())?;
-    if version.is_none() && change.is_some() && sidecar.is_file() {
-        // A virtual copy the library has not recorded yet: its sidecar is.
-        write_editor_sidecar(sidecar, std::fs::read(sidecar)?)?;
+    if version.is_none()
+        && let SidecarBase::File(Some(text)) = &base
+    {
+        write_editor_sidecar_from(sidecar, text.as_bytes(), &base)?;
+        let now = read_text(sidecar)?.context("The copy disappeared during adoption")?;
+        copy_file = Some(serde_json::from_str(&now)?);
+        base = SidecarBase::File(Some(now));
         version = lib.version_for(&asset.id, copy.as_deref())?;
     }
     let Some(version) = version else {
@@ -116,7 +130,7 @@ fn in_library(
     if source.is_file()
         && let Some(state) = state
     {
-        write_editor_sidecar(sidecar, serde_json::to_vec_pretty(&state)?)?;
+        write_editor_sidecar_from(sidecar, serde_json::to_vec_pretty(&state)?, &base)?;
     }
     Ok(lib.snapshots(&version)?)
 }
@@ -132,19 +146,27 @@ fn in_file(sidecar: &Path) -> Vec<Snapshot> {
 
 /// The editor sidecar of a photograph in no library; none there: a new one.
 /// One that cannot be read is an error, so nothing writes over it.
-fn read_standalone(sidecar: &Path) -> Result<ImageMetadata> {
-    match std::fs::read(sidecar) {
-        Ok(bytes) => serde_json::from_slice(&bytes)
-            .with_context(|| format!("{} is not a valid editor sidecar", sidecar.display())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(ImageMetadata::default()),
+fn read_text(sidecar: &Path) -> Result<Option<std::sync::Arc<str>>> {
+    match std::fs::read_to_string(sidecar) {
+        Ok(text) => Ok(Some(text.into())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e).with_context(|| format!("Cannot read {}", sidecar.display())),
     }
 }
 
 fn in_sidecar(sidecar: &Path, change: Option<Change>) -> Result<Vec<Snapshot>> {
-    let mut state = match read_standalone(sidecar) {
-        Ok(state) => state,
-        // Listed as none; a change says why it cannot be made.
+    let read = || -> Result<_> {
+        let text = read_text(sidecar)?;
+        let state = text
+            .as_deref()
+            .map(serde_json::from_str::<ImageMetadata>)
+            .transpose()
+            .with_context(|| format!("{} is not a valid editor sidecar", sidecar.display()))?
+            .unwrap_or_default();
+        Ok((state, SidecarBase::File(text)))
+    };
+    let (mut state, base) = match read() {
+        Ok(read) => read,
         Err(_) if change.is_none() => return Ok(Vec::new()),
         Err(e) => return Err(e),
     };
@@ -167,7 +189,7 @@ fn in_sidecar(sidecar: &Path, change: Option<Change>) -> Result<Vec<Snapshot>> {
         Some((Value::Array(list), Value::Object(strings))) => (list, strings),
         _ => Default::default(),
     };
-    write_editor_sidecar(sidecar, serde_json::to_vec_pretty(&state)?)?;
+    write_editor_sidecar_from(sidecar, serde_json::to_vec_pretty(&state)?, &base)?;
     Ok(list)
 }
 

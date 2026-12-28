@@ -135,7 +135,13 @@
     "title": "활동",
     "tryAgain": "다시 시도",
     "writes": {
-      "failed_other": "사진 {{count}}장의 변경 사항을 저장하지 못했습니다"
+      "changed": "{{name}}의 편집 내용이 변경되었습니다. 다시 불러와서 확인하세요.",
+      "failed_other": "사진 {{count}}장의 변경 사항을 저장하지 못했습니다",
+      "keepFailed": "{{path}} 편집 파일의 이름을 바꾸지 못했습니다. 변경 사항이 없습니다.",
+      "kept": "손상된 파일을 {{name}} 이름으로 보관했습니다",
+      "pasted": "사진 {{total}}장 중 {{done}}장에 붙여넣었습니다",
+      "startOver": "손상된 파일을 보관하고 다시 시작",
+      "unreadable": "{{name}}의 편집 내용을 읽을 수 없습니다. 덮어쓴 내용은 없습니다."
     },
     "xmp": {
       "review": "검토"

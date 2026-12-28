@@ -19,6 +19,7 @@ import {
 import { catalogAction, redo, undo, useCatalogUndoStore } from '../utils/appUndo';
 import { shapeFrame } from '../utils/maskGeometry';
 import { editorRecipe } from '../utils/neverEdited';
+import { clearSavedEdits, expectedRecipe, rememberRevision, unreadableEdits } from '../utils/unreadableEdits';
 import { expressPastedSettings } from '../utils/pastedVersions';
 import { newEditResponses, pasteInto, SETTINGS_GROUPS, RESPONSE_KEYS } from '../utils/settingsClipboard';
 import versions from '../../crates/engine/tests/fixtures/version-keys.json';
@@ -27,6 +28,7 @@ import {
   debouncedSetHistory,
   flushRecipeSaves,
   rememberOpenedRecipe,
+  recipeWrite,
   updateAdjustments,
   useEditorActions
 } from './useEditorActions';
@@ -105,7 +107,7 @@ type Request = {
   path: string;
   paths: string[];
   adjustments: Partial<Adjustments>;
-  changes: { path: string; adjustments: Recipe }[];
+  changes: { path: string; adjustments: Recipe; recipeRevision?: string }[];
   paste?: Paste;
 };
 
@@ -630,4 +632,130 @@ it('a History click stops before a rating between two Edit All entries', async (
   expect(useCatalogUndoStore.getState().past.at(-1)?.action).toBe('rating');
   expect(useEditorStore.getState().historyIndex).toBe(1);
   for (const path of selection) expect(stored.get(path)?.exposure).toBe(0.4);
+});
+
+// Two closed targets. The native writer rejects a stale expectation even
+// if the previous command did not return the new revision.
+it.each(['paste', 'sync', 'style', 'preset', 'lens', 'reset', 'auto', 'recipeValues', 'faceRetouch', 'sourceGeometry'])(
+  '%s after paste allows undo, redo and a Develop save after opening the photo',
+  async (way) => {
+    clearSavedEdits();
+    const { result } = renderHook(useEditorActions);
+    const disk = new Map<string, string>();
+    const stale: string[] = [];
+    const changed = (path: string, after: Recipe) => {
+      disk.set(path, String(Number(disk.get(path) ?? 0) + 1));
+      return write(path, after);
+    };
+    const check = (path: string, revision?: string) => {
+      if (revision && revision !== disk.get(path)) stale.push(path);
+    };
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      const request = wire(args ?? {}) as Request & { recipeRevision?: string };
+      const { path, paths, adjustments, changes } = request;
+      if (command === Invokes.LoadMetadata) return { adjustments: stored.get(path), recipeRevision: disk.get(path) };
+      if (command === Invokes.SaveMetadataAndUpdateThumbnail) {
+        check(path, request.recipeRevision);
+        changed(path, adjustments);
+        return { recipeRevision: disk.get(path) };
+      }
+      if (command === Invokes.ReplaceRecipes) {
+        for (const c of changes) check(c.path, c.recipeRevision);
+        if (stale.length) return { changes: [], failure: { message: 'saved edits changed on disk', failed: stale } };
+        const restored = changes.map((c) => changed(c.path, c.adjustments));
+        return { changes: restored, revisions: Object.fromEntries(disk) };
+      }
+      if (command === Invokes.ApplyAutoAdjustmentsToPaths) {
+        paths.forEach((p) => changed(p, { exposure: 1.4 }));
+        return Object.fromEntries(disk);
+      }
+      if (paths) {
+        const applied = paths.map((p) =>
+          changed(p, command === Invokes.ResetAdjustmentsForPaths ? null : { ...adjustments, contrast: 10 })
+        );
+        return { changes: applied, revisions: Object.fromEntries(disk) };
+      }
+      return null;
+    });
+    act(() => {
+      stored.set(source, edited);
+      for (const p of targets) stored.set(p, edited);
+      open(source, edited, targets);
+      useUIStore.setState({ activeView: 'library' });
+    });
+    await act(async () => {
+      await result.current.applyAdjustmentsToPaths({ exposure: 0.4 }, targets, { pasteFrom: source });
+      for (const p of targets) expect(expectedRecipe(p)).toEqual({ recipeRevision: disk.get(p) });
+      if (way === 'lens') result.current.handleAutoLensCorrection(targets);
+      else if (way === 'reset') result.current.handleResetAdjustments(targets);
+      else if (['paste', 'sync', 'style', 'preset'].includes(way)) {
+        await result.current.applyAdjustmentsToPaths({ exposure: 0.8 }, targets, {
+          pasteFrom: way === 'paste' || way === 'sync' ? source : null,
+          replaceLayers: way === 'sync',
+          style: way === 'style' ? { id: 'look' } : null
+        });
+      } else {
+        await recipeWrite(
+          targets,
+          async () => {
+            if (way === 'auto') {
+              const revisions = await invoke<Record<string, string>>(Invokes.ApplyAutoAdjustmentsToPaths, {
+                paths: targets
+              });
+              return { failed: [] as string[], revisions };
+            }
+            targets.forEach((p) => changed(p, { exposure: 1.2 }));
+            return { failed: [] as string[] };
+          },
+          { kind: way, failedOf: ({ failed }) => failed, batch: way === 'auto' || way === 'faceRetouch' }
+        );
+      }
+      await flushRecipeSaves();
+    });
+    for (const p of targets) {
+      expect(disk.get(p)).toBe('2');
+      if (way === 'auto') expect(expectedRecipe(p)).toEqual({ recipeRevision: '2' });
+    }
+    await act(() => undo());
+    expect(stale).toEqual([]);
+    for (const p of targets) {
+      expect(unreadableEdits(p)).toBeUndefined();
+      expect(disk.get(p)).toBe('3');
+    }
+    await act(() => redo());
+    for (const p of targets) {
+      expect(disk.get(p)).toBe('4');
+      await act(async () => {
+        const metadata = await invoke<{ recipeRevision: string; adjustments: Recipe }>(Invokes.LoadMetadata, {
+          path: p
+        });
+        rememberRevision(p, metadata.recipeRevision);
+        open(p, metadata.adjustments, [p]);
+        updateAdjustments({ exposure: 1.9 });
+        await saveOpen(p);
+      });
+      expect(stored.get(p)?.exposure).toBe(1.9);
+    }
+    expect(stale).toEqual([]);
+    clearSavedEdits();
+  }
+);
+
+it.each([true, false])('invalidates only written recipes on a partial batch (rejected %s)', async (reject) => {
+  clearSavedEdits();
+  targets.forEach((path) => rememberRevision(path, 'before'));
+  const failure = { failed: [targets[1]], message: 'file missing' };
+  const writing = recipeWrite(
+    targets,
+    async () => {
+      if (reject) throw failure;
+      return failure;
+    },
+    { kind: 'partial', failedOf: (answer) => answer.failed }
+  );
+  if (reject) await expect(writing).rejects.toEqual(failure);
+  else await writing;
+  expect(expectedRecipe(targets[0])).toEqual({});
+  expect(expectedRecipe(targets[1])).toEqual({ recipeRevision: 'before' });
+  clearSavedEdits();
 });

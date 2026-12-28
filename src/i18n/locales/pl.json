@@ -180,10 +180,16 @@
     "title": "Aktywność",
     "tryAgain": "Spróbuj ponownie",
     "writes": {
+      "changed": "Zapisane ustawienia zdjęcia {{name}} uległy zmianie. Wczytaj zdjęcie ponownie, aby je zobaczyć.",
       "failed_one": "Nie zapisano zmian w {{count}} zdjęciu",
       "failed_few": "Nie zapisano zmian w {{count}} zdjęciach",
       "failed_many": "Nie zapisano zmian w {{count}} zdjęciach",
-      "failed_other": "Nie zapisano zmian w {{count}} zdjęciach"
+      "failed_other": "Nie zapisano zmian w {{count}} zdjęciach",
+      "keepFailed": "Nie udało się zmienić nazwy pliku edycji zdjęcia {{path}}. Nic się nie zmieniło.",
+      "kept": "Uszkodzony plik zachowano jako {{name}}",
+      "pasted": "Wklejono ustawienia dla {{done}} z {{total}} zdjęć",
+      "startOver": "Zachowaj uszkodzony plik i zacznij od nowa",
+      "unreadable": "Nie można odczytać ustawień zdjęcia {{name}}. Niczego nie nadpisano."
     },
     "xmp": {
       "review": "Przejrzyj"
