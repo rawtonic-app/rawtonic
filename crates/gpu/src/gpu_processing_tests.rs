@@ -4361,6 +4361,77 @@ fn develop_controls_change_pixels_and_reset_exactly() {
 }
 
 #[test]
+#[ignore = "requires a native GPU; measures sharpening in full-resolution renders"]
+fn increasing_sharpen_radius_keeps_fine_detail_and_adds_coarse_contrast() {
+    // Two periodic textures, each measured against its own unsharpened
+    // contrast. Keep the tones away from black and white and skip the rim.
+    let (width, height) = (256u32, 64u32);
+    let context = context();
+    let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
+    let data: Vec<_> = (0..width * height)
+        .flat_map(|i| {
+            let x = i % width;
+            let period = if x < width / 2 { 3.0 } else { 10.0 };
+            let phase = std::f32::consts::TAU * x as f32 / period;
+            let v = f16::from_f32(0.18 + 0.025 * phase.cos());
+            [v, v, v, f16::ONE]
+        })
+        .collect();
+    let view = input_from(&context, width, height, &data);
+    for noise in [0.0, 0.004] {
+        let contrast = |amount: u32, radius: f32| {
+            let recipe = json!({
+                "sharpenVersion": rawtonic_engine::image_processing::SHARPEN_VERSION,
+                "sharpness": amount, "sharpenRadius": radius, "sharpenDetail": 92,
+                "sharpnessThreshold": 0, "lumaNoiseReduction": 0, "colorNoiseReduction": 0
+            });
+            let mut adjustments = get_all_adjustments_from_json(&recipe, true, Some(1));
+            adjustments.global.noise_level = noise;
+            let (pixels, ..) = processor
+                .run(
+                    &view,
+                    width,
+                    height,
+                    RenderRequest {
+                        adjustments,
+                        mask_bitmaps: &[],
+                        lut: None,
+                        roi: None,
+                    },
+                    false,
+                    RenderOutputPrecision::SixteenBit,
+                )
+                .unwrap();
+            let RenderedPixels::U16(pixels) = pixels else {
+                unreachable!()
+            };
+            [0, width / 2].map(|start| {
+                let row = width * (height / 2) + start + 16;
+                let samples = (row..row + 90).map(|i| f64::from(pixels[4 * i as usize]));
+                let mean = samples.clone().sum::<f64>() / 90.0;
+                samples.map(|v| (v - mean).powi(2)).sum::<f64>().sqrt()
+            })
+        };
+        let plain = contrast(0, 1.0);
+        let gain = |radius| {
+            let sharpened = contrast(150, radius);
+            [sharpened[0] / plain[0], sharpened[1] / plain[1]]
+        };
+        let [mut best, mut coarse] = gain(1.0);
+        assert!(best > 1.0);
+        for radius in [1.5, 2.0, 2.5, 2.8, 3.0] {
+            let [fine, wider] = gain(radius);
+            assert!(
+                fine >= 0.98 * best && wider > coarse,
+                "noise {noise}, radius {radius}: fine {best} -> {fine}, coarse {coarse} -> {wider}"
+            );
+            best = best.max(fine);
+            coarse = wider;
+        }
+    }
+}
+
+#[test]
 #[ignore = "requires a native GPU; compares sharpening responses 1 and 2"]
 fn sharpen_version_2_keeps_amount_40_and_caps_halos() {
     let context = context();

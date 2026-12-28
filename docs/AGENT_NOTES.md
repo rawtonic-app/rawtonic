@@ -22,7 +22,7 @@ CI (`ci.yml`): a new Linux job belongs in `verify`'s `needs` and its job count, 
 
 ## GPU
 
-When measuring sharpening above Radius 1, isolate the gain and the halo ceiling separately. Both use `scale` in `shader.wgsl`, so changing `radius_gain` alone changes both. Compare each edit with the same unsharpened export on fixed texture and flat areas. Check which path `apply_sharpen` takes first. Even with `sharpenVersion` 9, a RAW without a positive noise estimate skips `apply_sharpen_v9`.
+Above Radius 1, measure the fine response and the extra band separately. The fine kernel stays at Radius 1. On Metal, combining both deltas before the tone weight changed even Radius 1 exports under relaxed math. Check full 16-bit output bytes at and below 1, including a positive Amount, after changing that order. Use fixed texture and flat areas against the same unsharpened export. Report grain at Radius 1 on each set too, since keeping that response also keeps its noise. Even with `sharpenVersion` 9, a RAW without a positive noise estimate skips `apply_sharpen_v9`.
 
 For GPU submission and tile-size benchmarks, start the device through the app or CLI, or use `GpuContext::headless()`. The preview equivalence tests’ `context()` creates its own device without timestamp queries and bypasses the adapter’s short-submission policy. Their render timings cannot measure the cost of those production settings.
 
