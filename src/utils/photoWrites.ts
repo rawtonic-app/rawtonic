@@ -184,6 +184,8 @@ export function photoWriteKey(path: string): string {
 }
 
 const tails = new Map<string, Promise<void>>();
+/** The id of the last write submitted for each photograph. */
+const lastWrites = new Map<string, number>();
 let nextId = 1;
 let nextBatchTag = 1;
 
@@ -260,7 +262,10 @@ export function submitPhotoWrite<T>(
       // (A listener that throws is reported by the browser; it stops nothing here.)
       window.dispatchEvent(new CustomEvent(PHOTO_WRITES_SETTLED, { detail }));
     });
-  for (const key of keys) tails.set(key, settled);
+  for (const key of keys) {
+    tails.set(key, settled);
+    lastWrites.set(key, id);
+  }
   return result;
 }
 
@@ -296,6 +301,12 @@ export function photoWritesSettled(path: string): Promise<void> | undefined {
   const waiting = reserved.get(key);
   if (!waiting?.size) return tail;
   return Promise.all([tail, ...waiting]).then(() => photoWritesSettled(path));
+}
+
+/** The id of the last write submitted for `path` (0: none): a recipe read
+ * before a later one is outdated. */
+export function lastPhotoWrite(path: string): number {
+  return lastWrites.get(photoWriteKey(path)) ?? 0;
 }
 
 /** Whether a write for `path` is pending (or reserved). */

@@ -18,7 +18,8 @@ import {
   type SecondWindowState
 } from '../../store/useSecondWindowStore';
 import { applyInterfaceShade } from '../../utils/themes';
-import { panBy, toggleAt, type Zoom } from './secondViewZoom';
+import { clampCenter, panBy, toggleAt, type Zoom } from './secondViewZoom';
+import { rememberedZoomLevel } from '../../utils/viewerDisplay';
 import SecondViewFrames from './SecondViewFrames';
 import GlobalTooltip from '../ui/GlobalTooltip';
 import { useNeedsCompact } from '../../window/useNeedsCompact';
@@ -168,14 +169,33 @@ export default function SecondView() {
     return () => window.clearTimeout(idleTimer.current);
   }, [wake]);
 
+  /** Fit ↔ `scale`; without one (a click, Z) the level chosen last in the
+   * main window, read now: it changes while this window is open. */
   const toggleZoom = useCallback(
-    (point?: [number, number]) => {
+    async (point?: [number, number], scale?: number) => {
       if (!state.shown) return;
+      if (zoomRef.current) return sendZoom(null);
+      const level =
+        scale ??
+        rememberedZoomLevel(
+          (await invoke<{ viewerZoomLevel?: number } | null>(Invokes.LoadSettings).catch(() => null))?.viewerZoomLevel
+        );
+      // A second press came first while the level was read.
+      if (zoomRef.current) return;
       const area = deviceArea();
-      sendZoom(toggleAt(area, state.shown, zoomRef.current, point ?? [area[0] / 2, area[1] / 2]));
+      sendZoom(toggleAt(area, state.shown, null, point ?? [area[0] / 2, area[1] / 2], level));
     },
     [sendZoom, state.shown]
   );
+
+  /** The 100 % button: from fit, or from another level about its centre. */
+  const showActualSize = () => {
+    const zoom = zoomRef.current;
+    if (!zoom) void toggleZoom(undefined, 1);
+    else if (zoom.scale !== 1 && state.shown) {
+      sendZoom(clampCenter(deviceArea(), state.shown, { scale: 1, center: zoom.center }));
+    }
+  };
 
   const setLocked = useCallback((locked: boolean) => {
     void invoke(Invokes.SecondWindowSetLocked, { locked }).catch(() => {});
@@ -196,9 +216,12 @@ export default function SecondView() {
       if (e.shiftKey) return;
       switch (e.code) {
         case 'Space':
+          e.preventDefault();
+          void toggleZoom(undefined, 1);
+          break;
         case 'KeyZ':
           e.preventDefault();
-          toggleZoom();
+          void toggleZoom();
           break;
         case 'KeyL':
           e.preventDefault();
@@ -246,7 +269,7 @@ export default function SecondView() {
   const onPointerUp = (e: React.PointerEvent) => {
     const start = press.current;
     press.current = null;
-    if (start && !start.moved) toggleZoom([e.clientX * dpr(), e.clientY * dpr()]);
+    if (start && !start.moved) void toggleZoom([e.clientX * dpr(), e.clientY * dpr()]);
   };
 
   const [rootElement, setRootElement] = useState<HTMLElement | null>(null);
@@ -254,6 +277,7 @@ export default function SecondView() {
   // Narrow window: no file name, the Lock button shows its icon only.
   const compactToolbar = useNeedsCompact(rootElement, fullToolbar);
   const zoomed = !!state.zoom;
+  const atActualSize = state.zoom?.scale === 1;
   const hasPhoto = !!state.path;
   const cursor = !hasPhoto ? 'default' : zoomed ? (press.current?.moved ? 'grabbing' : 'grab') : 'zoom-in';
 
@@ -330,10 +354,10 @@ export default function SecondView() {
         </button>
         <button
           type="button"
-          className={clsx('rounded px-2 py-0.5', zoomed ? 'bg-accent text-button-text' : 'hover:bg-surface')}
-          aria-pressed={zoomed}
+          className={clsx('rounded px-2 py-0.5', atActualSize ? 'bg-accent text-button-text' : 'hover:bg-surface')}
+          aria-pressed={atActualSize}
           disabled={!hasPhoto}
-          onClick={() => !zoomed && toggleZoom()}
+          onClick={showActualSize}
         >
           {t('secondView.actualSize')}
         </button>

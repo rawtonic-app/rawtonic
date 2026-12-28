@@ -167,7 +167,6 @@ onRecipeWritten((path, keys) => {
  * as not saved (`failedWrites`). */
 function writeToOthers(apply: ApplyToOthers, changes: Partial<Adjustments>, others: string[], from: string) {
   const done = apply(changes, others, {
-    openingNow: true,
     pasteFrom: from,
     replaceLayers: true,
     quiet: true,
@@ -429,7 +428,6 @@ export function useEditAllSelected(enabled: boolean, selection: string[]) {
           const masks = frameDrawnMasks(state.adjustments.masks, state.adjustments, image.width, image.height);
           // Its layers' Whites and Blacks as the amount they render, as every sync carries them.
           void applyRef.current(withPortableWhites({ masks }, state.adjustments, isRawPhoto(image.path)), copies, {
-            openingNow: true,
             pasteFrom: image.path,
             replaceLayers: true,
             undoStep: false

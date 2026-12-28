@@ -3318,7 +3318,7 @@ pub(crate) fn keep_detected_selections(
     }
     let (source_path, sidecar_path) = parse_virtual_path(path);
     let _turn = crate::file_management::sidecar_field_edit();
-    let mut metadata = crate::exif_processing::load_sidecar(&sidecar_path);
+    let mut metadata = crate::exif_processing::load_sidecar_to_change(&sidecar_path)?;
     if !accepts(&metadata.adjustments) {
         return Ok(false);
     }

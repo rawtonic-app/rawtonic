@@ -12,6 +12,7 @@ import {
   recipeWrite,
   registerScheduledRecipe,
   pastedOpen,
+  recipesChangedOutside,
   rememberOpenedRecipe,
   startBeforePeek,
   startToolBefore,
@@ -48,6 +49,7 @@ import { cropEditCancelled, cropGestureEnded, cropGestureStarted } from '../util
 
 import { PHOTO_WRITES_SETTLED } from '../utils/photoWrites';
 import { adoptQueuedSelections } from '../utils/queuedSelections';
+import { editsShown, readSavedEdits } from '../utils/unreadableEdits';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 vi.mock('../activity/notify', () => ({ notify: { error: vi.fn(), warning: vi.fn() } }));
@@ -432,6 +434,60 @@ it('names the open photograph to a paste batch it is part of (offered whole afte
   await act(async () => {});
   const call = vi.mocked(invoke).mock.calls.find(([command]) => command === Invokes.ApplyAdjustmentsToPaths);
   expect(call?.[1]).toMatchObject({ paths: ['/second.dng'], open: '/first.dng' });
+});
+
+it('keeps an open photograph shown without its saved edits out of the undo of a paste', async () => {
+  const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const { undo, useCatalogUndoStore } = await import('../utils/appUndo');
+  useCatalogUndoStore.setState(useCatalogUndoStore.getInitialState());
+  vi.mocked(invoke).mockRejectedValueOnce('The saved edits cannot be read: /first.dng.rrdata');
+  await readSavedEdits('/first.dng').catch(() => undefined);
+  useEditorStore.setState({ copiedFrom: '/source.dng' });
+  const { result } = renderHook(useEditorActions);
+  act(() => {
+    result.current.handlePasteAdjustments(['/first.dng', '/second.dng']);
+  });
+  await act(async () => {});
+  const change = { path: '/second.dng', before: { exposure: 0 }, after: { exposure: 1 } };
+  await finish(Invokes.ApplyAdjustmentsToPaths, { changes: [change] });
+  // Its edits can be read again by the time of the undo, from another photo.
+  await act(async () => useEditorStore.setState({ selectedImage: null }));
+  await act(async () => {
+    void undo();
+  });
+  const call = vi.mocked(invoke).mock.calls.find(([command]) => command === Invokes.ReplaceRecipes);
+  expect((call?.[1] as { changes: { path: string }[] }).changes.map(({ path }) => path)).toEqual(['/second.dng']);
+  editsShown('/first.dng');
+  errorLog.mockRestore();
+});
+
+it('edits a photo again once a batch has shown its saved edits, but never saves what was made without them', async () => {
+  const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const path = '/first.dng';
+  vi.mocked(invoke).mockRejectedValueOnce('The saved edits cannot be read: /first.dng.rrdata');
+  await readSavedEdits(path).catch(() => undefined);
+  renderHook(useEditorActions);
+  useEditorStore.getState().pushHistory({ ...INITIAL_ADJUSTMENTS, exposure: 2 });
+  // Still waiting when the edits can be read again.
+  debouncedSave(path, { ...INITIAL_ADJUSTMENTS, exposure: 2 });
+  const saved = { ...INITIAL_ADJUSTMENTS, exposure: 1.5, contrast: 10 };
+  const shown = recipesChangedOutside([path]);
+  await finish(Invokes.LoadMetadata, { adjustments: saved });
+  // (The Library's active photograph shows them too.)
+  await finish(Invokes.LoadMetadata, { adjustments: saved });
+  await act(() => shown);
+  expect(useEditorStore.getState().adjustments.exposure).toBe(1.5);
+  expect(useEditorStore.getState().history).toHaveLength(1);
+  debouncedSave.flush();
+  await act(async () => {});
+  const saves = () => pending.filter(({ command }) => command === Invokes.SaveMetadataAndUpdateThumbnail);
+  expect(saves()).toHaveLength(0);
+  debouncedSave(path, { ...saved, exposure: 1.75 });
+  debouncedSave.flush();
+  await act(async () => {});
+  expect(saves()).toHaveLength(1);
+  await finish(Invokes.SaveMetadataAndUpdateThumbnail, undefined);
+  errorLog.mockRestore();
 });
 
 it("writes the open photograph's waiting save before a paste batch that includes it", async () => {

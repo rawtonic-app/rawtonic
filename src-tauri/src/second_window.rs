@@ -95,8 +95,30 @@ pub struct SavedSecondWindow {
     pub open: bool,
     pub bounds: Option<SavedBounds>,
     pub fullscreen: bool,
-    /// Shown at 100 % (else to fit).
+    /// Shown zoomed (else to fit).
     pub actual_size: bool,
+    /// The magnification last zoomed to (device px per photograph px);
+    /// none in a file from when 100 % was the only one.
+    pub zoom_scale: Option<f32>,
+}
+
+/// The zoom a window opens with, about the photograph's centre.
+fn restored_zoom(saved: &SavedSecondWindow) -> Option<CellZoom> {
+    saved.actual_size.then_some(()).and_then(|()| {
+        multi_view::cell_zoom(ZoomPayload {
+            scale: saved.zoom_scale.unwrap_or(1.0),
+            center: [0.5, 0.5],
+        })
+    })
+}
+
+/// Notes the magnification of `zoom` in `last`; true when it differs from
+/// the one before: a region developed for that one covers the view at the
+/// wrong resolution.
+fn magnification_changed(last: &mut Option<f32>, zoom: Option<CellZoom>) -> bool {
+    let Some(zoom) = zoom else { return false };
+    last.replace(zoom.scale)
+        .is_some_and(|before| before != zoom.scale)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -167,6 +189,8 @@ struct Inner {
     shown: Option<Shown>,
     whole: Option<Whole>,
     zoom: Option<CellZoom>,
+    /// The last magnification zoomed to, the kept region's ([`magnification_changed`]).
+    zoomed_to: Option<f32>,
     locked: bool,
     /// The background around the photograph (the main viewer's).
     background: [f32; 4],
@@ -1228,10 +1252,8 @@ async fn open_window(app_handle: &tauri::AppHandle) -> Result<(), String> {
             display: Some(display),
             device: Some(Arc::clone(&context.device)),
             area: [0.0, 0.0, size.width as f32, size.height as f32],
-            zoom: saved_state.actual_size.then_some(CellZoom {
-                scale: 1.0,
-                center: [0.5, 0.5],
-            }),
+            zoom: restored_zoom(&saved_state),
+            zoomed_to: restored_zoom(&saved_state).map(|zoom| zoom.scale),
             background: main_background(&context).unwrap_or([0.094, 0.094, 0.094, 1.0]),
             ..Inner::default()
         });
@@ -1754,12 +1776,22 @@ pub(crate) async fn second_window_set_zoom(
             }
             inner.zoom = zoom;
             let background = inner.background;
+            let other_magnification = magnification_changed(&mut inner.zoomed_to, zoom);
+            let path = inner.shown.as_ref().map(|shown| shown.path.clone());
             if let Some(display) = inner.display.as_mut() {
+                if let Some(path) = path.filter(|_| other_magnification) {
+                    display.remove_cell_region(&path);
+                }
                 display.set_multi_view_zoom(zoom);
                 paint(display, &context, background);
             }
         }
-        update_saved(&app_handle, |s| s.actual_size = zoom.is_some());
+        update_saved(&app_handle, |s| {
+            s.actual_size = zoom.is_some();
+            if let Some(zoom) = zoom {
+                s.zoom_scale = Some(zoom.scale);
+            }
+        });
         emit_state(&app_handle);
         schedule(&app_handle);
     })
@@ -1876,6 +1908,7 @@ mod tests {
             }),
             fullscreen: true,
             actual_size: true,
+            zoom_scale: Some(2.0),
         };
         let json = serde_json::to_string(&state).unwrap();
         assert_eq!(
@@ -1888,6 +1921,34 @@ mod tests {
             serde_json::from_str::<SavedSecondWindow>("{}").unwrap(),
             SavedSecondWindow::default()
         );
+    }
+
+    #[test]
+    fn a_reopened_window_keeps_its_magnification() {
+        let saved = |json| {
+            restored_zoom(&serde_json::from_str::<SavedSecondWindow>(json).unwrap())
+                .map(|zoom| zoom.scale)
+        };
+        assert_eq!(saved(r#"{"actualSize":true,"zoomScale":2.0}"#), Some(2.0));
+        // Written when 100 % was the only zoom.
+        assert_eq!(saved(r#"{"actualSize":true}"#), Some(1.0));
+        assert_eq!(saved(r#"{"actualSize":false,"zoomScale":2.0}"#), None);
+    }
+
+    #[test]
+    fn another_magnification_drops_the_kept_region() {
+        let zoom = |scale| {
+            Some(CellZoom {
+                scale,
+                center: [0.5, 0.5],
+            })
+        };
+        let mut last = None;
+        // 50 %, fit and 50 % again keep it; 100 % does not.
+        assert!(!magnification_changed(&mut last, zoom(0.5)));
+        assert!(!magnification_changed(&mut last, None));
+        assert!(!magnification_changed(&mut last, zoom(0.5)));
+        assert!(magnification_changed(&mut last, zoom(1.0)));
     }
 
     fn monitor(x: i32, width: u32, height: u32) -> MonitorBounds {

@@ -15,6 +15,7 @@ import { withNewEditFrame } from '../utils/sourceFrame';
 import { withCameraCrop, type CameraCrops } from '../utils/cameraCrop';
 import { hasDevelopDefaults, type PhotoDefaults } from '../utils/developDefaults';
 import { refineOpenedAspect, rememberOpenedRecipe, waitForPendingMetadataSave } from './useEditorActions';
+import { lastPhotoWrite, photoWritePending } from '../utils/photoWrites';
 import {
   cameraLensRequest,
   editorRecipe,
@@ -28,6 +29,7 @@ import { keptSelectionMatchesSettled } from '../utils/queuedSelections';
 import { recipeStepsSince } from '../utils/appUndo';
 import { globalImageCache, type ImageCacheEntry } from '../utils/ImageLRUCache';
 import { markLoadedRecipe } from '../utils/shownNotEdited';
+import { editsShown, readSavedEdits, unreadableEdits } from '../utils/unreadableEdits';
 import { aiDenoiseQualityOf } from '../utils/aiDenoise';
 import { performanceDiagnosticsEnabled, reportPerformance } from './usePerformanceDiagnostics';
 
@@ -91,6 +93,9 @@ async function listenForDraft(path: string): Promise<{ draft: Promise<ProxyInfo>
     return { draft, stop: () => {} };
   }
 }
+
+/** What a photograph whose saved edits cannot be read is shown with. */
+const WITHOUT_EDITS: ImageMetadata = { version: 1, rating: 0, adjustments: null, tags: null };
 
 /** Longest wait of the full decode for a stored proxy's first frame. */
 export const PROXY_FRAME_FIRST_MS = 400;
@@ -159,21 +164,48 @@ export function useImageLoader(cachedEditStateRef: React.RefObject<ImageCacheEnt
           useEditorStore.getState().patchesSentToBackend.clear();
           // Native load_image already clears source-dependent caches. Metadata
           // loading does not depend on decoding, so do both in the same round.
-          const readMetadata = () => invoke<ImageMetadata>(Invokes.LoadMetadata, { path: selectedImage.path });
-          const pendingSave = waitForPendingMetadataSave(selectedImage.path);
           // (null: a failed restore of its never-edited recipe.)
           let unsavedAdjustments: Adjustments | null | undefined;
-          const metadataRequest = (
-            pendingSave
-              ? pendingSave.then((unsaved) => {
-                  unsavedAdjustments = unsaved;
-                  return readMetadata();
-                })
-              : readMetadata()
-          ).catch((err) => {
-            console.error('Failed to load metadata:', err);
-            return null;
-          });
+          const readMetadata = (again = false) => {
+            // Whether this read (the one whose recipe is shown, not an earlier
+            // one) gave the saved edits (src/utils/unreadableEdits.ts).
+            const edits = { read: false };
+            let knownUnreadable = false;
+            const read = async () => {
+              knownUnreadable = unreadableEdits(selectedImage.path) !== undefined;
+              const metadata = await readSavedEdits(selectedImage.path);
+              edits.read = true;
+              return metadata;
+            };
+            // The writes it includes: those submitted before it.
+            const lastWrite = lastPhotoWrite(selectedImage.path);
+            const pendingSave = waitForPendingMetadataSave(selectedImage.path);
+            unsavedAdjustments = undefined;
+            const request = (
+              pendingSave
+                ? pendingSave.then((unsaved) => {
+                    unsavedAdjustments = unsaved;
+                    return read();
+                  })
+                : read()
+            ).catch((err) => {
+              console.error('Failed to load metadata:', err);
+              // What was read or decoded before a write it waited for is
+              // outdated: shown, the next edit would save it over that write.
+              // (An edit no save could write is newer than both: shown.)
+              // One that counted as unreadable before is shown without its
+              // edits, also not those the decode read: nothing made on it is
+              // saved.
+              if ((again || pendingSave) && unsavedAdjustments === undefined) {
+                if (!knownUnreadable) throw err;
+                return WITHOUT_EDITS;
+              }
+              return null;
+            });
+            return { request, lastWrite, edits };
+          };
+          let reading = readMetadata();
+          const metadataRequest = reading.request;
           // A stored preview proxy answers within milliseconds; only without
           // one the camera JPEG (a large transfer that would delay the other
           // answers) is asked for, and the full decode hands over a draft
@@ -315,6 +347,39 @@ export function useImageLoader(cachedEditStateRef: React.RefObject<ImageCacheEnt
             );
             return shown;
           };
+          /** Hands `publish` the recipe to render, in the same turn in which
+           * it is known to be the saved one: a paste, style or undo written
+           * since it was read (the photograph was selected, not ready yet) is
+           * waited for and read first. Not once `over`. */
+          const withCurrentRecipe = async (
+            source: { isRaw: boolean; width: number; height: number; newEditFrame?: number | null },
+            /** Used when the recipe cannot be read. */
+            fallback: ImageMetadata | null,
+            over: () => boolean,
+            publish: (recipe: Adjustments, metadata: ImageMetadata | null) => void
+          ) => {
+            for (;;) {
+              const used = reading;
+              const metadata = (await used.request) ?? fallback;
+              const recipe = await recipeFor(
+                metadata,
+                source.isRaw,
+                source.width,
+                source.height,
+                source.newEditFrame ?? undefined
+              );
+              const keptMatch = keptSelectionMatchesSettled(selectedImage.path);
+              if (keptMatch) await keptMatch;
+              if (over()) return;
+              const outdated = () =>
+                reading.lastWrite !== lastPhotoWrite(selectedImage.path) || photoWritePending(selectedImage.path);
+              if (used === reading && !outdated()) {
+                publish(recipe, metadata);
+                return;
+              }
+              if (used === reading) reading = readMetadata(true);
+            }
+          };
           const publishSource = (
             initialAdjusts: Adjustments,
             width: number,
@@ -329,6 +394,7 @@ export function useImageLoader(cachedEditStateRef: React.RefObject<ImageCacheEnt
             // old source.
             // Not an edit unless it carries edits whose save failed.
             if (unsavedAdjustments === undefined) markLoadedRecipe(initialAdjusts);
+            if (reading.edits.read) editsShown(selectedImage.path);
             setEditor((state) => {
               if (state.selectedImage?.path !== selectedImage.path) return state;
               return {
@@ -379,22 +445,31 @@ export function useImageLoader(cachedEditStateRef: React.RefObject<ImageCacheEnt
               .catch(() => null)
               .finally(() => mark('loader_proxy_answer')),
             metadataRequest.finally(() => mark('loader_metadata_answer'))
-          ]).then(async ([proxy, metadata]) => {
-            if (!proxy || !stillCurrent() || useEditorStore.getState().selectedImage?.isDecoded) return;
-            const recipe = await recipeFor(metadata, proxy.isRaw, proxy.width, proxy.height, proxy.newEditFrame);
-            const keptMatch = keptSelectionMatchesSettled(selectedImage.path);
-            if (keptMatch) await keptMatch;
-            mark('loader_proxy_recipe');
-            if (!stillCurrent() || useEditorStore.getState().selectedImage?.isDecoded) return;
-            published.proxy = { width: proxy.width, height: proxy.height };
-            // Editable at once; the decode then only sharpens the frame.
-            publishSource(recipe, proxy.width, proxy.height, {
-              isRaw: proxy.isRaw,
-              isPreviewReady: true,
-              isReady: true,
-              metadata
+          ])
+            .then(async ([proxy]) => {
+              if (!proxy || !stillCurrent() || useEditorStore.getState().selectedImage?.isDecoded) return;
+              await withCurrentRecipe(
+                proxy,
+                null,
+                () => !stillCurrent() || Boolean(useEditorStore.getState().selectedImage?.isDecoded),
+                (recipe, metadata) => {
+                  mark('loader_proxy_recipe');
+                  published.proxy = { width: proxy.width, height: proxy.height };
+                  // Editable at once; the decode then only sharpens the frame.
+                  publishSource(recipe, proxy.width, proxy.height, {
+                    isRaw: proxy.isRaw,
+                    isPreviewReady: true,
+                    isReady: true,
+                    metadata
+                  });
+                }
+              );
+            })
+            .catch((err) => {
+              // Its recipe could not be read again: the decode's part, which waits
+              // for the same read, fails the load.
+              console.error('Showing the preview proxy failed:', err);
             });
-          });
           // With a stored proxy its developed frame comes first: the full
           // decode, started at the same time, takes the cores the proxy frame
           // needs (on a busy M5 Pro a 46 MP NEF's first frame came at 183 ms
@@ -467,11 +542,13 @@ export function useImageLoader(cachedEditStateRef: React.RefObject<ImageCacheEnt
           if (loadImageResult.developed_from_preview && !loadImageResult.unsupported_nikon_high_efficiency) {
             warnPreviewFallback(selectedImage.path, loadImageResult.camera_help ?? false);
           }
-          const initialAdjusts = published.proxy
-            ? null
-            : await recipeFor(storedMetadata, loadImageResult.is_raw, width, height, loadImageResult.new_edit_frame);
-          const keptMatch = !published.proxy && keptSelectionMatchesSettled(selectedImage.path);
-          if (keptMatch) await keptMatch;
+          if (!published.proxy)
+            await withCurrentRecipe(
+              { isRaw: loadImageResult.is_raw, width, height, newEditFrame: loadImageResult.new_edit_frame },
+              loadImageResult.metadata,
+              () => !stillCurrent() || Boolean(published.proxy),
+              (recipe, metadata) => publishSource(recipe, width, height, { ...fullSource, metadata })
+            );
           if (!stillCurrent()) return;
           if (published.proxy) {
             // The recipe and history stay, with any edits made on the proxy;
@@ -498,8 +575,6 @@ export function useImageLoader(cachedEditStateRef: React.RefObject<ImageCacheEnt
                 selectedImage: { ...state.selectedImage, ...fullSource, height, width }
               };
             });
-          } else if (initialAdjusts) {
-            publishSource(initialAdjusts, width, height, fullSource);
           }
         } catch (err) {
           if (stillCurrent()) {
@@ -542,7 +617,13 @@ export function useImageLoader(cachedEditStateRef: React.RefObject<ImageCacheEnt
   }, [selectedImage?.path, selectedImage?.isDecoded, appSettings?.editorPreviewResolution, setEditor, setLibrary]);
 
   useEffect(() => {
-    if (selectedImage?.path && selectedImage.isReady && (finalPreview || isWgpuActive)) {
+    // Not one shown without its saved edits: coming back reads them again.
+    if (
+      selectedImage?.path &&
+      selectedImage.isReady &&
+      (finalPreview || isWgpuActive) &&
+      !unreadableEdits(selectedImage.path)
+    ) {
       cachedEditStateRef.current = {
         adjustments,
         histogram,

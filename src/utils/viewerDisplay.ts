@@ -278,6 +278,17 @@ export function zoomFrame(
   return { image, fitted };
 }
 
+/**
+ * The viewer's transform scale (1 = fit) at which `frame` (`zoomFrame`) shows
+ * the zoom value `value` (1 = 100 %, one image px per screen px); 1 before a
+ * photograph is laid out.
+ */
+export function zoomTransformScale(value: number, dpr: number, frame: ReturnType<typeof zoomFrame>): number {
+  const { image, fitted } = frame;
+  if (!(image.width > 0 && fitted.width > 0)) return 1;
+  return (Math.min(MAX_ZOOM_LEVEL, value / dpr) * image.width) / fitted.width;
+}
+
 /** The magnification (device px per photograph px: 200 %) from which pixels are
  * drawn sharp. `SHARP_PIXELS_FROM_SCALE` in crates/gpu/src/multi_view.rs holds
  * the same number for the native multi-view cells. */
