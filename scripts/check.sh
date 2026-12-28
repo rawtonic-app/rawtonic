@@ -162,8 +162,12 @@ rust_tests() {
 # Only when the change touches the UI (scripts/ui_scope.py, always against origin/main;
 # RAWTONIC_UI_SHOTS=1 forces it, also with --changed; CI always runs it). The skip is
 # printed, never silent.
+ui_shots_enabled() {
+  [ "${UI_SHOTS_VERDICT%%:*}" = run ] && { [ "$FRONTEND" = 1 ] || [ "${RAWTONIC_UI_SHOTS:-}" = 1 ]; }
+}
+
 ui_shots_step() {
-  if [ "${UI_SHOTS_VERDICT%%:*}" = run ] && { [ "$FRONTEND" = 1 ] || [ "${RAWTONIC_UI_SHOTS:-}" = 1 ]; }; then
+  if ui_shots_enabled; then
     run "frontend: UI shots" ui_shots
   elif [ "${UI_SHOTS_VERDICT%%:*}" = skip ]; then
     printf 'SKIP frontend: UI shots — %s\n' "${UI_SHOTS_VERDICT#skip: }"
@@ -321,8 +325,9 @@ repository_quick_gates() {
   run "scripts: silent revert guard" python3 scripts/tests/test_ship_reverts.py
   run "scripts: verified review input" python3 scripts/review/test_verified_diff.py
   run "scripts: earlier review round" python3 scripts/review/test_earlier_round.py
+  run "scripts: Git hooks test" sh scripts/git-hooks_test.sh
   if command -v shellcheck >/dev/null 2>&1; then
-    run "scripts: shellcheck" shellcheck scripts/*.sh scripts/release/*.sh scripts/speed-gate/*.sh scripts/git-hooks/pre-push
+    run "scripts: shellcheck" shellcheck scripts/*.sh scripts/release/*.sh scripts/speed-gate/*.sh scripts/git-hooks/pre-push scripts/git-hooks/commit-msg
   fi
 }
 
@@ -344,6 +349,26 @@ script_quick_gates() {
   run "scripts: photo gate render set cleanup" python3 scripts/photo-gate/test_retention.py
   run "scripts: photo gate geometry check (skipped without numpy and OpenCV)" python3 scripts/photo-gate/test_measure.py
 }
+
+# Keep hook installation opt-in for fresh clones and CI. Checking the path
+# as well as the copies catches a worktree that is still using its own hooks.
+hooks_dir="$(git rev-parse --path-format=absolute --git-common-dir)/rawtonic-hooks"
+if [ "$(git config --path --get core.hooksPath)" != "$hooks_dir" ] ||
+  [ ! -x "$hooks_dir/pre-push" ] || [ ! -x "$hooks_dir/commit-msg" ] ||
+  ! cmp -s scripts/git-hooks/pre-push "$hooks_dir/pre-push" ||
+  ! cmp -s scripts/git-hooks/commit-msg "$hooks_dir/commit-msg"; then
+  echo "WARNING: shared Git hooks are missing, inactive or outdated. See docs/DEVELOPMENT.md (Git hooks)." >&2
+fi
+
+# Finish the install before either frontend checks or the licence check
+# reads node_modules. An install failure stops all lanes.
+collect_failures=0
+if [ "$FRONTEND" = 1 ] || ui_shots_enabled; then
+  # npm writes this marker when it installs the lockfile.
+  if [ ! -f node_modules/.package-lock.json ] || [ package-lock.json -nt node_modules/.package-lock.json ]; then
+    run "frontend: install" env -u NODE_ENV npm ci --no-audit --no-fund
+  fi
+fi
 
 collect_failures=1
 run_parallel frontend_quick_gates frontend_typecheck rust_quick_gates repository_quick_gates script_quick_gates
