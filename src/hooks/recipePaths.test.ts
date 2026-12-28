@@ -16,7 +16,7 @@ import {
   withPresetVersions,
   type Adjustments
 } from '../utils/adjustments';
-import { redo, undo, useCatalogUndoStore } from '../utils/appUndo';
+import { catalogAction, redo, undo, useCatalogUndoStore } from '../utils/appUndo';
 import { shapeFrame } from '../utils/maskGeometry';
 import { editorRecipe } from '../utils/neverEdited';
 import { expressPastedSettings } from '../utils/pastedVersions';
@@ -30,7 +30,8 @@ import {
   updateAdjustments,
   useEditorActions
 } from './useEditorActions';
-import { useEditAllSelected } from './useEditAllSelected';
+import { createRelightLight } from '../utils/relight';
+import { editAllNotSaved, tryEditAllAgain, useEditAllSelected } from './useEditAllSelected';
 import { collectPresetAdjustments } from './usePresets';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
@@ -462,4 +463,171 @@ it('writes one batch for a drag even if it pauses while held', async () => {
   expect(useCatalogUndoStore.getState().past).toHaveLength(1);
   await act(() => undo());
   for (const path of selection) expect(stored.get(path)).toBeNull();
+});
+
+function startGroup(enabled = true, paths = selection) {
+  stored.set(source, edited);
+  stored.set(targets[0], { ...edited, exposure: -0.4 });
+  stored.set(targets[1], null);
+  act(() => open(source, edited, selection));
+  renderHook(() => useEditAllSelected(enabled, paths));
+  return new Map(stored);
+}
+
+it.each(['context reset', 'paused Relight'])('links a direct History push for %s to one batch', async (gesture) => {
+  const before = startGroup();
+  await act(async () => {
+    const editor = useEditorStore.getState();
+    if (gesture === 'context reset') {
+      editor.pushHistory(defaults);
+      editor.setEditor({ adjustments: defaults });
+    } else {
+      const light = createRelightLight();
+      editor.setEditor({ isSliderDragging: true });
+      editor.setEditor({ adjustments: { ...edited, relightLights: [light] } });
+      await vi.advanceTimersByTimeAsync(900);
+      editor.setEditor({ adjustments: { ...edited, relightLights: [{ ...light, x: 0.2 }] } });
+      debouncedSetHistory.cancel();
+      editor.pushHistory(useEditorStore.getState().adjustments);
+      editor.setEditor({ isSliderDragging: false });
+    }
+    await saveOpen(source);
+  });
+  expect(useCatalogUndoStore.getState().past).toHaveLength(1);
+  expect(stored.get(targets[1])).not.toBeNull();
+  await act(() => undo());
+  expect(stored).toEqual(before);
+  expect(useEditorStore.getState().historyIndex).toBe(0);
+});
+
+it.each([true, false])('clicks back and forward across two steps with Edit All %s', async (enabled) => {
+  const before = startGroup(enabled);
+  await act(async () => {
+    for (const exposure of [0.4, 0.8]) {
+      updateAdjustments({ exposure });
+      debouncedSetHistory.flush();
+      await saveOpen(source);
+    }
+  });
+  const after = new Map(stored);
+  for (const index of [0, 2, 0, 2]) {
+    await act(async () => {
+      await useEditorStore.getState().goToHistoryIndex(index);
+    });
+    expect(useEditorStore.getState().historyIndex).toBe(index);
+    for (const path of targets) expect(stored.get(path)).toEqual((index ? after : before).get(path));
+  }
+});
+
+function failOnce(command: string, failed: string) {
+  const original = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name !== command) return original(name, args);
+    vi.mocked(invoke).mockImplementation(original);
+    const { paths, changes } = args as Request;
+    const result = (await original(name, {
+      ...args,
+      paths: paths?.filter((path) => path !== failed),
+      changes: changes?.filter(({ path }) => path !== failed)
+    })) as object;
+    return { ...result, failure: { message: 'offline', failed: [failed] } };
+  });
+}
+
+it('retry completes the original step without losing redo', async () => {
+  const paths = [...selection];
+  const before = startGroup(true, paths);
+  await act(async () => {
+    failOnce(Invokes.ApplyAdjustmentsToPaths, targets[1]);
+    updateAdjustments({ exposure: 0.8 });
+    debouncedSetHistory.flush();
+    expect(await flushRecipeSaves()).toEqual([targets[1]]);
+    paths.pop();
+    updateAdjustments({ contrast: 10 });
+    debouncedSetHistory.flush();
+    await undo();
+    await tryEditAllAgain();
+  });
+  expect(stored.get(targets[1])?.exposure).toBe(0.8);
+  expect(useCatalogUndoStore.getState().future).toHaveLength(1);
+  expect(useCatalogUndoStore.getState().past).toHaveLength(1);
+  await act(() => undo());
+  expect(stored).toEqual(before);
+  await act(() => redo());
+  expect(stored.get(targets[1])?.exposure).toBe(0.8);
+});
+
+it('undo forgets a failed write even without an editor order', async () => {
+  const before = startGroup();
+  await act(async () => {
+    failOnce(Invokes.ApplyAdjustmentsToPaths, targets[1]);
+    useEditorStore.setState({ adjustments: { ...edited, exposure: 0.8 } });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(editAllNotSaved()).toEqual([targets[1]]);
+    await undo();
+    await tryEditAllAgain();
+  });
+  expect(editAllNotSaved()).toEqual([]);
+  expect(stored).toEqual(before);
+});
+
+it('retries a target opened meanwhile without creating a second step', async () => {
+  const before = startGroup();
+  await act(async () => {
+    failOnce(Invokes.ApplyAdjustmentsToPaths, targets[1]);
+    updateAdjustments({ exposure: 0.8 });
+    debouncedSetHistory.flush();
+    expect(await flushRecipeSaves()).toEqual([targets[1]]);
+    open(targets[1], null, [targets[1]]);
+    await tryEditAllAgain();
+  });
+  expect(useEditorStore.getState().adjustments.exposure).toBe(0.8);
+  expect(useCatalogUndoStore.getState().past).toHaveLength(1);
+  await act(() => undo());
+  expect(stored).toEqual(before);
+});
+
+it('keeps the open recipe visible after a failed restore until Undo succeeds', async () => {
+  const before = startGroup();
+  await act(async () => {
+    updateAdjustments({ exposure: 0.8 });
+    await saveOpen(source);
+    failOnce(Invokes.ReplaceRecipes, source);
+    await undo();
+  });
+  expect(useEditorStore.getState().adjustments.exposure).toBe(stored.get(source)?.exposure);
+  await act(async () => {
+    expect(await flushRecipeSaves()).toEqual([]);
+    expect(stored.get(source)?.exposure).toBe(0.8);
+    await undo();
+  });
+  expect(stored).toEqual(before);
+  expect(useEditorStore.getState().historyIndex).toBe(0);
+  await act(async () => {
+    failOnce(Invokes.ReplaceRecipes, source);
+    await redo();
+  });
+  expect(useEditorStore.getState().historyIndex).toBe(0);
+  expect(stored.get(source)).toEqual(edited);
+  await act(() => redo());
+  expect(useEditorStore.getState().historyIndex).toBe(1);
+  expect(stored.get(source)?.exposure).toBe(0.8);
+});
+
+it('a History click stops before a rating between two Edit All entries', async () => {
+  startGroup();
+  await act(async () => {
+    updateAdjustments({ exposure: 0.4 });
+    await saveOpen(source);
+    await catalogAction('rating', async () => [
+      { path: source, before: { kind: 'rating', value: 0 }, after: { kind: 'rating', value: 4 } }
+    ]);
+    updateAdjustments({ exposure: 0.8 });
+    await saveOpen(source);
+    await useEditorStore.getState().goToHistoryIndex(0);
+  });
+  expect(invoke).not.toHaveBeenCalledWith('restore_culling', expect.anything());
+  expect(useCatalogUndoStore.getState().past.at(-1)?.action).toBe('rating');
+  expect(useEditorStore.getState().historyIndex).toBe(1);
+  for (const path of selection) expect(stored.get(path)?.exposure).toBe(0.4);
 });

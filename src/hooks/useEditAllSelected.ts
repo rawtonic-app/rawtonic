@@ -4,14 +4,14 @@ import { notify } from '../activity/notify';
 import debounce from 'lodash.debounce';
 import { invoke } from '@tauri-apps/api/core';
 import { Invokes } from '../components/ui/AppProperties';
-import { useEditorStore } from '../store/useEditorStore';
+import { registerGroupHistory, useEditorStore } from '../store/useEditorStore';
 import { useMultiViewStore } from '../store/useMultiViewStore';
 import { isRawPhoto } from '../store/useLibraryStore';
 import { useSettingsStore } from '../store/useSettingsStore';
-import { useCatalogUndoStore } from '../utils/appUndo';
+import { nonRecipeUndoAvailable, redo, undo, useCatalogUndoStore } from '../utils/appUndo';
 import { unreadableEdits } from '../utils/unreadableEdits';
 import { withFrameSize } from '../utils/frameSize';
-import { editUndoOrder } from '../utils/undoOrder';
+import { editUndoOrder, nextUndoOrder } from '../utils/undoOrder';
 import { isUneditedTransition } from '../utils/shownNotEdited';
 import {
   type EditAllStep,
@@ -88,7 +88,7 @@ const writing = new Set<Promise<unknown>>();
 const gathered = new Set<() => void>();
 
 interface FailedWrite {
-  order?: number;
+  order: number;
   from: string;
   /** Per photograph not saved: the settings still not written to it. */
   unsaved: Map<string, Partial<Adjustments>>;
@@ -135,7 +135,9 @@ function tryAgain(id: number) {
     const key = JSON.stringify(changes);
     groups.set(key, { changes, paths: [...(groups.get(key)?.paths ?? []), path] });
   }
-  return [...groups.values()].map(({ changes, paths }) => writeToOthers(failed.apply, changes, paths, failed.from));
+  return [...groups.values()].map(({ changes, paths }) =>
+    writeToOthers(failed.apply, changes, paths, failed.from, { order: failed.order, retry: true })
+  );
 }
 
 /** Tries every failed write again; resolves once they settled. */
@@ -191,7 +193,7 @@ function writeToOthers(
   changes: Partial<Adjustments>,
   others: string[],
   from: string,
-  editAll?: EditAllStep
+  editAll: EditAllStep
 ) {
   const done = apply(changes, others, {
     pasteFrom: from,
@@ -204,7 +206,7 @@ function writeToOthers(
     const paths = others.filter((path) => notWritten.includes(path));
     if (paths.length === 0) return;
     const id = ++failures;
-    const failed = { order: editAll?.order, from, unsaved: new Map(paths.map((path) => [path, changes])), apply };
+    const failed = { order: editAll.order, from, unsaved: new Map(paths.map((path) => [path, changes])), apply };
     failedWrites.set(id, failed);
     noticeFailed(id, failed);
   });
@@ -231,6 +233,23 @@ registerLibrarySwitchReset(() => {
   return () => {};
 });
 
+/** Travel editor steps and their linked batches as the keys do. Stop at
+ * unrelated catalog or file actions, on a failed restore or a new edit. */
+async function travelToEntry(target: Adjustments) {
+  const { selectedImage, history } = useEditorStore.getState();
+  const index = history.indexOf(target);
+  if (index < 0) return;
+  while (true) {
+    const editor = useEditorStore.getState();
+    if (editor.selectedImage !== selectedImage || editor.history !== history || editor.historyPending) return;
+    if (editor.historyIndex === index) return;
+    const back = editor.historyIndex > index;
+    if (nonRecipeUndoAvailable(back ? 'undo' : 'redo')) return;
+    await (back ? undo() : redo());
+    if (useEditorStore.getState().historyIndex === editor.historyIndex) return;
+  }
+}
+
 /**
  * "Edit all selected" in the multi view (Capture One's Edit All Selected
  * Variants, Lightroom's Auto Sync): while `enabled`, each edit of the open
@@ -248,6 +267,7 @@ export function useEditAllSelected(enabled: boolean, selection: string[]) {
 
   useEffect(() => {
     if (!enabled) return;
+    const unregisterHistory = registerGroupHistory(travelToEntry);
     const run = ++liveRuns;
     let pending: Partial<Adjustments> = {};
     // The photographs selected while the pending edits were made: they get
@@ -382,7 +402,7 @@ export function useEditAllSelected(enabled: boolean, selection: string[]) {
         others,
         from.path,
         {
-          order,
+          order: order ?? nextUndoOrder(),
           primary: unreadableEdits(from.path)
             ? undefined
             : { path: from.path, before, after: withFrameSize(from.adjustments, from.width, from.height) }
@@ -406,7 +426,8 @@ export function useEditAllSelected(enabled: boolean, selection: string[]) {
     // A pause during a held drag is not a history boundary. Keep showing
     // the live patch until the editor commits its single step.
     const flush = debounce(() => {
-      if (!useEditorStore.getState().historyPending) write();
+      const { historyPending, isSliderDragging } = useEditorStore.getState();
+      if (!historyPending && !isSliderDragging) write();
     }, EDIT_ALL_SETTLE_MS);
     const writeGathered = () => {
       if (!targets.size) return;
@@ -436,7 +457,7 @@ export function useEditAllSelected(enabled: boolean, selection: string[]) {
         source &&
         state.history !== previous.history &&
         state.history[state.historyIndex] === state.adjustments &&
-        previous.historyPending
+        editUndoOrder(state.history, state.historyIndex) !== editUndoOrder(previous.history, previous.historyIndex)
       ) {
         source.adjustments = state.adjustments;
         flush.cancel();
@@ -505,13 +526,20 @@ export function useEditAllSelected(enabled: boolean, selection: string[]) {
         // Opened before the write, it must read its recipe, not a cached one.
         globalImageCache.delete(path);
       });
-      flush();
+      // Reset pushes before setting adjustments. Relight pushes afterwards
+      // (handled above). Both share the editor entry's order with the batch.
+      const order = editUndoOrder(state.history, state.historyIndex);
+      if (order && state.history[state.historyIndex] === state.adjustments) {
+        flush.cancel();
+        write(order);
+      } else flush();
       sendLive();
     });
     return () => {
       // Switching it off keeps what was already done (for the photographs
       // selected when it was done; what fails is kept for the next flush).
       writeGathered();
+      unregisterHistory();
       unsubscribe();
       flush.cancel();
       gathered.delete(writeGathered);

@@ -100,6 +100,7 @@ import { clampViewerZoom, zoomFrame, zoomTransformScale } from '../utils/viewerD
 import { noteTool } from '../components/contribute/usageStats';
 import {
   recipeBatchAction,
+  retryRecipeBatch,
   registerRecipeWriter,
   type BatchLabel,
   type RecipeShown,
@@ -494,7 +495,8 @@ export function rememberOpenedRecipe(path: string, opened: OpenedRecipe) {
 }
 
 export interface EditAllStep {
-  order?: number;
+  order: number;
+  retry?: boolean;
   primary?: RecipeSnapshot;
 }
 
@@ -1207,7 +1209,7 @@ async function replaceRecipes(
 ): Promise<string[]> {
   const paths = recipes.map((recipe) => recipe.path);
   paths.forEach((path) => globalImageCache.delete(path));
-  // The editor's own save of a travelled entry comes after: the same recipe.
+  const linked = shown.skipOpen ? useEditorStore.getState() : null;
   const { changes, failed } = await recipeWrite(
     paths,
     () =>
@@ -1221,8 +1223,26 @@ async function replaceRecipes(
   const written = changes.map((change) => change.path);
   written.forEach((path) => unsavedRecipes.delete(path));
   recipeWritten(written, null);
-  for (const { path, adjustments } of recipes)
-    if (failed.includes(path)) unsavedRecipes.set(path, (adjustments ?? null) as Adjustments | null);
+  for (const { path, adjustments } of recipes) {
+    if (!failed.includes(path)) continue;
+    // The batch stays on the same stack for another Undo/Redo. If its
+    // linked editor entry moved first, put it back too. Never roll back
+    // an intervening edit or queue the rejected move for a later flush.
+    const now = useEditorStore.getState();
+    const undoing = shown.direction === 'undo';
+    if (
+      linked?.selectedImage?.path === path &&
+      now.selectedImage?.path === path &&
+      now.history === linked.history &&
+      now.adjustments === linked.adjustments &&
+      !now.historyPending &&
+      editUndoOrder(now.history, now.historyIndex + (undoing ? 1 : 0)) === shown.order
+    ) {
+      markLoadedRecipe(now.history[now.historyIndex + (undoing ? 1 : -1)]);
+      if (undoing) now.redo();
+      else now.undo();
+    } else unsavedRecipes.set(path, (adjustments ?? null) as Adjustments | null);
+  }
   await showWrittenRecipes(written, shown);
   return written;
 }
@@ -1324,17 +1344,6 @@ function commitDraft(path: string, adjustments: Adjustments) {
   });
 }
 
-/** The editor's own carry of heal and clone spots (`keepDrawnMasksOnPhoto`)
- * cannot compute the lens and perspective warp, which decides where a spot
- * stands and how wide it is in the photo. When an edit that turns, flips or
- * straightens the photo carried spots, the backend carries them again with
- * the engine's numbers (`keep_spots_on_photo`, as for a paste) and they
- * replace the editor's, in the recipe and in its history step, unless the
- * recipe has moved on since. */
-/** A paste onto the open photo is not refined afterwards: its lens settings
- * resolve later and the batch's undo step holds the recipe as pasted, so a
- * late replacement would disagree with both. Its spots keep the editor's
- * carry (no warp), as before. */
 // A batch updates its open participant synchronously. Edit All must not
 // spread that update a second time onto a different set of photographs.
 let applyingBatch = false;
@@ -1349,6 +1358,17 @@ function showBatchEdit(run: () => void) {
   }
 }
 
+/** The editor's own carry of heal and clone spots (`keepDrawnMasksOnPhoto`)
+ * cannot compute the lens and perspective warp, which decides where a spot
+ * stands and how wide it is in the photo. When an edit that turns, flips or
+ * straightens the photo carried spots, the backend carries them again with
+ * the engine's numbers (`keep_spots_on_photo`, as for a paste) and they
+ * replace the editor's, in the recipe and in its history step, unless the
+ * recipe has moved on since. */
+/** A paste onto the open photo is not refined afterwards: its lens settings
+ * resolve later and the batch's undo step holds the recipe as pasted, so a
+ * late replacement would disagree with both. Its spots keep the editor's
+ * carry (no warp), as before. */
 function refineCarriedSpots(
   path: string,
   previous: Adjustments,
@@ -2009,7 +2029,9 @@ export function useEditorActions() {
       );
       // A style is taken back from the open photo by its editor's recipe
       // (the saved one may be behind it).
-      const pastedOntoOpen = Boolean(open && (paste || presetWithAiMasks || style));
+      // A retry still belongs to the original batch even if a target is
+      // now open. Use the batch receipt for it too, then show what was saved.
+      const pastedOntoOpen = Boolean(!editAll?.retry && open && (paste || presetWithAiMasks || style));
       /** The open photograph's writes before the paste (the batch waits for them). */
       let openSaved: Promise<unknown> | undefined;
       /** The open photograph when it could not take the paste (told already). */
@@ -2070,7 +2092,7 @@ export function useEditorActions() {
           const pastedStep = useEditorStore.getState().adjustments;
           if (unresolved !== merged) void resolvePastedLens(open.path, pastedStep);
         }
-      } else if (open) {
+      } else if (open && !editAll?.retry) {
         const values = expressPastedSettings(adjustmentsToApply, {
           ...openPasteTarget(open.path, adjustments),
           isRaw: open.isRaw,
@@ -2129,22 +2151,28 @@ export function useEditorActions() {
             ),
           { kind: style ? 'style' : paste ? 'paste' : 'preset', failedOf: recordedFailed, step, after: openSaved }
         );
-      const written = undoStep
-        ? recipeBatchAction(
-            label ?? (editAll ? 'sync' : style ? 'style' : pasteFrom ? 'paste' : 'apply'),
-            writeBatch,
-            openChange ? [...others, openChange.path] : others,
-            openOrder,
-            openChange
-          )
-        : writeBatch().then(({ failed }) => failed);
+      const written = editAll?.retry
+        ? retryRecipeBatch(editAll.order, others, writeBatch)
+        : undoStep
+          ? recipeBatchAction(
+              label ?? (editAll ? 'sync' : style ? 'style' : pasteFrom ? 'paste' : 'apply'),
+              writeBatch,
+              openChange ? [...others, openChange.path] : others,
+              openOrder,
+              openChange
+            )
+          : writeBatch().then(({ failed }) => failed);
       return written
-        .then((failed) => {
+        .then(async (failed) => {
           const updated = others.filter((path) => !failed.includes(path));
           updated.forEach((path) => unsavedRecipes.delete(path));
           recipeWritten(updated, Object.keys(adjustmentsToApply));
           // (One that was still loading reads its whole recipe itself.)
-          if (open && !pastedOntoOpen && updated.includes(open.path) && isCurrentEditorImage(open.path)) {
+          if (editAll?.retry && open && updated.includes(open.path)) {
+            await showWrittenRecipes(updated, { order: editAll.order, skipOpen: false, direction: 'redo' }).catch(
+              (error) => noteWriteError(String(error))
+            );
+          } else if (open && !pastedOntoOpen && updated.includes(open.path) && isCurrentEditorImage(open.path)) {
             invoke<ImageMetadata>(Invokes.LoadMetadata, { path: open.path }).then((meta) => {
               if (isCurrentEditorImage(open.path) && meta.adjustments) {
                 setAdjustments((prev: Adjustments) => ({
