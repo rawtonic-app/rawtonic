@@ -1,4 +1,4 @@
-//! Keep imports and exports awake even without a visible window.
+//! Keep imports, exports and preview builds awake even without a visible window.
 use objc2::rc::Retained;
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString, ns_string};
@@ -17,6 +17,10 @@ impl PhotoActivity {
 
     pub(super) fn import() -> Self {
         Self::begin(ns_string!("Importing photos"))
+    }
+
+    pub(super) fn previews() -> Self {
+        Self::begin(ns_string!("Building previews"))
     }
 
     fn begin(reason: &NSString) -> Self {
