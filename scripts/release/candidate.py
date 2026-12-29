@@ -53,7 +53,7 @@ def inputs(work, env):
         "build": [str(work.resolve()), env["GH_REPO"], env["VERSION"], env["SHA_ARG"], env["PREV"],
                   previous["databaseId"], digest(json.dumps(assets).encode()),
                   fingerprint(env["SIGNING_ENV"]), tools,
-                  *[fingerprint(scripts / p) for p in ("release.sh", "release", "docs-shots", "speed-gate")]],
+                  *[fingerprint(scripts / p) for p in ("release.sh", "free_space.sh", "release", "docs-shots", "speed-gate")]],
         "photos": [fingerprint(env["PHOTOS"]), fingerprint(env["PHOTO_SUMS"])],
         "recipes": fingerprint(env["RECIPES"]),
         "gui": [gui, fingerprint(gui)] if gui else [],

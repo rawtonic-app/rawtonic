@@ -1,5 +1,6 @@
 """Tests of the speed gate's decisions with made-up numbers (standard library only; run by scripts/check.sh)."""
 import argparse
+import contextlib
 import hashlib
 import json
 import random
@@ -307,7 +308,7 @@ class RecordTests(unittest.TestCase):
     def host(self):
         """Commits are named by themselves; nothing is built, fetched or launched."""
         return patch.multiple(
-            gate, cannot_run=lambda: "", photos=lambda: [], build=lambda sha: self.dir, runs=lambda: self.dir,
+            gate, cannot_run=lambda: "", enough_space=lambda: None, photos=lambda: [], build=lambda sha: self.dir, runs=lambda: self.dir,
             approved=lambda _: {}, stamp_file=lambda sha: self.dir / "stamps" / f"{sha}.json",
             git=lambda *a: a[-1].replace("^{commit}", ""))
 
@@ -348,6 +349,45 @@ class RecordTests(unittest.TestCase):
         self.judge(turns(20, 20))
         self.assertEqual(self.judge(turns(20, 30), reference="v0.1.0-beta.5"), 1)
         self.assertTrue(self.passed())
+
+
+class FreeSpace(unittest.TestCase):
+    """The gate stops before the disk is full; the limit is set high here, the disk is never filled."""
+
+    def limit(self, value):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        return patch.dict(gate.os.environ, {"RAWTONIC_MIN_FREE_GB": value, "RAWTONIC_SPEED_DIR": f"{folder.name}/not/yet",
+                                            "RAWTONIC_SPEED_RUNS": f"{folder.name}/runs"})
+
+    def test_enough(self):
+        with self.limit("0"):
+            gate.enough_space()
+
+    def test_too_little_or_unreadable_is_no_result(self):
+        for value, words in (("999999", "999999 GB needed"), ("15 GB", "not a whole number")):
+            with self.subTest(value), self.limit(value), self.assertRaisesRegex(logic.Invalid, words):
+                gate.enough_space()
+
+    def test_no_run_and_no_build_starts(self):
+        args = argparse.Namespace(candidate="c" * 40, reference=None, matrix="merge", cells="", blocks=None)
+        with self.limit("999999"), patch.multiple(
+                gate, cannot_run=lambda: "", git=lambda *a: a[-1].replace("^{commit}", ""), say=lambda _: None,
+                photos=lambda: self.fail("photographs fetched")):
+            with self.assertRaisesRegex(logic.Invalid, "free on the disk of"):
+                gate.judge(args)
+            with self.assertRaisesRegex(logic.Invalid, "free on the disk of"):
+                gate.build("c" * 40)
+
+    def test_the_next_block_does_not_start(self):
+        args = argparse.Namespace(matrix="merge", cells="", blocks=None)
+        run, begun = gate.Run(args, {}, Path("unused")), []
+        with patch.object(gate, "enough_space", side_effect=[None, None, logic.Invalid("full")]), \
+                patch.object(gate, "host", contextlib.nullcontext), patch.object(gate, "say"), \
+                patch.object(run, "prepare"), patch.object(run, "block", lambda *a: begun.append(a)):
+            with self.assertRaisesRegex(logic.Invalid, "full"):
+                run.measure()
+        self.assertEqual(begun, [])
 
 
 class ScopeTests(unittest.TestCase):

@@ -126,6 +126,7 @@ Machine-specific values come from the environment or from `~/.config/rawtonic/re
 | `RAWTONIC_SIGNING_ENV` | file exporting `APPLE_SIGNING_IDENTITY`, `APPLE_API_ISSUER`, `APPLE_API_KEY`, `APPLE_API_KEY_PATH` (or the Apple ID trio) and the updater key's `TAURI_SIGNING_PRIVATE_KEY_PATH` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (below); default `~/.config/rawtonic/signing.env` (DEVELOPMENT.md, macOS release signing) |
 | `RAWTONIC_RELEASE_WORK` | work folder; each version gets `WORK/VERSION` (worktrees, assets, logs, state); default `~/rawtonic-release-work` |
 | `RAWTONIC_BUILD_LOCK` | command prefix for heavy builds on this Mac (a shared build lock), optional |
+| `RAWTONIC_MIN_FREE_GB` | free space every stage needs before it starts, on the disk of the home and of the work folder; default 15 (`preflight` asks for 40 GB in the work folder) |
 | `RAWTONIC_RELEASE_PHOTOS` | folder of RAW test photographs (copies; only read) |
 | `RAWTONIC_RELEASE_PHOTOS_SUMS` | their `shasum -a 256` list, checked before and after; default `PHOTOS/SHA256SUMS` |
 | `RAWTONIC_IDENT_RECIPES` | folder of saved recipes (`*.json`, as `export --adjustments` takes them) for the identity check |
