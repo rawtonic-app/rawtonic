@@ -2834,7 +2834,7 @@ mod tests {
         // and the frame waits for it (G76/COLD2; then with Halation, which
         // the effect passes' planned variant holds).
         let uncovered =
-            recipe(serde_json::json!({"contrast": 20, "dehaze": 25, "dehazeVersion": 2}));
+            recipe(serde_json::json!({"contrast": 20, "dehaze": -25, "dehazeVersion": 2}));
         assert_ne!(
             preview_features(&uncovered) & plan[0],
             preview_features(&uncovered)
@@ -3160,10 +3160,14 @@ mod tests {
         SLOW_FRAME_COMPILES.store(true, Ordering::SeqCst);
         // An edit no planned variant covers: an older Dehaze veil (then
         // Halation, which the effect passes' planned variant holds).
-        let halation =
-            recipe(serde_json::json!({"contrast": 37, "dehaze": 25, "dehazeVersion": 2}));
-        let own = export_display_features(&halation);
-        assert_ne!(own & plan[0], own, "in no planned variant");
+        let uncovered =
+            recipe(serde_json::json!({"contrast": 37, "dehaze": -25, "dehazeVersion": 2}));
+        let own = export_display_features(&uncovered);
+        let frame = preview_features(&uncovered);
+        assert!(
+            plan.iter().all(|job| frame & job != frame),
+            "in no planned variant"
+        );
         // The newer request arrives once the helper holds the frame's job.
         let newer = Arc::new(AtomicBool::new(false));
         let arrived = Arc::new(Mutex::new(None::<Instant>));
@@ -3184,7 +3188,7 @@ mod tests {
         let check = Arc::clone(&newer);
         let waited = supersedable(
             move || check.load(Ordering::SeqCst),
-            || processor.preview_pipeline(&halation, true).map(|_| ()),
+            || processor.preview_pipeline(&uncovered, true).map(|_| ()),
         );
         let ended = Instant::now();
         asker.join().unwrap();
@@ -3197,7 +3201,7 @@ mod tests {
             "it ended {after:?} late"
         );
         assert!(processor.preview_pipelines[own].get().is_none());
-        // Halation back to 0: the planned variant serves it at once.
+        // Dehaze back to 0: the planned variant serves it at once.
         let started = Instant::now();
         processor.preview_pipeline(&photo, true).unwrap();
         assert!(
@@ -3217,9 +3221,9 @@ mod tests {
         wait("the abandoned job compiles in idle time", 300, &|| {
             processor.preview_pipelines[own].get().is_some()
         });
-        // A later Halation frame finds it.
+        // A later Dehaze frame finds it.
         let started = Instant::now();
-        processor.preview_pipeline(&halation, true).unwrap();
+        processor.preview_pipeline(&uncovered, true).unwrap();
         assert!(
             started.elapsed() < Duration::from_secs(1),
             "{:?}",

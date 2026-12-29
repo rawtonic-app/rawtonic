@@ -161,27 +161,8 @@ fn tone_sliders_take_the_variant_the_editor_compiles() {
     }
 }
 
-/// Runs test `name` in a process of its own: the compile limit it sets is
-/// the whole process's. `false` in the process that only waited for it.
 fn alone(name: &str) -> bool {
-    const ALONE: &str = "RAWTONIC_TEST_ALONE";
-    let test = format!("gpu_processing::preview_tests::probe_variant::{name}");
-    if std::env::var(ALONE).is_ok_and(|alone| alone == test) {
-        return true;
-    }
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", &test, "--ignored", "--nocapture"])
-        .env(ALONE, &test)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
-    println!("{text}");
-    assert!(
-        output.status.success() && text.contains("1 passed"),
-        "{test} in its own process: {}",
-        output.status
-    );
-    false
+    super::alone(&format!("probe_variant::{name}"))
 }
 
 const SIZE: (u32, u32) = (1500, 1000);

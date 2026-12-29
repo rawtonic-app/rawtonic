@@ -1,6 +1,6 @@
 #!/bin/bash
 # The macOS check of main on a maintainer's Mac: builds one commit of
-# origin/main from scratch, runs the workspace tests and posts the result to
+# origin/main from scratch, runs the workspace and selected Metal tests and posts the result to
 # GitHub as the commit status `rawtonic/macos-ci`. scripts/main_ci.py reads it;
 # without a success nothing is merged or released. GitHub's own macOS runners
 # are not always there, and a self-hosted runner has no place on a public
@@ -189,10 +189,30 @@ fi
 TESTS=(cargo nextest run --workspace --locked --no-fail-fast)
 [ -z "${RUST_TEST_THREADS:-}" ] || TESTS+=(--test-threads "$RUST_TEST_THREADS")
 step "${TESTS[@]}"; rc=$?
-MINUTES=$(((SECONDS - START + 59) / 60))
 SUMMARY=$(sed -n 's/^ *Summary \[[^]]*\] *//p' "$WORK/log" | tail -n 1 | tr -cd 'a-z0-9:,() ' | cut -c1-90)
 if [ "$rc" != 0 ]; then
   post failure "${SUMMARY:-the tests did not build}"
   exit 1
 fi
-post success "${SUMMARY:-workspace tests passed} in $MINUTES min"
+# These ignored tests need a real GPU. Keep the set small and check
+# its size so a renamed test cannot silently disappear from the night.
+METAL=(
+  a_newer_frame_replaces_one_that_waits_for_a_helper
+  cached_detail_matches_inline_detail
+  camera_raw_shadow_gains_stay_smooth_down_to_black
+  effect_passes_render_the_one_pass_frames
+  folded_export_variants_render_their_exports_within_rounding
+  other_exports_under_a_compile_limit_render_with_the_display_variant
+  path_to_white_bends_bright_warm_colours_towards_yellow
+  renders_over_the_texture_limit_match_whole_renders
+)
+if ! step env RAWTONIC_GPU_TEST_THREADS=1 scripts/gpu_tests.sh "${METAL[@]}"; then
+  post failure "Metal regression tests failed"
+  exit 1
+fi
+if ! grep -Eq "Summary .*] ${#METAL[@]} tests run: ${#METAL[@]} passed" "$WORK/log"; then
+  post failure "Incomplete Metal regression tests"
+  exit 1
+fi
+MINUTES=$(((SECONDS - START + 59) / 60))
+post success "Workspace and ${#METAL[@]} Metal tests passed in $MINUTES min"
