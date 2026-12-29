@@ -53,8 +53,6 @@ mod embedded_still;
 #[cfg(test)]
 mod engine_tools;
 mod exif_processing;
-#[cfg(target_os = "macos")]
-mod export_activity;
 mod export_collisions;
 mod export_cpus;
 mod export_processing;
@@ -100,6 +98,8 @@ mod negative;
 mod open_with;
 #[cfg(feature = "performance-profiling")]
 mod performance;
+#[cfg(target_os = "macos")]
+mod photo_activity;
 mod photo_library;
 mod preset_converter;
 mod preview_cache;

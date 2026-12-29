@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Your Mac now stays awake while Rawtonic copies photos from a card, even if you hide the app or resume an interrupted import.
+
 ## 0.1.0-beta.7 — 2026-12-27
 
 Pasted settings show in the Library within about a second, after a slower first paste. Dragging sliders in a large window is smoother, and the sharp picture at 100 % comes back sooner on Macs with Apple silicon and more than 8 GB of memory. Exports now work on network drives from a Mac, and an original whose drive goes away during an export no longer leads to a wrong picture that counts as exported. New RAW photos start with less noise reduction.
