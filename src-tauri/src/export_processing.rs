@@ -4669,10 +4669,15 @@ pub(crate) fn ensure_writable_folder(folder: &std::path::Path) -> Result<(), Str
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+mod activity;
+
 pub async fn run_headless_export(
     session: crate::launch_request::HeadlessExportSession,
     app_handle: tauri::AppHandle,
 ) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let _activity = activity::ExportActivity::begin();
     rawtonic_runtime::cli_println!("Starting headless export...");
 
     let source_path = std::path::Path::new(&session.source);
