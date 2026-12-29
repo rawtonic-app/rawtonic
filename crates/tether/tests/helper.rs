@@ -475,16 +475,14 @@ fn interleaved_raw_and_jpeg_files_keep_their_exposure_and_request() {
     // Ten RAWs, then their JPEGs; requests 11 and 12 never deliver.
     let spec = MockSpec {
         raw_and_jpeg: true,
-        jpeg_late_ms: 1500,
+        release_jpegs_after_shot: Some(12),
         lost_shots: vec![11, 12],
         ..MockSpec::default()
     };
     let helper = start_with(&spec, dir.path(), 3000);
     helper.connect().unwrap();
-    for _ in 0..12 {
-        helper.capture();
-    }
-    let (photos, mut other) = helper.photos(20);
+    let requests: Vec<_> = (0..12).map(|_| helper.capture()).collect();
+    let (photos, other) = helper.photos(20);
     assert_eq!(photos.len(), 20, "{other:?}");
     let names: Vec<String> = photos.iter().map(|p| p.camera_name.clone()).collect();
     let expected: Vec<String> = (1..=10)
@@ -495,24 +493,11 @@ fn interleaved_raw_and_jpeg_files_keep_their_exposure_and_request() {
     let exposures: Vec<u64> = photos.iter().map(|p| p.exposure).collect();
     let numbers: Vec<u64> = (1..=10).chain(1..=10).collect();
     assert_eq!(exposures, numbers);
+    assert_capture_requests(&photos, &requests);
     // Distinct names: never ambiguous.
     assert!(photos.iter().all(|p| p.ambiguous.is_empty()));
     // The JPEGs did not take the open requests: both time out.
-    let deadline = Instant::now() + WAIT;
-    while Instant::now() < deadline
-        && other
-            .iter()
-            .filter(|e| matches!(e, Some(Event::CaptureFailed { .. })))
-            .count()
-            < 2
-    {
-        other.push(helper.next_event(Duration::from_millis(200)));
-    }
-    let failed = other
-        .iter()
-        .filter(|e| matches!(e, Some(Event::CaptureFailed { error, .. }) if error.kind == ErrorKind::Timeout))
-        .count();
-    assert_eq!(failed, 2, "{other:?}");
+    assert_capture_timeouts(&helper, &other, &requests[10..]);
 }
 
 #[test]
@@ -523,16 +508,14 @@ fn interleaved_raw_and_jpeg_under_one_reused_name_keep_their_exposures() {
     let spec = MockSpec {
         raw_and_jpeg: true,
         restart_numbering_every: Some(1),
-        jpeg_late_ms: 1500,
+        release_jpegs_after_shot: Some(5),
         lost_shots: vec![4, 5],
         ..MockSpec::default()
     };
     let helper = start_with(&spec, dir.path(), 3000);
     helper.connect().unwrap();
-    for _ in 0..5 {
-        helper.capture();
-    }
-    let (photos, mut other) = helper.photos(6);
+    let requests: Vec<_> = (0..5).map(|_| helper.capture()).collect();
+    let (photos, other) = helper.photos(6);
     assert_eq!(photos.len(), 6, "{other:?}");
     let names: Vec<&str> = photos.iter().map(|p| p.camera_name.as_str()).collect();
     assert_eq!(
@@ -550,22 +533,46 @@ fn interleaved_raw_and_jpeg_under_one_reused_name_keep_their_exposures() {
     // Ambiguous under one name: three exposures, each with one JPEG; each
     // JPEG is marked so.
     assert_eq!(exposures, [1, 2, 3, 3, 2, 1]);
+    assert_capture_requests(&photos, &requests);
     let ambiguous: Vec<Vec<u64>> = photos.iter().map(|p| p.ambiguous.clone()).collect();
     assert_eq!(
         ambiguous,
         [vec![], vec![], vec![], vec![1, 2, 3], vec![1, 2], vec![1]]
     );
-    let deadline = Instant::now() + WAIT;
-    let timeouts = |other: &[Option<Event>]| {
-        other
-            .iter()
-            .filter(|e| matches!(e, Some(Event::CaptureFailed { error, .. }) if error.kind == ErrorKind::Timeout))
-            .count()
-    };
-    while Instant::now() < deadline && timeouts(&other) < 2 {
-        other.push(helper.next_event(Duration::from_millis(200)));
+    assert_capture_timeouts(&helper, &other, &requests[3..]);
+}
+
+fn assert_capture_requests(photos: &[Captured], requests: &[u64]) {
+    for photo in photos {
+        assert_eq!(
+            photo.request,
+            Some(requests[(photo.exposure - 1) as usize]),
+            "{photo:?}"
+        );
     }
-    assert_eq!(timeouts(&other), 2, "{other:?}");
+}
+
+fn assert_capture_timeouts(helper: &Helper, before_last_photo: &[Option<Event>], requests: &[u64]) {
+    assert!(
+        !before_last_photo
+            .iter()
+            .any(|event| matches!(event, Some(Event::CaptureFailed { .. }))),
+        "both requests must still be open when the JPEGs arrive: {before_last_photo:?}"
+    );
+    let deadline = Instant::now() + WAIT;
+    for expected in requests {
+        loop {
+            match helper.next_event(deadline.saturating_duration_since(Instant::now())) {
+                Some(Event::CaptureFailed { error, request, .. }) => {
+                    assert_eq!(error.kind, ErrorKind::Timeout);
+                    assert_eq!(request, Some(*expected));
+                    break;
+                }
+                Some(event) => assert!(Instant::now() < deadline, "{event:?}"),
+                None => panic!("request {expected} did not time out"),
+            }
+        }
+    }
 }
 
 /// A Canon EOS body as libgphoto2 drives it: an experimental path, Save to
