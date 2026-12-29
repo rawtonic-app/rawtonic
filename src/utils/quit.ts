@@ -252,7 +252,6 @@ async function drainBeforeQuit(requestId: number): Promise<string[] | null> {
     return items.length > 0 ? items : null;
   } finally {
     stopHearing();
-    releaseQuitHold(requestId);
   }
 }
 
@@ -504,6 +503,7 @@ export async function handleQuitRequest(
   handlingQuit = requestId;
   latestQuitRequest = requestId;
   const request = { requestId };
+  let sessionPrepared = false;
   try {
     const failures = await drainBeforeQuit(requestId);
     if (handlingQuit !== requestId) return;
@@ -511,7 +511,7 @@ export async function handleQuitRequest(
     // ask too, since quitting stops them.
     const running = failures ? [] : runningWork();
     if (!failures && running.length === 0) {
-      await invoke(Invokes.FinishQuit, { ...request, force: false });
+      sessionPrepared = (await invoke(Invokes.FinishQuit, { ...request, force: false })) === 'sessionPrepared';
       return;
     }
     const allowed = await invoke<boolean>(Invokes.CancelQuit, { ...request, allowQuitAnyway: true });
@@ -536,6 +536,7 @@ export async function handleQuitRequest(
     cancelQuitRequest(requestId);
     console.error('Saving before quitting failed:', error);
   } finally {
+    if (!sessionPrepared) releaseQuitHold(requestId);
     if (handlingQuit === requestId) handlingQuit = null;
   }
 }
