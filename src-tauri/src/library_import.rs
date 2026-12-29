@@ -772,6 +772,84 @@ pub fn translate(develop: &Develop) -> Option<Value> {
         .then_some(adjustments)
 }
 
+/// Collect once per photograph or virtual copy, even if snapshots use
+/// the same mode. Keep the report bounded for large batches.
+#[derive(Debug, Default)]
+struct LightroomLosses {
+    upright: std::collections::BTreeSet<&'static str>,
+    profile: bool,
+}
+
+impl LightroomLosses {
+    fn upright_mode(&mut self, attrs: &HashMap<String, String>, guided: bool) {
+        let mode = match attrs.get("PerspectiveUpright").map(|v| v.trim()) {
+            Some("1") => "Auto",
+            Some("2") => "Full",
+            Some("3") => "Level",
+            Some("4") => "Vertical",
+            Some("5") if !guided => "Guided",
+            _ => return,
+        };
+        self.upright.insert(mode);
+    }
+
+    fn recipe(&mut self, photo: &Photo) -> Option<(Value, bool)> {
+        recipe_reporting(
+            &photo.develop,
+            &photo.capture_one_layers,
+            &photo.path,
+            &rawtonic_engine::lightroom_upright::lens_for_file,
+            self,
+        )
+    }
+}
+
+#[derive(Default)]
+struct WarningGroups(BTreeMap<String, (usize, Vec<String>)>);
+
+impl WarningGroups {
+    fn record(&mut self, photo: &Photo, losses: &LightroomLosses) {
+        let mut add = |message: String| {
+            let (count, examples) = self.0.entry(message).or_default();
+            *count += 1;
+            if examples.len() < 3 {
+                let mut name = photo.path.display().to_string();
+                if let Some(copy) = &photo.copy_name {
+                    name.push_str(&format!(" ({copy})"));
+                }
+                examples.push(name);
+            }
+        };
+        for mode in &losses.upright {
+            add(format!(
+                "Lightroom Upright ({mode}) was not imported. A crop made with it will show a different part of the photo."
+            ));
+        }
+        if losses.profile {
+            let lens = rawtonic_ingest::capture::read_capture(&photo.path)
+                .lens
+                .filter(|name| !name.trim().is_empty())
+                .or_else(|| photo.lens.clone().filter(|name| !name.trim().is_empty()))
+                .unwrap_or_else(|| "unknown lens".into());
+            add(format!(
+                "Lens corrections were enabled in Lightroom, but no matching profile was found for {lens}."
+            ));
+        }
+    }
+
+    fn lines(self) -> impl Iterator<Item = String> {
+        self.0.into_iter().map(|(message, (count, examples))| {
+            let names = examples.join(", ");
+            if count == 1 {
+                format!("{names}: {message}")
+            } else {
+                let more = if count > examples.len() { ", …" } else { "" };
+                format!("{count} photos ({names}{more}): {message}")
+            }
+        })
+    }
+}
+
 fn import_warnings(photo: &Photo) -> Vec<String> {
     let mut layers = match &photo.develop {
         Develop::CaptureOne(entries) => crate::costyle::shadows_limit_report(entries)
@@ -838,6 +916,7 @@ pub fn import_into(catalog: &Library, source: &Source) -> Result<ImportReport, S
         return Err("Open a Rawtonic catalog to import into: sessions hold only photographs inside their own folder.".into());
     }
     let mut report = ImportReport::default();
+    let mut groups = WarningGroups::default();
     let mut assets: HashMap<&str, String> = HashMap::new();
     // Source keys → stack members here (photographs and virtual copies).
     let mut members: HashMap<&str, Member> = HashMap::new();
@@ -854,6 +933,7 @@ pub fn import_into(catalog: &Library, source: &Source) -> Result<ImportReport, S
                 report.ai_masks_on_open += usize::from(imported.ai_masks);
                 report.crops_clipped += imported.crops_clipped;
                 report.warnings.extend(import_warnings(photo));
+                groups.record(photo, &imported.losses);
                 settle_reimport(
                     catalog,
                     &mut report,
@@ -892,6 +972,7 @@ pub fn import_into(catalog: &Library, source: &Source) -> Result<ImportReport, S
                 report.ai_masks_on_open += usize::from(imported.ai_masks);
                 report.crops_clipped += imported.crops_clipped;
                 report.warnings.extend(import_warnings(photo));
+                groups.record(photo, &imported.losses);
                 settle_reimport(
                     catalog,
                     &mut report,
@@ -908,6 +989,7 @@ pub fn import_into(catalog: &Library, source: &Source) -> Result<ImportReport, S
             }
         }
     }
+    report.warnings.extend(groups.lines());
     // Albums and groups, parents first; existing ones (a repeated import)
     // are reused.
     let existing = catalog.collections().map_err(|e| e.to_string())?;
@@ -1191,6 +1273,7 @@ pub(crate) fn has_ai_masks_on_open(adjustments: &Value) -> bool {
 /// What the import made of one photograph's (or copy's) edits.
 #[derive(Debug, Default)]
 struct Imported {
+    losses: LightroomLosses,
     translated: bool,
     /// Its edit waits for a model when opened (`has_ai_masks_on_open`).
     ai_masks: bool,
@@ -1679,6 +1762,22 @@ fn recipe_for_with(
     path: &Path,
     lens: LensOf,
 ) -> Option<(Value, bool)> {
+    recipe_reporting(
+        develop,
+        c1_layers,
+        path,
+        lens,
+        &mut LightroomLosses::default(),
+    )
+}
+
+fn recipe_reporting(
+    develop: &Develop,
+    c1_layers: &[rawtonic_interop::capture_one::Layer],
+    path: &Path,
+    lens: LensOf,
+    losses: &mut LightroomLosses,
+) -> Option<(Value, bool)> {
     let translated = translate(develop);
     let mut adjustments = translated.clone().unwrap_or_else(|| json!({}));
     // Capture One's lens choice and CA switch are edits of their own: a
@@ -1698,6 +1797,17 @@ fn recipe_for_with(
         || !hdr.is_empty()
         || adjustments.as_object().is_some_and(|m| !m.is_empty());
     if !edited && c1_layers.is_empty() {
+        // Unsupported settings may be the only settings on this photo.
+        if let Develop::LightroomXmp(xmp) = develop {
+            let attrs = crate::preset_converter::crs_attributes(xmp);
+            losses.upright_mode(&attrs, false);
+            if attrs
+                .get("LensProfileEnable")
+                .is_some_and(|v| v.trim() == "1")
+            {
+                losses.profile |= lightroom_lens(&attrs, path, &mut adjustments);
+            }
+        }
         return None;
     }
     let is_raw = crate::formats::is_raw_file(path);
@@ -1790,11 +1900,11 @@ fn recipe_for_with(
             );
         }
         let attrs = crate::preset_converter::crs_attributes(xmp);
-        lightroom_lens(&attrs, path, &mut adjustments);
+        losses.profile |= lightroom_lens(&attrs, path, &mut adjustments);
         clipped = lightroom_crop(&attrs, path, &mut adjustments);
         // Guided Upright's guides, through the photo's own lens correction;
         // Lightroom's crop, when imported, frames the corrected photo.
-        if crate::formats::is_raw_file(path) {
+        let guided = if is_raw {
             let has_crop = adjustments
                 .get(geometry::CROP.name())
                 .is_some_and(|c| !c.is_null());
@@ -1807,8 +1917,11 @@ fn recipe_for_with(
                 path,
                 profile,
                 has_crop,
-            );
-        }
+            )
+        } else {
+            false
+        };
+        losses.upright_mode(&attrs, guided);
     }
     let manual = matches!(develop, Develop::LightroomXmp(_))
         && MANUAL_AXES
@@ -2598,12 +2711,13 @@ fn capture_one_chromatic_aberration(
 /// (Olympus/OM, Panasonic, Fujifilm, Nikon Z, Sony compacts), which
 /// Lightroom applies to those files whether the switch is on or not; their
 /// vignetting is a profile correction there (off).
-fn lightroom_lens(attrs: &HashMap<String, String>, path: &Path, adjustments: &mut Value) {
+/// Returns true only for a requested profile without a correction.
+fn lightroom_lens(attrs: &HashMap<String, String>, path: &Path, adjustments: &mut Value) -> bool {
     let Some(map) = adjustments.as_object_mut() else {
-        return;
+        return false;
     };
     if map.contains_key(lens::CORRECTION_MODE.name()) {
-        return;
+        return false;
     }
     let on = attrs
         .get("LensProfileEnable")
@@ -2629,8 +2743,7 @@ fn lightroom_lens(attrs: &HashMap<String, String>, path: &Path, adjustments: &mu
     // Which correction would the default be?
     let default = default_lens(path);
     if on {
-        profile_where_default_has_none(&default, path, map);
-        return;
+        return !profile_where_default_has_none(&default, path, map);
     }
     match default[lens::CORRECTION_MODE.name()].as_str() {
         Some(rawtonic_engine::embedded_lens::CAMERA_MODE) => {
@@ -2649,6 +2762,7 @@ fn lightroom_lens(attrs: &HashMap<String, String>, path: &Path, adjustments: &mu
         }
         None => {}
     }
+    false
 }
 
 /// Lightroom's crop and straightening as `crop`, `rotation` and the crop's
@@ -2704,8 +2818,10 @@ fn lightroom_crop(attrs: &HashMap<String, String>, path: &Path, adjustments: &mu
 
 /// Registers one photograph with its translated edit and snapshots.
 fn import_photo(catalog: &Library, photo: &Photo) -> anyhow::Result<(String, Imported)> {
-    let recipe = recipe_for(&photo.develop, &photo.capture_one_layers, &photo.path);
+    let mut losses = LightroomLosses::default();
+    let recipe = losses.recipe(photo);
     let mut imported = Imported {
+        losses,
         translated: recipe.is_some(),
         ai_masks: recipe
             .as_ref()
@@ -2811,7 +2927,8 @@ fn import_photo(catalog: &Library, photo: &Photo) -> anyhow::Result<(String, Imp
             });
         }
     }
-    imported.crops_clipped += import_snapshots(catalog, version.as_deref(), photo)?;
+    imported.crops_clipped +=
+        import_snapshots(catalog, version.as_deref(), photo, &mut imported.losses)?;
     Ok((id, imported))
 }
 
@@ -2823,6 +2940,7 @@ fn import_snapshots(
     catalog: &Library,
     version: Option<&str>,
     photo: &Photo,
+    losses: &mut LightroomLosses,
 ) -> anyhow::Result<usize> {
     let Some(version) = version else {
         return Ok(0);
@@ -2834,8 +2952,14 @@ fn import_snapshots(
     for (name, develop) in &photo.snapshots {
         // A snapshot at Lightroom's defaults is the photo as it develops
         // without an edit.
-        let (adjustments, was_clipped) =
-            recipe_for(develop, &[], &photo.path).unwrap_or((json!({}), false));
+        let (adjustments, was_clipped) = recipe_reporting(
+            develop,
+            &[],
+            &photo.path,
+            &rawtonic_engine::lightroom_upright::lens_for_file,
+            losses,
+        )
+        .unwrap_or((json!({}), false));
         clipped += usize::from(was_clipped);
         catalog.add_snapshot(version, name, adjustments)?;
     }
@@ -2904,8 +3028,10 @@ fn import_copy(
         }
     }
     let id = id.ok_or_else(|| anyhow::anyhow!("No free name for the virtual copy"))?;
-    let recipe = recipe_for(&photo.develop, &photo.capture_one_layers, &photo.path);
+    let mut losses = LightroomLosses::default();
+    let recipe = losses.recipe(photo);
     let mut imported = Imported {
+        losses,
         translated: recipe.is_some(),
         ai_masks: recipe
             .as_ref()
@@ -2936,7 +3062,8 @@ fn import_copy(
             &import_record(photo, incoming.as_ref(), stored.as_ref()),
         )?;
     }
-    imported.crops_clipped += import_snapshots(catalog, version.as_deref(), photo)?;
+    imported.crops_clipped +=
+        import_snapshots(catalog, version.as_deref(), photo, &mut imported.losses)?;
     if photo.path.is_file()
         && let Some(state) = catalog.copy_state(asset, &id)?
     {
@@ -2963,7 +3090,7 @@ fn reimport_copy(
     let own = state
         .as_ref()
         .and_then(|state| state.get("adjustments").cloned());
-    let recipe = recipe_for(&photo.develop, &photo.capture_one_layers, &photo.path);
+    let recipe = imported.losses.recipe(photo);
     let incoming = recipe.as_ref().map(|(adjustments, _)| adjustments.clone());
     let settled = settle_rule(
         catalog.imported_recipe(&version)?,
@@ -5218,6 +5345,91 @@ mod tests {
                 assert!((shadows_amount_v21(photo) - 59.0).abs() < 1e-6, "{photo}");
             }
         }
+    }
+
+    #[test]
+    fn lightroom_warnings_count_photos_and_bound_examples() {
+        let mut groups = WarningGroups::default();
+        let develop = |mode| {
+            Develop::LightroomXmp(
+                rawtonic_interop::lightroom_settings::to_xmp(&format!(
+                    "s = {{ PerspectiveUpright = {mode} }}"
+                ))
+                .unwrap(),
+            )
+        };
+        for i in 0..1000 {
+            let p = photo("1", format!("photo{i}.jpg").into(), develop(1), None);
+            let mut losses = LightroomLosses::default();
+            losses.recipe(&p);
+            groups.record(&p, &losses);
+        }
+        let lines: Vec<_> = groups.lines().collect();
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].starts_with(
+            "1000 photos (photo0.jpg, photo1.jpg, photo2.jpg, …): Lightroom Upright (Auto)"
+        ));
+        for (mode, name) in [(2, "Full"), (3, "Level"), (4, "Vertical"), (5, "Guided")] {
+            let mut losses = LightroomLosses::default();
+            losses.recipe(&photo("1", "missing.jpg".into(), develop(mode), None));
+            assert!(losses.upright.contains(name));
+        }
+    }
+
+    #[test]
+    fn lightroom_import_reports_missing_lens_and_snapshot_upright_once_per_copy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let catalog = Library::create(&tmp.path().join("Library"), "Main", Mode::Catalog).unwrap();
+        let path = tmp.path().join("A.png");
+        image::RgbImage::new(100, 80).save(&path).unwrap();
+        let edit = Develop::LightroomXmp(
+            rawtonic_interop::lightroom_settings::to_xmp(
+                "s = { Exposure2012 = 1, LensProfileEnable = 1, PerspectiveUpright = 3 }",
+            )
+            .unwrap(),
+        );
+        let mut original = photo("1", path.clone(), Develop::None, None);
+        original.lens = Some("Test 50mm".into());
+        original.snapshots = vec![
+            ("First".into(), edit.clone()),
+            ("Second".into(), edit.clone()),
+        ];
+        let mut copy = photo("2", path, edit, Some("1"));
+        copy.copy_name = Some("Alternate".into());
+        copy.lens = original.lens.clone();
+        let report = import_into(
+            &catalog,
+            &Source {
+                name: "LR".into(),
+                photos: vec![original, copy],
+                albums: vec![],
+                stacks: vec![],
+                keywords: Vec::new(),
+                not_read: Default::default(),
+            },
+        )
+        .unwrap();
+        assert_eq!(report.warnings.len(), 2, "{report:?}");
+        assert!(
+            report
+                .warnings
+                .iter()
+                .all(|s| s.starts_with("2 photos") && s.contains("(Alternate)"))
+        );
+        assert!(report.warnings.iter().any(|s| s.contains("Test 50mm")));
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|s| s.contains("Upright (Level)") && s.contains("crop"))
+        );
+        let mut corrected =
+            json!({lens::CORRECTION_MODE.name(): rawtonic_engine::embedded_lens::CAMERA_MODE});
+        assert!(!lightroom_lens(
+            &HashMap::from([("LensProfileEnable".into(), "1".into())]),
+            Path::new("A.nef"),
+            &mut corrected
+        ));
     }
 
     #[test]
