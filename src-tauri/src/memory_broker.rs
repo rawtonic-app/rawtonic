@@ -2794,7 +2794,7 @@ impl Drop for Stage {
 }
 
 /// Registers the reclaim ledger's holders and the release log (once, at
-/// start). Order: decodes held for neighbours (the multi view's written
+/// start). Order: the open photo's reduction, decodes held for neighbours (the multi view's written
 /// ones and the step prefetch's kept one) and the bases of grid tiles → other photos' decodes and
 /// preview bases in Develop's caches; each counts only buffers nothing else
 /// holds (the open photo's decode is shared with its cache entry), and the
@@ -2812,6 +2812,22 @@ pub(crate) fn start(app: &tauri::AppHandle) {
     enable_release_log();
     rawtonic_onnx::on_idle_check(hold_idle_check);
     rawtonic_onnx::on_inline_check(hold_inline_check);
+    let (bytes_app, release_app) = (app.clone(), app.clone());
+    BROKER.register_reclaim(
+        "reduced preview source",
+        0,
+        move || {
+            bytes_app
+                .state::<crate::state::develop::DevelopSession>()
+                .releasable_reduction_bytes()
+        },
+        move || {
+            release_app
+                .state::<crate::state::develop::DevelopSession>()
+                .release_reduction();
+            rawtonic_runtime::allocator::release_freed_memory();
+        },
+    );
     BROKER.register_reclaim(
         "decodes held for neighbours",
         0,
@@ -2846,6 +2862,9 @@ pub(crate) fn start(app: &tauri::AppHandle) {
     let pressed_app = app.clone();
     crate::memory_pressure::watch(Arc::new(move |_| {
         bases(&pressed_app, true);
+        pressed_app
+            .state::<crate::state::develop::DevelopSession>()
+            .release_reduction();
     }));
     let bytes_app = app.clone();
     let release_app = app.clone();

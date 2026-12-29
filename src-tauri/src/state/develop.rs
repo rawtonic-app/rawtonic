@@ -124,9 +124,9 @@ impl CachedPreview {
     }
 }
 
-/// The source it was reduced from (weak), its size and the reduced scan
-/// (`DevelopSession::negative_draft_scan`).
-pub type NegativeDraftScan = (std::sync::Weak<DynamicImage>, (u32, u32), Arc<DynamicImage>);
+/// The source it was reduced from (weak), the requested size and the reduction
+/// (`DevelopSession::reduced_source`).
+pub type ReducedSource = (std::sync::Weak<DynamicImage>, (u32, u32), Arc<DynamicImage>);
 
 /// The develop caches of the open photograph. Locks: `README.md` here.
 pub struct DevelopSession {
@@ -188,11 +188,9 @@ pub struct DevelopSession {
             crate::image_loader::DecodeMeasures,
         )>,
     >,
-    /// The open scan reduced to a drag's draft size, not yet converted
-    /// (`negative::DRAFT_KEY`): every frame of a drag over a film negative
-    /// control converts it again instead of reducing the whole scan (about
-    /// 20 ms at 24 MP), keyed by weak source pointer and size.
-    pub negative_draft_scan: Mutex<Option<NegativeDraftScan>>,
+    /// One reduction of the open decode, keyed by weak source identity
+    /// and size. Shared by geometry edits and unconverted negative drafts.
+    pub reduced_source: Mutex<Option<ReducedSource>>,
     /// The fit view's full-resolution colour noise correction.
     pub color_noise_view: crate::color_noise_view::ColorNoiseView,
 }
@@ -219,13 +217,24 @@ impl Default for DevelopSession {
             patched_warped_cache: Mutex::new(None),
             full_transformed_cache: Mutex::new(None),
             negative_measures_cache: Mutex::new(None),
-            negative_draft_scan: Mutex::new(None),
+            reduced_source: Mutex::new(None),
             color_noise_view: Default::default(),
         }
     }
 }
 
 impl DevelopSession {
+    pub(crate) fn releasable_reduction_bytes(&self) -> u64 {
+        lock_recover(&self.reduced_source)
+            .as_ref()
+            .filter(|(_, _, image)| Arc::strong_count(image) == 1)
+            .map_or(0, |(_, _, image)| image.as_bytes().len() as u64)
+    }
+
+    pub(crate) fn release_reduction(&self) {
+        *lock_recover(&self.reduced_source) = None;
+    }
+
     /// Drops what rebuilds on demand without changing what the open
     /// photograph shows: other photographs' decodes and preview bases and
     /// the open one's full-resolution derived sources (exports, masks and
@@ -256,7 +265,7 @@ impl DevelopSession {
         }
         *lock_recover(&self.patched_warped_cache) = None;
         *lock_recover(&self.full_transformed_cache) = None;
-        *lock_recover(&self.negative_draft_scan) = None;
+        self.release_reduction();
         if !keep_warp {
             // The small fit view inputs stay (`ColorNoiseView::release`).
             self.color_noise_view.release();
@@ -277,7 +286,7 @@ impl DevelopSession {
                 *lock_recover(&self.full_transformed_cache) = None;
                 *lock_recover(&self.patched_warped_cache) = None;
                 *lock_recover(&self.negative_measures_cache) = None;
-                *lock_recover(&self.negative_draft_scan) = None;
+                self.release_reduction();
                 *lock_recover(&self.tone_proxy_cache) = None;
                 lock_recover(&self.mask_cache).clear();
                 lock_recover(&self.mask_thumbnail_cache).clear();
@@ -294,7 +303,7 @@ impl DevelopSession {
                 *lock_recover(&self.patched_warped_cache) = None;
                 *lock_recover(&self.full_transformed_cache) = None;
                 *lock_recover(&self.negative_measures_cache) = None;
-                *lock_recover(&self.negative_draft_scan) = None;
+                self.release_reduction();
                 *lock_recover(&self.tone_proxy_cache) = None;
                 self.color_noise_view.clear();
                 // The multi view's decodes held for its 1:1 previews.
