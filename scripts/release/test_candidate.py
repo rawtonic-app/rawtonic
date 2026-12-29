@@ -19,6 +19,7 @@ class Candidate(unittest.TestCase):
         self.state = self.work / "state"
         source = Path(__file__).resolve().parent
         shutil.copytree(source, root / "scripts/release")
+        shutil.copy(source.parent / "free_space.sh", root / "scripts")
         (root / "scripts/docs-shots").mkdir()
         (root / "scripts/speed-gate").mkdir()
         self.script = root / "scripts/release.sh"
@@ -73,7 +74,7 @@ esac
                         RAWTONIC_RELEASE_WORK=str(self.work.parent), RAWTONIC_RELEASE_PHOTOS=str(root / "photos"),
                         RAWTONIC_IDENT_RECIPES=str(root / "recipes"), RAWTONIC_SIGNING_ENV=str(root / "sign"),
                         RAWTONIC_LINUX_PHOTOS="photos", RAWTONIC_DOCS_DEMO=str(root / "demo"),
-                        RAWTONIC_WEBSITE_DIR=str(root / "site"))
+                        RAWTONIC_WEBSITE_DIR=str(root / "site"), RAWTONIC_MIN_FREE_GB="0")
 
     def invoke(self, *options, success=True, prev="1.2.2"):
         called = self.root / "called"

@@ -24,7 +24,8 @@ Exit: 0 pass (or only approved values over a limit), 1 slower than a limit, 2 no
 RAWTONIC_SPEED_RUNS (logs, scratch sessions and reports, default runs/ in it), RAWTONIC_BUILD_LOCK (command prefix that holds the host's locks; taken for
 each build and each series of four turns, free in between),
 RAWTONIC_SPEED_SIGN (codesign identity of the QA apps), RAWTONIC_SPEED_ASK (command that must succeed before the
-app takes the focus), RAWTONIC_SPEED_PORT (default 7987)."""
+app takes the focus), RAWTONIC_SPEED_PORT (default 7987), RAWTONIC_MIN_FREE_GB (default 15: with less free on the
+disk of the home, work or runs folder the gate stops before the next build or block, without a result)."""
 import argparse
 import contextlib
 import hashlib
@@ -109,6 +110,19 @@ def runs():
 
 def locked(command):
     return shlex.split(os.environ.get("RAWTONIC_BUILD_LOCK", "")) + command
+
+
+def space_guard():
+    """The app, its sessions and the builds write to these folders."""
+    return ["sh", str(HERE.parent / "free_space.sh"), os.environ.get("RAWTONIC_MIN_FREE_GB") or "15",
+            str(Path.home()), str(work()), str(runs())]
+
+
+def enough_space():
+    """Stops before the disk is full. Ask with the host's locks held: the wait for them can be long."""
+    done = subprocess.run(space_guard(), capture_output=True, text=True)
+    if done.returncode:
+        raise logic.Invalid(done.stderr.strip() or "the free disk space cannot be measured")
 
 
 @contextlib.contextmanager
@@ -223,12 +237,16 @@ def build(ref):
     if (out / "build.json").is_file():
         say(f"build of {ref} ({sha[:9]}): kept from {json.loads((out / 'build.json').read_text())['built']}")
         return out
+    enough_space()
     say(f"building {ref} ({sha[:9]}); log {work() / 'logs' / f'build-{sha[:9]}.log'}")
     for folder in ("logs", "builds"):
         (work() / folder).mkdir(parents=True, exist_ok=True)
     with open(work() / "logs" / f"build-{sha[:9]}.log", "w") as log:
-        code = subprocess.run(locked(["bash", str(HERE / "build.sh"), sha, str(work()), str(out), BUNDLE_ID, PRODUCT]),
+        code = subprocess.run(locked([*space_guard(), "--", "bash", str(HERE / "build.sh"), sha, str(work()), str(out),
+                                      BUNDLE_ID, PRODUCT]),
                               stdout=log, stderr=subprocess.STDOUT, cwd=ROOT).returncode
+    if code:
+        enough_space()   # says so when that is why
     if code or not (out / "build.json").is_file():
         raise logic.Invalid(f"the build of {ref} failed (exit {code}): {work() / 'logs' / f'build-{sha[:9]}.log'}")
     prune(keep={out})
@@ -383,11 +401,13 @@ class Run:
         for side in ("reference", "candidate"):
             say(f"preparing {side}")
             with host():
+                enough_space()
                 self.prepare(side, steps)
         least, most = (self.args.blocks,) * 2 if self.args.blocks else BLOCKS[self.args.matrix]
         want, now = expected(steps), steps
         for number in range(1, most + 1):
             with host():
+                enough_space()
                 self.block(number, now)
             if number < least:
                 continue
@@ -411,6 +431,7 @@ def judge(args):
     reference = args.reference or REFERENCE
     shas = {"reference": git("rev-parse", f"{reference}^{{commit}}"), "candidate": candidate}
     say(f"candidate {candidate[:9]} against {reference} ({shas['reference'][:9]}), {args.matrix} matrix")
+    enough_space()
     photos()
     builds = {side: build(sha) for side, sha in shas.items()}
     folder = runs() / f"{time.strftime('%Y%m%d-%H%M%S')}-{candidate[:9]}"
