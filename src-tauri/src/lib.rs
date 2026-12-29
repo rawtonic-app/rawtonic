@@ -53,6 +53,8 @@ mod embedded_still;
 #[cfg(test)]
 mod engine_tools;
 mod exif_processing;
+#[cfg(target_os = "macos")]
+mod export_activity;
 mod export_collisions;
 mod export_cpus;
 mod export_processing;

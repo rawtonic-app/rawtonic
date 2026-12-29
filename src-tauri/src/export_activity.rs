@@ -1,4 +1,4 @@
-//! Keep a command-line export running at normal speed without a visible window.
+//! Keep desktop and command-line exports running at normal speed without a visible window.
 use objc2::rc::Retained;
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2_foundation::{NSActivityOptions, NSProcessInfo, ns_string};
@@ -34,6 +34,7 @@ mod tests {
     use super::*;
     use std::time::{Duration, Instant};
 
+    // This macOS test depends on the PID and assertion format of pmset -g assertions.
     fn expect_activity(active: bool) {
         let deadline = Instant::now() + Duration::from_secs(5);
         let pid = format!("pid {}(", std::process::id());

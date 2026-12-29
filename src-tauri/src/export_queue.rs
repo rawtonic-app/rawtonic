@@ -1111,6 +1111,8 @@ fn kick(app: &AppHandle) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        #[cfg(target_os = "macos")]
+        let _activity = crate::export_activity::ExportActivity::begin();
         let handle = &app;
         if drain_queue(
             &app.state::<ExportState>(),
