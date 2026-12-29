@@ -540,15 +540,21 @@ fn reduced_base_dims((full_width, full_height): (u32, u32), scale: f32) -> (u32,
     )
 }
 
-/// `source` (the open scan, unconverted) reduced to `dims` for a drag's
-/// negative draft, kept for the drag's next frames.
-fn negative_draft_scan(
+/// A reduction holds three f32 channels per pixel.
+/// Leave the existing negative draft path available even on small machines.
+/// For ordinary previews, keep at most another preview cache's budget.
+fn keep_reduction(dims: (u32, u32), memory: u64) -> bool {
+    memory > (8 << 30) && u64::from(dims.0) * u64::from(dims.1) <= (128 << 20) / 12
+}
+
+/// The open decode reduced to `dims`, before retouching, CA and geometry.
+fn reduced_source(
     develop: &DevelopSession,
     source: &Arc<DynamicImage>,
     dims: (u32, u32),
 ) -> Arc<DynamicImage> {
     let mut kept = develop
-        .negative_draft_scan
+        .reduced_source
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     if let Some((weak, kept_dims, image)) = kept.as_ref()
@@ -557,6 +563,8 @@ fn negative_draft_scan(
     {
         return Arc::clone(image);
     }
+    // Free the previous size before allocating the next one.
+    *kept = None;
     let image = Arc::new(resample_f32_image(source, dims.0, dims.1));
     *kept = Some((Arc::downgrade(source), dims, Arc::clone(&image)));
     image
@@ -580,7 +588,7 @@ fn build_reduced_preview_base(
     scale: f32,
     interim: bool,
     render_input: Option<&image::Rgb32FImage>,
-    cached_measures: Option<(&DevelopSession, &Arc<DynamicImage>)>,
+    cached_source: Option<(&DevelopSession, &Arc<DynamicImage>)>,
 ) -> Result<preview_cache::PreviewBase, String> {
     let scale = scale.min(source_scale);
     let (width, height) = reduced_base_dims((full_width, full_height), scale);
@@ -596,6 +604,8 @@ fn build_reduced_preview_base(
     } else {
         Cow::Borrowed(source)
     };
+    let dims = (width, height);
+    let kept;
     let reduced = match render_input {
         Some(input) => Cow::Owned(DynamicImage::ImageRgb32F(
             if input.dimensions() == (width, height) {
@@ -606,12 +616,18 @@ fn build_reduced_preview_base(
                 rawtonic_engine::lanczos::resize_wide_gamut(input, width, height)
             },
         )),
-        None if width < source.width() || height < source.height() => match cached_measures {
-            // A drag's draft reduces the open scan once
-            // (`DevelopSession::negative_draft_scan`).
-            Some((develop, raw_source)) if negative_draft => Cow::Owned(DynamicImage::clone(
-                &negative_draft_scan(develop, raw_source, (width, height)),
-            )),
+        None if width < source.width() || height < source.height() => match cached_source {
+            // A settled negative owns its converted pixels. A draft still
+            // borrows the scan here and converts a private copy below.
+            Some((develop, raw_source))
+                if matches!(source, Cow::Borrowed(_))
+                    && (negative_draft
+                        || keep_reduction(dims, crate::memory_pressure::total_memory())
+                            && !crate::memory_pressure::under_pressure()) =>
+            {
+                kept = reduced_source(develop, raw_source, dims);
+                Cow::Borrowed(kept.as_ref())
+            }
             _ => Cow::Owned(resample_f32_image(&source, width, height)),
         },
         None => source.clone(),
@@ -684,7 +700,6 @@ fn build_reduced_preview_base(
     };
     let blurred = crate::lens_blur::apply_lens_blur(warped, adjustments);
     let (transformed, _) = crate::adjustment_utils::apply_spatial_transformations(blurred, &scaled);
-    let transformed = transformed.into_owned();
     let measures = (render_input.is_none() && rawtonic_engine::negative::is_active(adjustments))
         .then(|| {
             // Measure on the full-resolution unretouched, pre-fringe converted +
@@ -692,7 +707,7 @@ fn build_reduced_preview_base(
             // available on a settled frame, matching 100 % zoom and export while
             // keeping fit view's fast reduced path for Face Retouch and Edge Fringe.
             if source_scale >= 1.0 && !interim && !negative_draft {
-                match cached_measures {
+                match cached_source {
                     Some((develop, raw_source)) => cached_negative_positive_measures(
                         develop,
                         raw_source,
@@ -713,7 +728,15 @@ fn build_reduced_preview_base(
     )
     .map_or((0.0, 0.0), |c| (c.x as f32, c.y as f32));
     let reduced_width = transformed.width().max(1);
-    let image = shared_preview_at_resolution(&Arc::new(transformed), preview_dim);
+    // An identity warp can still borrow the reduction. Resize it directly
+    // instead of copying the whole buffer just to resize the copy.
+    let image = Arc::new(
+        if transformed.width().max(transformed.height()) > preview_dim {
+            resample_f32_image(&transformed, preview_dim, preview_dim)
+        } else {
+            transformed.into_owned()
+        },
+    );
     Ok(preview_cache::PreviewBase {
         scale: image.width() as f32 * scale / reduced_width as f32,
         image,
@@ -9103,6 +9126,97 @@ mod preview_memory_tests {
     }
 
     #[test]
+    fn reduction_reuses_only_the_same_decode_and_size_and_can_be_reclaimed() {
+        use crate::state::develop::Scope;
+
+        let develop = DevelopSession::default();
+        let source = Arc::new(DynamicImage::new_rgb32f(240, 160));
+        let same_size = Arc::new(DynamicImage::ImageRgb32F(image::Rgb32FImage::from_pixel(
+            240,
+            160,
+            image::Rgb([0.25, 0.4, 0.8]),
+        )));
+        let get = |photo, size| reduced_source(&develop, photo, size);
+        let first = get(&source, (120, 80));
+        assert!(Arc::ptr_eq(&first, &get(&source, (120, 80))));
+        assert_eq!(Arc::strong_count(&source), 1);
+        assert_eq!(develop.releasable_reduction_bytes(), 0);
+        let bytes = first.as_bytes().len() as u64;
+        drop(first);
+        assert_eq!(develop.releasable_reduction_bytes(), bytes);
+        // Another photo or another decode of the same file.
+        let other = get(&same_size, (120, 80));
+        assert!(other.as_bytes() == resample_f32_image(&same_size, 120, 80).as_bytes());
+        assert_eq!(get(&same_size, (60, 40)).dimensions(), (60, 40));
+        assert_eq!(Arc::strong_count(&other), 1);
+        for scope in [Scope::Source, Scope::Decoder] {
+            let _ = get(&source, (120, 80));
+            develop.invalidate(scope);
+            assert!(develop.reduced_source.lock().unwrap().is_none());
+        }
+        let _ = get(&source, (120, 80));
+        develop.release_rebuildable(false);
+        assert!(develop.reduced_source.lock().unwrap().is_none());
+        assert!(!keep_reduction((2880, 1920), 8 << 30));
+        assert!(keep_reduction((2880, 1920), 16 << 30));
+        assert!(!keep_reduction((8000, 6000), 16 << 30));
+    }
+
+    #[test]
+    fn a_reused_reduction_matches_fresh_pixels_across_edits_and_undo() {
+        use serde_json::json;
+
+        let develop = DevelopSession::default();
+        let source = Arc::new(DynamicImage::ImageRgb32F(image::Rgb32FImage::from_fn(
+            480,
+            320,
+            |x, y| {
+                image::Rgb([
+                    x as f32 / 480.0,
+                    y as f32 / 320.0,
+                    ((x + y) % 7) as f32 / 8.0,
+                ])
+            },
+        )));
+        let kept = reduced_source(&develop, &source, (240, 160));
+        let geometry = json!({"transformVertical": 14, "transformScale": 108});
+        let mut lens = geometry.clone();
+        lens["lensDistortionEnabled"] = json!(true);
+        lens["lensDistortionParams"] = json!({"k1": -0.04, "k2": 0.01, "k3": 0.0, "model": 0});
+        lens["lensDistortionAmount"] = json!(100);
+        let mut negative = geometry.clone();
+        negative["negative"] = json!({"version": 1, "enabled": true, "type": "color",
+            "base": [0.7, 0.42, 0.25], "highlight": [0.05, 0.03, 0.017], "exposure": 0.4});
+        // A virtual copy can share the decode but has its own recipe.
+        for recipe in [
+            json!({}),
+            geometry.clone(),
+            lens,
+            negative,
+            json!({"orientationSteps": 1, "crop": {"x": 20, "y": 30, "width": 240, "height": 380}}),
+            json!({"spots": [{"x": 120, "y": 130, "radius": 20, "sourceX": 210, "sourceY": 160}]}),
+            geometry,
+        ] {
+            let fresh =
+                reduced_preview_base(&source, 1.0, 480, 320, &recipe, true, 192, 0.5).unwrap();
+            let reused =
+                reduced_preview_base_cached(&develop, &source, 480, 320, &recipe, true, 192, 0.5)
+                    .unwrap();
+            assert_eq!(reused.image.dimensions(), fresh.image.dimensions());
+            assert!(
+                reused.image.as_bytes() == fresh.image.as_bytes(),
+                "{recipe}"
+            );
+            assert_eq!(reused.unscaled_crop_offset, fresh.unscaled_crop_offset);
+            assert_eq!(reused.scale, fresh.scale);
+        }
+        assert!(Arc::ptr_eq(
+            &kept,
+            &reduced_source(&develop, &source, (240, 160))
+        ));
+    }
+
+    #[test]
     fn reduced_previews_match_full_resolution_previews() {
         // Smooth detail with a sharp edge, 3000 × 2000.
         let source = DynamicImage::ImageRgb32F(image::Rgb32FImage::from_fn(3000, 2000, |x, y| {
@@ -9288,26 +9402,14 @@ mod preview_memory_tests {
         };
         let first = cached(&draft_recipe);
         assert_eq!(first.image.to_rgb32f(), a);
-        let kept = develop
-            .negative_draft_scan
-            .lock()
-            .unwrap()
-            .clone()
-            .unwrap()
-            .2;
+        let kept = develop.reduced_source.lock().unwrap().clone().unwrap().2;
         let mut brighter = draft_recipe.clone();
         brighter["negative"]["exposure"] = serde_json::json!(0.8);
         let next = cached(&brighter);
         assert_ne!(next.image.to_rgb32f(), a);
         assert!(Arc::ptr_eq(
             &kept,
-            &develop
-                .negative_draft_scan
-                .lock()
-                .unwrap()
-                .clone()
-                .unwrap()
-                .2
+            &develop.reduced_source.lock().unwrap().clone().unwrap().2
         ));
         // Kept apart from the finished base and from a fringe draft.
         let key = preview_cache::preparation_key(&recipe);
