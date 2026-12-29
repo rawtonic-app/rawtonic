@@ -58,6 +58,17 @@ git clone -q "$ORIGIN" "$T/repo" 2>/dev/null
 cd "$T/repo"
 mkdir scripts
 cp "$HERE/macos_ci.sh" "$HERE/main_ci.py" scripts/
+{
+  printf '#!/bin/bash\nT=%q\n' "$T"
+  cat <<'STUB'
+echo "metal $RAWTONIC_GPU_TEST_THREADS $#" >>"$T/steps"
+[ ! -e "$T/fail-metal" ] || exit 100
+n=$#
+[ ! -e "$T/missing-metal" ] || n=$((n-1))
+echo "     Summary [   1.2s] $n tests run: $n passed, 2 skipped"
+STUB
+} >scripts/gpu_tests.sh
+chmod +x scripts/gpu_tests.sh
 printf '[toolchain]\nchannel = "1.98.1"\n' >rust-toolchain.toml
 git add .
 git commit -q -m one
@@ -86,8 +97,14 @@ expect() {
   [ -z "$(ls "$T/tmp")" ] || { fail "$name: left files behind"; rm -rf "$T/tmp"; mkdir "$T/tmp"; }
 }
 
-ok="*repos/rawtonic-app/rawtonic/statuses/$NEW -f state=success -f context=rawtonic/macos-ci -f description=5 tests run: 5 passed, 2 skipped in * min --silent"
+ok="*repos/rawtonic-app/rawtonic/statuses/$NEW -f state=success -f context=rawtonic/macos-ci -f description=Workspace and 8 Metal tests passed in * min --silent"
 expect "newest commit" 0 "$ok"
+grep -qx "metal 1 8" "$T/steps" || fail "missing serial Metal tests"
+touch "$T/fail-metal"
+expect "failed Metal test" 1 "*state=failure*description=Metal regression tests failed --silent"
+mv "$T/fail-metal" "$T/missing-metal"
+expect "missing Metal test" 1 "*state=failure*description=Incomplete Metal regression tests --silent"
+rm "$T/missing-metal"
 grep -q "secret=none wrapper=\$" "$T/steps" || fail "the steps see the caller's environment"
 grep -qx "head $NEW" "$T/steps" || fail "not checked out at the commit"
 ! grep -qE "$T|$(id -un)|$(hostname)" "$T/posted" || fail "the public text names this machine"
