@@ -312,7 +312,7 @@ class RecordTests(unittest.TestCase):
         stack.enter_context(patch.dict(gate.os.environ, {"RAWTONIC_BUILD_LOCK": "locked"}))
         stack.enter_context(patch.object(exports, "measure", lambda cell, *_: logic.export_row(cell, [100]*3, [100]*3)))
         stack.enter_context(patch.multiple(
-            gate, needs_export=lambda _: False, host=contextlib.nullcontext, cannot_run=lambda: "", enough_space=lambda: None, photos=lambda: [], build=lambda sha: self.dir, runs=lambda: self.dir,
+            gate, needs=lambda _: (True, False), host=contextlib.nullcontext, cannot_run=lambda: "", enough_space=lambda: None, photos=lambda: [], build=lambda sha: self.dir, runs=lambda: self.dir,
             approved=lambda _: {}, stamp_file=lambda sha: self.dir / "stamps" / f"{sha}.json",
             git=lambda *a: "{}" if a[0] == "show" else a[-1].replace("^{commit}", "")))
         return stack
@@ -360,9 +360,21 @@ class RecordTests(unittest.TestCase):
         self.assertEqual(self.judge(None, exports_only=True), 2)
         self.assertFalse(self.passed())
 
+    def test_export_only_change_records_only_export(self):
+        with self.host(), patch.object(gate, "needs", return_value=(False, True)), \
+                patch.object(gate, "photos", side_effect=AssertionError), \
+                patch.object(gate.Run, "measure", side_effect=AssertionError):
+            args = argparse.Namespace(candidate="c"*40, reference=None, matrix="merge", cells="", blocks=None,
+                                      exports_only=False)
+            self.assertEqual(gate.judge(args), 0)
+            stamp, _ = gate.recorded(args.candidate)
+            self.assertEqual((stamp["sliders"], stamp["exports"]), (False, True))
+            self.assertIsNone(gate.recorded(args.candidate, True)[0])
+        self.assertFalse(self.passed())
+
     def test_preview_pass_cannot_cover_export(self):
         self.judge(turns(20, 20))
-        with self.host(), patch.object(gate, "needs_export", return_value=True):
+        with self.host(), patch.object(gate, "needs", return_value=(False, True)):
             self.assertIsNone(gate.recorded("c" * 40)[0])
 
 
@@ -376,6 +388,8 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(result([1051]*3), "fail")
         self.assertEqual(result([1051]*3, {key: 51}), "accepted")
         self.assertEqual(result([1000, 1000, 1051]), "invalid")
+        self.assertEqual(result([1051, 1100, 1200]), "invalid")
+        self.assertEqual(result([1052, 1100, 1200]), "fail")
         for times in ([1000]*2, [30000]*3, [0]*3):
             with self.assertRaises(logic.Invalid):
                 result(times)

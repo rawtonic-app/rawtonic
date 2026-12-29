@@ -167,13 +167,18 @@ def stamp_file(sha):
     return common / "rawtonic-speed" / f"{sha}.json"
 
 
-def needs_export(candidate):
+def needs(candidate):
+    """Preview and folder export are independent. Replay a merged commit against its first parent."""
     try:
         base = git("merge-base", "origin/main", candidate)
+        if base == candidate:
+            base = git("rev-parse", f"{candidate}^1")
         files = git("diff", "--no-renames", "--name-only", "-z", base, candidate).split("\0")
-        return bool(changed_scope.export_files([p for p in files if p]))
-    except subprocess.CalledProcessError:
-        return True
+        paths = [p for p in files if p]
+        return bool(changed_scope.SPEED_FILES.intersection(paths)), bool(
+            changed_scope.export_files(paths, (base, candidate)))
+    except (OSError, UnicodeError, subprocess.CalledProcessError):
+        return True, True
 
 
 def recorded(ref, full=False):
@@ -193,7 +198,10 @@ def recorded(ref, full=False):
         return None, "the recorded pass has a value over a limit that accepted.tsv does not approve"
     if full and stamp["matrix"] != "full":
         return None, "the recorded pass is not of the release matrix"
-    if (full or needs_export(sha)) and not stamp.get("exports"):
+    sliders, export = (True, True) if full else needs(sha)
+    if sliders and not stamp.get("sliders"):
+        return None, "the pass does not include the sliders"
+    if export and not stamp.get("exports"):
         return None, "the pass does not include the folder export"
     return stamp, ""
 
@@ -446,10 +454,17 @@ def judge(args):
     say(f"candidate {candidate[:9]} against {reference} ({shas['reference'][:9]}), {args.matrix} matrix")
     enough_space()
     only = args.exports_only
-    include = only or args.matrix == "full" or needs_export(candidate)
+    sliders, include = (True, True) if args.matrix == "full" else needs(candidate)
+    if only:
+        sliders, include = False, True
+    elif args.cells or args.blocks:
+        sliders = True
+    if not (sliders or include):
+        raise logic.Invalid("no speed measurements needed for this change")
+    say(f"sliders={sliders}, export={include}")
     if include and not os.environ.get("RAWTONIC_BUILD_LOCK"):
         raise logic.Invalid("folder export requires RAWTONIC_BUILD_LOCK")
-    if not only:
+    if sliders:
         photos()
     builds = {side: build(sha) for side, sha in shas.items()}
     folder = runs() / f"{time.strftime('%Y%m%d-%H%M%S')}-{candidate[:9]}"
@@ -466,7 +481,7 @@ def judge(args):
                     rows.append(exports.measure(cell, binaries, fixtures, folder, say))
                 want.append((cell, "export"))
             say(f"folder exports: {time.time() - began:.1f} s including lock waits")
-        if not only:
+        if sliders:
             preview, required = Run(args, builds, folder).measure()
             rows.extend(preview)
             want.extend(required)
@@ -492,7 +507,7 @@ def judge(args):
         path.write_text(json.dumps({
             "candidate": candidate, "reference": reference, "reference_sha": shas["reference"], "verdict": outcome,
             "over": [r for r in rows if r["state"] == "over"],
-            "matrix": args.matrix, "exports": include, "tools": tools_hash(), "report": str(folder / "report.md"),
+            "matrix": args.matrix, "sliders": sliders, "exports": include, "tools": tools_hash(), "report": str(folder / "report.md"),
             "when": time.strftime("%Y-%m-%d %H:%M")}, indent=1))
     if partial:
         say(f"PARTIAL ({outcome}): a look, never a recorded pass")
@@ -515,12 +530,16 @@ def main():
     parser.add_argument("--passed", metavar="REF")
     parser.add_argument("--can-run", action="store_true")
     args = parser.parse_args()
+    if args.exports_only and (args.matrix == "full" or args.cells or args.blocks):
+        parser.error("--exports-only cannot be combined with --full, --cells or --blocks")
     if args.needed:
-        files = changed_scope.changed_files()
-        hits = changed_scope.speed_files(files)
-        print("speed gate needed: " + (", ".join(hits[:5]) if files is not None else "the changes cannot be read")
-              if hits else "speed gate not needed: no preview or export inputs changed")
-        return 0 if hits else NOT_NEEDED
+        sliders, export = needs(git("rev-parse", "HEAD"))
+        if git("status", "--porcelain"):
+            files = changed_scope.changed_files()
+            sliders |= files is None or bool(changed_scope.SPEED_FILES.intersection(files))
+            export |= bool(changed_scope.export_files(files))
+        print(f"speed gate: sliders={sliders}, export={export}")
+        return 0 if sliders or export else NOT_NEEDED
     load_env()
     if args.can_run:
         why = cannot_run()
@@ -529,7 +548,7 @@ def main():
     if args.passed:
         stamp, why = recorded(args.passed, args.matrix == "full")
         print(why if stamp is None else "\n".join(
-            [f"{stamp['verdict']} against {stamp['reference']} on {stamp['when']} ({stamp['matrix']} matrix)"
+            [f"{stamp['verdict']} against {stamp['reference']} on {stamp['when']} ({stamp['matrix']} matrix, sliders={stamp['sliders']}, export={stamp['exports']})"
              + (", over the limit with Niels' yes:" if stamp["over"] else "")] + [logic.describe(r) for r in stamp["over"]]))
         return 0 if stamp else 1
     try:

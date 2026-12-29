@@ -226,7 +226,10 @@ def export_row(cell, reference, candidate):
     ref, cand = map(statistics.median, sides)
     spread = max(max(values) - min(values) for values in sides)
     limit = ref * 0.05
-    status = "unclear" if spread > limit else "over" if cand - ref > limit else "ok"
+    if spread > limit:
+        status = "over" if min(candidate) - max(reference) > limit else "unclear"
+    else:
+        status = "over" if cand - ref > limit else "ok"
     return dict(cell=cell, measure="export", launches=[3, 3], reference=ref, candidate=cand,
                 change=cand - ref, scatter=spread, limit=limit, state=status, samples=sides)
 
@@ -273,8 +276,13 @@ def undecided(rows):
     return {r["cell"] for r in rows if r["state"] in ("missing", "unclear")}
 
 
+def percentage(row):
+    digits = 2 if row["measure"] == "export" else 0
+    return f"{row['change'] / max(row['reference'], 0.1) * 100:+.{digits}f} %"
+
+
 def describe(row):
-    share = f", {row['change'] / row['reference'] * 100:+.2f} %" if LIMITS[row["measure"]] in (FRAME, "export") else ""
+    share = f", {percentage(row)}" if LIMITS[row["measure"]] in (FRAME, "export") else ""
     return (f"{row['cell']}, {LABELS[row['measure']]}: {row['reference']:.1f} -> {row['candidate']:.1f} ms, "
             f"{row['change']:+.1f} ms{share} (scatter {row['scatter']:.1f}"
             + (f", limit +{row['limit']:.1f})" if row["limit"] else ")"))
@@ -292,6 +300,6 @@ def table(rows):
             continue
         most = f"+{r['limit']:.1f} ms" if r["limit"] else "–"
         lines.append(f"{head} {r['reference']:.1f} ms | {r['candidate']:.1f} ms | {r['change']:+.1f} ms "
-                     f"({r['change'] / max(r['reference'], 0.1) * 100:+.2f} %) | {r['scatter']:.1f} ms | {most} | "
+                     f"({percentage(r)}) | {r['scatter']:.1f} ms | {most} | "
                      f"{launches} | {MARK[r['state']]} |")
     return "\n".join(lines)
