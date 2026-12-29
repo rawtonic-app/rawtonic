@@ -1,7 +1,8 @@
 //! The visible main window answers Windows before tao's hidden event target
 //! can exit on a confirmed session end. Ask the ordinary quit code to flush
-//! edits in WM_QUERYENDSESSION and wait at most four seconds, below Windows'
-//! documented five-second threshold before offering forced termination:
+//! edits in WM_QUERYENDSESSION and wait at most four seconds, or half a second
+//! without an acknowledgement. This stays below Windows' documented
+//! five-second threshold before offering forced termination:
 //! https://learn.microsoft.com/windows/win32/shutdown/wm-queryendsession
 //!
 //! Keep dispatching the UI thread's messages so WebView2's IPC can complete.
@@ -19,7 +20,7 @@
 use super::{
     CancelReason, SessionQuery, SessionStatus, ask_editor_to_quit, emit_cancelled, exit, lock,
 };
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use tauri::{AppHandle, Manager, WebviewWindow};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
@@ -30,7 +31,31 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 const SUBCLASS_ID: usize = 0x5257_5153;
-const QUERY_TIMEOUT: Duration = Duration::from_secs(4);
+
+pub(crate) fn set_shutdown_order() {
+    use windows::Win32::System::Threading::{
+        GetProcessShutdownParameters, SetProcessShutdownParameters,
+    };
+
+    let mut level = 0;
+    let mut flags = 0;
+    // SAFETY: both output pointers refer to live stack variables.
+    let before = unsafe { GetProcessShutdownParameters(&mut level, &mut flags) };
+    if before.is_ok() {
+        log::info!("Windows shutdown level before override: {level:#x}");
+    }
+    // Windows shuts down higher levels first. 0x300 is the lowest level
+    // in the early application range; the default is 0x280.
+    // https://learn.microsoft.com/windows/win32/api/processthreadsapi/nf-processthreadsapi-setprocessshutdownparameters
+    // SAFETY: this changes only the calling process's shutdown parameters.
+    if let Err(error) = unsafe { SetProcessShutdownParameters(0x300, flags) } {
+        log::warn!("Could not set Windows shutdown order: {error}");
+    }
+    // SAFETY: both output pointers refer to live stack variables.
+    if unsafe { GetProcessShutdownParameters(&mut level, &mut flags) }.is_ok() {
+        log::info!("Windows shutdown level after override: {level:#x}");
+    }
+}
 
 pub(crate) fn install(window: &WebviewWindow) {
     let hwnd = match window.hwnd() {
@@ -68,16 +93,15 @@ fn query(app: &AppHandle) -> bool {
         ask_editor_to_quit(app, id, false);
     }
     loop {
-        let status = lock().session_status(id);
+        let status = lock().poll_session(id, started, Instant::now());
         match status {
             SessionStatus::Saved => return true,
             SessionStatus::Veto => break,
             SessionStatus::Waiting => {}
-        }
-        let remaining = QUERY_TIMEOUT.saturating_sub(started.elapsed());
-        if remaining.is_zero() {
-            release(app, Some(id), CancelReason::SavingStalled);
-            return false;
+            SessionStatus::TimedOut(reason) => {
+                release(app, Some(id), reason);
+                return false;
+            }
         }
         let mut message = MSG::default();
         // SAFETY: this is the owner thread of the main window. No quit-state
@@ -93,12 +117,7 @@ fn query(app: &AppHandle) -> bool {
             } else {
                 // An IPC handler can change the quit state on another
                 // thread even when the UI queue stays empty.
-                MsgWaitForMultipleObjectsEx(
-                    None,
-                    remaining.as_millis().clamp(1, 25) as u32,
-                    QS_ALLINPUT,
-                    MWMO_INPUTAVAILABLE,
-                );
+                MsgWaitForMultipleObjectsEx(None, 25, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             }
         }
     }

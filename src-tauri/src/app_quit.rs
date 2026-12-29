@@ -56,12 +56,18 @@ pub(crate) use unix_signal::install as install_signal_quit;
 #[cfg(windows)]
 mod windows_session;
 #[cfg(windows)]
-pub(crate) use windows_session::install as install_windows_session_quit;
+pub(crate) use windows_session::{install as install_windows_session_quit, set_shutdown_order};
 
 /// The webview did not take the request (not loaded, hung).
 const ACK_TIMEOUT: Duration = Duration::from_secs(3);
 /// Saving made no progress for longer than any recipe write should take.
 const SAVE_TIMEOUT: Duration = Duration::from_secs(30);
+/// During Windows logoff a webview that has already gone cannot acknowledge.
+#[cfg(any(windows, test))]
+const SESSION_ACK_TIMEOUT: Duration = Duration::from_millis(500);
+/// Below Windows' five-second threshold for offering forced termination.
+#[cfg(any(windows, test))]
+const SESSION_SAVE_TIMEOUT: Duration = Duration::from_secs(4);
 
 /// Why a request ended without the app quitting (`app-quit-cancelled`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,6 +188,7 @@ enum SessionStatus {
     Waiting,
     Saved,
     Veto,
+    TimedOut(CancelReason),
 }
 
 impl QuitState {
@@ -221,6 +228,23 @@ impl QuitState {
             Some(session) if session.id == id && self.phase.is_saving(id) => SessionStatus::Waiting,
             _ => SessionStatus::Veto,
         }
+    }
+
+    #[cfg(any(windows, test))]
+    fn poll_session(&self, id: u64, started: Instant, now: Instant) -> SessionStatus {
+        let status = self.session_status(id);
+        if status != SessionStatus::Waiting {
+            return status;
+        }
+        if let Phase::WaitingAck { at, .. } = self.phase
+            && now >= at + SESSION_ACK_TIMEOUT
+        {
+            return SessionStatus::TimedOut(CancelReason::NotAcknowledged);
+        }
+        if now >= started + SESSION_SAVE_TIMEOUT {
+            return SessionStatus::TimedOut(CancelReason::SavingStalled);
+        }
+        SessionStatus::Waiting
     }
 
     /// A prepared request stays alive until Windows commits or cancels it.
@@ -680,6 +704,35 @@ mod tests {
         assert_ne!(state.phase, Phase::Quitting);
         assert!(state.commit_session());
         assert_eq!(state.phase, Phase::Quitting);
+    }
+
+    #[test]
+    fn session_times_out_early_only_if_the_editor_has_not_acknowledged() {
+        let mut state = QuitState::new();
+        let started = t(0);
+        assert!(matches!(
+            state.begin_session(started),
+            SessionQuery::Wait { id: 1, ask: true }
+        ));
+        let before_ack_limit = started + SESSION_ACK_TIMEOUT - Duration::from_millis(1);
+        let ack_limit = started + SESSION_ACK_TIMEOUT;
+        assert_eq!(
+            state.poll_session(1, started, before_ack_limit),
+            SessionStatus::Waiting
+        );
+        assert_eq!(
+            state.poll_session(1, started, ack_limit),
+            SessionStatus::TimedOut(CancelReason::NotAcknowledged)
+        );
+        assert!(state.saving(1, before_ack_limit));
+        assert_eq!(
+            state.poll_session(1, started, ack_limit),
+            SessionStatus::Waiting
+        );
+        assert_eq!(
+            state.poll_session(1, started, started + SESSION_SAVE_TIMEOUT),
+            SessionStatus::TimedOut(CancelReason::SavingStalled)
+        );
     }
 
     #[test]
