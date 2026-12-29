@@ -12312,27 +12312,38 @@ fn detail_default_cost_probe() {
 
 #[test]
 fn display_cache_bytes_counts_every_tile_with_overlap() {
+    // A partial first tile and a last tile clipped to the photo.
+    let region = Roi {
+        x: 2028,
+        y: 50,
+        width: 140,
+        height: 360,
+    };
+    assert_eq!(
+        display_cache_bytes(2170, 500, 2048, 32, 5, Some(region)),
+        (20 + 64 + 122 + 32) * (360 + 64) * 56
+    );
     // One tile: the input is the frame.
     assert_eq!(
-        display_cache_bytes(1808, 1356, 2048, 128, 1),
+        display_cache_bytes(1808, 1356, 2048, 128, 1, None),
         1808 * 1356 * 24
     );
     // Two tiles across: 0..2176 and 1920..2304.
     assert_eq!(
-        display_cache_bytes(2304, 1728, 2048, 128, 1),
+        display_cache_bytes(2304, 1728, 2048, 128, 1, None),
         (2176 + 384) * 1728 * 24
     );
     // Four tiles, two blurs.
     assert_eq!(
-        display_cache_bytes(2200, 2100, 2048, 128, 2),
+        display_cache_bytes(2200, 2100, 2048, 128, 2, None),
         (2176 + 280) * (2100 + 180) * 32
     );
     // The app's 2304 x 1728 preview fits with the noise reduction's three
     // blur levels and even with all five.
-    assert!(display_cache_bytes(2304, 1728, 2048, 128, 3) <= BLUR_CACHE_BYTES);
-    assert!(display_cache_bytes(2304, 1728, 2048, 128, 5) <= BLUR_CACHE_BYTES);
-    assert!(display_cache_bytes(2200, 2100, 2048, 128, 3) <= BLUR_CACHE_BYTES);
-    assert!(display_cache_bytes(4032, 3024, 2048, 128, 1) > BLUR_CACHE_BYTES);
+    assert!(display_cache_bytes(2304, 1728, 2048, 128, 3, None) <= BLUR_CACHE_BYTES);
+    assert!(display_cache_bytes(2304, 1728, 2048, 128, 5, None) <= BLUR_CACHE_BYTES);
+    assert!(display_cache_bytes(2200, 2100, 2048, 128, 3, None) <= BLUR_CACHE_BYTES);
+    assert!(display_cache_bytes(4032, 3024, 2048, 128, 1, None) > BLUR_CACHE_BYTES);
 }
 
 /// BLURCACHE1: the budget follows the preview size and takes at most a 24th
@@ -12412,6 +12423,107 @@ fn two_blur_caches_stay_within_the_room_of_the_machine() {
     assert!(now.other.is_none());
     // A region (no room) never keeps a whole preview's.
     assert!(!fit_together(MIB, whole, reduced, 0));
+}
+
+/// A drag over a tile corner can keep its detail even when the whole
+/// photograph does not fit. Compare the region against full halos and
+/// inline detail, including the dither and the Shadows level at the seams.
+#[test]
+#[ignore = "requires a native GPU; detail reuse in a zoomed drag"]
+fn a_drag_keeps_detail_for_the_region_instead_of_budgeting_the_photo() {
+    let context = context();
+    let (width, height) = (3072, 2304);
+    let mut processor = GpuProcessor::new(context.clone(), width, height).unwrap();
+    let view = input(&context, width, height, 21);
+    let roi = Roi {
+        x: 1371,
+        y: 1605,
+        width: 1023,
+        height: 619,
+    };
+    let mut json =
+        json!({"sharpness":40, "lumaNoiseReduction":15, "shadows":30, "clarity":10, "whites":-20});
+    for entry in rawtonic_engine::recipe_versions::new_edit_versions(true) {
+        json[entry.key] = entry.current.into();
+    }
+    let mut recipe = get_all_adjustments_from_json(&json, true, Some(1));
+    recipe.photo_placement = Some(crate::image_processing::PhotoPlacement {
+        photo_width: width,
+        photo_height: height,
+        x: 0,
+        y: 0,
+    });
+    let draw = |processor: &GpuProcessor, exposure: f32| {
+        let mut adjustments = recipe.clone();
+        adjustments.global.exposure = exposure;
+        *processor.display_render_state.lock().unwrap() = None;
+        processor
+            .run(
+                &view,
+                width,
+                height,
+                RenderRequest {
+                    adjustments,
+                    mask_bitmaps: &[],
+                    lut: None,
+                    roi: Some(roi),
+                },
+                true,
+                RenderOutputPrecision::EightBit,
+            )
+            .unwrap();
+        let targets = processor.display_targets.lock().unwrap().clone().unwrap();
+        [&targets.working_texture, &targets.analytics_texture].map(|texture| {
+            read_texture_data_roi(
+                &context.device,
+                &context.queue,
+                texture,
+                wgpu::Origin3d::ZERO,
+                wgpu::Extent3d {
+                    width: roi.width,
+                    height: roi.height,
+                    depth_or_array_layers: 1,
+                },
+                4,
+            )
+            .unwrap()
+        })
+    };
+    processor.shared_memory = 0;
+    draw(&processor, 0.0);
+    assert!(
+        processor
+            .wait_for_display_variant(preview_features(&recipe))
+            .is_some()
+    );
+    let start = Instant::now();
+    while processor
+        .detail_pipeline_slot(detail_slot_of(&recipe))
+        .is_none()
+    {
+        assert!(start.elapsed().as_secs() < 60);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let reference = draw(&processor, 0.6);
+    *processor.blur_cache.lock().unwrap() = BlurCache::default();
+    processor.shared_memory = 9 << 30;
+    let details = || {
+        let cache = processor.blur_cache.lock().unwrap();
+        assert!(cache.with_input() <= region_room(processor.shared_memory).unwrap());
+        cache
+            .tiles
+            .iter()
+            .filter_map(|t| t.detail.as_ref().map(|(_, v)| v.clone()))
+            .collect::<Vec<_>>()
+    };
+    draw(&processor, 0.3);
+    let before = details();
+    assert_eq!(before.len(), 4);
+    let changed = draw(&processor, 0.6);
+    assert!(details() == before);
+    for (old, new) in reference.iter().zip(&changed) {
+        assert_eq!(old.iter().zip(new).filter(|(a, b)| a != b).count(), 0);
+    }
 }
 
 #[test]
@@ -17333,7 +17445,7 @@ fn tone_proxy_probe_variants_compiled_apart_are_the_renders_own() {
 #[test]
 fn the_shadows_level_knows_the_tile_overlap_and_the_blocks() {
     let shader = include_str!("shaders/shadows_level.wgsl");
-    assert!(shader.contains(&format!("const TILE_OVERLAP: i32 = {TILE_OVERLAP};")));
+    assert!(shader.contains("params.tile_overlap"));
     let block = 1 << effect_passes::MAX_BLOCK_SHIFT;
     assert!(shader.contains(&format!("const MAX_BLOCK: i32 = {block};")));
     for size in [600, 1079, 1080, 4000] {
@@ -17353,7 +17465,7 @@ fn the_shadows_level_knows_the_tile_overlap_and_the_blocks() {
 fn a_zoomed_drag_with_grain_has_the_shadows_level_at_its_block_starts() {
     let context = context();
     let block = 1 << effect_passes::MAX_BLOCK_SHIFT;
-    let whole_overlap = TILE_OVERLAP as i32 + block;
+    let whole_overlap = TILE_OVERLAP + block;
     for (width, height) in [(1024u32, 682u32), (2048, 1366)] {
         let data: Vec<f16> = (0..width * height)
             .flat_map(|i| {
@@ -17376,7 +17488,7 @@ fn a_zoomed_drag_with_grain_has_the_shadows_level_at_its_block_starts() {
                 (3, 2.0),
             );
             drag.drag_effects.half_grain = true;
-            let frame = |skipped: Option<i32>| {
+            let frame = |skipped: Option<u32>| {
                 clarity_base::FORCED_SKIPPED_OVERLAP.with(|overlap| overlap.set(skipped));
                 let processor = effect_pass_processor(&context, width, height, true);
                 prepare_preview_pipeline(&processor, preview_features(&drag));
