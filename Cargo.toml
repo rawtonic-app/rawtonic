@@ -84,7 +84,19 @@ todo = "warn"
 
 [profile.dev]
 opt-level = 1
+# Not "line-tables-only": on macOS that cuts function names in backtraces.
 debug = 1
+
+# Dependencies carry no debug info, which keeps `target` far smaller; their
+# frames in a backtrace have no line. To step into one, set `debug = 2` for it.
+# Their C code then builds as in a release (Cargo tells build scripts
+# DEBUG=false), so mimalloc for one defines NDEBUG.
+[profile.dev.package."*"]
+debug = 0
+
+# "*" leaves out workspace members, and rawler is one.
+[profile.dev.package.rawler]
+debug = 0
 
 # Refine edge and other CPU develop paths run in the engine during local QA.
 [profile.dev.package.rawtonic-engine]
