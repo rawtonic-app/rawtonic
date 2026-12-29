@@ -43,3 +43,7 @@ Behaviour is unchanged, pinned by tests committed before the swap and passing wi
 ## Update — 2026-12-27
 
 RUSTSEC-2026-0724 (published 2026-12-26, a vulnerability, so merges fail too): zbus before 6.9.0 stops reading from D-Bus after a message with an unknown header field. `cargo update -p zbus --precise 6.9.0` fixes it; a plain `cargo update -p zbus` stops at 6.6.0 because 6.9.0 needs a newer zruntime and libc. zbus_macros, zbus_utils, zcheapstr and zruntime move with it, zocket and zoter (z-galaxy, MIT) are new and libc goes 0.2.189 → 0.2.192, which every platform builds; windows-sys and windows-link 0.101 are only recorded in `Cargo.lock`, since only Linux compiles zbus. Cargo also re-pointed 16 unrelated packages to other versions of windows-sys, syn and getrandom already in the lockfile; those entries were put back.
+
+## Update — 2026-12-30
+
+RUSTSEC-2026-0740 (a vulnerability): one message can end a program's D-Bus connection or use up its memory in zbus before 6.10.0. `cargo update -p zbus --precise 6.10.0`, then `cargo update -p zbus_macros --precise 6.10.0` (the first command alone takes the newer 6.11.0). zbus_utils and zruntime move with it, and zocket 0.3.0 (z-galaxy, MIT) comes in beside 0.2.2. Only Linux compiles them. Cargo again re-pointed 15 unrelated packages, those entries were put back.

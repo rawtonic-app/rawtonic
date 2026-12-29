@@ -1025,9 +1025,9 @@ Resolved npm and Cargo version/license inventories are below, including build/te
 | y4m | 0.8.0 | MIT |
 | yoke | 0.8.3 | Unicode-3.0 |
 | yoke-derive | 0.8.2 | Unicode-3.0 |
-| zbus | 6.9.0 | MIT |
-| zbus_macros | 6.9.0 | MIT |
-| zbus_utils | 6.2.0 | MIT |
+| zbus | 6.10.0 | MIT |
+| zbus_macros | 6.10.0 | MIT |
+| zbus_utils | 6.2.1 | MIT |
 | zcheapstr | 1.4.0 | MIT |
 | zenyuv | 0.1.3 | MIT OR Apache-2.0 |
 | zerocopy | 0.7.35 | BSD-2-Clause OR Apache-2.0 OR MIT |
@@ -1042,8 +1042,9 @@ Resolved npm and Cargo version/license inventories are below, including build/te
 | zerovec-derive | 0.11.6 | Unicode-3.0 |
 | zmij | 1.0.23 | MIT |
 | zocket | 0.2.2 | MIT |
+| zocket | 0.3.0 | MIT |
 | zoter | 0.3.0 | MIT |
-| zruntime | 0.2.5 | MIT |
+| zruntime | 0.3.1 | MIT |
 | zune-core | 0.5.3 | MIT OR Apache-2.0 OR Zlib |
 | zune-inflate | 0.2.54 | MIT OR Apache-2.0 OR Zlib |
 | zune-jpeg | 0.5.15 | MIT OR Apache-2.0 OR Zlib |
