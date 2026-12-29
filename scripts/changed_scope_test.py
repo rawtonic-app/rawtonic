@@ -9,6 +9,21 @@ from unittest.mock import patch
 import changed_scope
 
 
+class ExportScopeTest(unittest.TestCase):
+    def test_speed_gate(self):
+        for path in ("crates/gpu/src/shaders/a.wgsl", "crates/engine/src/tone.rs", "crates/rawdecode/src/lib.rs",
+                     "crates/export/src/encode.rs", "src-tauri/src/export_queue.rs", "Cargo.lock", "unknown/input"):
+            self.assertEqual(changed_scope.export_files([path]), [path])
+            self.assertEqual(changed_scope.speed_files([path]), [path])
+        self.assertTrue(changed_scope.export_files(None))
+        preview = ["src-tauri/src/editor_preview.rs"]
+        self.assertFalse(changed_scope.export_files(preview))
+        self.assertEqual(changed_scope.speed_files(preview), preview)
+        with patch.object(changed_scope, "workspace", side_effect=ValueError):
+            self.assertTrue(changed_scope.export_files(["crates/other/input.rs"]))
+        self.assertFalse(changed_scope.export_files(["docs/a.md", "src/App.tsx", "scripts/speed-gate/gate.py"]))
+
+
 class ArtefactScopeTest(unittest.TestCase):
     def test_direct_inputs(self):
         for path in ("crates/engine/src/a.rs", "crates/gpu/tests/data/a.tsv",

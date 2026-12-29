@@ -13,6 +13,7 @@ import statistics
 FRAME_SHARE, FRAME_MS, WAIT_MS = 0.10, 3.0, 25.0
 FRAME, WAIT = "frame", "wait"
 LIMITS = {
+    "export": "export",
     "gpu": FRAME,         # GPU time per drag frame
     "pace": FRAME,        # time between two frames of the drag, CPU work and waits included
     "first": WAIT,        # press to the first frame of the drag
@@ -23,7 +24,7 @@ LIMITS = {
     "thumbnail": None,    # how long the saved thumbnail works after a release: reported, no limit of its own
     "gap": None,          # longest gap between two frames of a drag: reported, no limit of its own
 }
-LABELS = {"gpu": "GPU per frame", "pace": "time per frame", "first": "first frame", "release": "release to settled",
+LABELS = {"export": "folder export", "gpu": "GPU per frame", "pace": "time per frame", "first": "first frame", "release": "release to settled",
           "next": "next slider", "switch": "photo switch", "thumbnail": "saved thumbnail",
           "gap": "longest gap"}
 MIN_FRAMES = 3
@@ -217,6 +218,19 @@ def compare(turns):
     return rows
 
 
+def export_row(cell, reference, candidate):
+    """Median wall times in ms. Reject a within-build range above the budget on either side."""
+    sides = (reference, candidate)
+    if any(len(values) != 3 or not all(0 < t < 30000 for t in values) for values in sides):
+        raise Invalid(f"{cell}: need three exports under 30 seconds on each side")
+    ref, cand = map(statistics.median, sides)
+    spread = max(max(values) - min(values) for values in sides)
+    limit = ref * 0.05
+    status = "unclear" if spread > limit else "over" if cand - ref > limit else "ok"
+    return dict(cell=cell, measure="export", launches=[3, 3], reference=ref, candidate=cand,
+                change=cand - ref, scatter=spread, limit=limit, state=status, samples=sides)
+
+
 def state(row):
     """over: beyond the limit and beyond the scatter. unclear: the scatter is larger than the limit and a change over it
     could hide in it (one so much faster that even the scatter does not reach the limit is decided). A row without a
@@ -260,7 +274,7 @@ def undecided(rows):
 
 
 def describe(row):
-    share = f", {row['change'] / row['reference'] * 100:+.0f} %" if LIMITS[row["measure"]] == FRAME else ""
+    share = f", {row['change'] / row['reference'] * 100:+.2f} %" if LIMITS[row["measure"]] in (FRAME, "export") else ""
     return (f"{row['cell']}, {LABELS[row['measure']]}: {row['reference']:.1f} -> {row['candidate']:.1f} ms, "
             f"{row['change']:+.1f} ms{share} (scatter {row['scatter']:.1f}"
             + (f", limit +{row['limit']:.1f})" if row["limit"] else ")"))
@@ -278,6 +292,6 @@ def table(rows):
             continue
         most = f"+{r['limit']:.1f} ms" if r["limit"] else "–"
         lines.append(f"{head} {r['reference']:.1f} ms | {r['candidate']:.1f} ms | {r['change']:+.1f} ms "
-                     f"({r['change'] / max(r['reference'], 0.1) * 100:+.0f} %) | {r['scatter']:.1f} ms | {most} | "
+                     f"({r['change'] / max(r['reference'], 0.1) * 100:+.2f} %) | {r['scatter']:.1f} ms | {most} | "
                      f"{launches} | {MARK[r['state']]} |")
     return "\n".join(lines)

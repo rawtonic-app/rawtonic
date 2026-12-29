@@ -235,16 +235,50 @@ def artefact_needed(files):
 
 
 # A merge that touches the main shader, its passes or the preview's jobs needs a short
-# run of scripts/speed-gate.sh (speed limits of 2026-12-22). `scope()["pixels"]` is wider: exports too.
+# run of scripts/speed-gate.sh (speed limits of 2026-12-22).
 SPEED_FILES = {
     "crates/gpu/src/shaders/shader.wgsl", "crates/gpu/src/gpu_processing.rs", "src-tauri/src/gpu_processing.rs",
     "src-tauri/src/editor_preview.rs",
 }
 
 
+# The app's folder export includes the renderer, codecs, file writing and desktop glue.
+EXPORT_PREFIXES = ("crates/engine/", "crates/rawdecode/", "crates/gpu/", "crates/export/",
+                   "crates/cli/", "crates/naming/", "crates/metadata/", "src-tauri/")
+
+
+def export_files(files):
+    """Skip only known unrelated inputs. A missing graph or unknown input requires the run."""
+    if files is None:
+        return ["?"]
+    hits = []
+    for path in files:
+        if path in {"src-tauri/src/editor_preview.rs", "src-tauri/src/camera_preview.rs",
+                    "src-tauri/src/browser_preview_transport.rs"}:
+            continue
+        if path.startswith(EXPORT_PREFIXES) or Path(path).suffix in SHADER_SUFFIXES:
+            hits.append(path)
+        elif path.startswith("crates/"):
+            try:
+                dirs, users, _ = workspace()
+                owner = owner_dir(path, dirs)
+                if not owner or "rawtonic-export" in closure({dirs[owner]}, users):
+                    hits.append(path)
+            except (OSError, ValueError, subprocess.CalledProcessError):
+                hits.append(path)
+        elif path.startswith(FRONTEND_PREFIXES):
+            if "export" in path.lower() or path == "src/utils/adjustments.ts":
+                hits.append(path)
+        elif not (path in DOC_FILES | SCRIPT_FILES | FRONTEND_FILES | {"scripts/changed_scope.py"}
+                  or path.startswith(DOC_PREFIXES + SCRIPT_PREFIXES + ("services/relay/",))
+                  or (path.endswith(".md") and "/" not in path)):
+            hits.append(path)
+    return sorted(hits)
+
+
 def speed_files(files):
     """The changed files that make the speed gate necessary; an unreadable change needs it."""
-    return ["?"] if files is None else sorted(SPEED_FILES & set(files))
+    return sorted(set(export_files(files)) | (SPEED_FILES & set(files or [])))
 
 
 def renders(path):
