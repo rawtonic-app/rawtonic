@@ -96,6 +96,9 @@ pub struct MockSpec {
     /// The JPEG comes this much after its RAW (else right after it): later
     /// exposures' files can come in between.
     pub jpeg_late_ms: u64,
+    /// Hold JPEGs through this shutter release (1-based, even if its file
+    /// is lost), then report them in order after the pending RAWs.
+    pub release_jpegs_after_shot: Option<u64>,
     /// With `raw_and_jpeg`: JPEGs only from this shot on (the format
     /// changed on the body).
     pub jpeg_from_shot: Option<u64>,
@@ -180,6 +183,7 @@ impl Default for MockSpec {
             config_reads: None,
             raw_and_jpeg: false,
             jpeg_late_ms: 0,
+            release_jpegs_after_shot: None,
             jpeg_from_shot: None,
             no_card: false,
             card_out_after_ms: None,
@@ -291,6 +295,7 @@ impl Driver for MockDriver {
             numbered: 0,
             downloaded: 0,
             due,
+            held_jpegs: Vec::new(),
             body,
             repeat: None,
             queue,
@@ -382,6 +387,7 @@ pub struct MockCamera {
     downloaded: u64,
     /// Files the camera will report, when.
     due: VecDeque<(Instant, CameraFile)>,
+    held_jpegs: Vec<CameraFile>,
     /// Shots still to be fired on the body.
     body: VecDeque<Instant>,
     settings: Vec<Setting>,
@@ -467,6 +473,27 @@ impl MockCamera {
             *at + Duration::from_millis(self.spec.jpeg_late_ms.max(1)),
             file,
         ))
+    }
+
+    fn schedule_shot_files(&mut self, raw: Option<(Instant, CameraFile)>, now: Instant) {
+        let release_after = self.spec.release_jpegs_after_shot;
+        if let Some(raw) = raw {
+            if let Some((at, jpeg)) = self.jpeg_of(&raw) {
+                if release_after.is_some_and(|shot| self.fired <= shot) {
+                    self.held_jpegs.push(jpeg);
+                } else {
+                    self.due.push_back((at, jpeg));
+                }
+            }
+            self.due.push_back(raw);
+        }
+        if release_after == Some(self.fired) {
+            // Equal deadlines keep insertion order in the stable sort below.
+            let at = self.due.iter().map(|(at, _)| *at).max().unwrap_or(now);
+            self.due
+                .extend(self.held_jpegs.drain(..).map(|jpeg| (at, jpeg)));
+        }
+        self.due.make_contiguous().sort_by_key(|(at, _)| *at);
     }
 
     /// Releases the shutter: the file the camera will report for it.
@@ -659,13 +686,7 @@ impl Camera for MockCamera {
             }
             return Ok(Fired::File(file));
         }
-        if let Some(due) = file {
-            if let Some(jpeg) = self.jpeg_of(&due) {
-                self.due.push_back(jpeg);
-            }
-            self.due.push_back(due);
-            self.due.make_contiguous().sort_by_key(|(at, _)| *at);
-        }
+        self.schedule_shot_files(file, now);
         Ok(Fired::Pending)
     }
 
@@ -804,14 +825,9 @@ impl Camera for MockCamera {
         let now = Instant::now();
         while self.body.front().is_some_and(|&at| at <= now) {
             self.body.pop_front();
-            if let Some(due) = self.shutter(now) {
-                if let Some(jpeg) = self.jpeg_of(&due) {
-                    self.due.push_back(jpeg);
-                }
-                self.due.push_back(due);
-            }
+            let file = self.shutter(now);
+            self.schedule_shot_files(file, now);
         }
-        self.due.make_contiguous().sort_by_key(|(at, _)| *at);
         let next = [
             self.due.front().map(|(at, _)| *at),
             self.body.front().copied(),
