@@ -540,11 +540,21 @@ fn reduced_base_dims((full_width, full_height): (u32, u32), scale: f32) -> (u32,
     )
 }
 
-/// A reduction holds three f32 channels per pixel.
+/// Both sizes together, three f32 channels per pixel.
+const REDUCTION_PIXELS: u64 = (128 << 20) / 12;
+
+fn reduction_pixels(dims: (u32, u32)) -> u64 {
+    u64::from(dims.0) * u64::from(dims.1)
+}
+
+fn reductions_fit_together(first: (u32, u32), second: (u32, u32)) -> bool {
+    reduction_pixels(first).saturating_add(reduction_pixels(second)) <= REDUCTION_PIXELS
+}
+
 /// Leave the existing negative draft path available even on small machines.
 /// For ordinary previews, keep at most another preview cache's budget.
 fn keep_reduction(dims: (u32, u32), memory: u64) -> bool {
-    memory > (8 << 30) && u64::from(dims.0) * u64::from(dims.1) <= (128 << 20) / 12
+    memory > (8 << 30) && reduction_pixels(dims) <= REDUCTION_PIXELS
 }
 
 /// The open decode reduced to `dims`, before retouching, CA and geometry.
@@ -552,21 +562,27 @@ fn reduced_source(
     develop: &DevelopSession,
     source: &Arc<DynamicImage>,
     dims: (u32, u32),
+    keep_pair: bool,
 ) -> Arc<DynamicImage> {
     let mut kept = develop
         .reduced_source
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    if let Some((weak, kept_dims, image)) = kept.as_ref()
-        && *kept_dims == dims
-        && weak.ptr_eq(&Arc::downgrade(source))
-    {
-        return Arc::clone(image);
+    let weak = Arc::downgrade(source);
+    kept.retain(|(from, _, _)| from.ptr_eq(&weak));
+    if let Some(index) = kept.iter().position(|(_, size, _)| *size == dims) {
+        kept.swap(0, index);
+        if !keep_pair {
+            kept.truncate(1);
+        }
+        return Arc::clone(&kept[0].2);
     }
-    // Free the previous size before allocating the next one.
-    *kept = None;
+    // Evict before allocating. The last size is normally the one we'll
+    // need again at release or on the first move of the next drag.
+    kept.truncate(1);
+    kept.retain(|(_, size, _)| keep_pair && reductions_fit_together(*size, dims));
     let image = Arc::new(resample_f32_image(source, dims.0, dims.1));
-    *kept = Some((Arc::downgrade(source), dims, Arc::clone(&image)));
+    kept.insert(0, (weak, dims, Arc::clone(&image)));
     image
 }
 
@@ -625,7 +641,10 @@ fn build_reduced_preview_base(
                         || keep_reduction(dims, crate::memory_pressure::total_memory())
                             && !crate::memory_pressure::under_pressure()) =>
             {
-                kept = reduced_source(develop, raw_source, dims);
+                // Linux has no native Crop panel. Negative drafts can bypass
+                // the memory gate above, so never add a second size there.
+                let keep_pair = !cfg!(target_os = "linux") && !negative_draft;
+                kept = reduced_source(develop, raw_source, dims, keep_pair);
                 Cow::Borrowed(kept.as_ref())
             }
             _ => Cow::Owned(resample_f32_image(&source, width, height)),
@@ -4319,9 +4338,27 @@ fn process_preview_job(
     // face filling a fit view): while a control is dragged the base is
     // built at half the size, as Capture One shows a quick preview until
     // the drag ends; the release renders it at full size.
-    let draft_dim = (is_interactive
+    let face_draft_dim = (is_interactive
         && rawtonic_engine::face_retouch::is_active(&adjustments_clone))
     .then(|| (preview_dim / 2).max(256));
+    let adaptive_fit = use_wgpu_renderer
+        && live_quality == "high"
+        && pass == FramePass::Requested
+        && !has_roi
+        && !browser_full_zoom
+        && (!is_interactive || crate::drag_size::may_reduce(grain_drag, &adjustments_clone));
+    // In the native Crop panel the display places the uncropped frame.
+    // Perspective and lens edits change that frame's base on every move.
+    // Size the base before the warp, never downsample its output again.
+    let size_geometry = adaptive_fit && crop_edit && face_draft_dim.is_none();
+    let draft_dim = if size_geometry {
+        state
+            .preview
+            .geometry_drag_size
+            .geometry_draft(is_interactive, preview_dim)
+    } else {
+        face_draft_dim
+    };
     let build_dim = draft_dim.unwrap_or(preview_dim);
     // The edge-fringe pass's chromatic-aberration stage (20–110 ms at
     // preview sizes) waits for the drag's end too: a base rebuilt during a
@@ -4349,22 +4386,12 @@ fn process_preview_job(
             || Some(c.preview_dim) == draft_dim
             || reduced_drag_divisor(is_interactive, c.preview_dim, preview_dim).is_some())
     });
-    // Fit on the native display: where whole frames are too slow for the
-    // screen, a drag renders fewer pixels (drag_size.rs). Not a control that
-    // makes a new base for every frame (geometry, retouching): its time is
-    // the base's.
+    // Outside the Crop panel, size the input rendered from a kept base.
     let whole_base = base_valid
         && cached_preview_lock
             .as_ref()
             .is_some_and(|c| c.preview_dim >= preview_dim);
-    let sizes_drag = use_wgpu_renderer
-        && live_quality == "high"
-        && pass == FramePass::Requested
-        && !has_roi
-        && !crop_edit
-        && !browser_full_zoom
-        && (!is_interactive
-            || whole_base && crate::drag_size::may_reduce(grain_drag, &adjustments_clone));
+    let sizes_drag = adaptive_fit && !crop_edit && (!is_interactive || whole_base);
     let interactive_divisor = if sizes_drag {
         state.preview.drag_size.begin(is_interactive, preview_dim)
     } else {
@@ -4425,9 +4452,9 @@ fn process_preview_job(
         // out the fringe pass's chromatic-aberration stage and converts a
         // negative at the preview's size.
         let draft_adjustments;
-        let base_adjustments = if draft_dim.is_some() || fringe_draft || negative_draft {
+        let base_adjustments = if face_draft_dim.is_some() || fringe_draft || negative_draft {
             let mut draft = adjustments_clone.clone();
-            if draft_dim.is_some() {
+            if face_draft_dim.is_some() {
                 draft["faceRetouch"]["draft"] = serde_json::json!(true);
             }
             if fringe_draft {
@@ -5119,6 +5146,19 @@ fn process_preview_job(
         }
         let app = app.clone();
         let path = loaded_image.path.clone();
+        // The next warp overlaps the previous frame on the GPU. Count
+        // one job, including the warp's readback wait, and skip redraws
+        // with an unchanged base (especially the second settled frame).
+        if size_geometry && !base_valid {
+            state.preview.geometry_drag_size.finished(
+                crate::drag_size::Frame {
+                    interactive: is_interactive,
+                    reduced: draft_dim.is_some(),
+                    preview_dim,
+                },
+                fn_start.elapsed(),
+            );
+        }
         let measured = (sizes_drag && whole_base).then(|| {
             let frame = crate::drag_size::Frame {
                 interactive: is_interactive,
@@ -9136,7 +9176,7 @@ mod preview_memory_tests {
             160,
             image::Rgb([0.25, 0.4, 0.8]),
         )));
-        let get = |photo, size| reduced_source(&develop, photo, size);
+        let get = |photo, size| reduced_source(&develop, photo, size, true);
         let first = get(&source, (120, 80));
         assert!(Arc::ptr_eq(&first, &get(&source, (120, 80))));
         assert_eq!(Arc::strong_count(&source), 1);
@@ -9147,19 +9187,35 @@ mod preview_memory_tests {
         // Another photo or another decode of the same file.
         let other = get(&same_size, (120, 80));
         assert!(other.as_bytes() == resample_f32_image(&same_size, 120, 80).as_bytes());
-        assert_eq!(get(&same_size, (60, 40)).dimensions(), (60, 40));
-        assert_eq!(Arc::strong_count(&other), 1);
+        let drag = get(&same_size, (60, 40));
+        assert_eq!(drag.dimensions(), (60, 40));
+        for _ in 0..3 {
+            assert!(Arc::ptr_eq(&other, &get(&same_size, (120, 80))));
+            assert!(Arc::ptr_eq(&drag, &get(&same_size, (60, 40))));
+        }
+        drop(drag);
+        assert_eq!(develop.releasable_reduction_bytes(), bytes / 4);
+        drop(other);
+        assert_eq!(develop.releasable_reduction_bytes(), bytes + bytes / 4);
+        // A third size replaces the less recently used one.
+        let _ = get(&same_size, (30, 20));
+        assert_eq!(develop.releasable_reduction_bytes(), bytes / 4 + bytes / 16);
+        // A negative draft retains just its own size, even on a hit.
+        let _ = reduced_source(&develop, &same_size, (60, 40), false);
+        assert_eq!(develop.releasable_reduction_bytes(), bytes / 4);
         for scope in [Scope::Source, Scope::Decoder] {
             let _ = get(&source, (120, 80));
             develop.invalidate(scope);
-            assert!(develop.reduced_source.lock().unwrap().is_none());
+            assert!(develop.reduced_source.lock().unwrap().is_empty());
         }
         let _ = get(&source, (120, 80));
         develop.release_rebuildable(false);
-        assert!(develop.reduced_source.lock().unwrap().is_none());
+        assert!(develop.reduced_source.lock().unwrap().is_empty());
         assert!(!keep_reduction((2880, 1920), 8 << 30));
         assert!(keep_reduction((2880, 1920), 16 << 30));
         assert!(!keep_reduction((8000, 6000), 16 << 30));
+        assert!(reductions_fit_together((2880, 1920), (2056, 1371)));
+        assert!(!reductions_fit_together((3200, 3200), (2286, 2286)));
     }
 
     #[test]
@@ -9178,7 +9234,7 @@ mod preview_memory_tests {
                 ])
             },
         )));
-        let kept = reduced_source(&develop, &source, (240, 160));
+        let kept = reduced_source(&develop, &source, (240, 160), true);
         let geometry = json!({"transformVertical": 14, "transformScale": 108});
         let mut lens = geometry.clone();
         lens["lensDistortionEnabled"] = json!(true);
@@ -9212,7 +9268,7 @@ mod preview_memory_tests {
         }
         assert!(Arc::ptr_eq(
             &kept,
-            &reduced_source(&develop, &source, (240, 160))
+            &reduced_source(&develop, &source, (240, 160), true)
         ));
     }
 
@@ -9402,14 +9458,14 @@ mod preview_memory_tests {
         };
         let first = cached(&draft_recipe);
         assert_eq!(first.image.to_rgb32f(), a);
-        let kept = develop.reduced_source.lock().unwrap().clone().unwrap().2;
+        let kept = Arc::clone(&develop.reduced_source.lock().unwrap()[0].2);
         let mut brighter = draft_recipe.clone();
         brighter["negative"]["exposure"] = serde_json::json!(0.8);
         let next = cached(&brighter);
         assert_ne!(next.image.to_rgb32f(), a);
         assert!(Arc::ptr_eq(
             &kept,
-            &develop.reduced_source.lock().unwrap().clone().unwrap().2
+            &develop.reduced_source.lock().unwrap()[0].2
         ));
         // Kept apart from the finished base and from a fringe draft.
         let key = preview_cache::preparation_key(&recipe);

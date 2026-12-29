@@ -6,8 +6,8 @@
 //! One drag changes its size at most once, from whole to reduced, after
 //! [`SLOW_IN_A_ROW`] slow frames; the next drag begins as the time of the
 //! last whole frames says. After a reduced drag that is the settled frame's
-//! time: it renders the same recipe at the whole size, with the blur fields
-//! kept from before (`rawtonic_gpu`'s `BlurCache`).
+//! time. A tone drag keeps the blur fields from before. A geometry drag
+//! rebuilds them, so its times belong to a separate instance.
 //!
 //! Measured (BIGDRAG1, 2304 px, M5 Pro): 0.7 of the size takes half the GPU
 //! time; a half of the size was visibly soft (SLIDEFAST2).
@@ -18,6 +18,10 @@ use std::time::Duration;
 
 /// What a reduced drag divides the preview's size by.
 pub const REDUCED: f32 = 1.4;
+
+/// Keep small Fit previews whole. At this size geometry already met its
+/// 13 frames/s target on the measuring Mac.
+const GEOMETRY_FLOOR: u32 = 1536;
 
 /// A whole frame slower than this keeps a drag below 50 frames a second.
 const TOO_SLOW_MS: f32 = 20.0;
@@ -65,6 +69,14 @@ struct State {
 }
 
 impl DragSize {
+    /// The Crop panel changes the base itself. Build it smaller only
+    /// during the drag, with the same speed test as for a tone slider.
+    pub fn geometry_draft(&self, interactive: bool, preview_dim: u32) -> Option<u32> {
+        let divisor = self.begin(interactive, preview_dim);
+        let edge = ((preview_dim as f32 / divisor) as u32).max(GEOMETRY_FLOOR);
+        (interactive && edge < preview_dim).then_some(edge)
+    }
+
     /// What the next frame's preview size is divided by. A settled frame
     /// ends the drag and is told its size, for which the reduced input is
     /// kept.
@@ -87,7 +99,8 @@ impl DragSize {
         if state.reduced { REDUCED } else { 1.0 }
     }
 
-    /// The GPU finished `frame`, `took` after its render began.
+    /// Time to GPU completion for a tone frame or to submission for a
+    /// geometry job (its warp already waits for the preceding GPU frame).
     pub fn finished(&self, frame: Frame, took: Duration) {
         let ms = took.as_secs_f32() * 1000.0;
         let mut state = lock_recover(&self.0);
@@ -153,6 +166,43 @@ mod tests {
             json!({"sharpenView": "mask"}),
         ] {
             assert!(!may_reduce(false, &view), "{view}");
+        }
+    }
+
+    #[test]
+    fn only_slow_geometry_jobs_reduce_the_base_and_only_until_release() {
+        let preview = crate::state::preview::PreviewState::default();
+        let size = &preview.geometry_drag_size;
+        let run = |interactive, dim, ms| {
+            let draft = size.geometry_draft(interactive, dim);
+            size.finished(
+                Frame {
+                    interactive,
+                    reduced: draft.is_some(),
+                    preview_dim: dim,
+                },
+                Duration::from_millis(ms),
+            );
+            draft
+        };
+        for _ in 0..8 {
+            assert_eq!(run(true, 2304, 12), None);
+        }
+        assert_eq!(run(false, 2304, 12), None);
+        // First job and three consecutive slow ones. A fast draft must
+        // never switch the base back before the gesture ends.
+        for _ in 0..4 {
+            assert_eq!(run(true, 2304, 120), None);
+        }
+        for _ in 0..8 {
+            assert_eq!(run(true, 2304, 14), Some(1645));
+        }
+        assert_eq!(run(false, 2304, 120), None);
+        assert_eq!(preview.drag_size.begin(true, 2304), 1.0);
+        assert_eq!(run(true, 2304, 14), Some(1645));
+        assert_eq!(run(false, 2304, 120), None);
+        for _ in 0..8 {
+            assert_eq!(run(true, 1536, 60), None);
         }
     }
 
