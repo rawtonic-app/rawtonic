@@ -28,6 +28,8 @@ Gotcha: workspace `default-members` excludes `src-tauri`, `rawtonic-denoise`, `r
 
 CI (`ci.yml`): a new Linux job belongs in `verify`'s `needs` and its job count, and its condition in `ci()` of `scripts/changed_scope.py` and the outputs of the job `scope`. A Rust or frontend source that builds a path outside its package from pieces (`join("../..").join(…)`) goes into `READS_FROM_ROOT` there, else a change to that file does not select its tests. A red night (`nightly.yml`) stops `ship.sh`; after the repair start it again with `gh workflow run nightly.yml --ref main`. The artefact jobs split the gate by chart (`scripts/artefact_gate.sh I/N`, N = the matrix size); without an argument the script runs everything. Only `test` and `lint` save Rust caches, and only on main (the repository's caches sit near GitHub's 10 GB limit).
 
+For macOS export timings, leave `NSAppSleepDisabled` unset for the QA bundle. Warm up first, then compare visible and hidden queue exports lasting at least 100 seconds each. App Nap can slow a hidden export only after the first 30 to 40 seconds. Check `pmset -g assertions` for “Exporting photos” under the exporting PID during the run and again after it stops. Holding the queue lets the current job finish.
+
 ## GPU
 
 The macOS check runs eight ignored Metal regressions serially after the workspace tests (the `METAL` list in `scripts/macos_ci.sh`). Keep the list in sync when renaming tests. For compile-limited exports set the limit before creating the processor in an isolated process: forcing display output alone leaves tone probes on the export path. In cache equivalence tests wait for the recipe's detail slot and budget for the Shadows field as well as its tiles.
