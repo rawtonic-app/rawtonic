@@ -6,6 +6,8 @@ Pitfalls and measurement notes per area, moved verbatim from `AGENTS.md` (2026-1
 
 The main-window close asks the webview to flush pending recipes and wait for queued photo writes. Linux and macOS process signals use the same request with a ten-second limit and skip confirmation. To test either signal, launch the QA app in its own Xvfb and data directories, signal only the process you started, and verify both its scratch sidecar and the recipe the next launch loads.
 
+On Windows, send the session query and its result to both the main window and tao's hidden `Tao Thread Event Target` window of the QA process. In tao 0.37.1 the hidden window ends the process. Sending only to the main window can leave the baseline running and let its ordinary debounce save later. The Windows VM without GPU can edit and save a JPEG recipe through QA even though it cannot show a rendered preview.
+
 On Unix the idle GPU compiler helper watches the parent's end of its stdin pipe, which closes when the app exits. To exercise it outside the default Windows compile limit, start the app with `RAWTONIC_GPU_COMPILE_CONCURRENCY=1` and quit while the helper is active.
 
 ## Builds and tests

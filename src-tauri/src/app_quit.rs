@@ -39,6 +39,10 @@
 //! event and ends the app through `RunEvent::Exit`: ending the process
 //! without that reply (`_exit` alone) left the sender (AppleScript, the
 //! Dock, log out) waiting about half a second for an answer that never came.
+//!
+//! Windows asks the main window to prepare and then sends a separate
+//! confirmation or cancellation. See `windows_session` for the response
+//! deadline and message pump.
 #[cfg(target_os = "macos")]
 use std::sync::atomic::Ordering;
 use std::sync::{Mutex, MutexGuard};
@@ -49,11 +53,21 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 mod unix_signal;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use unix_signal::install as install_signal_quit;
+#[cfg(windows)]
+mod windows_session;
+#[cfg(windows)]
+pub(crate) use windows_session::{install as install_windows_session_quit, set_shutdown_order};
 
 /// The webview did not take the request (not loaded, hung).
 const ACK_TIMEOUT: Duration = Duration::from_secs(3);
 /// Saving made no progress for longer than any recipe write should take.
 const SAVE_TIMEOUT: Duration = Duration::from_secs(30);
+/// During Windows logoff a webview that has already gone cannot acknowledge.
+#[cfg(any(windows, test))]
+const SESSION_ACK_TIMEOUT: Duration = Duration::from_millis(500);
+/// Below Windows' five-second threshold for offering forced termination.
+#[cfg(any(windows, test))]
+const SESSION_SAVE_TIMEOUT: Duration = Duration::from_secs(4);
 
 /// Why a request ended without the app quitting (`app-quit-cancelled`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,6 +76,9 @@ enum CancelReason {
     NotAcknowledged,
     /// Saving made no progress in time.
     SavingStalled,
+    /// Windows cancelled the session end after asking for a save.
+    #[cfg(windows)]
+    SessionContinues,
 }
 
 impl CancelReason {
@@ -70,6 +87,8 @@ impl CancelReason {
         match self {
             CancelReason::NotAcknowledged => "notAcknowledged",
             CancelReason::SavingStalled => "savingStalled",
+            #[cfg(windows)]
+            CancelReason::SessionContinues => "sessionContinues",
         }
     }
 }
@@ -146,6 +165,30 @@ struct QuitState {
     phase: Phase,
     /// An external process signal has its own deadline and cannot be cancelled.
     signal_quit: bool,
+    #[cfg(any(windows, test))]
+    session: Option<SessionQuit>,
+}
+
+#[cfg(any(windows, test))]
+#[derive(Debug)]
+struct SessionQuit {
+    id: u64,
+    saved: bool,
+}
+
+#[cfg(any(windows, test))]
+enum SessionQuery {
+    Wait { id: u64, ask: bool },
+    Answer(bool),
+}
+
+#[cfg(any(windows, test))]
+#[derive(Debug, PartialEq, Eq)]
+enum SessionStatus {
+    Waiting,
+    Saved,
+    Veto,
+    TimedOut(CancelReason),
 }
 
 impl QuitState {
@@ -154,7 +197,85 @@ impl QuitState {
             generation: 0,
             phase: Phase::Idle,
             signal_quit: false,
+            #[cfg(any(windows, test))]
+            session: None,
         }
+    }
+
+    /// A session query can pick up a save that a close already started.
+    #[cfg(any(windows, test))]
+    fn begin_session(&mut self, now: Instant) -> SessionQuery {
+        if self.phase == Phase::Quitting {
+            return SessionQuery::Answer(true);
+        }
+        if let Some(session) = &self.session {
+            // A sent message can reenter during the nested message pump.
+            return SessionQuery::Answer(session.saved);
+        }
+        let asked = self.begin(now);
+        let id = self.phase.live_id().expect("a quit request is pending");
+        self.session = Some(SessionQuit { id, saved: false });
+        SessionQuery::Wait {
+            id,
+            ask: asked.is_some(),
+        }
+    }
+
+    #[cfg(any(windows, test))]
+    fn session_status(&self, id: u64) -> SessionStatus {
+        match &self.session {
+            Some(session) if session.id == id && session.saved => SessionStatus::Saved,
+            Some(session) if session.id == id && self.phase.is_saving(id) => SessionStatus::Waiting,
+            _ => SessionStatus::Veto,
+        }
+    }
+
+    #[cfg(any(windows, test))]
+    fn poll_session(&self, id: u64, started: Instant, now: Instant) -> SessionStatus {
+        let status = self.session_status(id);
+        if status != SessionStatus::Waiting {
+            return status;
+        }
+        if let Phase::WaitingAck { at, .. } = self.phase
+            && now >= at + SESSION_ACK_TIMEOUT
+        {
+            return SessionStatus::TimedOut(CancelReason::NotAcknowledged);
+        }
+        if now >= started + SESSION_SAVE_TIMEOUT {
+            return SessionStatus::TimedOut(CancelReason::SavingStalled);
+        }
+        SessionStatus::Waiting
+    }
+
+    /// A prepared request stays alive until Windows commits or cancels it.
+    #[cfg(any(windows, test))]
+    fn prepare_session(&mut self, id: u64, force: bool) -> bool {
+        if force || self.session_status(id) != SessionStatus::Waiting {
+            return false;
+        }
+        if let Some(session) = &mut self.session {
+            session.saved = true;
+        }
+        true
+    }
+
+    #[cfg(any(windows, test))]
+    fn commit_session(&mut self) -> bool {
+        self.session
+            .take()
+            .is_some_and(|session| session.saved && self.finish(session.id, false))
+    }
+
+    /// Leave a failed save's ordinary Quit Anyway decision to the editor.
+    #[cfg(any(windows, test))]
+    fn release_session(&mut self, id: Option<u64>) -> Option<u64> {
+        if let Some(id) = id
+            && self.session.as_ref().is_none_or(|session| session.id != id)
+        {
+            return None;
+        }
+        let session = self.session.take()?;
+        (self.phase.is_saving(session.id) && self.cancel(session.id, false)).then_some(session.id)
     }
 
     /// The id of the next request.
@@ -258,6 +379,14 @@ impl QuitState {
     /// request is no longer waiting or saving.
     fn watch(&mut self, id: u64, now: Instant) -> Watch {
         if self.signal_quit {
+            return Watch::Done;
+        }
+        #[cfg(any(windows, test))]
+        if self
+            .session
+            .as_ref()
+            .is_some_and(|session| session.id == id)
+        {
             return Watch::Done;
         }
         let Some(deadline) = self
@@ -429,14 +558,40 @@ pub(crate) fn quit_saving(request_id: u64) -> bool {
 }
 
 /// Everything is saved (or the user quits anyway): quit now. Returns
-/// whether the app quits.
+/// whether the app quits, or that a Windows session is prepared.
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+pub(crate) enum FinishQuitResponse {
+    Quit(bool),
+    #[cfg(windows)]
+    Prepared(&'static str),
+}
+
 #[tauri::command]
-pub(crate) fn finish_quit(app_handle: AppHandle, request_id: u64, force: bool) -> bool {
-    if !lock().finish(request_id, force) {
-        return false;
+pub(crate) fn finish_quit(
+    app_handle: AppHandle,
+    request_id: u64,
+    force: bool,
+) -> FinishQuitResponse {
+    let mut state = lock();
+    #[cfg(windows)]
+    if state
+        .session
+        .as_ref()
+        .is_some_and(|session| session.id == request_id)
+    {
+        return if state.prepare_session(request_id, force) {
+            FinishQuitResponse::Prepared("sessionPrepared")
+        } else {
+            FinishQuitResponse::Quit(false)
+        };
     }
+    if !state.finish(request_id, force) {
+        return FinishQuitResponse::Quit(false);
+    }
+    drop(state);
     exit(&app_handle);
-    true
+    FinishQuitResponse::Quit(true)
 }
 
 /// The editor does not quit (a save failed): the app stays open, and with
@@ -528,6 +683,88 @@ pub use system_terminate::hold_system_terminate;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_waits_for_save_and_for_windows_confirmation() {
+        let mut state = QuitState::new();
+        assert!(matches!(
+            state.begin_session(t(0)),
+            SessionQuery::Wait { id: 1, ask: true }
+        ));
+        assert!(matches!(
+            state.begin_session(t(0)),
+            SessionQuery::Answer(false)
+        ));
+        assert_eq!(state.session_status(1), SessionStatus::Waiting);
+        assert!(state.saving(1, t(1)));
+        assert!(!state.prepare_session(2, false));
+        assert!(!state.prepare_session(1, true));
+        assert!(state.prepare_session(1, false));
+        assert_eq!(state.session_status(1), SessionStatus::Saved);
+        assert_ne!(state.phase, Phase::Quitting);
+        assert!(state.commit_session());
+        assert_eq!(state.phase, Phase::Quitting);
+    }
+
+    #[test]
+    fn session_times_out_early_only_if_the_editor_has_not_acknowledged() {
+        let mut state = QuitState::new();
+        let started = t(0);
+        assert!(matches!(
+            state.begin_session(started),
+            SessionQuery::Wait { id: 1, ask: true }
+        ));
+        let before_ack_limit = started + SESSION_ACK_TIMEOUT - Duration::from_millis(1);
+        let ack_limit = started + SESSION_ACK_TIMEOUT;
+        assert_eq!(
+            state.poll_session(1, started, before_ack_limit),
+            SessionStatus::Waiting
+        );
+        assert_eq!(
+            state.poll_session(1, started, ack_limit),
+            SessionStatus::TimedOut(CancelReason::NotAcknowledged)
+        );
+        assert!(state.saving(1, before_ack_limit));
+        assert_eq!(
+            state.poll_session(1, started, ack_limit),
+            SessionStatus::Waiting
+        );
+        assert_eq!(
+            state.poll_session(1, started, started + SESSION_SAVE_TIMEOUT),
+            SessionStatus::TimedOut(CancelReason::SavingStalled)
+        );
+    }
+
+    #[test]
+    fn cancelled_session_allows_a_fresh_close_and_rejects_late_replies() {
+        let mut state = requested(true);
+        assert!(matches!(
+            state.begin_session(t(1)),
+            SessionQuery::Wait { id: 1, ask: false }
+        ));
+        assert_eq!(state.watch(1, t(60)), Watch::Done);
+        assert_eq!(state.release_session(Some(2)), None);
+        assert!(state.prepare_session(1, false));
+        assert_eq!(state.release_session(None), Some(1));
+        assert_eq!(state.begin(t(2)), Some(3));
+        assert!(!state.prepare_session(1, false));
+        assert!(!state.finish(1, false));
+        assert!(state.finish(3, false));
+    }
+
+    #[test]
+    fn session_veto_preserves_the_failed_save_decision() {
+        let mut state = QuitState::new();
+        assert!(matches!(
+            state.begin_session(t(0)),
+            SessionQuery::Wait { id: 1, .. }
+        ));
+        assert!(state.cancel(1, true));
+        assert_eq!(state.session_status(1), SessionStatus::Veto);
+        assert_eq!(state.release_session(Some(1)), None);
+        assert_eq!(state.phase, Phase::Decision { id: 1 });
+        assert_eq!(state.begin(t(1)), Some(3));
+    }
 
     /// One fixed start for every `t(…)` of a test: nothing else yaws.
     fn t(seconds: u64) -> Instant {
