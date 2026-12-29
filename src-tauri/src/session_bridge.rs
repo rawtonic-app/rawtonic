@@ -2030,6 +2030,9 @@ pub async fn session_ingest(
     // Cancel pressed while this call was on its way still stops it.
     let library = PathBuf::from(&directory);
     let result = tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "macos")]
+        let _activity = matches!(mode.unwrap_or_default(), IngestMode::Copy)
+            .then(crate::photo_activity::PhotoActivity::import);
         let lib = Library::open(Path::new(&directory)).map_err(|e| e.to_string())?;
         let sources: Vec<PathBuf> = sources.into_iter().map(PathBuf::from).collect();
         // The folder list's top-level folders: below them a catalog's
@@ -2148,6 +2151,8 @@ pub async fn session_ingest_resume(
     // The card is being read again; the grid's capture-time read stops between files.
     stop_capture_reads();
     let result = tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "macos")]
+        let _activity = crate::photo_activity::PhotoActivity::import();
         let lib = Library::open(Path::new(&directory)).map_err(|e| e.to_string())?;
         // No ingest runs: jobs cut off after their last photograph are done.
         lib.settle_ingest_jobs().map_err(|e| e.to_string())?;

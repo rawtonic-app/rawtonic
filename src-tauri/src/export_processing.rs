@@ -4674,7 +4674,7 @@ pub async fn run_headless_export(
     app_handle: tauri::AppHandle,
 ) -> Result<(), String> {
     #[cfg(target_os = "macos")]
-    let _activity = crate::export_activity::ExportActivity::begin();
+    let _activity = crate::photo_activity::PhotoActivity::export();
     rawtonic_runtime::cli_println!("Starting headless export...");
 
     let source_path = std::path::Path::new(&session.source);

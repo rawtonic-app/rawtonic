@@ -28,6 +28,8 @@ Gotcha: workspace `default-members` excludes `src-tauri`, `rawtonic-denoise`, `r
 
 CI (`ci.yml`): a new Linux job belongs in `verify`'s `needs` and its job count, and its condition in `ci()` of `scripts/changed_scope.py` and the outputs of the job `scope`. A Rust or frontend source that builds a path outside its package from pieces (`join("../..").join(…)`) goes into `READS_FROM_ROOT` there, else a change to that file does not select its tests. A red night (`nightly.yml`) stops `ship.sh`; after the repair start it again with `gh workflow run nightly.yml --ref main`. The artefact jobs split the gate by chart (`scripts/artefact_gate.sh I/N`, N = the matrix size); without an argument the script runs everything. Only `test` and `lint` save Rust caches, and only on main (the repository's caches sit near GitHub's 10 GB limit).
 
+For macOS card imports, check “Importing photos” under the app PID in `pmset -g assertions` during both an initial copy and a resumed job. The assertion ends when the copy worker returns, including when a missing card leaves the job interrupted. Time grid tiles and preview builds separately. Apply the same timing precautions as for exports.
+
 For macOS export timings, leave `NSAppSleepDisabled` unset for the QA bundle. Warm up first, then compare visible and hidden queue exports lasting at least 100 seconds each. App Nap can slow a hidden export only after the first 30 to 40 seconds. Check `pmset -g assertions` for “Exporting photos” under the exporting PID during the run and again after it stops. Holding the queue lets the current job finish.
 
 ## GPU
