@@ -1810,15 +1810,23 @@ fn recipe_for_with(
             );
         }
     }
+    let manual = matches!(develop, Develop::LightroomXmp(_))
+        && MANUAL_AXES
+            .iter()
+            .any(|key| geometry_value(Some(&adjustments), key) != 0.0);
     // Lightroom's spots, red eye corrections and mask geometry render from
     // its own geometry once they know the photo's orientation, a fact of
     // the file (`rawtonic_engine::lightroom_retouch`, `lightroom_masks`):
     // exports of photos never opened keep them.
-    if (rawtonic_engine::lightroom_retouch::needs_orientation(&adjustments)
+    if (manual
+        || rawtonic_engine::lightroom_retouch::needs_orientation(&adjustments)
         || rawtonic_engine::lightroom_masks::needs_orientation(&adjustments))
         && let Ok(bytes) = std::fs::read(path)
     {
         let orientation = crate::image_loader::source_orientation(&bytes, &path.to_string_lossy());
+        if manual {
+            orient_lightroom_transform(&mut adjustments, orientation);
+        }
         rawtonic_engine::lightroom_retouch::set_orientation(&mut adjustments, orientation);
         rawtonic_engine::lightroom_masks::set_orientation(&mut adjustments, orientation);
     }
@@ -1831,6 +1839,39 @@ fn recipe_for_with(
         crate::capture_one_layers::set_orientation(&mut adjustments, orientation);
     }
     Some((adjustments, clipped))
+}
+
+const MANUAL_AXES: [&str; 5] = [
+    geometry::TRANSFORM_HORIZONTAL.name(),
+    geometry::TRANSFORM_VERTICAL.name(),
+    geometry::TRANSFORM_X_OFFSET.name(),
+    geometry::TRANSFORM_Y_OFFSET.name(),
+    geometry::TRANSFORM_ASPECT.name(),
+];
+
+/// Camera Raw applies manual Transform in sensor coordinates. In the
+/// displayed frame the perspective row follows the image axes, but the
+/// offset sliders count Y upwards (see image_processing::manual_transform).
+fn orient_lightroom_transform(edit: &mut Value, orientation: u16) {
+    use rawtonic_engine::lightroom_retouch::orient_direction;
+    let original = MANUAL_AXES.map(|key| geometry_value(Some(edit), key));
+    let [h, v, x, y, aspect] = original;
+    let (h, v) = orient_direction(orientation, h, v);
+    let (x, down) = orient_direction(orientation, x, -y);
+    let aspect = if (5..=8).contains(&orientation) {
+        -aspect
+    } else {
+        aspect
+    };
+    for ((key, old), new) in MANUAL_AXES
+        .into_iter()
+        .zip(original)
+        .zip([h, v, x, -down, aspect])
+    {
+        if old != new {
+            edit[key] = json!(new);
+        }
+    }
 }
 
 /// Capture One's Exposure on the non-RAW photo at `path`, the photo's (its
@@ -5176,6 +5217,45 @@ mod tests {
             if let Some(photo) = recipe["shadows"].as_f64() {
                 assert!((shadows_amount_v21(photo) - 59.0).abs() < 1e-6, "{photo}");
             }
+        }
+    }
+
+    #[test]
+    fn lightroom_manual_transform_follows_photo_orientation() {
+        let dir = tempfile::tempdir().unwrap();
+        let xmp = rawtonic_interop::lightroom_settings::to_xmp(
+            "s = { PerspectiveVertical = 11, PerspectiveHorizontal = 12, PerspectiveX = 3, PerspectiveY = 4, PerspectiveAspect = 15, PerspectiveRotate = 2, PerspectiveScale = 110 }",
+        ).unwrap();
+        let develop = Develop::LightroomXmp(xmp);
+        for (orientation, expected) in [
+            (1, [11, 12, 3, 4, 15]),
+            (3, [-11, -12, -3, -4, 15]),
+            (6, [12, -11, 4, -3, -15]),
+            (8, [-12, 11, -4, 3, -15]),
+            (2, [11, -12, -3, 4, 15]),
+            (4, [-11, 12, 3, -4, 15]),
+            (5, [12, 11, -4, -3, -15]),
+            (7, [-12, -11, 4, 3, -15]),
+        ] {
+            let path = dir.path().join(format!("{orientation}.jpg"));
+            image::DynamicImage::new_rgb8(60, 40).save(&path).unwrap();
+            let mut metadata = little_exif::metadata::Metadata::new();
+            metadata.set_tag(little_exif::exif_tag::ExifTag::Orientation(vec![
+                orientation,
+            ]));
+            metadata.write_to_file(&path).unwrap();
+            let (edit, _) = recipe_for(&develop, &[], &path).unwrap();
+            let actual = [
+                geometry::TRANSFORM_VERTICAL.name(),
+                geometry::TRANSFORM_HORIZONTAL.name(),
+                geometry::TRANSFORM_X_OFFSET.name(),
+                geometry::TRANSFORM_Y_OFFSET.name(),
+                geometry::TRANSFORM_ASPECT.name(),
+            ]
+            .map(|key| edit[key].as_f64().unwrap());
+            assert_eq!(actual, expected.map(f64::from), "EXIF {orientation}");
+            assert_eq!(edit[geometry::TRANSFORM_ROTATE.name()].as_f64(), Some(2.0));
+            assert_eq!(edit[geometry::TRANSFORM_SCALE.name()].as_f64(), Some(110.0));
         }
     }
 
