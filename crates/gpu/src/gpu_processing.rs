@@ -6737,22 +6737,44 @@ impl BlurCache {
     }
 }
 
-/// Bytes the blur cache needs to keep every tile of a `width` x `height`
-/// display frame with `blurs` blur levels and the detail stage (Rgba16Float
-/// blurs and Rgba32Float detail over each tile's input, overlap included).
-/// Detail caching needs all tiles to fit at once: otherwise each frame would
-/// evict the tile the next one needs and rebuild it.
-fn display_cache_bytes(width: u32, height: u32, tile: u32, overlap: u32, blurs: usize) -> usize {
-    let span = |extent: u32| {
-        (0..extent.div_ceil(tile)).map(move |index| {
-            let start = (index * tile).saturating_sub(overlap);
-            let end = ((index + 1) * tile + overlap).min(extent);
-            (end - start) as usize
-        })
+/// The part of a tile's input along one axis. Both the allocation and
+/// the detail budget must clip to the same edges, including a region
+/// beginning just before a tile boundary.
+fn tile_span(start: u32, end: u32, extent: u32, overlap: u32) -> (u32, u32) {
+    (start.saturating_sub(overlap), (end + overlap).min(extent))
+}
+
+/// Every tile must fit at once, including overlapping Rgba16Float blurs
+/// and Rgba32Float detail. Otherwise each frame evicts the next one's tiles.
+fn display_cache_bytes(
+    width: u32,
+    height: u32,
+    tile: u32,
+    overlap: u32,
+    blurs: usize,
+    region: Option<Roi>,
+) -> usize {
+    let bounds = region.unwrap_or(Roi {
+        x: 0,
+        y: 0,
+        width,
+        height,
+    });
+    let span = |first: u32, length: u32, extent: u32| {
+        let last = first + length;
+        (first / tile..last.div_ceil(tile))
+            .map(|index| {
+                let (start, end) = tile_span(
+                    (index * tile).max(first),
+                    ((index + 1) * tile).min(last),
+                    extent,
+                    overlap,
+                );
+                (end - start) as usize
+            })
+            .sum::<usize>()
     };
-    span(width)
-        .flat_map(|w| span(height).map(move |h| w * h * (blurs * 8 + 16)))
-        .sum()
+    span(bounds.x, bounds.width, width) * span(bounds.y, bounds.height, height) * (blurs * 8 + 16)
 }
 
 struct BlurTile {
@@ -6761,7 +6783,10 @@ struct BlurTile {
     /// far beyond the tile the large blur is read (`clarity_reach`),
     /// whether the blurs carry the mean log luminance (Clarity version 2)
     /// and whether the input is sRGB-encoded (that luminance linearises it).
-    geometry: [u32; 9],
+    geometry: [u32; 10],
+    /// The detail pass writes just this rectangle. At a photo edge,
+    /// different regions can have the same clipped input.
+    output: Roi,
     views: [Option<wgpu::TextureView>; 5],
     /// What the large blur (`views[3]`) holds.
     large: LargeBlur,
@@ -9828,6 +9853,29 @@ const TILE_SIZE: u32 = 2048;
 const EXPORT_TILE_SIZE: u32 = 1024;
 
 const TILE_OVERLAP: u32 = 128;
+
+/// Keep only the part of a region's blur textures the main pass reads.
+/// The input window, horizontal blur rows and dither keep their original
+/// extent. Level-field Clarity and multi-scale Structure read at the pixel.
+/// The other rings reach 30 px (lowered Whites), 2 × scale (edge level)
+/// and 4 px (luminance noise). The legacy colour grid reaches up to
+/// 2 × 8 × 2 × 2^0.4 px with Smoothness at maximum. Round up to groups
+/// of 16. Keep the full border for other kernels and block starts.
+fn region_overlap(adjustments: &AllAdjustments, scale: f32, block_shift: u32) -> u32 {
+    let g = &adjustments.global;
+    if block_shift != 0
+        || !ClarityVersion::from_uniform(g.clarity_version).level_field()
+        || !StructureVersion::from_uniform(g.structure_version).multi_scale()
+        || large_blur_colour(adjustments)
+        || scale > 16.0
+    {
+        TILE_OVERLAP
+    } else if g.color_noise[0] <= 0.5 {
+        48
+    } else {
+        32
+    }
+}
 
 impl GpuProcessor {
     /// Whether this processor was made on `context`'s device.
@@ -15170,10 +15218,20 @@ impl GpuProcessor {
                     .as_ref()
                     .map_or(0, clarity_lower::Field::bytes)
         };
-        blur_cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .field_bytes = field_bytes;
+        let overlap = if region_kept.is_some() && !margin_piece {
+            region_overlap(adjustments, scale, block_shift)
+        } else {
+            TILE_OVERLAP
+        };
+        {
+            let mut cache = blur_cache.lock().unwrap_or_else(|e| e.into_inner());
+            // Without fields, the first tile used to switch inputs only
+            // after the detail decision, charging the wrong partner.
+            if region_kept.is_some() {
+                cache.turn_to(input_texture_view, blur_pixels, blur_room);
+            }
+            cache.field_bytes = field_bytes;
+        }
         let kept_tiles = |cache: &BlurCache, piece: Option<usize>| match region_kept {
             Some(room) => cache.region_tile_budget(room, piece),
             None => cache.tile_budget(blur_budget),
@@ -15187,11 +15245,14 @@ impl GpuProcessor {
                 width,
                 height,
                 tile_size,
-                TILE_OVERLAP,
+                overlap,
                 blur_requirements
                     .iter()
                     .filter(|&&required| required)
                     .count(),
+                // A settled frame leaves room for the next drag as before.
+                // A drag renders just its visible rectangle.
+                (blur_room.role == CacheRole::Drag && block_shift == 0).then_some(bounds),
             ) <= kept_tiles(&blur_cache.lock().unwrap_or_else(|e| e.into_inner()), None)
                 && !margin_piece;
         for tile_y in start_tile_y..end_tile_y {
@@ -15265,10 +15326,8 @@ impl GpuProcessor {
                 } else {
                     (x_start, y_start, x_end, y_end)
                 };
-                let input_x_start = (read_x as i32 - TILE_OVERLAP as i32).max(0) as u32;
-                let input_y_start = (read_y as i32 - TILE_OVERLAP as i32).max(0) as u32;
-                let input_x_end = (read_x_end + TILE_OVERLAP).min(width);
-                let input_y_end = (read_y_end + TILE_OVERLAP).min(height);
+                let (input_x_start, input_x_end) = tile_span(read_x, read_x_end, width, overlap);
+                let (input_y_start, input_y_end) = tile_span(read_y, read_y_end, height, overlap);
                 let input_width = input_x_end - input_x_start;
                 let input_height = input_y_end - input_y_start;
 
@@ -15286,6 +15345,7 @@ impl GpuProcessor {
                     input_y_start,
                     input_width,
                     input_height,
+                    overlap,
                     u32::from(whole_blur_radius),
                     reach | (small_reach << 16),
                     // The mean log luminance linearises sRGB input
@@ -15304,21 +15364,25 @@ impl GpuProcessor {
                 ];
                 let mut cache = blur_cache.lock().unwrap_or_else(|e| e.into_inner());
                 cache.turn_to(input_texture_view, blur_pixels, blur_room);
-                let mut tile =
-                    if let Some(index) = cache.tiles.iter().position(|t| t.geometry == geometry) {
-                        let tile = cache.tiles.remove(index).unwrap();
-                        cache.bytes -= tile.bytes;
-                        tile
-                    } else {
-                        BlurTile {
-                            geometry,
-                            views: Default::default(),
-                            large: LargeBlur::Full,
-                            detail: None,
-                            bytes: 0,
-                            render: 0,
-                        }
-                    };
+                let mut tile = if let Some(index) = cache
+                    .tiles
+                    .iter()
+                    .position(|t| t.geometry == geometry && t.output == tile_rect)
+                {
+                    let tile = cache.tiles.remove(index).unwrap();
+                    cache.bytes -= tile.bytes;
+                    tile
+                } else {
+                    BlurTile {
+                        geometry,
+                        output: tile_rect,
+                        views: Default::default(),
+                        large: LargeBlur::Full,
+                        detail: None,
+                        bytes: 0,
+                        render: 0,
+                    }
+                };
                 if margin_piece {
                     // Its own blurs, freed with it, count too.
                     let blurs = blur_requirements.iter().filter(|&&wanted| wanted).count()
@@ -15440,10 +15504,10 @@ impl GpuProcessor {
                         output_view.clone()
                     };
                     let radius = (base_radius * scale).ceil().max(1.0) as u32;
-                    // The vertical pass reads the rows the horizontal one
-                    // blurred: beyond the overlap where the radius is larger.
-                    let beyond =
-                        blur_rows_beyond(index, radius, whole_blur_radius, reach, small_reach);
+                    // Trimming the stored result must not trim any input
+                    // rows, even for a blur sampled outside the tile.
+                    let beyond = TILE_OVERLAP - overlap
+                        + blur_rows_beyond(index, radius, whole_blur_radius, reach, small_reach);
                     let rows_above = beyond.min(input_y_start);
                     let blurred_rows = input_height + rows_above + beyond.min(height - input_y_end);
                     let ping_pong_view = if !(large && grid_colour)
@@ -15602,6 +15666,7 @@ impl GpuProcessor {
                             &blur_target,
                             small,
                             &output_view,
+                            overlap,
                             raises_shadows(adjustments),
                         );
                     }

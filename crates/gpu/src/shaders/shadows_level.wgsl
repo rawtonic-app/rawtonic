@@ -79,7 +79,7 @@ struct LevelParams {
     tile_y: u32,
     tile_flags: u32,
     pad: u32,
-    _pad1: u32,
+    tile_overlap: u32,
     clip: f32,
     edge: f32,
     level_lo: f32,
@@ -118,8 +118,6 @@ const STEP_TO: f32 = 5.5;
 // near the clip the fine level stays.
 const LIGHT_FROM: f32 = -2.0;
 const LIGHT_TO: f32 = -1.0;
-// gpu_processing.rs TILE_OVERLAP.
-const TILE_OVERLAP: i32 = 128;
 // A drag's largest grain and Glow block (effect_passes.rs `MAX_BLOCK_SHIFT`):
 // the main pass renders a block's first pixel, which can lie in the overlap
 // before the tile (`with_block_starts`).
@@ -282,9 +280,10 @@ fn shadows_level(@builtin(global_invocation_id) id: vec3<u32>,
     // only the blur's colour (its neighbourhoods): groups that lie whole
     // there skip the level.
     let tile = vec2<i32>(i32(params.tile_x), i32(params.tile_y));
-    let first_read = select(vec2<i32>(0), vec2<i32>(TILE_OVERLAP - MAX_BLOCK), tile > lo);
+    let overlap = i32(params.tile_overlap);
+    let first_read = select(vec2<i32>(0), vec2<i32>(overlap - MAX_BLOCK), tile > lo);
     let last_read = vec2<i32>(dims) - vec2<i32>(1)
-        - select(vec2<i32>(0), vec2<i32>(TILE_OVERLAP), tile + vec2<i32>(dims) <= hi);
+        - select(vec2<i32>(0), vec2<i32>(overlap), tile + vec2<i32>(dims) <= hi);
     let group_first = vec2<i32>(group.xy) * 16;
     if (any(group_first + vec2<i32>(15) < first_read) || any(group_first > last_read)) {
         if (id.x < dims.x && id.y < dims.y) {

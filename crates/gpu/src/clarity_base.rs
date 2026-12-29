@@ -193,7 +193,7 @@ struct Params {
     /// 1 when the block texture holds the edge columns and rows (blocks
     /// larger than a pixel), else 0 (`block_texture_size`).
     pad: u32,
-    _pad: u32,
+    tile_overlap: u32,
     /// Level fields only (`levels` > 0): ψ's shape and the reference levels.
     clip: f32,
     edge: f32,
@@ -409,9 +409,8 @@ fn histogram_levels_source() -> Result<String, String> {
 thread_local! {
     /// Tests: how many level fields renders on this thread made.
     pub(super) static LEVEL_FIELDS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// Tests: the tile overlap the raised Shadows' level skips in processors
-    /// whose passes are made on this thread (0: it is computed everywhere).
-    pub(super) static FORCED_SKIPPED_OVERLAP: std::cell::Cell<Option<i32>> =
+    /// Tests: the overlap the Shadows pass skips on this thread (0 for none).
+    pub(super) static FORCED_SKIPPED_OVERLAP: std::cell::Cell<Option<u32>> =
         const { std::cell::Cell::new(None) };
 }
 
@@ -423,15 +422,6 @@ impl ShadowsPass {
             include_str!("shaders/shadows_level.wgsl"),
         )?;
         let v28_source = shadows_level_v28_source()?;
-        #[cfg(test)]
-        let v28_source = match FORCED_SKIPPED_OVERLAP.with(std::cell::Cell::get) {
-            Some(overlap) => {
-                let line = "const TILE_OVERLAP: i32 = 128;";
-                assert_eq!(v28_source.matches(line).count(), 1);
-                v28_source.replacen(line, &format!("const TILE_OVERLAP: i32 = {overlap};"), 1)
-            }
-            None => v28_source,
-        };
         let module_v28 = create_shader(device, "Shadows Level V28 Shader", &v28_source)?;
         let reduce_module = create_shader(
             device,
@@ -527,11 +517,17 @@ impl ShadowsPass {
         tonal: &wgpu::TextureView,
         small: &wgpu::TextureView,
         output: &wgpu::TextureView,
+        overlap: u32,
         unbounded: bool,
     ) {
+        #[cfg(test)]
+        let overlap = FORCED_SKIPPED_OVERLAP
+            .with(std::cell::Cell::get)
+            .unwrap_or(overlap);
         let params = Params {
             tile_x: tile.0,
             tile_y: tile.1,
+            tile_overlap: overlap,
             ..field.params
         };
         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
