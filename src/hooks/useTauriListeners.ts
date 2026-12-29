@@ -918,7 +918,7 @@ export function useTauriListeners({
       }),
       listen<{ requestId: number; reason: string }>('app-quit-cancelled', (event) => {
         if (isEffectActive && cancelQuitRequest(event.payload?.requestId)) {
-          notify.error(i18n.t('notifications.quitCancelled'));
+          if (event.payload.reason !== 'sessionContinues') notify.error(i18n.t('notifications.quitCancelled'));
         }
       }),
       // Merge events of a run the dialog no longer waits for are ignored.

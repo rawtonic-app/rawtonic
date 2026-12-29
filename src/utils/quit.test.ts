@@ -75,6 +75,15 @@ it('quits only after every pending save finished', async () => {
   expect(ask).not.toHaveBeenCalled();
 });
 
+it('keeps the prepared Windows session locked until Windows cancels it', async () => {
+  vi.mocked(invoke).mockImplementation(((command: Invokes) =>
+    command === Invokes.FinishQuit ? Promise.resolve('sessionPrepared') : backend(command)) as typeof invoke);
+  await handleQuitRequest(vi.fn(), 501);
+  expect(useUIStore.getState().quitSaving).not.toBeNull();
+  expect(cancelQuitRequest(501)).toBe(true);
+  expect(useUIStore.getState().quitSaving).toBeNull();
+});
+
 it('quits only after a settings save changed just before quitting is written', async () => {
   // The save made just before the quit is still not written: the quit's
   // settings flush waits for it before the quit may end.

@@ -678,6 +678,10 @@ fn start(args: Vec<String>) {
             }
 
             startup::setup_logging(&app_handle, "app.log");
+            #[cfg(windows)]
+            if !is_headless {
+                app_quit::set_shutdown_order();
+            }
             memory_broker::enable_release_log();
             // What the start decided before the logger existed.
             for message in &startup_messages {
@@ -820,6 +824,8 @@ fn start(args: Vec<String>) {
             // Maximize onto the work area; the minimum never exceeds it.
             #[cfg(windows)]
             window_limits::install(&window, !decorations);
+            #[cfg(windows)]
+            app_quit::install_windows_session_quit(&window);
             #[cfg(all(feature = "performance-profiling", target_os = "macos"))]
             if let Ok(ns_window) = window.ns_window() {
                 performance::log_display_refresh(ns_window);
