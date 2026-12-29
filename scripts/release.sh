@@ -154,7 +154,12 @@ require_qa_id() {
     || fail "RAWTONIC_QA_IDENTIFIER must be a QA identifier (cc.rawtonic.qa or cc.rawtonic.qa.<name>)"
 }
 sha() { cat "$STATE/sha"; }
-locked() { if [ ${#LOCK[@]} -gt 0 ]; then "${LOCK[@]}" "$@"; else "$@"; fi; }
+# Room on the disks this run writes to; builds need more (stage preflight). Under the lock it is measured again: the wait can be long.
+space_guard() { "$REPO_ROOT/scripts/free_space.sh" "${RAWTONIC_MIN_FREE_GB:-15}" "$HOME" "$WORK" "$@"; }
+locked() {
+  if [ ${#LOCK[@]} -gt 0 ]; then "${LOCK[@]}" "$REPO_ROOT/scripts/free_space.sh" "${RAWTONIC_MIN_FREE_GB:-15}" "$HOME" "$WORK" -- "$@"
+  else space_guard -- "$@"; fi
+}
 # One command line on the Linux host, run by bash whatever its login shell.
 remote() {
   [ ${#SSH[@]} -gt 0 ] || fail "RAWTONIC_LINUX_SSH is not set"
@@ -165,8 +170,7 @@ remote_step() { "${SSH[@]}" -o ServerAliveInterval=30 bash -s -- "$@" < "$SCRIPT
 PHOTO_LIST=()
 photos() { find "$PHOTOS" -maxdepth 1 -type f | grep -iE "$RAW_RE" | sort; }
 load_photos() { PHOTO_LIST=(); local f; while IFS= read -r f; do PHOTO_LIST+=("$f"); done < <(photos); }
-# Every stage starts only with room on the disks it writes to; builds need more (stage preflight).
-enough_space() { "$REPO_ROOT/scripts/free_space.sh" "${RAWTONIC_MIN_FREE_GB:-15}" "$HOME" "$WORK" 2>&1 || fail "not enough free disk space"; }
+enough_space() { space_guard 2>&1 || fail "not enough free disk space"; }
 originals_unchanged() {
   [ -f "$PHOTO_SUMS" ] || fail "no checksum file $PHOTO_SUMS for the photographs"
   (cd "$PHOTOS" && shasum -a 256 -c --quiet "$PHOTO_SUMS") || fail "a photograph changed"

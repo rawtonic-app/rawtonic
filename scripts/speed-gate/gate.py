@@ -112,10 +112,15 @@ def locked(command):
     return shlex.split(os.environ.get("RAWTONIC_BUILD_LOCK", "")) + command
 
 
+def space_guard():
+    """The app, its sessions and the builds write to these folders."""
+    return ["sh", str(HERE.parent / "free_space.sh"), os.environ.get("RAWTONIC_MIN_FREE_GB") or "15",
+            str(Path.home()), str(work()), str(runs())]
+
+
 def enough_space():
-    """Stops before the disk is full: the app, its sessions and the builds write to these folders."""
-    done = subprocess.run(["sh", str(HERE.parent / "free_space.sh"), os.environ.get("RAWTONIC_MIN_FREE_GB") or "15",
-                           str(Path.home()), str(work()), str(runs())], capture_output=True, text=True)
+    """Stops before the disk is full. Ask with the host's locks held: the wait for them can be long."""
+    done = subprocess.run(space_guard(), capture_output=True, text=True)
     if done.returncode:
         raise logic.Invalid(done.stderr.strip() or "the free disk space cannot be measured")
 
@@ -237,8 +242,11 @@ def build(ref):
     for folder in ("logs", "builds"):
         (work() / folder).mkdir(parents=True, exist_ok=True)
     with open(work() / "logs" / f"build-{sha[:9]}.log", "w") as log:
-        code = subprocess.run(locked(["bash", str(HERE / "build.sh"), sha, str(work()), str(out), BUNDLE_ID, PRODUCT]),
+        code = subprocess.run(locked([*space_guard(), "--", "bash", str(HERE / "build.sh"), sha, str(work()), str(out),
+                                      BUNDLE_ID, PRODUCT]),
                               stdout=log, stderr=subprocess.STDOUT, cwd=ROOT).returncode
+    if code:
+        enough_space()   # says so when that is why
     if code or not (out / "build.json").is_file():
         raise logic.Invalid(f"the build of {ref} failed (exit {code}): {work() / 'logs' / f'build-{sha[:9]}.log'}")
     prune(keep={out})
@@ -391,15 +399,15 @@ class Run:
         if not steps:
             raise logic.Invalid(f"no cell contains {self.args.cells!r}")
         for side in ("reference", "candidate"):
-            enough_space()
             say(f"preparing {side}")
             with host():
+                enough_space()
                 self.prepare(side, steps)
         least, most = (self.args.blocks,) * 2 if self.args.blocks else BLOCKS[self.args.matrix]
         want, now = expected(steps), steps
         for number in range(1, most + 1):
-            enough_space()
             with host():
+                enough_space()
                 self.block(number, now)
             if number < least:
                 continue

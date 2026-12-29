@@ -365,7 +365,8 @@ class FreeSpace(unittest.TestCase):
             gate.enough_space()
 
     def test_too_little_or_unreadable_is_no_result(self):
-        for value, words in (("999999", "999999 GB needed"), ("15 GB", "not a whole number")):
+        for value, words in (("999999", "999999 GB needed"), ("15 GB", "not a whole number"),
+                             ("015", "not a whole number")):
             with self.subTest(value), self.limit(value), self.assertRaisesRegex(logic.Invalid, words):
                 gate.enough_space()
 
@@ -379,11 +380,36 @@ class FreeSpace(unittest.TestCase):
             with self.assertRaisesRegex(logic.Invalid, "free on the disk of"):
                 gate.build("c" * 40)
 
+    def test_the_disk_fills_during_the_wait_for_the_lock(self):
+        with tempfile.TemporaryDirectory() as folder, self.limit("0"):
+            lock, begun = Path(folder) / "lock", Path(folder) / "begun"
+            # The lock's wait: only now the limit is out of reach.
+            lock.write_text('#!/bin/sh\n[ "$3" = 0 ] || exit 9\na=$1 b=$2; shift 3\nexec "$a" "$b" 999999 "$@"\n')
+            lock.chmod(0o755)
+            with patch.dict(gate.os.environ, {"RAWTONIC_BUILD_LOCK": str(lock)}):
+                done = gate.subprocess.run(gate.locked([*gate.space_guard(), "--", "touch", str(begun)]), capture_output=True,
+                                           text=True)
+            self.assertEqual((done.returncode, begun.exists()), (3, False), done.stderr)
+            gate.subprocess.run([*gate.space_guard(), "--", "touch", str(begun)], check=True)
+            self.assertTrue(begun.exists())
+
     def test_the_next_block_does_not_start(self):
         args = argparse.Namespace(matrix="merge", cells="", blocks=None)
-        run, begun = gate.Run(args, {}, Path("unused")), []
-        with patch.object(gate, "enough_space", side_effect=[None, None, logic.Invalid("full")]), \
-                patch.object(gate, "host", contextlib.nullcontext), patch.object(gate, "say"), \
+        run, begun, held = gate.Run(args, {}, Path("unused")), [], []
+
+        @contextlib.contextmanager
+        def host():
+            held.append(True)
+            yield
+            held.pop()
+
+        def space():
+            self.assertTrue(held, "measured before the lock was held")
+            if run.prepare.call_count == 2:
+                raise logic.Invalid("full")
+
+        with patch.object(gate, "enough_space", space), \
+                patch.object(gate, "host", host), patch.object(gate, "say"), \
                 patch.object(run, "prepare"), patch.object(run, "block", lambda *a: begun.append(a)):
             with self.assertRaisesRegex(logic.Invalid, "full"):
                 run.measure()

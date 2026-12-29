@@ -778,6 +778,23 @@ fi
             self.assertIn("not enough free disk space", result.stdout)
             self.assertTrue(cache.is_dir())
 
+    def test_the_space_is_measured_with_the_lock_held(self):
+        source = (Path(__file__).resolve().parents[1] / "release.sh").read_text()
+        functions = source[source.index("space_guard() {"):source.index("# One command line on the Linux host")]
+        with tempfile.TemporaryDirectory() as folder:
+            lock = Path(folder, "lock")
+            lock.write_text('#!/bin/bash\n[ "$2" = 0 ] || exit 9\nguard=$1; shift 2\nexec "$guard" "$LATER" "$@"\n')
+            lock.chmod(0o755)
+            for held, later, code in ((f"'{lock}'", "999999", 3), (f"'{lock}'", "0", 0), ("", "0", 0)):
+                with self.subTest(held=held, later=later):
+                    begun = Path(folder, "begun")
+                    begun.unlink(missing_ok=True)
+                    done = subprocess.run(
+                        ["bash", "-c", f"set -u; LOCK=({held}); {functions}\nlocked touch \"$HOME/begun\""], capture_output=True, text=True,
+                        env={**os.environ, "HOME": folder, "WORK": folder, "LATER": later, "RAWTONIC_MIN_FREE_GB": "0",
+                             "REPO_ROOT": str(Path(__file__).resolve().parents[2])}, check=False)
+                    self.assertEqual((done.returncode, begun.exists()), (code, code == 0), done.stderr)
+
     def test_refuses_unsafe_identifiers(self):
         for identifier in ("", self.production_id, "cc.rawtonic.qa/../cc.rawtonic.editor"):
             with self.subTest(identifier=identifier), tempfile.TemporaryDirectory() as folder:
