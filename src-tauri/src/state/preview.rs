@@ -26,6 +26,9 @@ pub struct PreviewState {
     pub drag_keeps_base: std::sync::atomic::AtomicBool,
     /// The size a Fit drag's frames render at (drag_size.rs).
     pub drag_size: std::sync::Arc<crate::drag_size::DragSize>,
+    /// Crop panel controls that rebuild the base pay for a warp and
+    /// fresh blur fields. Their timings must not size a tone drag.
+    pub geometry_drag_size: crate::drag_size::DragSize,
     pub analytics_worker_tx: Mutex<Option<LatestJobSender<AnalyticsJob>>>,
     /// The last generation of analytics requests
     /// (`scope_analytics::next_generation`), and the last one a frame

@@ -188,9 +188,9 @@ pub struct DevelopSession {
             crate::image_loader::DecodeMeasures,
         )>,
     >,
-    /// One reduction of the open decode, keyed by weak source identity
-    /// and size. Shared by geometry edits and unconverted negative drafts.
-    pub reduced_source: Mutex<Option<ReducedSource>>,
+    /// The open decode at up to two sizes (drag and release), most
+    /// recently used first. Unconverted negative drafts keep one size.
+    pub reduced_source: Mutex<Vec<ReducedSource>>,
     /// The fit view's full-resolution colour noise correction.
     pub color_noise_view: crate::color_noise_view::ColorNoiseView,
 }
@@ -217,7 +217,7 @@ impl Default for DevelopSession {
             patched_warped_cache: Mutex::new(None),
             full_transformed_cache: Mutex::new(None),
             negative_measures_cache: Mutex::new(None),
-            reduced_source: Mutex::new(None),
+            reduced_source: Mutex::default(),
             color_noise_view: Default::default(),
         }
     }
@@ -226,13 +226,14 @@ impl Default for DevelopSession {
 impl DevelopSession {
     pub(crate) fn releasable_reduction_bytes(&self) -> u64 {
         lock_recover(&self.reduced_source)
-            .as_ref()
+            .iter()
             .filter(|(_, _, image)| Arc::strong_count(image) == 1)
-            .map_or(0, |(_, _, image)| image.as_bytes().len() as u64)
+            .map(|(_, _, image)| image.as_bytes().len() as u64)
+            .sum()
     }
 
     pub(crate) fn release_reduction(&self) {
-        *lock_recover(&self.reduced_source) = None;
+        lock_recover(&self.reduced_source).clear();
     }
 
     /// Drops what rebuilds on demand without changing what the open
