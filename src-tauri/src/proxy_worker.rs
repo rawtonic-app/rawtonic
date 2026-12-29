@@ -102,6 +102,11 @@ fn source_of(path: &str) -> String {
     rawtonic_metadata::photo_ref::source_of(path).to_string()
 }
 
+#[cfg(target_os = "macos")]
+use crate::photo_activity::PhotoActivity;
+#[cfg(all(test, not(target_os = "macos")))]
+struct PhotoActivity;
+
 #[derive(Default)]
 struct Queue {
     prefetch: VecDeque<String>,
@@ -115,9 +120,25 @@ struct Queue {
     building: Option<BuildItem>,
     generation: usize,
     progress: BuildProgress,
+    // The queue owns the activity so Stop can release it even mid-prefetch.
+    #[cfg(any(target_os = "macos", test))]
+    activity: Option<PhotoActivity>,
 }
 
 impl Queue {
+    // Start on the first build job and keep the same token across jobs.
+    fn update_activity(&mut self) {
+        #[cfg(any(target_os = "macos", test))]
+        if !self.progress.running {
+            self.activity = None;
+        } else if self.building.is_some() {
+            #[cfg(target_os = "macos")]
+            self.activity.get_or_insert_with(PhotoActivity::previews);
+            #[cfg(not(target_os = "macos"))]
+            self.activity.get_or_insert(PhotoActivity);
+        }
+    }
+
     /// Asks for the previews of `paths` (1:1 too with `full`). A photograph
     /// already waiting (or a virtual copy of it) is not added again; asked
     /// for 1:1 now, its entry includes it. A new build starts counting afresh.
@@ -196,6 +217,7 @@ impl Queue {
         }
         let item = self.builds.pop_front()?;
         self.building = Some(item.clone());
+        self.update_activity();
         Some(Job::Build(item))
     }
 
@@ -222,6 +244,7 @@ impl Queue {
             Outcome::Built | Outcome::Current | Outcome::Cancelled => {}
         }
         self.progress.running = !self.builds.is_empty();
+        self.update_activity();
     }
 
     /// Stops the build: what waits is dropped, the photograph being built is
@@ -233,6 +256,7 @@ impl Queue {
         self.builds.clear();
         self.generation += 1;
         self.progress.running = false;
+        self.update_activity();
         self.progress.stopped = true;
         self.progress.total = self.progress.done;
     }
@@ -1346,6 +1370,38 @@ mod tests {
     }
 
     #[test]
+    fn only_a_started_build_holds_an_activity_until_done_or_stopped() {
+        let mut queue = Queue::default();
+        queue.set_prefetch(paths(&["N.RAF"]));
+        assert!(matches!(queue.next(true), Some(Job::Prefetch(_))));
+        assert!(queue.activity.is_none());
+
+        for stop in [false, true] {
+            queue.add_builds(paths(&["A.RAF"]), false);
+            let Some(Job::Build(first)) = queue.next(true) else {
+                panic!("a build")
+            };
+            assert!(queue.activity.is_some());
+            queue.add_builds(paths(&["B.RAF"]), false);
+            queue.finish(&first, Outcome::Failed("offline".into()));
+            queue.set_prefetch(paths(&["N.RAF"]));
+            assert!(matches!(queue.next(true), Some(Job::Prefetch(_))));
+            assert!(queue.activity.is_some());
+            let Some(Job::Build(last)) = queue.next(true) else {
+                panic!("a build")
+            };
+            if stop {
+                queue.stop();
+                assert!(queue.activity.is_none());
+                queue.finish(&last, Outcome::Cancelled);
+            } else {
+                queue.finish(&last, Outcome::Failed("offline".into()));
+            }
+            assert!(queue.activity.is_none());
+        }
+    }
+
+    #[test]
     fn prefetching_goes_before_builds_and_builds_keep_their_order() {
         let mut queue = Queue::default();
         queue.add_builds(paths(&["A.RAF", "B.RAF"]), false);
@@ -1363,6 +1419,7 @@ mod tests {
             panic!("a build")
         };
         queue.finish(&second, Outcome::Current);
+        assert!(queue.activity.is_none());
         assert_eq!(queue.next(true), None);
         assert_eq!(
             queue.progress,
