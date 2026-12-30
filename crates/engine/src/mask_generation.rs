@@ -325,6 +325,110 @@ impl WarpChange {
     }
 }
 
+/// Carry control points through the source, the inverse of bitmap sampling.
+/// Stay in the original orientation here. ShapeMap still handles turns and
+/// proportional placement on a different photo after this step.
+struct DrawnWarp {
+    change: WarpChange,
+    placement: Placement,
+}
+
+impl DrawnWarp {
+    fn new(value: &Value, geometry: &PhotoGeometry) -> Option<Self> {
+        let frame = value.get("frame")?;
+        frame.get("warp")?.as_object()?;
+        let drawn = ShapeFrame::of_frame(frame)?;
+        let size = drawn.size().or(geometry.size)?;
+        let change =
+            geometry.warp_change_with(frame, size.0.round() as u32, size.1.round() as u32, true)?;
+        Some(Self {
+            change,
+            placement: Placement::new(drawn.geometry(), size),
+        })
+    }
+
+    fn point(&self, x: f64, y: f64) -> Option<(f64, f64)> {
+        let (a, b) = self.placement.to_photo((x, y));
+        let (sx, sy) = self.change.then.to_source(a as f32, b as f32)?;
+        let (tx, ty) = self.change.now.to_output(sx, sy)?;
+        let p = self.placement.to_shown((tx as f64, ty as f64));
+        (p.0.is_finite() && p.1.is_finite()).then_some(p)
+    }
+
+    fn scale(&self, x: f64, y: f64) -> Option<f64> {
+        // Central differences include the lens model as well as perspective.
+        let slope = |dx, dy| {
+            let a = self.point(x + dx, y + dy)?;
+            let b = self.point(x - dx, y - dy)?;
+            Some((a.0 - b.0).hypot(a.1 - b.1) * 0.5)
+        };
+        crate::lightroom_masks::local_scale(slope(1., 0.)?, slope(0., 1.)?)
+    }
+
+    fn move_point(&self, p: &mut Value, x: &str, y: &str) -> Option<()> {
+        let (a, b) = self.point(p[x].as_f64()?, p[y].as_f64()?)?;
+        p[x] = Value::from(a);
+        p[y] = Value::from(b);
+        Some(())
+    }
+
+    fn shape(&self, kind: &str, p: &mut Value) -> Option<()> {
+        if kind == "linear" {
+            self.move_point(p, "startX", "startY")?;
+            self.move_point(p, "endX", "endY")
+        } else if kind == "radial" {
+            let size = self.scale(p["centerX"].as_f64()?, p["centerY"].as_f64()?)?;
+            for key in ["radiusX", "radiusY"] {
+                p[key] = Value::from(p[key].as_f64()? * size);
+            }
+            self.move_point(p, "centerX", "centerY")
+        } else {
+            let points = p["points"].as_array_mut()?;
+            let mut sizes = Vec::with_capacity(points.len());
+            for point in points.iter_mut() {
+                sizes.push(self.scale(point["x"].as_f64()?, point["y"].as_f64()?)?);
+                self.move_point(point, "x", "y")?;
+            }
+            if let Some(largest) = crate::lightroom_masks::normalize_dab_sizes(&mut sizes) {
+                for (point, size) in points.iter_mut().zip(sizes) {
+                    point["dabScale"] = Value::from(size);
+                }
+                p["brushSize"] = Value::from(p["brushSize"].as_f64()? * largest);
+            }
+            Some(())
+        }
+    }
+}
+
+/// Shared with the editor's handles and hit testing. Never change the recipe.
+pub fn warp_drawn_parameters<'a>(
+    kind: &str,
+    params: &'a Value,
+    geometry: &PhotoGeometry,
+) -> Cow<'a, Value> {
+    let mut result = Cow::Borrowed(params);
+    if FRAMED_SHAPES.contains(&kind) {
+        if let Some(map) = DrawnWarp::new(params, geometry) {
+            let mut moved = params.clone();
+            if map.shape(kind, &mut moved).is_some() {
+                result = Cow::Owned(moved);
+            }
+        }
+    } else if FRAMED_STROKES.contains(&kind)
+        && let Some(lines) = params["lines"].as_array()
+    {
+        for (i, line) in lines.iter().enumerate() {
+            if let Some(map) = DrawnWarp::new(line, geometry) {
+                let mut moved = line.clone();
+                if map.shape(kind, &mut moved).is_some() {
+                    result.to_mut()["lines"][i] = moved;
+                }
+            }
+        }
+    }
+    result
+}
+
 /// The lens and transform adjustments of `adjustments` (the warp an AI mask
 /// is computed in), to store with the mask as its `warp`.
 pub fn mask_warp(adjustments: &Value) -> Value {
@@ -384,7 +488,7 @@ impl ShapeFrame {
 
     /// The usable frame `frame` (a `frame` entry itself).
     fn of_frame(frame: &Value) -> Option<Self> {
-        serde_json::from_value::<Self>(frame.clone()).ok()?.usable()
+        Self::deserialize(frame).ok()?.usable()
     }
 
     /// Readable: a finite rotation, and a positive size or none.
@@ -450,11 +554,19 @@ const FRAMED_STROKES: [&str; 6] = ["brush", "flow", "clone", "heal", "liquify", 
 /// resolution, before orientation) when known.
 pub fn shape_frame(adjustments: &Value, size: Option<(f64, f64)>) -> Value {
     let mut frame = serde_json::json!({
+
         geometry::ROTATION.name(): adjustments[geometry::ROTATION.name()].as_f64().unwrap_or(0.0),
         geometry::FLIP_HORIZONTAL.name(): adjustments[geometry::FLIP_HORIZONTAL.name()] == true,
         geometry::FLIP_VERTICAL.name(): adjustments[geometry::FLIP_VERTICAL.name()] == true,
         geometry::ORIENTATION_STEPS.name(): adjustments[geometry::ORIENTATION_STEPS.name()].as_i64().unwrap_or(0).rem_euclid(4),
     });
+    // Conforming a stored recipe can run before the camera's default
+    // profile has been loaded. Missing correction data is not an identity.
+    if adjustments[rawtonic_recipe::lens::CORRECTION_MODE.name()].is_string()
+        && !crate::lens_recipe::is_unresolved(adjustments)
+    {
+        frame["warp"] = mask_warp(adjustments);
+    }
     if let Some((width, height)) =
         size.filter(|(w, h)| w.is_finite() && h.is_finite() && *w > 0.0 && *h > 0.0)
     {
@@ -484,9 +596,21 @@ pub fn keep_drawn_masks_on_photo(
     next: &mut Value,
     size: Option<(f64, f64)>,
 ) -> bool {
+    keep_drawn_masks_with_lens(previous, next, size, |_| false)
+}
+
+/// Library edits can resolve a missing default from the original. Use it
+/// only to capture the old frame, never to replace the saved adjustments.
+pub fn keep_drawn_masks_with_lens(
+    previous: &Value,
+    next: &mut Value,
+    size: Option<(f64, f64)>,
+    prepare: impl FnOnce(&mut Value) -> bool,
+) -> bool {
     if !previous.is_object()
         || !next.is_object()
-        || SourceGeometry::from_adjustments(previous) == SourceGeometry::from_adjustments(next)
+        || (SourceGeometry::from_adjustments(previous) == SourceGeometry::from_adjustments(next)
+            && mask_warp(previous) == mask_warp(next))
     {
         return false;
     }
@@ -507,7 +631,13 @@ pub fn keep_drawn_masks_on_photo(
             .collect()
     };
     let shown = sub_masks(previous);
-    let frame = shape_frame(previous, size);
+    let mut frame = shape_frame(previous, size);
+    if !frame["warp"].is_object() && !shown.is_empty() && mask_warp(previous) != mask_warp(next) {
+        let mut prepared = previous.clone();
+        if prepare(&mut prepared) && !crate::lens_recipe::is_unresolved(&prepared) {
+            frame["warp"] = mask_warp(&prepared);
+        }
+    }
     let mut stamped = false;
     for key in containers {
         let Some(list) = next.get_mut(key).and_then(Value::as_array_mut) else {
@@ -542,24 +672,29 @@ pub fn keep_drawn_masks_on_photo(
             if !shown.iter().any(|before| before == parameters) {
                 continue;
             }
-            if shape {
-                if parameters
-                    .get(masks::FRAME.name())
-                    .is_none_or(Value::is_null)
+            let mut stamp = |value: &mut Value| {
+                if !value.is_object() {
+                    return;
+                }
+                let stored = &mut value[masks::FRAME.name()];
+                if stored.is_null() {
+                    *stored = frame.clone();
+                    stamped = true;
+                } else if frame["warp"].is_object()
+                    && stored.is_object()
+                    && !stored["warp"].is_object()
                 {
-                    parameters[masks::FRAME.name()] = frame.clone();
+                    stored["warp"] = frame["warp"].clone();
                     stamped = true;
                 }
+            };
+            if shape {
+                stamp(parameters);
             } else if let Some(lines) = parameters
                 .get_mut(masks::LINES.name())
                 .and_then(Value::as_array_mut)
             {
-                for line in lines.iter_mut().filter(|line| line.is_object()) {
-                    if line.get(masks::FRAME.name()).is_none_or(Value::is_null) {
-                        line[masks::FRAME.name()] = frame.clone();
-                        stamped = true;
-                    }
-                }
+                lines.iter_mut().for_each(stamp);
             }
         }
     }
@@ -640,6 +775,10 @@ pub fn record_drawn_mask_size(adjustments: &mut Value, size: (f64, f64)) -> bool
     let frame_now = shape_frame(adjustments, Some(size));
     let mut changed = false;
     for_each_drawn_frame(adjustments, |frame| {
+        if frame_now["warp"].is_object() && frame.is_object() && !frame["warp"].is_object() {
+            frame["warp"] = frame_now["warp"].clone();
+            changed = true;
+        }
         if frame.is_null() {
             *frame = frame_now.clone();
             changed = true;
@@ -1363,6 +1502,8 @@ struct Point {
     /// see `BrushLine::pressure_size`); absent: 1, as for every mouse stroke.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     p: Option<f32>,
+    #[serde(default, rename = "dabScale", skip_serializing_if = "Option::is_none")]
+    dab_scale: Option<f32>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -2411,6 +2552,7 @@ fn stroke_bounds(
 }
 
 struct StrokeSegment {
+    sizes: (f32, f32),
     x1: f32,
     y1: f32,
     dx: f32,
@@ -2468,6 +2610,10 @@ fn blend_stroke(
         let dx = x2 - x1;
         let dy = y2 - y1;
         segments.push(StrokeSegment {
+            sizes: (
+                pair[0].dab_scale.unwrap_or(1.),
+                pair[1].dab_scale.unwrap_or(1.),
+            ),
             x1,
             y1,
             dx,
@@ -2530,9 +2676,11 @@ fn blend_stroke(
                     } else {
                         let t = (((px - seg.x1) * seg.dx + (py - seg.y1) * seg.dy) / seg.len_sq)
                             .clamp(0.0, 1.0);
+                        let size = (seg.sizes.0 + t * (seg.sizes.1 - seg.sizes.0)).clamp(0.001, 1.);
                         let proj_x = seg.x1 + t * seg.dx;
                         let proj_y = seg.y1 + t * seg.dy;
-                        (px - proj_x) * (px - proj_x) + (py - proj_y) * (py - proj_y)
+                        ((px - proj_x) * (px - proj_x) + (py - proj_y) * (py - proj_y))
+                            / (size * size)
                     };
                     if dist_sq < min_dist_sq {
                         min_dist_sq = dist_sq;
@@ -2757,7 +2905,17 @@ impl PenPressure {
             size: line.pressure_size,
             flow: line.pressure_flow,
         };
-        ((pen.size || pen.flow) && line.points.iter().any(|point| point.p.is_some())).then_some(pen)
+        (((pen.size || pen.flow) && line.points.iter().any(|point| point.p.is_some()))
+            || line
+                .points
+                .iter()
+                .any(|p| p.dab_scale.is_some_and(|v| v != 1.)))
+        .then_some(pen)
+    }
+
+    fn at(self, point: &Point) -> (f32, f32) {
+        let (size, flow) = self.factors(point.p);
+        (size * point.dab_scale.unwrap_or(1.).clamp(0., 1.), flow)
     }
 
     /// A point's (radius, flow) factor.
@@ -2796,12 +2954,12 @@ impl PenPressure {
         if lightroom {
             return PenDabs {
                 dabs: points.iter().map(&local).collect(),
-                scales: points.iter().map(|point| self.factors(point.p)).collect(),
+                scales: points.iter().map(|point| self.at(point)).collect(),
                 weights: Vec::new(),
                 travelled: 0.0,
             };
         }
-        let pressure = |point: &Point| self.factors(point.p);
+        let pressure = |point: &Point| self.at(point);
         let raised = |a: (f32, f32), b: (f32, f32)| b.0 > a.0 || b.1 > a.1;
         let spacing = |size: f32| (step * size).max(0.5);
         let first = pressure(&points[0]);
@@ -2823,7 +2981,10 @@ impl PenPressure {
                 while remaining <= length - at {
                     at += remaining;
                     let t = at / length;
-                    let factors = self.factors(Some(p1 + (p2 - p1) * t));
+                    let mut factors = self.factors(Some(p1 + (p2 - p1) * t));
+                    let a = pair[0].dab_scale.unwrap_or(1.);
+                    let b = pair[1].dab_scale.unwrap_or(1.);
+                    factors.0 *= (a + (b - a) * t).clamp(0., 1.);
                     pen.dabs.push((x1 + (x2 - x1) * t, y1 + (y2 - y1) * t));
                     pen.scales.push(factors);
                     pen.weights.push(1.0);
@@ -2948,7 +3109,7 @@ fn blend_stroke_dabs(
         // With pressure `travelled` is already the share of the last step.
         end_weight = Some(match pressure {
             Some(pen) => {
-                scales.push(pen.factors(last.p));
+                scales.push(pen.at(last));
                 weights.push(1.0);
                 travelled.min(1.0)
             }
@@ -3409,13 +3570,17 @@ fn generate_radial_bitmap(
     height: u32,
     scale: f32,
     crop_offset: (f32, f32),
+    warped: bool,
 ) -> GrayImage {
     let params: RadialMaskParameters =
         serde_json::from_value(params_value.clone()).unwrap_or_default();
     let mut mask = GrayImage::new(width, height);
 
-    let center_x = (params.center_x as f32 * scale - crop_offset.0) as i32;
-    let center_y = (params.center_y as f32 * scale - crop_offset.1) as i32;
+    // Keep fractional centres after reprojection. Preserve the original
+    // rasterisation for unchanged frames and legacy edits.
+    let centre = |v: f32| if warped { v } else { (v as i32) as f32 };
+    let center_x = centre(params.center_x as f32 * scale - crop_offset.0);
+    let center_y = centre(params.center_y as f32 * scale - crop_offset.1);
     let radius_x = params.radius_x as f32 * scale;
     let radius_y = params.radius_y as f32 * scale;
     let rotation_rad = params.rotation * PI / 180.0;
@@ -3427,9 +3592,9 @@ fn generate_radial_bitmap(
         mask.par_chunks_mut(width as usize)
             .enumerate()
             .for_each(|(y, row)| {
-                let dy = y as f32 - center_y as f32;
+                let dy = y as f32 - center_y;
                 for (x, pixel) in row.iter_mut().enumerate() {
-                    let dx = x as f32 - center_x as f32;
+                    let dx = x as f32 - center_x;
 
                     let rot_dx = dx * cos_rot + dy * sin_rot;
                     let rot_dy = -dx * sin_rot + dy * cos_rot;
@@ -5398,7 +5563,8 @@ fn generate_sub_mask_bitmap(
         return None;
     }
     // Drawn masks where the photo shows the spot they were drawn on.
-    let drawn = |kind: &str| shape_as_shown(kind, &sub_mask.parameters, geometry.shown(), scale);
+    let placed = warp_drawn_parameters(&sub_mask.mask_type, &sub_mask.parameters, geometry);
+    let drawn = |kind: &str| shape_as_shown(kind, &placed, geometry.shown(), scale);
 
     match sub_mask.mask_type.as_str() {
         "radial" => Some(generate_radial_bitmap(
@@ -5407,6 +5573,7 @@ fn generate_sub_mask_bitmap(
             height,
             scale,
             crop_offset,
+            matches!(placed, Cow::Owned(_)),
         )),
         "linear" => Some(generate_linear_bitmap(
             &drawn("linear"),
@@ -5416,7 +5583,7 @@ fn generate_sub_mask_bitmap(
             crop_offset,
         )),
         "brush" | "clone" | "heal" | "liquify" | "retouch" => Some(generate_brush_bitmap(
-            &sub_mask.parameters,
+            &placed,
             width,
             height,
             scale,
@@ -5425,7 +5592,7 @@ fn generate_sub_mask_bitmap(
             warped_image,
         )),
         "flow" => Some(generate_flow_bitmap(
-            &sub_mask.parameters,
+            &placed,
             width,
             height,
             scale,
@@ -7787,6 +7954,7 @@ mod stroke_rasterization_tests {
                     x: last.x,
                     y: last.y,
                     p: None,
+                    dab_scale: None,
                 });
                 continue;
             }
@@ -7796,6 +7964,7 @@ mod stroke_rasterization_tests {
                 y: (next() % (height * 3)) as f64 * 0.8 - height as f64 * 0.4
                     + (next() % 100) as f64 / 41.0,
                 p: None,
+                dab_scale: None,
             });
         }
         points
@@ -7894,7 +8063,12 @@ mod stroke_rasterization_tests {
             brush_size: 20.0,
             points: points
                 .iter()
-                .map(|&(x, y)| Point { x, y, p: None })
+                .map(|&(x, y)| Point {
+                    x,
+                    y,
+                    p: None,
+                    dab_scale: None,
+                })
                 .collect(),
             feather: 0.5,
             opacity,
@@ -7923,7 +8097,12 @@ mod stroke_rasterization_tests {
             brush_size: 40.0,
             points: points
                 .iter()
-                .map(|&(x, y)| Point { x, y, p: None })
+                .map(|&(x, y)| Point {
+                    x,
+                    y,
+                    p: None,
+                    dab_scale: None,
+                })
                 .collect(),
             feather: 0.5,
             opacity: None,
@@ -8042,7 +8221,12 @@ mod stroke_rasterization_tests {
             brush_size: 2.0 * r,
             points: points
                 .iter()
-                .map(|&(x, y)| Point { x, y, p: None })
+                .map(|&(x, y)| Point {
+                    x,
+                    y,
+                    p: None,
+                    dab_scale: None,
+                })
                 .collect(),
             feather: 0.5,
             opacity: None,
@@ -8125,11 +8309,13 @@ mod stroke_rasterization_tests {
                     x: x0,
                     y: cy,
                     p: None,
+                    dab_scale: None,
                 },
                 Point {
                     x: x1,
                     y: cy,
                     p: None,
+                    dab_scale: None,
                 },
             ],
             feather: 0.5,
@@ -8202,7 +8388,12 @@ mod stroke_rasterization_tests {
             brush_size: 111.5,
             points: points
                 .iter()
-                .map(|&(x, y)| Point { x, y, p: None })
+                .map(|&(x, y)| Point {
+                    x,
+                    y,
+                    p: None,
+                    dab_scale: None,
+                })
                 .collect(),
             feather: 0.5,
             opacity: None,
@@ -8625,7 +8816,7 @@ mod parallel_shape_tests {
                     "radiusX": next(2000.0), "radiusY": next(1500.0), "rotation": next(360.0) - 180.0,
                     "feather": next(1.2) - 0.1});
                 assert_eq!(
-                    generate_radial_bitmap(&radial, width, height, scale, crop),
+                    generate_radial_bitmap(&radial, width, height, scale, crop, false),
                     serial_shapes::serial_radial_bitmap(&radial, width, height, scale, crop),
                     "radial {radial}"
                 );
@@ -10502,6 +10693,159 @@ mod drawn_mask_frame_tests {
         .unwrap()
     }
 
+    #[test]
+    fn library_frames_do_not_invent_an_uncorrected_lens() {
+        for mut before in [
+            json!({}),
+            json!({"lensCorrectionMode":"auto","lensProfileFor":"unresolved"}),
+        ] {
+            before["masks"] = json!([{"subMasks":[{"type":"radial","parameters":{"centerX":120,"centerY":88,"radiusX":12,"radiusY":6}}]}]);
+            let params = |v: &Value| v["masks"][0]["subMasks"][0]["parameters"].clone();
+            let size = (600., 400.);
+            let mut conformed = before.clone();
+            record_drawn_mask_size(&mut conformed, size);
+            assert!(params(&conformed)["frame"].get("warp").is_none());
+            let mut turned = before.clone();
+            turned["rotation"] = json!(1);
+            keep_drawn_masks_on_photo(&before, &mut turned, Some(size));
+            assert!(params(&turned)["frame"].get("warp").is_none());
+            let mut pasted = before.clone();
+            pasted["transformVertical"] = json!(40);
+            let prepared = json!({"lensCorrectionMode":"camera","lensDistortionEnabled":true,
+                "lensDistortionAmount":100,"lensDistortionParams":{"model":0,"k1":-0.15,"k2":0,"k3":0}});
+            keep_drawn_masks_with_lens(&before, &mut pasted, Some(size), |recipe| {
+                *recipe = prepared.clone();
+                true
+            });
+            let p = params(&pasted);
+            assert_eq!(p["frame"]["warp"], prepared);
+            let now = PhotoGeometry::from_adjustments(&prepared).with_decoded_size(600, 400);
+            assert!(matches!(
+                warp_drawn_parameters("radial", &p, &now),
+                Cow::Borrowed(_)
+            ));
+        }
+    }
+
+    #[test]
+    fn pasted_gradient_and_stroke_follow_the_destination_and_undo() {
+        let mut source = json!({"lensCorrectionMode":"manual","masks":[{"subMasks":[
+            {"type":"radial","parameters":{"frame":{"width":600,"height":400},"centerX":120,"centerY":88,"radiusX":8,"radiusY":5,"rotation":0,"feather":0.2}},
+            {"type":"brush","parameters":{"lines":[{"tool":"brush","brushSize":20,"points":[{"x":120,"y":88},{"x":120,"y":300}]}]}}
+        ]}]});
+        let saved = source.clone();
+        let mut changed = source.clone();
+        changed["transformVertical"] = json!(40);
+        assert!(keep_drawn_masks_on_photo(
+            &source,
+            &mut changed,
+            Some((600., 400.))
+        ));
+        assert_eq!(source, saved);
+        assert!(record_drawn_mask_size(&mut source, (600., 400.)));
+        assert_eq!(changed["masks"], source["masks"]);
+        let subs = &source["masks"][0]["subMasks"];
+        let now = PhotoGeometry::from_adjustments(&changed).with_decoded_size(1200, 800);
+        let stroke = warp_drawn_parameters("brush", &subs[1]["parameters"], &now);
+        let points = &stroke["lines"][0]["points"];
+        assert_ne!(points[0]["dabScale"], points[1]["dabScale"]);
+        // Also pinned by maskGeometry.test.ts at the native-to-view boundary.
+        assert!((points[0]["x"].as_f64().unwrap() - 132.48828).abs() < 0.001);
+        let mut radial = layer("radial", subs[0]["parameters"].clone());
+        radial.mask_version = Some(6);
+        let (x, y) = centroid(&render_on(&radial, &changed, (1200, 800)));
+        assert!((x - 265.47656).hypot(y - 179.91848) < 0.1);
+        let original = layer(
+            "radial",
+            saved["masks"][0]["subMasks"][0]["parameters"].clone(),
+        );
+        radial.mask_version = None;
+        assert_eq!(
+            render_on(&radial, &saved, (600, 400)),
+            render_on(&original, &saved, (600, 400))
+        );
+    }
+
+    #[test]
+    fn drawn_warp_follows_perspective_and_lens() {
+        for (w, h) in [(600, 400), (400, 600)] {
+            for edit in [
+                json!({"guidedPerspective":{"enabled":true,"upright":"auto","lines":[],"importedMatrix":[1.166578437,-0.001313514,-0.029109896,0.063860704,1.107176198,-0.059596128,0.063710896,0.045122592,1.0]}}),
+                json!({"guidedPerspective":{"enabled":true,"upright":"vertical","lines":[
+                  {"id":"1","type":"vertical","p1":{"x":0.2,"y":0.1},"p2":{"x":0.1,"y":0.9}},
+                  {"id":"2","type":"vertical","p1":{"x":0.8,"y":0.1},"p2":{"x":0.9,"y":0.9}}]}}),
+                json!({"transformVertical":40}),
+                json!({"lensDistortionEnabled":true,"lensDistortionAmount":100,"lensDistortionParams":{"model":0,"k1":-0.15,"k2":0,"k3":0}}),
+            ] {
+                let (x, y) = (w as f64 * 0.2, h as f64 * 0.22);
+                let expected = WarpPoints::new(&get_geometry_params_from_json(&edit), w, h)
+                    .to_output(x as f32, y as f32)
+                    .unwrap();
+                let f = json!({"width":w,"height":h,"warp":{}});
+                for kind in [
+                    "radial", "linear", "brush", "flow", "clone", "heal", "liquify", "retouch",
+                ] {
+                    let p = match kind {
+                        "radial" => {
+                            json!({"frame":f,"centerX":x,"centerY":y,"radiusX":6,"radiusY":5,"feather":0.3,"rotation":0})
+                        }
+                        "linear" => {
+                            json!({"frame":f,"startX":x,"startY":y,"endX":x,"endY":y+40.0,"range":3,"band":{"width":3,"feather":1}})
+                        }
+                        _ => {
+                            json!({"lines":[{"frame":f,"tool":"brush","brushSize":10,"points":[{"x":x,"y":y}]}]})
+                        }
+                    };
+                    let now = PhotoGeometry::from_adjustments(&edit).with_decoded_size(w, h);
+                    let moved = warp_drawn_parameters(kind, &p, &now);
+                    assert!(matches!(moved, Cow::Owned(_)), "{edit}");
+                    // A handle dragged here adopts this warp. Switching the
+                    // correction off must return it to the original point.
+                    let mut dragged = moved.into_owned();
+                    let is_stroke = FRAMED_STROKES.contains(&kind);
+                    let v = if is_stroke {
+                        &mut dragged["lines"][0]
+                    } else {
+                        &mut dragged
+                    };
+                    v["frame"]["warp"] = mask_warp(&edit);
+                    assert!(matches!(
+                        warp_drawn_parameters(kind, &dragged, &now),
+                        Cow::Borrowed(_)
+                    ));
+                    let off = PhotoGeometry::from_adjustments(&json!({})).with_decoded_size(w, h);
+                    let back = warp_drawn_parameters(kind, &dragged, &off);
+                    let (a, b) = match kind {
+                        "linear" => (&back["startX"], &back["startY"]),
+                        "radial" => (&back["centerX"], &back["centerY"]),
+                        _ => {
+                            let point = &back["lines"][0]["points"][0];
+                            (&point["x"], &point["y"])
+                        }
+                    };
+                    assert!((a.as_f64().unwrap() - x).hypot(b.as_f64().unwrap() - y) < 0.1);
+                    let def = layer(kind, p);
+                    let mask = render_on(&def, &edit, (w, h));
+                    let (a, b) = if kind == "linear" {
+                        let row = expected.1.round() as u32;
+                        let xs: Vec<_> =
+                            (0..w).filter(|i| mask.get_pixel(*i, row)[0] > 0).collect();
+                        (
+                            xs.iter().sum::<u32>() as f64 / xs.len() as f64,
+                            expected.1 as f64,
+                        )
+                    } else {
+                        centroid(&mask)
+                    };
+                    assert!(
+                        (a - expected.0 as f64).hypot(b - expected.1 as f64) <= 1.2,
+                        "{kind} {edit}: {a},{b} expected {expected:?}"
+                    );
+                }
+            }
+        }
+    }
+
     /// Coverage of a mask: its sum.
     fn coverage(mask: &GrayImage) -> f64 {
         mask.as_raw().iter().map(|&v| v as f64).sum()
@@ -10621,6 +10965,7 @@ mod drawn_mask_frame_tests {
             x: 12.0,
             y: 31.0,
             p: None,
+            dab_scale: None,
         }];
         let mut size = 10.0f32;
         strokes_as_shown(
@@ -10701,7 +11046,8 @@ mod drawn_mask_frame_tests {
         ));
         let subs = sub_masks(&next);
         assert_eq!(subs[0]["parameters"]["frame"], was);
-        assert_eq!(subs[1]["parameters"]["lines"][0]["frame"], turned);
+        let recorded = turned;
+        assert_eq!(subs[1]["parameters"]["lines"][0]["frame"], recorded);
         assert_eq!(subs[1]["parameters"]["lines"][1]["frame"], was);
         assert_eq!(subs[2], sub_masks(&previous)[2]);
         assert_eq!(subs[3]["parameters"]["lines"][0]["frame"], was);

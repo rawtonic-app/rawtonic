@@ -376,3 +376,16 @@ pub fn get_cached_or_generate_mask(
         warped_image,
     )
 }
+
+/// Use the renderer's lens model and Upright solution for the editing handles.
+#[tauri::command]
+pub async fn warp_drawn_shape(
+    kind: String,
+    params: Value,
+    warp: Value,
+    width: f64,
+    height: f64,
+) -> Value {
+    let geometry = PhotoGeometry::from_adjustments(&warp).with_photo_size(width, height);
+    warp_drawn_parameters(&kind, &params, &geometry).into_owned()
+}

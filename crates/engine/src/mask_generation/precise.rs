@@ -161,7 +161,12 @@ fn sub_mask_coverage(
     if !sub.visible {
         return None;
     }
-    let drawn = |kind: &str| shape_as_shown(kind, &sub.parameters, geometry.shown(), scale);
+    let placed = if FRAMED_SHAPES.contains(&sub.mask_type.as_str()) {
+        warp_drawn_parameters(&sub.mask_type, &sub.parameters, geometry)
+    } else {
+        Cow::Borrowed(&sub.parameters)
+    };
+    let drawn = |kind: &str| shape_as_shown(kind, &placed, geometry.shown(), scale);
     let bitmap = |sub: &SubMask| {
         generate_sub_mask_bitmap(
             sub,
@@ -1888,8 +1893,8 @@ mod gradient_version_tests {
                 radial_coverage(&legacy, 300, 200, 1.0, (0.0, 0.0))
             );
             assert_eq!(
-                super::super::generate_radial_bitmap(&p, 300, 200, 1.0, (0.0, 0.0)),
-                super::super::generate_radial_bitmap(&legacy, 300, 200, 1.0, (0.0, 0.0))
+                super::super::generate_radial_bitmap(&p, 300, 200, 1.0, (0.0, 0.0), false),
+                super::super::generate_radial_bitmap(&legacy, 300, 200, 1.0, (0.0, 0.0), false)
             );
         }
     }
@@ -1901,7 +1906,7 @@ mod gradient_version_tests {
         for feather in [0.1, 0.5, 1.0] {
             let p = radial(feather, Some(2));
             let coverage = radial_coverage(&p, 300, 200, 1.0, (0.0, 0.0));
-            let bytes = super::super::generate_radial_bitmap(&p, 300, 200, 1.0, (0.0, 0.0));
+            let bytes = super::super::generate_radial_bitmap(&p, 300, 200, 1.0, (0.0, 0.0), false);
             for (float, byte) in coverage.iter().zip(bytes.as_raw()) {
                 assert_eq!((float * 255.0) as u8, *byte);
             }

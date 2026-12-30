@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  needsDrawnWarp,
   frameGeometry,
   keepDrawnMasksOnPhoto,
   frameDrawnMasks,
@@ -245,16 +246,17 @@ describe('drawn mask frames', () => {
     const framed = frameDrawnMasks(masks, geometry, W, H)!;
     const [radial, linear, brush, ai] = framed[0].subMasks;
     expect(radial.parameters.frame).toEqual(shapeFrame(geometry, W, H));
-    expect(linear.parameters.frame).toEqual({ orientationSteps: 1, width: W, height: H });
+    expect(linear.parameters.frame).toEqual({ orientationSteps: 1, width: W, height: H, warp: {} });
     expect((brush.parameters.lines as Array<{ frame?: unknown }>).map((l) => l.frame)).toEqual([
       shapeFrame(geometry, W, H),
       turned
     ]);
     expect(ai).toBe(masks[0].subMasks[3]);
     // Without the size: the geometry alone; nothing to do keeps the objects.
-    expect(frameDrawnMasks(masks, geometry, undefined, undefined)![0].subMasks[0].parameters.frame).toEqual(
-      frameGeometry(geometry)
-    );
+    expect(frameDrawnMasks(masks, geometry, undefined, undefined)![0].subMasks[0].parameters.frame).toEqual({
+      ...frameGeometry(geometry),
+      warp: {}
+    });
     expect(frameDrawnMasks(framed, geometry, W, H)).toBe(framed);
   });
 
@@ -291,7 +293,7 @@ describe('drawn mask frames', () => {
     const same = { ...previous, exposure: 1 };
     expect(keepDrawnMasksOnPhoto(previous, same, W, H)).toBe(same);
     const turnedNow = keepDrawnMasksOnPhoto(previous, { ...previous, orientationSteps: 1 }, 0, 0);
-    expect(turnedNow.masks[0].subMasks[0].parameters.frame).toEqual(frameGeometry({ rotation: 3 }));
+    expect(turnedNow.masks[0].subMasks[0].parameters.frame).toEqual({ ...frameGeometry({ rotation: 3 }), warp: {} });
     // Masks the edit brings along (pasted, restored) are not the ones shown.
     const pasted: Recipe = {
       ...previous,
@@ -388,4 +390,35 @@ describe('drawn mask frames', () => {
     const unturned = { spots: previous.spots };
     expect(keepDrawnMasksOnPhoto(previous, unturned, W, H)).toBe(unturned);
   });
+});
+
+it('records the old warp once per shape and stroke, including on copy and undo', () => {
+  for (const type of ['linear', 'radial', 'brush', 'flow', 'heal', 'clone', 'liquify', 'retouch']) {
+    const old = { frame: { width: W, height: H, rotation: 5 } };
+    const parameters: Record<string, unknown> = ['linear', 'radial'].includes(type) ? old : { lines: [old] };
+    const before = { rotation: 0, transformVertical: 40, masks: [{ subMasks: [{ type, parameters }] }] };
+    const changed = { ...before, transformVertical: 0 };
+    const after = keepDrawnMasksOnPhoto(before, changed, W, H);
+    const p = after.masks[0].subMasks[0].parameters;
+    expect(needsDrawnWarp(type, p, shapeFrame(changed, W, H))).toBe(true);
+    expect(needsDrawnWarp(type, p, shapeFrame(before, W, H))).toBe(false);
+    expect(old.frame).not.toHaveProperty('warp');
+    expect(frameDrawnMasks(before.masks, before, W, H)).toEqual(after.masks);
+    expect(keepDrawnMasksOnPhoto(after, { ...after, transformVertical: 10 }, W, H).masks).toBe(after.masks);
+  }
+});
+
+it('places the engine result on a larger photo and adopts the warp on a handle edit', () => {
+  // Native coordinates from pasted_gradient_and_stroke_follow_the_destination_and_undo.
+  const target = { rotation: 0, transformVertical: 40 };
+  const now = shapeFrame(target, 1200, 800)!;
+  const placed = shapeAsShown(
+    'radial',
+    { frame: shapeFrame({}, 600, 400), centerX: 132.48828, centerY: 89.70924, radiusX: 8, radiusY: 5 },
+    now
+  );
+  expect(placed.centerX).toBeCloseTo(265.47656);
+  expect(placed.centerY).toBeCloseTo(179.91848);
+  expect(placed.frame).toEqual(now);
+  expect(needsDrawnWarp('radial', placed, now)).toBe(false);
 });

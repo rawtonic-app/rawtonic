@@ -1,3 +1,5 @@
+import { GEOMETRY_KEYS } from './geometryKeys';
+
 /** The photo's orientation steps, flips and straightening, as the masks that
  * are drawn on the shown photo record it with their points. */
 export interface FrameGeometry {
@@ -113,6 +115,17 @@ export function reframePoint(
   return photoToShown(shownToPhoto(point, from, width, height), to, width, height);
 }
 
+type Warp = Partial<Record<(typeof GEOMETRY_KEYS)[number], unknown>>;
+
+function warpOf(source: object | null | undefined): Warp {
+  const warp: Warp = {};
+  for (const key of GEOMETRY_KEYS) {
+    const value = (source as Warp | undefined)?.[key];
+    if (value != null) warp[key] = value;
+  }
+  return warp;
+}
+
 /** The frame a drawn mask (a radial or linear gradient, a brush or flow
  * stroke) was drawn in: the photo's orientation steps, flips and
  * straightening then, and the photo's own (unturned, full-resolution) size.
@@ -124,12 +137,13 @@ export function reframePoint(
  * `ShapeFrame`). A frame stamped where the size was not known has none and
  * takes the size of the photo it is on. */
 export interface ShapeFrame extends FrameGeometry {
+  warp?: Warp;
   width?: number;
   height?: number;
 }
 
 /** A frame with the photo's size: the photo as it is shown now. */
-export interface SizedFrame extends FrameGeometry {
+export interface SizedFrame extends ShapeFrame {
   width: number;
   height: number;
 }
@@ -142,7 +156,7 @@ export function shapeFrame(
   height: number | undefined
 ): SizedFrame | undefined {
   if (!(width && width > 0 && height && height > 0)) return undefined;
-  return { ...frameGeometry(geometry), width, height };
+  return { ...frameGeometry(geometry), warp: warpOf(geometry), width, height };
 }
 
 /** A stored frame, if it is usable: with a size, or with none. */
@@ -351,11 +365,12 @@ function stampFrames<C extends FramedContainer>(
   const sized = fillSizes && frame.width !== undefined && frame.height !== undefined;
   const stamped = (value: unknown): ShapeFrame | null => {
     if (!value) return frame;
-    if (!sized || typeof value !== 'object') return null;
+    if (typeof value !== 'object') return null;
     const stored = value as ShapeFrame;
-    return stored.width == null && stored.height == null
-      ? { ...stored, width: frame.width, height: frame.height }
-      : null;
+    const size = sized && stored.width == null && stored.height == null;
+    const warp = !stored.warp && frame.warp;
+    if (!size && !warp) return null;
+    return { ...stored, ...(size ? { width: frame.width, height: frame.height } : {}), ...(warp ? { warp } : {}) };
   };
   const framed = (params: Params, type: string): Params => {
     if (!params || !accept(params)) return params;
@@ -408,8 +423,11 @@ export function keepDrawnMasksOnPhoto<
 >(previous: T, next: T, width: number | undefined, height: number | undefined): T {
   const geometry = frameGeometry(previous);
   const nextGeometry = frameGeometry(next);
-  if (sameFrameGeometry(geometry, nextGeometry)) return next;
-  const before: ShapeFrame = shapeFrame(previous, width, height) ?? geometry;
+  const turned = !sameFrameGeometry(geometry, nextGeometry);
+  if (!turned && GEOMETRY_KEYS.every((key) => (previous as Warp)[key] === (next as Warp)[key])) return next;
+  const warp = warpOf(previous);
+  if (!turned && JSON.stringify(warp) === JSON.stringify(warpOf(next))) return next;
+  const before: ShapeFrame = shapeFrame(previous, width, height) ?? { ...geometry, warp };
   const untouched = new Set<unknown>();
   for (const container of [...(previous.masks ?? []), ...(previous.aiPatches ?? [])]) {
     for (const sub of container.subMasks ?? []) untouched.add(sub.parameters);
@@ -417,7 +435,7 @@ export function keepDrawnMasksOnPhoto<
   const leftAlone = (params: Params) => untouched.has(params);
   const masks = stampFrames(next.masks, before, false, leftAlone);
   const aiPatches = stampFrames(next.aiPatches, before, false, leftAlone);
-  const spots = carrySpots(previous.spots, next.spots, geometry, nextGeometry, width, height);
+  const spots = turned ? carrySpots(previous.spots, next.spots, geometry, nextGeometry, width, height) : next.spots;
   if (masks === next.masks && aiPatches === next.aiPatches && spots === next.spots) return next;
   return { ...next, masks, aiPatches, ...(spots ? { spots } : {}) };
 }
@@ -505,5 +523,21 @@ export function frameDrawnMasks<C extends FramedContainer>(
   width: number | undefined,
   height: number | undefined
 ): C[] | undefined {
-  return stampFrames(containers, shapeFrame(geometry, width, height) ?? frameGeometry(geometry), true);
+  return stampFrames(
+    containers,
+    shapeFrame(geometry, width, height) ?? { ...frameGeometry(geometry), warp: warpOf(geometry) },
+    true
+  );
+}
+
+/** Ask the engine only for a changed lens or perspective. Orientation and
+ * proportional placement still run synchronously in shapeAsShown. */
+export function needsDrawnWarp(kind: string, params: Params, now?: SizedFrame): boolean {
+  if (!now?.warp || !params) return false;
+  const differs = (value: Params) => {
+    const warp = (value?.frame as ShapeFrame | undefined)?.warp;
+    return !!warp && JSON.stringify(warpOf(warp)) !== JSON.stringify(now.warp);
+  };
+  if (SHAPE_TYPES.has(kind)) return differs(params);
+  return STROKE_TYPES.has(kind) && Array.isArray(params.lines) && params.lines.some(differs);
 }

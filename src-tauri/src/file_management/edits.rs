@@ -1676,7 +1676,16 @@ fn pasted_into_with(
     }
     // Pasted, synced or preset geometry: the photo's own drawn
     // masks stay on its content.
-    crate::mask_generation::keep_drawn_masks_on_photo(&previous, &mut new_adjustments, size);
+    crate::mask_generation::keep_drawn_masks_with_lens(
+        &previous,
+        &mut new_adjustments,
+        size,
+        |recipe| {
+            !in_cloud
+                && rawtonic_export::exif_processing::prepare_recipe_lens(recipe, source_path)
+                    .is_ok()
+        },
+    );
 
     // An evicted original is not read for its lens: a lens choice that stays
     // is kept, a changed one needs cached EXIF (and not the camera's own
