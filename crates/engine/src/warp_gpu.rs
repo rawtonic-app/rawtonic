@@ -405,7 +405,7 @@ pub(crate) fn warp(
     source: &SourceRows,
     out: OutputRows,
 ) -> Result<Vec<f32>, String> {
-    warp_with(u, source, out, 0)
+    warp_with(u, source, out, 0, None)
 }
 
 /// The source position (x, y, and z < 0 where the pixel is left black) of
@@ -426,7 +426,7 @@ pub(crate) fn positions(
         col0: 0,
         cols: 1,
     };
-    warp_with(u, &source, out, POSITIONS)
+    warp_with(u, &source, out, POSITIONS, None)
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -441,11 +441,54 @@ pub fn fail_on_this_thread(failing: bool) {
     FAILING.with(|f| f.set(failing));
 }
 
+/// The full-resolution input across a perspective drag. The caller matches
+/// the decode and retouch recipe before reusing this upload.
+pub struct DragSource {
+    device: Arc<wgpu::Device>,
+    input: wgpu::Buffer,
+    estimate: Option<crate::image_processing::MeasuredCa>,
+}
+
+impl DragSource {
+    pub fn upload(image: &image::Rgb32FImage, recipe: &serde_json::Value) -> Result<Self, String> {
+        let (device, queue) = crate::edge_fringe::gpu::device()
+            .ok_or_else(|| "No graphics device is registered for the warp.".to_string())?;
+        let estimate = crate::image_processing::MeasuredCa::of(image, recipe);
+        let input = scoped(&device, || upload_source(&device, &queue, image.as_raw()))?;
+        Ok(Self {
+            device,
+            input,
+            estimate,
+        })
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.input.size()
+    }
+
+    /// Only the dimensions come from the decode. All samples and the
+    /// automatic lateral CA come from the retouched image.
+    pub fn warp(
+        &self,
+        decode: &image::Rgb32FImage,
+        params: &crate::image_processing::GeometryParams,
+    ) -> Result<image::DynamicImage, String> {
+        let (w, h) = decode.dimensions();
+        let u = crate::image_processing::whole_warp_uniforms(params, w, h, self.estimate);
+        let source = SourceRows::whole(decode.as_raw(), w, h);
+        let pixels = warp_with(&u, &source, OutputRows::whole(w, h), 0, Some(self))?;
+        Ok(image::DynamicImage::ImageRgb32F(
+            image::Rgb32FImage::from_vec(w, h, pixels).unwrap(),
+        ))
+    }
+}
+
 fn warp_with(
     u: &WarpUniforms,
     source: &SourceRows,
     out: OutputRows,
     flags: u32,
+    kept: Option<&DragSource>,
 ) -> Result<Vec<f32>, String> {
     #[cfg(any(test, feature = "test-support"))]
     if FAILING.with(|f| f.get()) {
@@ -453,12 +496,17 @@ fn warp_with(
     }
     let (device, queue) = crate::edge_fringe::gpu::device()
         .ok_or_else(|| "No graphics device is registered for the warp.".to_string())?;
+    if kept.is_some_and(|k| {
+        !Arc::ptr_eq(&k.device, &device) || k.bytes() != std::mem::size_of_val(source.pixels) as u64
+    }) {
+        return Err("The warp source changed during the drag.".into());
+    }
     let mut result = vec![0.0f32; out.width as usize * out.rows as usize * 3];
     if result.is_empty() {
         return Ok(result);
     }
     scoped(&device, || {
-        let warp = Prepared::new(&device, &queue, u, source, out, flags)?;
+        let warp = Prepared::new(&device, &queue, u, source, out, flags, kept)?;
         warp.read_back(&queue, &mut result)?;
         warp.check(&queue)
     })?;
@@ -492,7 +540,9 @@ pub fn upload_frame<'a>(
     }
     let source = SourceRows::whole(source.as_raw(), width, height);
     let out = OutputRows::whole(width, height);
-    let warp = scoped(device, || Prepared::new(device, queue, &u, &source, out, 0))?;
+    let warp = scoped(device, || {
+        Prepared::new(device, queue, &u, &source, out, 0, None)
+    })?;
     Ok(Some(UploadedFrame {
         warp,
         width,
@@ -703,6 +753,7 @@ impl<'a> Prepared<'a> {
         source: &SourceRows,
         out: OutputRows,
         flags: u32,
+        kept: Option<&DragSource>,
     ) -> Result<Self, String> {
         if std::mem::size_of_val(source.pixels) as u64 > max_binding(device) {
             return Err("The warp's source exceeds the GPU's storage buffers.".to_string());
@@ -724,7 +775,10 @@ impl<'a> Prepared<'a> {
             pipeline: pipeline_for(device),
             base,
             out,
-            input: upload_source(device, queue, source.pixels)?,
+            input: match kept {
+                Some(k) => k.input.clone(),
+                None => upload_source(device, queue, source.pixels)?,
+            },
             table: init(
                 "Warp lens table",
                 bytemuck::cast_slice(&table_data),

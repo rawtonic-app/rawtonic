@@ -211,6 +211,7 @@ pub(crate) fn drop_device_state(
         *lock_recover(cache) = None;
     }
     if let Some(develop) = develop {
+        *lock_recover(&develop.drag_source) = None;
         *lock_recover(&develop.gpu_image_cache) = None;
     }
     let mut context = gpu.context_lock();

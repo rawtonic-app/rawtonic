@@ -188,6 +188,7 @@ pub struct DevelopSession {
             crate::image_loader::DecodeMeasures,
         )>,
     >,
+    pub(crate) drag_source: Mutex<Option<crate::editor_preview::DragSource>>,
     /// The open decode at up to two sizes (drag and release), most
     /// recently used first. Unconverted negative drafts keep one size.
     pub reduced_source: Mutex<Vec<ReducedSource>>,
@@ -217,6 +218,7 @@ impl Default for DevelopSession {
             patched_warped_cache: Mutex::new(None),
             full_transformed_cache: Mutex::new(None),
             negative_measures_cache: Mutex::new(None),
+            drag_source: Mutex::default(),
             reduced_source: Mutex::default(),
             color_noise_view: Default::default(),
         }
@@ -225,14 +227,18 @@ impl Default for DevelopSession {
 
 impl DevelopSession {
     pub(crate) fn releasable_reduction_bytes(&self) -> u64 {
-        lock_recover(&self.reduced_source)
+        let drag = lock_recover(&self.drag_source)
+            .as_ref()
+            .map_or(0, |s| s.upload.bytes());
+        drag + lock_recover(&self.reduced_source)
             .iter()
             .filter(|(_, _, image)| Arc::strong_count(image) == 1)
             .map(|(_, _, image)| image.as_bytes().len() as u64)
-            .sum()
+            .sum::<u64>()
     }
 
     pub(crate) fn release_reduction(&self) {
+        *lock_recover(&self.drag_source) = None;
         lock_recover(&self.reduced_source).clear();
     }
 
@@ -278,7 +284,10 @@ impl DevelopSession {
     /// (except `cached_preview` for [`Scope::PreviewUpload`]).
     pub fn invalidate(&self, scope: Scope) {
         match scope {
-            Scope::OtherPhoto => lock_recover(&self.patch_cache).clear(),
+            Scope::OtherPhoto => {
+                *lock_recover(&self.drag_source) = None;
+                lock_recover(&self.patch_cache).clear();
+            }
             Scope::Source => {
                 crate::memory_broker::note_frame_caches_dropped();
                 *lock_recover(&self.cached_preview) = None;
