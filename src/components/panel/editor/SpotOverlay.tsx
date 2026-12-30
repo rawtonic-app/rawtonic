@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { useTranslation } from 'react-i18next';
-import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { updateAdjustments } from '../../../hooks/useEditorActions';
 import { useEditorStore } from '../../../store/useEditorStore';
 import type { AiPatch, Spot } from '../../../utils/adjustments';
@@ -13,8 +13,8 @@ import { errorMessage } from '../../../shared/ipc/errors';
 import { notify } from '../../../activity/notify';
 import { getTransformAdjustments } from '../../../hooks/useAiMasking';
 import { createSubMask } from '../../../utils/maskUtils';
-import { shapeFrame, type SizedFrame } from '../../../utils/maskGeometry';
-import { fillRemoval, removalArea, removalPatch, type SpotPlan } from '../../../utils/spotFill';
+import { spotAsShown, needsDrawnWarp, shapeFrame, type SizedFrame } from '../../../utils/maskGeometry';
+import { warpedRemoval, fillRemoval, removalArea, removalPatch, type SpotPlan } from '../../../utils/spotFill';
 import { withoutSpotItems } from '../../../utils/spotItems';
 import { findAnotherSource, resetTurnedDown, resetTurnedDownForPhoto } from '../../../utils/spotSource';
 import { buildComboMap, normalizeCombo } from '../../../utils/keyboardUtils';
@@ -50,6 +50,20 @@ function resizedBrush(size: number, grow: boolean) {
     1000,
     Math.max(2, grow ? Math.max(size + 1, Math.round(size * 1.15)) : Math.min(size - 1, Math.round(size / 1.15)))
   );
+}
+
+const EMPTY_SPOTS: Spot[] = [];
+type ShownSpot = Spot & { sourceRadius?: number; sourcePoints?: Point[] };
+function sourceOf(spot: ShownSpot) {
+  const dx = spot.sourceX - spot.x,
+    dy = spot.sourceY - spot.y;
+  return {
+    ...spot,
+    x: spot.sourceX,
+    y: spot.sourceY,
+    radius: spot.sourceRadius ?? spot.radius,
+    points: spot.sourcePoints ?? spot.points?.map((p) => ({ x: p.x + dx, y: p.y + dy }))
+  };
 }
 
 type Point = { x: number; y: number };
@@ -209,17 +223,13 @@ type FillProgress = { taskId: string; download?: number; phase?: 'preparing'; do
 
 export default function SpotOverlay({ rect, cropX, cropY, scale, zoom }: Props) {
   const { t } = useTranslation();
-  const spots = useEditorStore((s) => s.adjustments.spots ?? []);
+  const spots = useEditorStore((s) => s.adjustments.spots) ?? EMPTY_SPOTS;
   const aiPatches = useEditorStore((s) => s.adjustments.aiPatches);
-  const rotation = useEditorStore((s) => s.adjustments.rotation);
-  const flipHorizontal = useEditorStore((s) => s.adjustments.flipHorizontal);
-  const flipVertical = useEditorStore((s) => s.adjustments.flipVertical);
-  const orientationSteps = useEditorStore((s) => s.adjustments.orientationSteps);
-  const photoWidth = useEditorStore((s) => s.selectedImage?.width);
-  const photoHeight = useEditorStore((s) => s.selectedImage?.height);
-  const now = shapeFrame({ rotation, flipHorizontal, flipVertical, orientationSteps }, photoWidth, photoHeight);
-  // Remove areas and objects: the AI patches this tool made.
-  const removals = removalsOf(aiPatches, now);
+  const crop = useEditorStore((s) => s.adjustments.crop);
+  const frameKey = useEditorStore((s) =>
+    JSON.stringify(shapeFrame(s.adjustments, s.selectedImage?.width, s.selectedImage?.height))
+  );
+  const now = useMemo<SizedFrame | undefined>(() => (frameKey ? JSON.parse(frameKey) : undefined), [frameKey]);
   const activeSpotId = useEditorStore((s) => s.activeSpotId);
   // Another photograph: the sources turned down belong to the old one.
   const photoPath = useEditorStore((s) => s.selectedImage?.path);
@@ -289,7 +299,59 @@ export default function SpotOverlay({ rect, cropX, cropY, scale, zoom }: Props) 
       ((clientY - b.top) / b.height) * (rect.height / scale) + cropY
     ] as const;
   };
-  const shown = spots.map((s) => (draft && s.id === draft.id ? draft : s));
+  // Projection replies are display state only. Keep the last handles on
+  // this photo until the replacement for the new recipe arrives.
+  const request = useMemo(() => {
+    const native =
+      now &&
+      spots.length &&
+      (needsDrawnWarp('brush', { lines: spots }, now) ||
+        (now.warp?.guidedPerspective as { enabled?: boolean })?.enabled ||
+        now.warp?.transformAspect ||
+        now.warp?.transformVertical ||
+        now.warp?.transformHorizontal ||
+        now.warp?.transformDistortion ||
+        (now.warp?.lensDistortionEnabled && now.warp?.lensDistortionParams));
+    const patches = (aiPatches ?? []).filter((p) => p.name === 'Remove');
+    return { photoPath, now, spots, patches, native: !!native };
+  }, [photoPath, now, spots, aiPatches]);
+  const [last, setLast] = useState<{ request: typeof request; spots: ShownSpot[]; patches: AiPatch[] }>();
+  useEffect(() => {
+    let active = true;
+    const patches = request.patches.map((p) => warpedRemoval(p, now) ?? p);
+    if (!request.native && patches.every((p, i) => p === request.patches[i])) return;
+    const placed =
+      request.native && now
+        ? invoke<ShownSpot[]>(Invokes.WarpDrawnShape, {
+            kind: 'spots',
+            params: spots,
+            warp: { ...now.warp, ...now },
+            width: now.width,
+            height: now.height
+          })
+        : spots.map((s) => spotAsShown(s, now));
+    Promise.all([placed, Promise.all(patches)])
+      .then(([spots, patches]) => {
+        if (active) setLast({ request, spots, patches });
+      })
+      .catch(console.error);
+    return () => {
+      active = false;
+    };
+  }, [request, now, spots]);
+  const prior = last?.request.photoPath === photoPath ? last : undefined;
+  const removals = removalsOf(
+    request.patches.map((p) => {
+      const sub = p.subMasks[0];
+      return sub && needsDrawnWarp(sub.type, sub.parameters, now)
+        ? (prior?.patches.find((v) => v.id === p.id) ?? p)
+        : p;
+    }),
+    now
+  );
+  const shown: ShownSpot[] = spots.map((s) =>
+    draft?.id === s.id ? draft : (request.native && prior?.spots.find((v) => v.id === s.id)) || spotAsShown(s, now)
+  );
   // One screen pixel in mask pixels.
   const pixel = 1 / (scale * zoom);
 
@@ -446,12 +508,13 @@ export default function SpotOverlay({ rect, cropX, cropY, scale, zoom }: Props) 
       if (useEditorStore.getState().selectedImage?.path !== path) return;
       if (plan.fill)
         return await fillAndAdd(
-          removalPatch(points ?? [{ x, y }], radius, { opacity: settings.opacity, feather: settings.feather })
+          removalPatch(points ?? [{ x, y }], radius, { opacity: settings.opacity, feather: settings.feather }, now)
         );
       if (!plan.source) throw new Error('No source area fits around this spot');
       const [sourceX, sourceY] = plan.source;
       const spot: Spot = {
         id: crypto.randomUUID(),
+        frame: now,
         mode: settings.mode === 'clone' ? 'clone' : 'heal',
         x,
         y,
@@ -552,13 +615,18 @@ export default function SpotOverlay({ rect, cropX, cropY, scale, zoom }: Props) 
     }
     for (const spot of ordered) {
       const toTarget = distanceToSpot(x, y, spot);
-      const toSource = distanceToSpot(x, y, spot, spot.sourceX - spot.x, spot.sourceY - spot.y);
+      const toSource = distanceToSpot(x, y, sourceOf(spot));
       const hit = (kind: 'target' | 'source' | 'radius') => {
+        if (request.native && last?.request !== request) return;
+        const { sourcePoints: _path, sourceRadius: _radius, ...saved } = spot;
+        const current = { ...saved, frame: now };
         capture();
         drag.current =
-          kind === 'radius' ? { kind, id: spot.id, spot } : { kind, id: spot.id, startX: x, startY: y, spot };
+          kind === 'radius'
+            ? { kind, id: spot.id, spot: current }
+            : { kind, id: spot.id, startX: x, startY: y, spot: current };
         setEditor({ activeSpotId: spot.id });
-        setDraft(spot);
+        setDraft(current);
       };
       if (!isStroke(spot) && Math.abs(toTarget) <= RIM * pixel) return hit('radius');
       if (toTarget < 0) return hit('target');
@@ -641,8 +709,7 @@ export default function SpotOverlay({ rect, cropX, cropY, scale, zoom }: Props) 
         ...d.spot,
         x: d.spot.x + dx,
         y: d.spot.y + dy,
-        sourceX: d.spot.sourceX + (isStroke(d.spot) ? dx : 0),
-        sourceY: d.spot.sourceY + (isStroke(d.spot) ? dy : 0),
+
         ...(d.spot.points && { points: d.spot.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) })
       });
     } else {
@@ -704,7 +771,10 @@ export default function SpotOverlay({ rect, cropX, cropY, scale, zoom }: Props) 
       else void place(first.x, first.y, d.points);
       return;
     }
-    if (d && draft && JSON.stringify(draft) !== JSON.stringify(d.spot)) commit(draft);
+    if (d && draft && JSON.stringify(draft) !== JSON.stringify(d.spot)) {
+      resetTurnedDown(draft.id);
+      commit(draft);
+    }
     setDraft(null);
   };
 
@@ -713,7 +783,13 @@ export default function SpotOverlay({ rect, cropX, cropY, scale, zoom }: Props) 
   // (a removal or a heal spot's fill added, hidden or deleted) or the
   // sensitivity change. Patches by id and visibility: their pixels are large
   // and a changed fill gets a new id.
-  const spotsKey = JSON.stringify([spots, (aiPatches ?? []).map((p) => [p.id, p.visible !== false])]);
+  const spotsKey = JSON.stringify([
+    photoPath,
+    now,
+    crop,
+    spots,
+    (aiPatches ?? []).map((p) => [p.id, p.visible !== false])
+  ]);
   useEffect(() => {
     if (!visualize?.on) {
       setView(null);
@@ -1017,13 +1093,12 @@ export default function SpotOverlay({ rect, cropX, cropY, scale, zoom }: Props) 
           const style = { color: active ? 'var(--studio-accent, #9cc2e0)' : '#fff' };
           const opacity = spot.visible === false ? HIDDEN_OPACITY : undefined;
           const marks = { 'data-spot': spot.id, 'data-hovered': hovered ? 'true' : undefined };
+          const source = sourceOf(spot);
           if (isStroke(spot)) {
-            const dx = spot.sourceX - spot.x;
-            const dy = spot.sourceY - spot.y;
             return (
               <g key={spot.id} style={style} opacity={opacity} {...marks}>
                 {strokeArea(`${spot.id}-t`, spot.points, spot.radius, 'spot-target')}
-                {withSource && strokeArea(`${spot.id}-s`, spot.points, spot.radius, 'spot-source', dx, dy, true)}
+                {withSource && strokeArea(`${spot.id}-s`, source.points!, source.radius, 'spot-source', 0, 0, true)}
               </g>
             );
           }
@@ -1036,18 +1111,18 @@ export default function SpotOverlay({ rect, cropX, cropY, scale, zoom }: Props) 
           const uy = length > 0 ? (sy - ty) / length : 0;
           return (
             <g key={spot.id} style={style} opacity={opacity} {...marks}>
-              {withSource && length > 2 * r && (
+              {withSource && length > r + source.radius * scale && (
                 <line
                   x1={tx + ux * r}
                   y1={ty + uy * r}
-                  x2={sx - ux * r}
-                  y2={sy - uy * r}
+                  x2={sx - ux * source.radius * scale}
+                  y2={sy - uy * source.radius * scale}
                   stroke="currentColor"
                   strokeWidth={line}
                 />
               )}
               {circle(`${spot.id}-t`, spot.x, spot.y, spot.radius, 'spot-target', false, hovered)}
-              {withSource && circle(`${spot.id}-s`, spot.sourceX, spot.sourceY, spot.radius, 'spot-source', true)}
+              {withSource && circle(`${spot.id}-s`, spot.sourceX, spot.sourceY, source.radius, 'spot-source', true)}
             </g>
           );
         })}

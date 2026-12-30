@@ -86,7 +86,7 @@ pub fn spots(adjustments: &Value) -> Vec<Spot> {
 
 /// `adjustments` with its spots placed for a copy of the base image at
 /// `scale` of its full resolution (spot positions and sizes are in
-/// full-resolution pixels of the mask frame). Only `spots` is kept.
+/// full-resolution pixels of the mask frame). Keep geometry for legacy spots.
 pub fn scaled_spots_recipe(adjustments: &Value, scale: f64) -> Value {
     let mut recipe = crate::mask_generation::mask_warp(adjustments);
     for key in [
@@ -1999,6 +1999,27 @@ mod tests {
                         );
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn displayed_stroke_source_is_a_translation_only_in_the_photo() {
+        use serde_json::json;
+        let spot = json!({"frame":{"warp":{}},"x":120,"y":80,"sourceX":230,"sourceY":150,"radius":12,
+            "points":[{"x":120,"y":80},{"x":350,"y":230}]});
+        let now = json!({"transformVertical":40,"rotation":9});
+        let shown = shown_spot(&spot, &now, 600, 400).unwrap();
+        for (i, (x, y)) in [(120., 80.), (350., 230.)].into_iter().enumerate() {
+            for (key, dx, dy) in [("points", 0., 0.), ("sourcePoints", 110., 70.)] {
+                let p = &shown[key][i];
+                let (a, b) = to_base(
+                    &now,
+                    (600., 400.),
+                    p["x"].as_f64().unwrap(),
+                    p["y"].as_f64().unwrap(),
+                );
+                assert!((a - x - dx).hypot(b - y - dy) < 0.01, "{shown}");
             }
         }
     }

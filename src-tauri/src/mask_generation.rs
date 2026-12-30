@@ -386,6 +386,19 @@ pub async fn warp_drawn_shape(
     width: f64,
     height: f64,
 ) -> Value {
+    if kind == "spots" {
+        return Value::Array(
+            params
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|item| {
+                    crate::spot_removal::shown_spot(item, &warp, width as u32, height as u32)
+                        .unwrap_or_else(|| item.clone())
+                })
+                .collect(),
+        );
+    }
     let geometry = PhotoGeometry::from_adjustments(&warp).with_photo_size(width, height);
     warp_drawn_parameters(&kind, &params, &geometry).into_owned()
 }
