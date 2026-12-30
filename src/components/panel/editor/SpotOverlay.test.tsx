@@ -93,7 +93,7 @@ describe('Lightroom spots not yet placed', () => {
     visible: true,
     lrNormalized: { x, y: 0.5, radius: 0.01, sourceX: x, sourceY: 0.6, points: [] }
   });
-  const spot = { id: 's1', mode: 'clone', x: 200, y: 150, radius: 20, sourceX: 260, sourceY: 150 };
+  const spot = { id: 's1', mode: 'clone' as const, x: 200, y: 150, radius: 20, sourceX: 260, sourceY: 150 };
   const placed = { ...spot, feather: 50, opacity: 100, visible: true };
   const openPhoto = (path: string, spots: unknown[], extra: object = {}) =>
     act(() =>
