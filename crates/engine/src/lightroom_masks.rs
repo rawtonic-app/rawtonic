@@ -405,6 +405,25 @@ pub(crate) fn apply_perspective(
     }
 }
 
+/// Mean magnification along the two image axes for radial shapes and dabs.
+pub(crate) fn local_scale(horizontal: f64, vertical: f64) -> Option<f64> {
+    let size = (horizontal + vertical) * 0.5;
+    (size.is_finite() && size > 0.).then_some(size)
+}
+
+/// Represent a warped stroke by its largest radius and a relative
+/// size per dab, independently of the pen pressure used to paint it.
+pub(crate) fn normalize_dab_sizes(scales: &mut [f64]) -> Option<f64> {
+    let largest = scales.iter().copied().fold(0., f64::max);
+    if largest <= 0. {
+        return None;
+    }
+    for size in scales {
+        *size /= largest;
+    }
+    Some(largest)
+}
+
 /// A perspective on the pixels of the unrotated raw.
 struct Perspective {
     m: Matrix3<f64>,
@@ -423,7 +442,7 @@ impl Perspective {
         let to = self.pixel(p)?;
         let w = (self.m * p.push(1.0)).z;
         let slope = (self.m.fixed_view::<2, 2>(0, 0) - to * self.m.fixed_view::<1, 2>(2, 0)) / w;
-        Some((slope.column(0).norm() + slope.column(1).norm()) / 2.0)
+        local_scale(slope.column(0).norm(), slope.column(1).norm())
     }
 
     fn point(&self, g: &Value, x: &str, y: &str) -> Option<Vector2<f64>> {
@@ -482,7 +501,7 @@ impl Perspective {
         for stroke in g["strokes"].as_array_mut()? {
             let radius = stroke["radius"].as_f64()?;
             let dabs = stroke["dabs"].as_array_mut()?;
-            let scales: Vec<f64> = dabs
+            let mut scales: Vec<f64> = dabs
                 .iter_mut()
                 .map(|dab| {
                     self.list(dab)
@@ -490,14 +509,13 @@ impl Perspective {
                         .unwrap_or(1.0)
                 })
                 .collect();
-            let largest = scales.iter().copied().fold(0.0, f64::max);
-            if largest <= 0.0 {
+            let Some(largest) = normalize_dab_sizes(&mut scales) else {
                 continue;
-            }
+            };
             for (dab, scale) in dabs.iter_mut().zip(scales) {
                 if let Some(dab) = dab.as_array_mut() {
                     dab.truncate(2);
-                    dab.push(json!((scale / largest * 1e4).round() / 1e4));
+                    dab.push(json!((scale * 1e4).round() / 1e4));
                 }
             }
             stroke["radius"] = json!(radius * largest);

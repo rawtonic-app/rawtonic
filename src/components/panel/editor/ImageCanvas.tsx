@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, memo, useMemo, type MutableRefObject } from 'react';
+import { useState, useLayoutEffect, useEffect, useRef, useCallback, memo, useMemo, type MutableRefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useCropGestures, useToolGesture } from '../../../utils/cropGesture';
 import { Stage, Layer, Ellipse, Line, Group, Circle, Rect } from 'react-konva';
@@ -74,6 +74,7 @@ import {
   frameGeometry,
   reframePoint,
   sameFrameGeometry,
+  needsDrawnWarp,
   shapeAsShown,
   shapeFrame
 } from '../../../utils/maskGeometry';
@@ -454,9 +455,41 @@ const MaskOverlay = memo(
     // where its spot of the photo is now, and edited there: the first drag
     // stores it in the geometry now (with that frame). Strokes are shown
     // there too and stay stored as painted.
-    const shownParameters = useMemo(
-      () => shapeAsShown(subMask.type, subMask.parameters, drawingFrame),
+    const request = useMemo(
+      () =>
+        drawingFrame && needsDrawnWarp(subMask.type, subMask.parameters, drawingFrame)
+          ? {
+              kind: subMask.type,
+              params: subMask.parameters,
+              warp: drawingFrame.warp,
+              width: drawingFrame.width,
+              height: drawingFrame.height
+            }
+          : null,
       [subMask.type, subMask.parameters, drawingFrame]
+    );
+    const [placed, setPlaced] = useState<{ request: typeof request; params: SubMask['parameters'] }>();
+    useEffect(() => {
+      if (!request) return;
+      let current = true;
+      invoke<SubMask['parameters']>(Invokes.WarpDrawnShape, request)
+        .then((params) => {
+          if (current) setPlaced({ request, params });
+        })
+        .catch(console.error);
+      return () => {
+        current = false;
+      };
+    }, [request]);
+    const ready = !request || placed?.request === request;
+    const shownParameters = useMemo(
+      () =>
+        shapeAsShown(
+          subMask.type,
+          request && placed?.request === request ? placed.params : subMask.parameters,
+          drawingFrame
+        ),
+      [subMask.type, subMask.parameters, drawingFrame, placed, request]
     );
     const [p, setP] = useState(shownParameters);
     const pRef = useRef(p);
@@ -475,7 +508,7 @@ const MaskOverlay = memo(
       [offsetX, offsetY, stageScale]
     );
 
-    useEffect(() => {
+    useLayoutEffect(() => {
       if (!isDragging.current) {
         setP(shownParameters);
         pRef.current = shownParameters;
@@ -823,6 +856,7 @@ const MaskOverlay = memo(
       [subMask.id, onMaskInteractionEnd, onUpdate]
     );
 
+    if (!ready) return null;
     if (!subMask.visible) {
       return null;
     }
@@ -1708,26 +1742,12 @@ const ImageCanvas = memo(
     }, [activeContainer, activeMaskId]);
 
     // The geometry new shapes and strokes are drawn in, recorded with them.
-    const drawingFrame = useMemo(
-      () =>
-        shapeFrame(
-          {
-            rotation: adjustments.rotation,
-            flipHorizontal: adjustments.flipHorizontal,
-            flipVertical: adjustments.flipVertical,
-            orientationSteps: adjustments.orientationSteps
-          },
-          selectedImage.width,
-          selectedImage.height
-        ),
-      [
-        adjustments.rotation,
-        adjustments.flipHorizontal,
-        adjustments.flipVertical,
-        adjustments.orientationSteps,
-        selectedImage.width,
-        selectedImage.height
-      ]
+    // Unrelated slider moves must not discard a pending placement or hide
+    // the handles. Only the frame is needed by the native point mapper.
+    const frameKey = JSON.stringify(shapeFrame(adjustments, selectedImage.width, selectedImage.height));
+    const drawingFrame = useMemo<SizedFrame | undefined>(
+      () => (frameKey ? JSON.parse(frameKey) : undefined),
+      [frameKey]
     );
 
     const effectiveImageDimensions = useMemo(() => {
