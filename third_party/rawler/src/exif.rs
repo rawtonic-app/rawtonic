@@ -44,6 +44,9 @@ pub struct Exif {
   pub light_source: Option<u16>,
   pub flash: Option<u16>,
   pub focal_length: Option<Rational>,
+  /// Rawtonic: preserve the stated equivalent for perspective import.
+  #[serde(skip)]
+  pub focal_length_in_35mm: Option<u16>,
   pub image_number: Option<u32>,
   pub color_space: Option<u16>,
   pub flash_energy: Option<Rational>,
@@ -156,6 +159,7 @@ impl Exif {
           (ExifTag::LightSource, Value::Short(data)) => self.light_source = data.get(0).cloned(),
           (ExifTag::Flash, Value::Short(data)) => self.flash = data.get(0).cloned(),
           (ExifTag::FocalLength, Value::Rational(data)) => self.focal_length = data.get(0).cloned(),
+          (ExifTag::FocalLengthIn35mmFormat, Value::Short(data)) => self.focal_length_in_35mm = data.first().copied(),
           (ExifTag::ImageNumber, Value::Long(data)) => self.image_number = data.get(0).cloned(),
           (ExifTag::ColorSpace, Value::Short(data)) => self.color_space = data.get(0).cloned(),
           (ExifTag::FlashEnergy, Value::Rational(data)) => self.flash_energy = data.get(0).cloned(),

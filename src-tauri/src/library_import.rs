@@ -828,7 +828,7 @@ impl WarningGroups {
             }
         };
         if losses.physical_only {
-            add("Perspective strength may differ.".into());
+            add("[perspectiveStrength]".into());
         }
         for mode in &losses.upright {
             add(format!(
@@ -1980,15 +1980,7 @@ fn recipe_reporting(
                 .iter()
                 .any(|key| geometry_value(Some(&adjustments), key) != 0.0)
             {
-                if let Some(metadata) = crate::exif_processing::read_exif(&bytes) {
-                    set_perspective_focal_length(&mut adjustments, &metadata, losses);
-                } else if crate::exif_processing::read_raw_metadata(&bytes)
-                    .and_then(|metadata| metadata.exif.focal_length)
-                    .is_some_and(|f| f.n > 0 && f.d > 0)
-                {
-                    // Some RAW containers expose only the physical length through the decoder.
-                    losses.physical_only = true;
-                }
+                set_perspective_focal_length(&mut adjustments, &bytes, losses);
             }
         }
         rawtonic_engine::lightroom_retouch::set_orientation(&mut adjustments, orientation);
@@ -2009,21 +2001,55 @@ fn recipe_reporting(
     Some((adjustments, clipped))
 }
 
-fn set_perspective_focal_length(
-    edit: &mut Value,
-    metadata: &exif::Exif,
-    losses: &mut LightroomLosses,
-) {
-    let primary = |tag| metadata.get_field(tag, exif::In::PRIMARY);
-    if let Some(mm @ 1..=65535) =
-        primary(exif::Tag::FocalLengthIn35mmFilm).and_then(|field| field.value.get_uint(0))
-    {
-        edit[geometry::PERSPECTIVE_FOCAL_LENGTH.name()] = json!(mm);
-    } else if let Some(exif::Value::Rational(values)) =
-        primary(exif::Tag::FocalLength).map(|field| &field.value)
-        && values.first().is_some_and(|v| v.num > 0 && v.denom > 0)
-    {
-        losses.physical_only = true;
+fn set_perspective_focal_length(edit: &mut Value, bytes: &[u8], losses: &mut LightroomLosses) {
+    use crate::exif_processing::{clean_ascii_value, read_exif, read_raw_metadata};
+    use rawtonic_engine::lens_correction::{camera_crop_factor, global_lens_db};
+
+    let (equivalent, physical, maker, model) = if let Some(metadata) = read_exif(bytes) {
+        let primary = |tag| metadata.get_field(tag, exif::In::PRIMARY).map(|f| &f.value);
+        let text = |tag| primary(tag).and_then(clean_ascii_value).unwrap_or_default();
+        let physical = match primary(exif::Tag::FocalLength) {
+            Some(exif::Value::Rational(values)) => values
+                .first()
+                .filter(|v| v.num > 0 && v.denom > 0)
+                .map(|v| v.to_f64()),
+            _ => None,
+        };
+        (
+            primary(exif::Tag::FocalLengthIn35mmFilm).and_then(|v| v.get_uint(0)),
+            physical,
+            text(exif::Tag::Make),
+            text(exif::Tag::Model),
+        )
+    } else if let Some(metadata) = read_raw_metadata(bytes) {
+        (
+            metadata.exif.focal_length_in_35mm.map(u32::from),
+            metadata
+                .exif
+                .focal_length
+                .filter(|f| f.n > 0 && f.d > 0)
+                .map(|f| f64::from(f.n) / f64::from(f.d)),
+            metadata.make,
+            metadata.model,
+        )
+    } else {
+        return;
+    };
+
+    let key = geometry::PERSPECTIVE_FOCAL_LENGTH.name();
+    if let Some(mm @ 1..=65535) = equivalent {
+        edit[key] = json!(mm);
+    } else if let Some(mm) = physical {
+        // A suffix match can pick a different sensor (FX2 and DMC-FX2).
+        let equivalent = global_lens_db()
+            .and_then(|db| camera_crop_factor(&db, &maker, &model))
+            .map(|crop| (mm * f64::from(crop) * 10.0).round() / 10.0)
+            .filter(|f| (1.0..=65535.0).contains(f));
+        if let Some(f) = equivalent {
+            edit[key] = json!(f);
+        } else {
+            losses.physical_only = true;
+        }
     }
 }
 
@@ -5552,7 +5578,118 @@ mod tests {
     }
 
     #[test]
-    fn perspective_uses_only_stated_equivalent() {
+    #[ignore = "tool: needs LR_IMPORT_FILE"]
+    fn perspective_metadata_of_file() {
+        load_camera_list();
+        let bytes = fs::read(std::env::var("LR_IMPORT_FILE").unwrap()).unwrap();
+        if let Some(metadata) = crate::exif_processing::read_exif(&bytes) {
+            for tag in [
+                exif::Tag::Model,
+                exif::Tag::FocalLength,
+                exif::Tag::FocalLengthIn35mmFilm,
+            ] {
+                println!(
+                    "EXIF {tag}: {:?}",
+                    metadata.get_field(tag, exif::In::PRIMARY)
+                );
+            }
+        } else {
+            let raw = crate::exif_processing::read_raw_metadata(&bytes).unwrap();
+            println!(
+                "decoder {} {:?} {:?}",
+                raw.model, raw.exif.focal_length, raw.exif.focal_length_in_35mm
+            );
+        }
+        let mut edit = json!({});
+        let mut losses = LightroomLosses::default();
+        set_perspective_focal_length(&mut edit, &bytes, &mut losses);
+        println!("{edit} {losses:?}");
+    }
+
+    fn load_camera_list() {
+        use rawtonic_engine::lens_correction::{load_lensfun_dir, set_global_lens_db};
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("lensfun_db");
+        set_global_lens_db(std::sync::Arc::new(load_lensfun_dir(&dir)));
+    }
+
+    fn check_perspective(path: &Path, expected: Option<f64>) {
+        let xmp = rawtonic_interop::lightroom_settings::to_xmp(
+            "s = { Exposure2012 = 1, PerspectiveVertical = 30 }",
+        )
+        .unwrap();
+        let mut losses = LightroomLosses::default();
+        let p = photo("1", path.to_owned(), Develop::LightroomXmp(xmp), None);
+        let (recipe, _) = losses.recipe(&p).unwrap();
+        assert_eq!(recipe["perspectiveFocalLength"].as_f64(), expected);
+        assert_eq!(losses.physical_only, expected.is_none());
+        let mut groups = WarningGroups::default();
+        groups.record(&p, &losses);
+        assert_eq!(
+            groups.lines().any(|s| s.contains("perspectiveStrength")),
+            expected.is_none()
+        );
+    }
+
+    #[test]
+    fn perspective_camera_list_requires_a_full_model_and_prefers_stated_length() {
+        use little_exif::{exif_tag::ExifTag, metadata::Metadata, rational::uR64};
+        load_camera_list();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        for (model, equivalent, expected) in [
+            ("Canon EOS 700D", 90, Some(90.0)),
+            ("Canon EOS 700D", 0, Some(43.6)),
+            ("700D", 0, None),
+        ] {
+            image::DynamicImage::new_rgb8(60, 40).save(&path).unwrap();
+            let mut metadata = Metadata::new();
+            metadata.set_tag(ExifTag::Make("Canon".into()));
+            metadata.set_tag(ExifTag::Model(model.into()));
+            metadata.set_tag(ExifTag::FocalLength(vec![uR64 {
+                nominator: 27,
+                denominator: 1,
+            }]));
+            metadata.set_tag(ExifTag::FocalLengthIn35mmFormat(vec![equivalent]));
+            metadata.write_to_file(&path).unwrap();
+            check_perspective(&path, expected);
+        }
+    }
+
+    #[test]
+    fn perspective_reads_the_decoder_when_exif_cannot_open_rw2() {
+        load_camera_list();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.rw2");
+        for (equivalent, expected) in [(75, 75.0), (0, 50.0)] {
+            // RW2 header and one IFD. Only metadata is read.
+            let mut bytes = b"IIU\0\x08\0\0\0\x07\0".to_vec();
+            for (tag, ty, count, value) in [
+                (2u16, 3u16, 1u32, 400u32),
+                (3, 3, 1, 300),
+                (0x10f, 2, 10, 98),
+                (0x110, 2, 8, 108),
+                (0x118, 4, 1, 124),
+                (0x920a, 5, 1, 116),
+                (0xa405, 3, 1, equivalent),
+            ] {
+                bytes.extend(tag.to_le_bytes());
+                bytes.extend(ty.to_le_bytes());
+                bytes.extend(count.to_le_bytes());
+                bytes.extend(value.to_le_bytes());
+            }
+            bytes.extend(b"\0\0\0\0Panasonic\0DMC-GH4\0");
+            bytes.extend(25u32.to_le_bytes());
+            bytes.extend(1u32.to_le_bytes());
+            bytes.resize(4096, 0);
+            assert!(crate::exif_processing::read_exif(&bytes).is_none());
+            assert!(crate::exif_processing::read_raw_metadata(&bytes).is_some());
+            fs::write(&path, bytes).unwrap();
+            check_perspective(&path, Some(expected));
+        }
+    }
+
+    #[test]
+    fn perspective_without_a_known_camera_uses_only_stated_equivalent() {
         use little_exif::{exif_tag::ExifTag, metadata::Metadata, rational::uR64};
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("photo.jpg");
@@ -7509,6 +7646,7 @@ ProcessVersion = "15.4" }}"#,
     #[test]
     #[ignore = "tool: needs LR_IMPORT_XMP, LR_IMPORT_FILE and LR_IMPORT_OUT"]
     fn import_lightroom_edit_for_file() {
+        load_camera_list();
         let var = |k: &str| std::env::var(k).unwrap();
         let path = std::path::PathBuf::from(var("LR_IMPORT_FILE"));
         let tmp = tempfile::tempdir().unwrap();

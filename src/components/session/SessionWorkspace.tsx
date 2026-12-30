@@ -1425,8 +1425,8 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
         notify.warning(t('session.toasts.importUnconvertedSettings', { n: report.warnings.length }), {
           detail: report.warnings
             .map((line) =>
-              line.endsWith(': Perspective strength may differ.')
-                ? line.slice(0, -'Perspective strength may differ.'.length) + t('session.toasts.perspectiveStrength')
+              line.endsWith(': [perspectiveStrength]')
+                ? line.slice(0, -'[perspectiveStrength]'.length) + t('session.toasts.perspectiveStrength')
                 : line
             )
             .join('\n'),

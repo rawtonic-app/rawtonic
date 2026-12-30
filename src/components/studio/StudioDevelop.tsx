@@ -2601,7 +2601,7 @@ export default function StudioDevelop() {
               {control(t('studio.develop.sliders.horizontal'), 'transformHorizontal')}
               {adjustments.perspectiveFocalLength >= 1 && adjustments.perspectiveFocalLength <= 65535 && (
                 <div className="text-xs opacity-70">
-                  {t('studio.develop.geometry.strength', { mm: adjustments.perspectiveFocalLength })}
+                  {t('studio.develop.geometry.strength', { mm: Math.round(adjustments.perspectiveFocalLength) })}
                 </div>
               )}
               {control(t('studio.develop.sliders.rotation'), 'transformRotate', -45, 45, 0.1)}

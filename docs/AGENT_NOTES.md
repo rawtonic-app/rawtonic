@@ -112,6 +112,8 @@ Lightroom catalog imports orient manual Transform in `library_import::recipe_rep
 
 Lensfun mount lookup tries the existing model spellings before joining the model family and its number (`GFX 100S` → `GFX100S`). Keep that fallback local to mount lookup. Removing spaces everywhere also changes unrelated names and would assign the Phase One P25 back to Mamiya 645 from the back name alone.
 
+For manual Lightroom perspective, use the stated 35 mm equivalent first, including decoder EXIF when the standard reader cannot open the container. Otherwise multiply the physical length by the exact camera match only. The loose suffix lookup can confuse FX2 with DMC-FX2. Headless import tools need the bundled lens database loaded for that calculation.
+
 Lightroom stores the lens label separately from the develop settings. The catalog reader puts `AgInternedExifLens` in `photo.lens`. A develop packet can also carry `aux:Lens` or a `LensProfileName`. An enabled profile with no camera default can use those names or the RAW maker note as evidence for a Lensfun identity. Compare the imported width with Camera Raw using the importer's lens parameters. The Lens tool's manual choice uses different Lensfun framing.
 
 - Edit All Selected shares the primary history entry’s undo order with the batch snapshots. Only the finished entry writes the other photos during a drag. Replaying the primary as a fresh edit would overwrite their individual settings. Keep an absent recipe as null even when the editor displays full defaults (src/hooks/recipePaths.test.ts). Context reset pushes History before publishing the adjustments, Relight after. Match the committed entry in both orders and reuse its order for failed targets and retries.
