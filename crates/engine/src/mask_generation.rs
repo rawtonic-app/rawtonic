@@ -11107,7 +11107,7 @@ mod drawn_mask_frame_tests {
         for rotation in [0.0, 30.0] {
             let p = json!({"frame": {"width": 6000, "height": 4000, "warp": {}}, "centerX": 3000.0,
                 "centerY": 2000.0, "radiusX": 1100.0, "radiusY": 1000.0, "rotation": rotation});
-            let mut last: Option<(Vec<(f64, f64)>, Vec<(f64, f64)>)> = None;
+            let mut last: Option<[Vec<(f64, f64)>; 2]> = None;
             let mut axes_change_sides = false;
             for step in 0..=60 {
                 let aspect = 40.0 + step as f64 * 0.25;
@@ -11117,7 +11117,7 @@ mod drawn_mask_frame_tests {
                 let outline = radial_outline(&moved);
                 let gap = outline_gap(&content, &outline);
                 assert!(gap < 1.0, "aspect {aspect} at {rotation}: off by {gap}");
-                if let Some((outline_before, content_before)) = &last {
+                if let Some([outline_before, content_before]) = &last {
                     let photo = outline_gap(content_before, &content);
                     let mask = outline_gap(outline_before, &outline);
                     assert!(
@@ -11125,7 +11125,7 @@ mod drawn_mask_frame_tests {
                         "aspect {aspect} at {rotation}: the mask moved {mask}, the photo {photo}"
                     );
                 }
-                last = Some((outline, content));
+                last = Some([outline, content]);
             }
             // Turned against the stretch it only comes close to one.
             assert!(
