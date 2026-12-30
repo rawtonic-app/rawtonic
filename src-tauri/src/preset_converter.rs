@@ -1274,7 +1274,8 @@ pub fn lightroom_spots(xmp: &str) -> (Vec<Value>, usize) {
                 Some("heal") => "heal",
                 Some("clone") => "clone",
                 Some(_) => {
-                    removals += 1;
+                    // At opacity 0 it changes nothing.
+                    removals += usize::from(num("Opacity") != Some(0.0));
                     continue;
                 }
                 None => continue,
@@ -2218,40 +2219,138 @@ pub fn lightroom_subtract_warning(xmp: &str) -> Option<&'static str> {
         )
 }
 
-/// The profile or creative look a preset sets (`crs:Look`, else
-/// `crs:CameraProfile`), unless it is Camera Raw's default rendering, which
-/// Rawtonic's own base rendering stands in for. Only the name is read:
-/// Adobe's profiles are Adobe's content and are not reproduced.
+/// `xmp` without its creative profile (`crs:Look`): a profile's own
+/// parameters are not settings of the photo.
+fn without_look(xmp: &str) -> std::borrow::Cow<'_, str> {
+    regex!(r#"(?s)<crs:Look(?:\s[^>]*)?/>|<crs:Look(?:\s[^>]*[^/>])?>.*?</crs:Look>"#)
+        .replace_all(xmp, "")
+}
+
+/// The profile a photo or preset renders with — its creative profile
+/// (`crs:Look`), else its camera profile (`crs:CameraProfile`) — unless that
+/// is Camera Raw's default rendering, which Rawtonic's own base rendering
+/// stands in for. Only the name is read: Adobe's profiles are Adobe's content
+/// and are not reproduced.
 fn untranslated_profile(xmp: &str) -> Option<String> {
-    let look = regex!(r#"<crs:Look\s[^>]*?crs:Name="([^"]*)""#)
-        .captures(xmp)
-        .or_else(|| {
-            regex!(r#"(?s)<crs:Look>\s*<rdf:Description\s[^>]*?crs:Name="([^"]*)""#).captures(xmp)
-        })
-        .or_else(|| regex!(r#"crs:CameraProfile="([^"]*)""#).captures(xmp))
-        .map(|c| {
-            c[1].trim()
+    let look = regex!(r#"<crs:Look(?:>\s*<rdf:Description)?\s[^>]*>"#)
+        .find(xmp)
+        .map(|tag| tag.as_str())
+        .filter(|tag| !regex!(r#"crs:Amount="0(\.0*)?""#).is_match(tag))
+        .and_then(|tag| regex!(r#"crs:Name="([^"]*)""#).captures(tag))
+        .map(|c| c[1].to_string());
+    let own = without_look(xmp);
+    let camera = regex!(r#"crs:CameraProfile="([^"]*)""#)
+        .captures(&own)
+        .map(|c| c[1].to_string());
+    [look, camera]
+        .into_iter()
+        .flatten()
+        .map(|name| {
+            name.trim()
                 .replace("&lt;", "<")
                 .replace("&gt;", ">")
                 .replace("&quot;", "\"")
                 .replace("&apos;", "'")
                 .replace("&amp;", "&")
-        })?;
-    let default = ["", "Adobe Color", "Adobe Standard", "Embedded"]
-        .iter()
-        .any(|d| look.eq_ignore_ascii_case(d));
-    (!default).then_some(look)
+        })
+        .find(|name| {
+            !["", "Adobe Color", "Adobe Standard", "Embedded"]
+                .iter()
+                .any(|d| name.eq_ignore_ascii_case(d))
+        })
 }
 
-/// Settings in a Lightroom preset that `convert_xmp_to_preset` does not
-/// translate, as codes the import report names (`profile`, `calibration`,
-/// `lensProfile`, `crop`, `upright`), and the profile's name. Settings left
-/// at their defaults are not reported.
+/// Whether Lightroom's Lens Blur is switched on with an amount.
+fn lens_blur_on(xmp: &str) -> bool {
+    regex!(r#"<crs:LensBlur(?:>\s*<rdf:Description)?\s[^>]*>"#)
+        .find(xmp)
+        .is_some_and(|tag| {
+            regex!(r#"(?i)crs:Active="true""#).is_match(tag.as_str())
+                && !regex!(r#"crs:BlurAmount="0(\.0*)?""#).is_match(tag.as_str())
+        })
+}
+
+/// Whether a tone curve (region or point curve) changes anything: without one
+/// the curve's Refine Saturation has nothing to act on.
+fn tone_curve_bends(xmp: &str, attrs: &HashMap<String, String>) -> bool {
+    [
+        "ParametricShadows",
+        "ParametricDarks",
+        "ParametricLights",
+        "ParametricHighlights",
+    ]
+    .iter()
+    .any(|key| get_attr_as_f64(attrs, key).is_some_and(|v| v != 0.0))
+        || tone_curve_family(xmp, attrs).iter().any(|(curve, _)| {
+            extract_tone_curve_points(xmp, curve)
+                .is_some_and(|points| points.iter().any(|p| p["x"] != p["y"]))
+        })
+}
+
+/// Whether local corrections in the form before Lightroom 11 (gradients,
+/// radial filters, brushes) change the picture. Lightroom 11 and later keep
+/// them as masks (`lightroom_masks`).
+fn old_local_corrections(xmp: &str, attrs: &HashMap<String, String>) -> bool {
+    if !xmp.contains("BasedCorrections") {
+        return false;
+    }
+    let Ok(doc) = roxmltree::Document::parse(xmp) else {
+        return false;
+    };
+    if doc
+        .descendants()
+        .any(|n| n.has_tag_name((CRS_NS, "MaskGroupBasedCorrections")))
+    {
+        return false;
+    }
+    [
+        "GradientBasedCorrections",
+        "CircularGradientBasedCorrections",
+        "PaintBasedCorrections",
+    ]
+    .into_iter()
+    .filter(|group| {
+        !attrs
+            .get(&format!("Enable{group}"))
+            .is_some_and(|v| v.eq_ignore_ascii_case("false"))
+    })
+    .filter_map(|group| doc.descendants().find(|n| n.has_tag_name((CRS_NS, group))))
+    .flat_map(seq_items_of)
+    .any(|li| {
+        let correction = described(li);
+        let value = |v: &str| v.trim_start_matches('+').parse::<f64>().ok();
+        let attr = |name: &str| correction.attribute((CRS_NS, name));
+        attr("CorrectionActive") != Some("false")
+            && attr("CorrectionAmount").and_then(value) != Some(0.0)
+            && correction.attributes().any(|a| {
+                // A toning hue without saturation tones nothing; Refine
+                // Saturation rests at 100.
+                a.namespace() == Some(CRS_NS)
+                    && a.name().starts_with("Local")
+                    && a.name() != "LocalToningHue"
+                    && value(a.value()).is_some_and(|v| {
+                        v != if a.name() == "LocalCurveRefineSaturation" {
+                            100.0
+                        } else {
+                            0.0
+                        }
+                    })
+            })
+    })
+}
+
+/// Settings in a Lightroom photo or preset that `convert_xmp_to_preset` does
+/// not translate, as codes the import reports name (`profile`, `calibration`,
+/// `lensProfile`, `crop`, `upright`, `removeAreas`, `lensBlur`,
+/// `curveSaturation`, `localCorrections`, …), and the profile's
+/// name. Only settings that change the picture: defaults, zero values and
+/// switched-off panels are not reported. AI Denoise is not detected: how
+/// Lightroom records it as a develop setting is not documented and we hold no
+/// catalog of Lightroom's own with it. A catalog import does translate or
+/// name some of them itself (`library_import::LightroomLosses`).
 pub fn untranslated_settings(xmp_content: &str) -> (Vec<&'static str>, Option<String>) {
-    let attrs: HashMap<String, String> = regex!(r#"crs:([A-Za-z0-9]+)="([^"]*)""#)
-        .captures_iter(xmp_content)
-        .map(|c| (c[1].to_string(), c[2].to_string()))
-        .collect();
+    let own = without_look(xmp_content);
+    let attrs = crs_attributes(&own);
     let nonzero = |key: &str| get_attr_as_f64(&attrs, key).is_some_and(|v| v != 0.0);
     let is = |key: &str, value: &str| {
         attrs
@@ -2263,17 +2362,18 @@ pub fn untranslated_settings(xmp_content: &str) -> (Vec<&'static str>, Option<St
     if profile.is_some() {
         out.push("profile");
     }
-    if [
-        "ShadowTint",
-        "RedHue",
-        "RedSaturation",
-        "GreenHue",
-        "GreenSaturation",
-        "BlueHue",
-        "BlueSaturation",
-    ]
-    .iter()
-    .any(|k| nonzero(k))
+    if !is("EnableCalibration", "false")
+        && [
+            "ShadowTint",
+            "RedHue",
+            "RedSaturation",
+            "GreenHue",
+            "GreenSaturation",
+            "BlueHue",
+            "BlueSaturation",
+        ]
+        .iter()
+        .any(|k| nonzero(k))
     {
         out.push("calibration");
     }
@@ -2295,6 +2395,20 @@ pub fn untranslated_settings(xmp_content: &str) -> (Vec<&'static str>, Option<St
         } else {
             "legacyToneCurve"
         });
+    }
+    if !is("EnableRetouch", "false") && lightroom_spots(xmp_content).1 > 0 {
+        out.push("removeAreas");
+    }
+    if !is("EnableLensBlur", "false") && lens_blur_on(&own) {
+        out.push("lensBlur");
+    }
+    if get_attr_as_f64(&attrs, "CurveRefineSaturation").is_some_and(|v| v != 100.0)
+        && tone_curve_bends(&own, &attrs)
+    {
+        out.push("curveSaturation");
+    }
+    if old_local_corrections(xmp_content, &attrs) {
+        out.push("localCorrections");
     }
     (out, profile)
 }
