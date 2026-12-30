@@ -7,7 +7,7 @@ import { Mask, SubMaskMode, ToolType } from '../components/panel/right/Masks';
 import type { AiPatch, AiPatchData, Spot } from './adjustments';
 import { isAiTaskCancelled, toastAiError } from './aiErrors';
 import { errorMessage } from '../shared/ipc/errors';
-import { shapeAsShown, shapeFrame, type SizedFrame } from './maskGeometry';
+import { needsDrawnWarp, shapeAsShown, shapeFrame, type ShapeFrame, type SizedFrame } from './maskGeometry';
 
 type Point = { x: number; y: number };
 
@@ -35,10 +35,10 @@ const REMOVE_FEATHER = 0.2;
  * the heal tool chose the fill because the area crosses strong edges (the
  * spot list shows it as Fill and turns it back into a heal); it keeps the
  * heal's opacity and, softer than Remove's edge, its feather. */
-export function removalPatch(points: Point[], radius: number, fromHeal?: HealLook): AiPatch {
+export function removalPatch(points: Point[], radius: number, fromHeal?: HealLook, drawn?: ShapeFrame): AiPatch {
   const { selectedImage, adjustments } = useEditorStore.getState();
   // The geometry the area is painted in, so it stays on its spot.
-  const frame = shapeFrame(adjustments, selectedImage?.width, selectedImage?.height);
+  const frame = drawn ?? shapeFrame(adjustments, selectedImage?.width, selectedImage?.height);
   return {
     id: crypto.randomUUID(),
     name: 'Remove',
@@ -70,6 +70,19 @@ export function removalPatch(points: Point[], radius: number, fromHeal?: HealLoo
       }
     ]
   };
+}
+
+/** Brush masks use the same native projection as their canvas handles. */
+export function warpedRemoval(patch: AiPatch, now?: SizedFrame): Promise<AiPatch> | undefined {
+  const sub = patch.subMasks[0];
+  if (!now || patch.name !== 'Remove' || !sub || !needsDrawnWarp(sub.type, sub.parameters, now)) return;
+  return invoke<typeof sub.parameters>(Invokes.WarpDrawnShape, {
+    kind: sub.type,
+    params: sub.parameters,
+    warp: now.warp,
+    width: now.width,
+    height: now.height
+  }).then((parameters) => ({ ...patch, subMasks: [{ ...sub, parameters }, ...patch.subMasks.slice(1)] }));
 }
 
 /** A painted removal's area where the photo shows it `now` (a stroke
@@ -123,7 +136,7 @@ export async function flipSpotItem(id: string): Promise<void> {
       // The fill starts from the photo without the heal it replaces.
       const without = { ...adjustments, spots: (adjustments.spots ?? []).filter((s) => s.id !== id) };
       const look = { opacity: spot.opacity, feather: spot.feather };
-      const patch = { ...removalPatch(points, spot.radius, look), visible: spot.visible !== false };
+      const patch = { ...removalPatch(points, spot.radius, look, spot.frame), visible: spot.visible !== false };
       const done = await fillRemoval(patch, without, id);
       if (!done) return;
       updateAdjustments((prev) =>
@@ -135,7 +148,7 @@ export async function flipSpotItem(id: string): Promise<void> {
       return;
     }
     const now = shapeFrame(adjustments, selectedImage.width, selectedImage.height);
-    const area = fill && removalArea(fill, now);
+    const area = fill && removalArea((await warpedRemoval(fill, now)) ?? fill, now);
     if (!area) return;
     const without = { ...adjustments, aiPatches: (adjustments.aiPatches ?? []).filter((p) => p.id !== id) };
     const [first] = area.points;
@@ -151,6 +164,7 @@ export async function flipSpotItem(id: string): Promise<void> {
     const healed: Spot = {
       id: crypto.randomUUID(),
       mode: 'heal',
+      frame: now,
       x: first.x,
       y: first.y,
       radius: area.radius,

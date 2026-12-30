@@ -12,7 +12,8 @@ import {
   shapeFrame,
   shownPixelToPhoto,
   shownToPhoto,
-  spotsInGeometry
+  spotAsShown,
+  stampSpots
 } from './maskGeometry';
 
 const W = 600;
@@ -332,12 +333,12 @@ describe('drawn mask frames', () => {
       H
     );
     const geometry = frameGeometry({ rotation: 20 });
-    expect(tilted.spots[0]).toEqual({
+    expect(spotAsShown(tilted.spots[0], shapeFrame(geometry, W, H))).toMatchObject({
       ...reframePoint({ x: 450, y: 200 }, frameGeometry({}), geometry, W, H),
       sourceX: reframePoint({ x: 330, y: 200 }, frameGeometry({}), geometry, W, H).x,
       sourceY: reframePoint({ x: 330, y: 200 }, frameGeometry({}), geometry, W, H).y
     });
-    expect(tilted.spots[0].x).not.toBe(450);
+    expect(tilted.spots[0].x).toBe(450);
     const back = keepDrawnMasksOnPhoto(
       tilted,
       { ...tilted, rotation: 0 } as typeof tilted & { rotation: number },
@@ -360,33 +361,35 @@ describe('drawn mask frames', () => {
       ]
     };
     const quarter = keepDrawnMasksOnPhoto({ spots: [drawn] }, { spots: [drawn], orientationSteps: 1 }, 200, 120);
-    const [turned] = quarter.spots;
+    const turned = spotAsShown(quarter.spots[0], shapeFrame({ orientationSteps: 1 }, 200, 120));
     expect(turned.points![0].x).toBeCloseTo(60, 9);
     expect(turned.points![0].y).toBeCloseTo(40, 9);
     expect(turned.points![1].x).toBeCloseTo(60, 9);
     expect(turned.points![1].y).toBeCloseTo(160, 9);
     // A recipe rebuilt on opening holds equal spots, not the same objects.
     const rebuilt = keepDrawnMasksOnPhoto({ spots: [drawn] }, { spots: [{ ...drawn }], orientationSteps: 1 }, 200, 120);
-    expect(rebuilt.spots[0].points![1].y).toBeCloseTo(160, 9);
+    expect(rebuilt.spots).toEqual(quarter.spots);
   });
 
   it('shows the spots unrotated for the native Crop preview', () => {
     const spot = { x: 450, y: 200, sourceX: 330, sourceY: 200 };
     const tilted = { rotation: 20, spots: [spot] };
-    const [shown] = spotsInGeometry(tilted.spots, tilted, { ...tilted, rotation: 0 }, W, H)!;
-    const back = spotsInGeometry([shown], { rotation: 0 }, tilted, W, H)![0];
-    expect(back.x).toBeCloseTo(450, 9);
+    const frozen = stampSpots(tilted.spots, tilted.spots, shapeFrame(tilted, W, H))!;
+    expect(frozen[0]).toMatchObject({ ...spot, frame: { rotation: 20 } });
+    const shown = spotAsShown(frozen[0], shapeFrame({ rotation: 0 }, W, H));
     expect(shown.x).not.toBeCloseTo(450, 0);
-    expect(spotsInGeometry(tilted.spots, tilted, tilted, W, H)).toBe(tilted.spots);
+    expect(stampSpots(frozen, frozen, shapeFrame({ rotation: 0 }, W, H))).toBe(frozen);
   });
 
-  it('leaves spots alone that the edit brings along, without a size, or without a geometry change', () => {
+  it('leaves spots alone that the edit brings along or without a geometry change', () => {
     const previous = { spots: [{ x: 450, y: 200, sourceX: 330, sourceY: 200 }] };
     const pasted = { spots: [{ x: 100, y: 100, sourceX: 330, sourceY: 200 }], rotation: 20 };
     expect(keepDrawnMasksOnPhoto(previous, pasted, W, H)).toBe(pasted);
     const sameObjects = { spots: previous.spots, rotation: 20 };
-    expect(keepDrawnMasksOnPhoto(previous, sameObjects, 0, 0)).toBe(sameObjects);
-    expect(keepDrawnMasksOnPhoto(previous, sameObjects, undefined, undefined)).toBe(sameObjects);
+    expect(keepDrawnMasksOnPhoto(previous, sameObjects, 0, 0)).toMatchObject({ spots: [{ frame: { rotation: 0 } }] });
+    expect(keepDrawnMasksOnPhoto(previous, sameObjects, undefined, undefined)).toMatchObject({
+      spots: [{ frame: { rotation: 0 } }]
+    });
     const unturned = { spots: previous.spots };
     expect(keepDrawnMasksOnPhoto(previous, unturned, W, H)).toBe(unturned);
   });

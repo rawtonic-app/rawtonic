@@ -923,7 +923,7 @@ pub fn placed(analysis: &DustAnalysis, sensitivity: f64, adjustments: &Value) ->
     )
     .map(|(x, y, w, h)| (x as f64, y as f64, w as f64, h as f64))
     .unwrap_or((0.0, 0.0, frame.0, frame.1));
-    let existing = existing_spots(adjustments);
+    let existing = existing_spots(adjustments, analysis.width, analysis.height);
     select(analysis, sensitivity)
         .into_iter()
         .filter_map(|c| {
@@ -950,13 +950,19 @@ pub fn placed(analysis: &DustAnalysis, sensitivity: f64, adjustments: &Value) ->
 }
 
 /// The recipe's placed spots as (centre or path, radius), mask frame.
-fn existing_spots(adjustments: &Value) -> Vec<(Vec<(f64, f64)>, f64)> {
+fn existing_spots(adjustments: &Value, width: u32, height: u32) -> Vec<(Vec<(f64, f64)>, f64)> {
     adjustments["spots"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|s| s.get(crate::lightroom_retouch::PENDING).is_none())
         .filter_map(|s| {
+            let shown = if s["frame"].is_object() {
+                crate::spot_removal::shown_spot(s, adjustments, width, height)
+            } else {
+                None
+            };
+            let s = shown.as_ref().unwrap_or(s);
             let n = |k: &str| s[k].as_f64().filter(|v| v.is_finite());
             let mut path: Vec<(f64, f64)> = s["points"]
                 .as_array()
@@ -1047,6 +1053,7 @@ pub fn heal_spots(
                 (source.0 - c.centre.0, source.1 - c.centre.1),
             )?;
             Some(json!({
+                "frame": crate::mask_generation::shape_frame(adjustments, Some((w as f64, h as f64))),
                 "x": round(spot.x),
                 "y": round(spot.y),
                 "radius": round(spot.radius),
@@ -1095,8 +1102,6 @@ fn raw_width(orientation: u16, width: u32, height: u32) -> f64 {
 /// and `orientation`: this photo's base image and EXIF orientation. Hidden
 /// spots and strokes are left out.
 pub fn sync_items(adjustments: &Value, width: u32, height: u32, orientation: u16) -> Vec<Value> {
-    let frame = crate::spot_removal::mask_frame(adjustments, width, height);
-    let to_base = |x: f64, y: f64| crate::spot_removal::to_base(adjustments, frame, x, y);
     let unit = raw_width(orientation, width, height);
     let round = |v: f64| (v * 1e6).round() / 1e6;
     adjustments["spots"]
@@ -1112,6 +1117,9 @@ pub fn sync_items(adjustments: &Value, width: u32, height: u32, orientation: u16
         .filter_map(|s| {
             let n = |k: &str| s[k].as_f64().filter(|v| v.is_finite());
             let (x, y, r) = (n("x")?, n("y")?, n("radius")?);
+            let adjustments = &crate::spot_removal::spot_geometry(s, adjustments);
+            let frame = crate::spot_removal::mask_frame(adjustments, width, height);
+            let to_base = |x: f64, y: f64| crate::spot_removal::to_base(adjustments, frame, x, y);
             let centre = to_base(x, y);
             let edge = to_base(x + r, y);
             let radius = (edge.0 - centre.0).hypot(edge.1 - centre.1);

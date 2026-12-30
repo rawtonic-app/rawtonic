@@ -1,3 +1,4 @@
+import { flushSliderDraft } from './sliderDraft';
 import i18n from 'i18next';
 import { invoke } from '@tauri-apps/api/core';
 import { createElement } from 'react';
@@ -1363,6 +1364,7 @@ export function showCullingChanges(changes: CullingChange[]) {
 
 async function travel(direction: 'undo' | 'redo', fallback?: () => void | Promise<void>): Promise<void> {
   // Settle an older draft before capturing the undo branch, also in Library.
+  flushSliderDraft();
   debouncedSetHistory.flush();
   const target = candidate(direction);
   const top = catalogStep(direction);

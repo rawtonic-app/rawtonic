@@ -421,6 +421,35 @@ mod tests {
     }
 
     #[test]
+    fn placed_imports_keep_their_base_pixels_across_upright_off_and_on() {
+        let mut recipe = json!({"lensCorrectionMode":"manual","guidedPerspective":{"enabled":true,"upright":"auto","lines":[],"importedMatrix":[1.16,0.0,-0.03,0.06,1.11,-0.06,0.06,0.04,1.0]},
+            "spots":[pending_spot(Some(1))],"redEyes":[{"kind":"red",PENDING:{"x":0.25,"y":0.5,"width":0.01,"height":0.01,"alpha":0.0,ORIENTATION:1}}]});
+        assert!(place(&mut recipe, 600, 400, None));
+        let eyes = recipe["redEyes"].clone();
+        for enabled in [false, true] {
+            let old = recipe.clone();
+            recipe["guidedPerspective"]["enabled"] = json!(enabled);
+            crate::mask_generation::keep_drawn_masks_on_photo(
+                &old,
+                &mut recipe,
+                Some((600., 400.)),
+            );
+            assert_eq!(recipe["redEyes"], eyes);
+            let projected =
+                crate::spot_removal::shown_spot(&recipe["spots"][0], &recipe, 600, 400).unwrap();
+            for (x, y, expected) in [("x", "y", 150.), ("sourceX", "sourceY", 180.)] {
+                let (a, b) = crate::spot_removal::to_base(
+                    &recipe,
+                    (600., 400.),
+                    projected[x].as_f64().unwrap(),
+                    projected[y].as_f64().unwrap(),
+                );
+                assert!((a - expected).hypot(b - 200.) < 0.02, "{projected}");
+            }
+        }
+    }
+
+    #[test]
     fn a_red_eye_becomes_an_ellipse_of_the_decoded_photo() {
         // A 6000 × 4000 raw, decoded with orientation 8 (turned a quarter
         // counter-clockwise) as 4000 × 6000: raw (0.5, 0.25) lies at

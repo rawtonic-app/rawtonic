@@ -1905,8 +1905,8 @@ pub fn composite_patches_on_scaled_image(
 }
 
 /// Whether the base retouch needs the full-resolution source even for a
-/// reduced preview: AI patches and spots do (their reduced placement leaves
-/// out the geometry warps), and red eyes (a small pupil measured on a
+/// reduced preview: AI patches and spots do (reduced spots include
+/// the warp but sample and round offsets on a coarser grid), and red eyes (a small pupil measured on a
 /// reduced copy is corrected less than at full resolution); face retouch
 /// scales exactly (`face_retouch::scaled_recipe`).
 pub fn retouch_needs_full_resolution(adjustments: &Value) -> bool {

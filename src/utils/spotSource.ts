@@ -64,6 +64,7 @@ export async function findAnotherSource(spotId: string): Promise<boolean> {
     sourceX: spot.sourceX,
     sourceY: spot.sourceY,
     radius: spot.radius,
+    frame: spot.frame,
     points: spot.points
   };
   resetTurnedDownForPhoto(photo);
@@ -90,6 +91,7 @@ export async function findAnotherSource(spotId: string): Promise<boolean> {
     current.sourceX !== asked.sourceX ||
     current.sourceY !== asked.sourceY ||
     current.radius !== asked.radius ||
+    current.frame !== asked.frame ||
     current.points !== asked.points
   ) {
     return false;

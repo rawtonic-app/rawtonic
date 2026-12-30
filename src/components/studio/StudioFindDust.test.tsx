@@ -68,6 +68,15 @@ describe('Find Dust', () => {
     await settle();
     expect(invoke).toHaveBeenLastCalledWith('find_dust', expect.objectContaining({ sensitivity: 80, apply: false }));
     expect(useEditorStore.getState().dustPreview?.spots).toHaveLength(3);
+    for (const edit of [{ transformVertical: 40 }, { lensDistortionAmount: 25 }]) {
+      invoke.mockClear();
+      act(() => useEditorStore.setState((s) => ({ adjustments: { ...s.adjustments, ...edit } })));
+      await settle();
+      expect(invoke).toHaveBeenCalledWith(
+        'find_dust',
+        expect.objectContaining({ jsAdjustments: expect.objectContaining(edit) })
+      );
+    }
     // Nothing is in the recipe before Apply.
     expect(useEditorStore.getState().adjustments.spots ?? []).toHaveLength(0);
   });

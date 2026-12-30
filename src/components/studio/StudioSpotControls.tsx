@@ -1,3 +1,4 @@
+import { GEOMETRY_KEYS } from '../../utils/geometryKeys';
 import { EyeToggle } from './EyeToggle';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -84,6 +85,7 @@ export function StudioFindDust() {
       a.spots,
       a.aiPatches?.length,
       a.crop,
+      ...GEOMETRY_KEYS.map((key) => a[key as keyof typeof a]),
       a.rotation,
       a.orientationSteps,
       a.flipHorizontal,

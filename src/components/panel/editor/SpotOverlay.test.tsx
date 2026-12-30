@@ -325,6 +325,129 @@ describe('spot removal overlay', () => {
     opacity: 100,
     visible
   });
+  const lensOverlay = async () => {
+    const spot = {
+      ...circle('lens', 200, 150),
+      frame: { orientationSteps: 0, rotation: 0, flipHorizontal: false, flipVertical: false, warp: {} }
+    };
+    const replies: Array<(v: unknown) => void> = [];
+    invoke.mockImplementation(() => new Promise((resolve) => replies.push(resolve)));
+    useEditorStore.setState((s) => ({
+      selectedImage: { ...s.selectedImage!, width: 600, height: 400 },
+      adjustments: {
+        ...s.adjustments,
+        lensDistortionEnabled: true,
+        lensDistortionParams: {
+          model: 0,
+          k1: -0.15,
+          k2: 0,
+          k3: 0,
+          tca_vr: 0,
+          tca_vb: 0,
+          vig_k1: 0,
+          vig_k2: 0,
+          vig_k3: 0
+        },
+        spots: [spot]
+      }
+    }));
+    const el = overlay();
+    await act(async () => replies[0]([spot]));
+    const drag = (x: number) => {
+      fireEvent.pointerDown(el, { button: 0, clientX: x, clientY: 50, pointerId: 1 });
+      fireEvent.pointerMove(el, { clientX: x + 20, clientY: 50, pointerId: 1 });
+      fireEvent.pointerUp(el, { clientX: x + 20, clientY: 50, pointerId: 1 });
+    };
+    return { drag, replies, cx: () => el.querySelector('.spot-target circle')?.getAttribute('cx') };
+  };
+
+  it('keeps a just-dragged target at release while its lens projection is pending', async () => {
+    const { drag, cx } = await lensOverlay();
+    drag(50);
+    expect(cx()).toBe('70');
+    expect(useEditorStore.getState().adjustments.spots[0].sourceX).toBe(260);
+  });
+
+  it('accepts a second drag in the same frame before the projection arrives', async () => {
+    const { drag } = await lensOverlay();
+    drag(50);
+    drag(70);
+    expect(useEditorStore.getState().adjustments.spots[0].x).toBe(280);
+  });
+
+  it('still accepts a same-frame drag after a rejected request', async () => {
+    const { drag } = await lensOverlay();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      invoke.mockRejectedValueOnce(new Error('projection unavailable'));
+      drag(50);
+      await act(async () => {});
+      expect(log).toHaveBeenCalled();
+      drag(70);
+      expect(useEditorStore.getState().adjustments.spots[0].x).toBe(280);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('keeps the last handle on a null projection but refuses to write it in another frame', async () => {
+    const { drag, replies, cx } = await lensOverlay();
+    act(() => useEditorStore.setState((s) => ({ adjustments: { ...s.adjustments, transformVertical: 80 } })));
+    await act(async () => replies[1]([null]));
+    expect(cx()).toBe('50');
+    const before = useEditorStore.getState().adjustments;
+    drag(50);
+    expect(useEditorStore.getState().adjustments).toBe(before);
+  });
+
+  it('uses only the newest projection for display and source hit testing, never to rewrite the spot', async () => {
+    const spot = {
+      ...circle('s1', 200, 150),
+      frame: { orientationSteps: 0, rotation: 0, flipHorizontal: false, flipVertical: false, warp: {} },
+      points: [
+        { x: 200, y: 150 },
+        { x: 270, y: 150 }
+      ]
+    };
+    const replies: Array<(v: unknown) => void> = [];
+    invoke.mockImplementation(() => new Promise((resolve) => replies.push(resolve)));
+    useEditorStore.setState((s) => ({
+      selectedImage: { ...s.selectedImage!, width: 600, height: 400 },
+      activeSpotId: 's1',
+      adjustments: { ...s.adjustments, transformVertical: 10, spots: [spot] }
+    }));
+    const el = overlay();
+    act(() => useEditorStore.setState((s) => ({ adjustments: { ...s.adjustments, transformVertical: 40 } })));
+    const placed = {
+      ...spot,
+      x: 210,
+      points: [
+        { x: 210, y: 150 },
+        { x: 280, y: 150 }
+      ],
+      sourceX: 300,
+      sourceY: 210,
+      sourcePoints: [
+        { x: 300, y: 210 },
+        { x: 380, y: 290 }
+      ],
+      sourceRadius: 16
+    };
+    await act(async () => replies[1]([placed]));
+    await act(async () => replies[0]([spot]));
+    expect(useEditorStore.getState().adjustments.spots[0]).toBe(spot);
+    fireEvent.pointerDown(el, { button: 0, clientX: 140, clientY: 120, pointerId: 1 });
+    fireEvent.pointerMove(el, { clientX: 150, clientY: 120, pointerId: 1 });
+    fireEvent.pointerUp(el, { clientX: 150, clientY: 120, pointerId: 1 });
+    const saved = useEditorStore.getState().adjustments.spots[0];
+    expect(saved).toMatchObject({
+      x: 210,
+      points: placed.points,
+      sourceX: 320,
+      frame: { warp: { transformVertical: 40 } }
+    });
+    expect(saved).not.toHaveProperty('sourcePoints');
+  });
   // A removal painted as a circle of radius 20 at mask (x, y).
   const removal = (id: string, x: number, y: number) => ({
     id,
@@ -931,7 +1054,10 @@ describe('spot removal overlay', () => {
     URL.createObjectURL = vi.fn(() => 'blob:view');
     URL.revokeObjectURL = vi.fn();
     invoke.mockResolvedValue(new ArrayBuffer(4));
-    useEditorStore.setState({ spotVisualize: { on: true, sensitivity: 70 } });
+    useEditorStore.setState((s) => ({
+      selectedImage: { ...s.selectedImage!, width: 600, height: 400 },
+      spotVisualize: { on: true, sensitivity: 70 }
+    }));
     overlay();
     await act(async () => {
       vi.advanceTimersByTime(200);
@@ -946,7 +1072,10 @@ describe('spot removal overlay', () => {
     URL.createObjectURL = vi.fn(() => 'blob:view');
     URL.revokeObjectURL = vi.fn();
     invoke.mockResolvedValue(new ArrayBuffer(4));
-    useEditorStore.setState({ spotVisualize: { on: true, sensitivity: 70 } });
+    useEditorStore.setState((s) => ({
+      selectedImage: { ...s.selectedImage!, width: 600, height: 400 },
+      spotVisualize: { on: true, sensitivity: 70 }
+    }));
     overlay();
     const views = () => invoke.mock.calls.filter(([name]) => name === 'visualize_spots').length;
     await act(async () => {
@@ -979,8 +1108,13 @@ describe('spot removal overlay', () => {
     await act(async () => {
       vi.advanceTimersByTime(200);
     });
-    vi.useRealTimers();
     expect(views()).toBe(3);
+    act(() => useEditorStore.setState((s) => ({ adjustments: { ...s.adjustments, transformVertical: 40 } })));
+    await act(async () => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(views()).toBe(4);
+    vi.useRealTimers();
   });
 });
 

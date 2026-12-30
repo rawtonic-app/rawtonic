@@ -718,6 +718,7 @@ it('renders the uncropped, unrotated crop-editing frame natively while cropping'
     adjustments: {
       ...structuredClone(INITIAL_ADJUSTMENTS),
       rotation: 3,
+      spots: [{ id: 'dust', x: 150, y: 60, sourceX: 110, sourceY: 60, radius: 10 } as never],
       crop: { x: 10, y: 10, width: 300, height: 200, unit: 'px' }
     }
   });
@@ -731,7 +732,7 @@ it('renders the uncropped, unrotated crop-editing frame natively while cropping'
     cropEdit: true,
     roi: null,
     maskOverlay: null,
-    jsAdjustments: { rotation: 0, crop: null }
+    jsAdjustments: { rotation: 0, crop: null, spots: [{ x: 150, frame: { rotation: 3 } }] }
   });
   // The CPU crop preview is not requested with the native display.
   expect(vi.mocked(invoke).mock.calls.some(([name]) => name === Invokes.GenerateUncroppedPreview)).toBe(false);
