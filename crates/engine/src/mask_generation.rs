@@ -11019,9 +11019,25 @@ mod drawn_mask_frame_tests {
         for turned in GEOMETRIES {
             let mut now: Value = serde_json::from_str(turned).unwrap();
             now["transformRotate"] = json!(8);
-            for (w, h) in [(600u32, 400u32), (1200, 800)] {
+            // The last is the first at a preview's half size.
+            for (w, h, scale) in [(600u32, 400u32, 1.0f32), (1200, 800, 1.0), (600, 400, 0.5)] {
                 let k = w as f64 / 600.0;
-                let mask = to_photo(&render_on(&layer("radial", p.clone()), &now, (w, h)), &now);
+                let (sw, sh) = if now["orientationSteps"].as_u64().unwrap_or(0) % 2 == 1 {
+                    (h, w)
+                } else {
+                    (w, h)
+                };
+                let mask = generate_mask_bitmap(
+                    &layer("radial", p.clone()),
+                    (sw as f32 * scale) as u32,
+                    (sh as f32 * scale) as u32,
+                    scale,
+                    (0.0, 0.0),
+                    &PhotoGeometry::from_adjustments(&now).with_photo_size(w as f64, h as f64),
+                    None,
+                )
+                .unwrap();
+                let mask = to_photo(&mask, &now);
                 // The content's own angle after the turn, from the mapped
                 // ends of the long axis.
                 let warp = WarpPoints::new(&get_geometry_params_from_json(&now), w, h);
@@ -11043,7 +11059,7 @@ mod drawn_mask_frame_tests {
                 let angle = 0.5 * (2.0 * xy).atan2(xx - yy).to_degrees();
                 assert!(
                     (angle - expected).abs() < 0.3,
-                    "{now} on {w}x{h}: {angle} degrees, content {expected}"
+                    "{now} on {w}x{h} at {scale}: {angle} degrees, content {expected}"
                 );
             }
         }
