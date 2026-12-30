@@ -97,7 +97,7 @@ use preview_layers::{
     CURVE_LUT_SAMPLES, LAYER_SUMS_HEADER, LUMINANCE_LUT_WORDS, LayerSumsPlan, PreparedLayer,
     SummedLayers, curve_lut, luminance_lut, plan_layer_sums, prepare_layers, summed_layers,
 };
-pub use processor_turns::ProcessorSlot;
+pub use processor_turns::{PreviewJobTurns, ProcessorSlot};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Roi {
