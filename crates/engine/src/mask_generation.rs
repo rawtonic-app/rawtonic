@@ -554,12 +554,19 @@ const FRAMED_STROKES: [&str; 6] = ["brush", "flow", "clone", "heal", "liquify", 
 /// resolution, before orientation) when known.
 pub fn shape_frame(adjustments: &Value, size: Option<(f64, f64)>) -> Value {
     let mut frame = serde_json::json!({
-        "warp":mask_warp(adjustments),
+
         geometry::ROTATION.name(): adjustments[geometry::ROTATION.name()].as_f64().unwrap_or(0.0),
         geometry::FLIP_HORIZONTAL.name(): adjustments[geometry::FLIP_HORIZONTAL.name()] == true,
         geometry::FLIP_VERTICAL.name(): adjustments[geometry::FLIP_VERTICAL.name()] == true,
         geometry::ORIENTATION_STEPS.name(): adjustments[geometry::ORIENTATION_STEPS.name()].as_i64().unwrap_or(0).rem_euclid(4),
     });
+    // Conforming a stored recipe can run before the camera's default
+    // profile has been loaded. Missing correction data is not an identity.
+    if adjustments[rawtonic_recipe::lens::CORRECTION_MODE.name()].is_string()
+        && !crate::lens_recipe::is_unresolved(adjustments)
+    {
+        frame["warp"] = mask_warp(adjustments);
+    }
     if let Some((width, height)) =
         size.filter(|(w, h)| w.is_finite() && h.is_finite() && *w > 0.0 && *h > 0.0)
     {
@@ -589,6 +596,17 @@ pub fn keep_drawn_masks_on_photo(
     next: &mut Value,
     size: Option<(f64, f64)>,
 ) -> bool {
+    keep_drawn_masks_with_lens(previous, next, size, |_| false)
+}
+
+/// Library edits can resolve a missing default from the original. Use it
+/// only to capture the old frame, never to replace the saved adjustments.
+pub fn keep_drawn_masks_with_lens(
+    previous: &Value,
+    next: &mut Value,
+    size: Option<(f64, f64)>,
+    prepare: impl FnOnce(&mut Value) -> bool,
+) -> bool {
     if !previous.is_object()
         || !next.is_object()
         || (SourceGeometry::from_adjustments(previous) == SourceGeometry::from_adjustments(next)
@@ -613,7 +631,13 @@ pub fn keep_drawn_masks_on_photo(
             .collect()
     };
     let shown = sub_masks(previous);
-    let frame = shape_frame(previous, size);
+    let mut frame = shape_frame(previous, size);
+    if !frame["warp"].is_object() && !shown.is_empty() && mask_warp(previous) != mask_warp(next) {
+        let mut prepared = previous.clone();
+        if prepare(&mut prepared) && !crate::lens_recipe::is_unresolved(&prepared) {
+            frame["warp"] = mask_warp(&prepared);
+        }
+    }
     let mut stamped = false;
     for key in containers {
         let Some(list) = next.get_mut(key).and_then(Value::as_array_mut) else {
@@ -656,7 +680,10 @@ pub fn keep_drawn_masks_on_photo(
                 if stored.is_null() {
                     *stored = frame.clone();
                     stamped = true;
-                } else if stored.is_object() && !stored["warp"].is_object() {
+                } else if frame["warp"].is_object()
+                    && stored.is_object()
+                    && !stored["warp"].is_object()
+                {
                     stored["warp"] = frame["warp"].clone();
                     stamped = true;
                 }
@@ -748,7 +775,7 @@ pub fn record_drawn_mask_size(adjustments: &mut Value, size: (f64, f64)) -> bool
     let frame_now = shape_frame(adjustments, Some(size));
     let mut changed = false;
     for_each_drawn_frame(adjustments, |frame| {
-        if frame.is_object() && !frame["warp"].is_object() {
+        if frame_now["warp"].is_object() && frame.is_object() && !frame["warp"].is_object() {
             frame["warp"] = frame_now["warp"].clone();
             changed = true;
         }
@@ -10667,8 +10694,42 @@ mod drawn_mask_frame_tests {
     }
 
     #[test]
+    fn library_frames_do_not_invent_an_uncorrected_lens() {
+        for mut before in [
+            json!({}),
+            json!({"lensCorrectionMode":"auto","lensProfileFor":"unresolved"}),
+        ] {
+            before["masks"] = json!([{"subMasks":[{"type":"radial","parameters":{"centerX":120,"centerY":88,"radiusX":12,"radiusY":6}}]}]);
+            let params = |v: &Value| v["masks"][0]["subMasks"][0]["parameters"].clone();
+            let size = (600., 400.);
+            let mut conformed = before.clone();
+            record_drawn_mask_size(&mut conformed, size);
+            assert!(params(&conformed)["frame"].get("warp").is_none());
+            let mut turned = before.clone();
+            turned["rotation"] = json!(1);
+            keep_drawn_masks_on_photo(&before, &mut turned, Some(size));
+            assert!(params(&turned)["frame"].get("warp").is_none());
+            let mut pasted = before.clone();
+            pasted["transformVertical"] = json!(40);
+            let prepared = json!({"lensCorrectionMode":"camera","lensDistortionEnabled":true,
+                "lensDistortionAmount":100,"lensDistortionParams":{"model":0,"k1":-0.15,"k2":0,"k3":0}});
+            keep_drawn_masks_with_lens(&before, &mut pasted, Some(size), |recipe| {
+                *recipe = prepared.clone();
+                true
+            });
+            let p = params(&pasted);
+            assert_eq!(p["frame"]["warp"], prepared);
+            let now = PhotoGeometry::from_adjustments(&prepared).with_decoded_size(600, 400);
+            assert!(matches!(
+                warp_drawn_parameters("radial", &p, &now),
+                Cow::Borrowed(_)
+            ));
+        }
+    }
+
+    #[test]
     fn pasted_gradient_and_stroke_follow_the_destination_and_undo() {
-        let mut source = json!({"masks":[{"subMasks":[
+        let mut source = json!({"lensCorrectionMode":"manual","masks":[{"subMasks":[
             {"type":"radial","parameters":{"frame":{"width":600,"height":400},"centerX":120,"centerY":88,"radiusX":8,"radiusY":5,"rotation":0,"feather":0.2}},
             {"type":"brush","parameters":{"lines":[{"tool":"brush","brushSize":20,"points":[{"x":120,"y":88},{"x":120,"y":300}]}]}}
         ]}]});
@@ -10974,7 +11035,7 @@ mod drawn_mask_frame_tests {
             "aiPatches": [{"id": "p", "subMasks": [
                 {"id": "q", "type": "brush", "parameters": {"lines": [{"tool": "brush", "points": []}]}}]}],
         });
-        let was = json!({"warp":{},"rotation": 3.0, "flipHorizontal": false, "flipVertical": false,
+        let was = json!({"rotation": 3.0, "flipHorizontal": false, "flipVertical": false,
             "orientationSteps": 0, "width": 60.0, "height": 40.0});
         let mut next = previous.clone();
         next["orientationSteps"] = json!(1);
@@ -10985,8 +11046,7 @@ mod drawn_mask_frame_tests {
         ));
         let subs = sub_masks(&next);
         assert_eq!(subs[0]["parameters"]["frame"], was);
-        let mut recorded = turned.clone();
-        recorded["warp"] = json!({});
+        let recorded = turned;
         assert_eq!(subs[1]["parameters"]["lines"][0]["frame"], recorded);
         assert_eq!(subs[1]["parameters"]["lines"][1]["frame"], was);
         assert_eq!(subs[2], sub_masks(&previous)[2]);

@@ -379,7 +379,7 @@ pub fn get_cached_or_generate_mask(
 
 /// Use the renderer's lens model and Upright solution for the editing handles.
 #[tauri::command]
-pub fn warp_drawn_shape(
+pub async fn warp_drawn_shape(
     kind: String,
     params: Value,
     warp: Value,
