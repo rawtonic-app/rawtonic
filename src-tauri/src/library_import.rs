@@ -196,14 +196,24 @@ pub struct ImportPreview {
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportReport {
+    /// Photographs of the source now in the catalog, `already_there` among
+    /// them.
     pub imported: usize,
+    /// Those the catalog held before this import (an earlier import, or added
+    /// here).
+    pub already_there: usize,
+    /// Newly added photographs that brought an edit.
     pub with_settings: usize,
     pub missing: usize,
+    /// Up to three of the files not found.
+    pub missing_examples: Vec<String>,
     pub copies_skipped: usize,
     /// Virtual copies imported as virtual copies of their photograph (or
     /// found from an earlier import of the same catalog and kept as they
     /// are).
     pub copies: usize,
+    /// Of `copies`, those an earlier import made.
+    pub copies_already_there: usize,
     /// Edits whose crop reaches beyond the frame Rawtonic develops (sensor
     /// area outside a camera's aspect ratio): the crop keeps its centre and
     /// aspect ratio and is shrunk until all of it shows the photo.
@@ -779,9 +789,40 @@ struct LightroomLosses {
     physical_only: bool,
     upright: std::collections::BTreeSet<&'static str>,
     profile: bool,
+    /// One report line per setting left out.
+    settings: std::collections::BTreeSet<String>,
 }
 
 impl LightroomLosses {
+    /// Notes the edit's settings that no recipe holds
+    /// (`preset_converter::untranslated_settings`, as a preset import).
+    fn untranslated(&mut self, xmp: &str) {
+        let (codes, profile) = crate::preset_converter::untranslated_settings(xmp);
+        for code in codes {
+            let line = match code {
+                "profile" => format!(
+                    "The Lightroom profile \u{201c}{}\u{201d} was not imported; Rawtonic\u{2019}s own rendering is used.",
+                    profile.as_deref().unwrap_or_default()
+                ),
+                "calibration" => "Calibration settings were not imported.".into(),
+                "removeAreas" => {
+                    "Remove areas were not imported: what they removed is still in the photo."
+                        .into()
+                }
+                "lensBlur" => "Lens Blur was not imported.".into(),
+                "curveSaturation" => {
+                    "The tone curve\u{2019}s Refine Saturation was not imported.".into()
+                }
+                "localCorrections" => "Local adjustments from before Lightroom 11 (gradients, radial filters, brushes) were not imported.".into(),
+                "aiDenoise" => "AI Denoise was not imported.".into(),
+                // The rest is imported (crop) or has a line of its own
+                // (Upright, lens profile, `import_warnings`).
+                _ => continue,
+            };
+            self.settings.insert(line);
+        }
+    }
+
     /// Notes the edit's Upright mode unless it was `imported`.
     fn upright_mode(&mut self, attrs: &HashMap<String, String>, imported: bool) {
         if imported {
@@ -829,6 +870,9 @@ impl WarningGroups {
         };
         if losses.physical_only {
             add("[perspectiveStrength]".into());
+        }
+        for line in &losses.settings {
+            add(line.clone());
         }
         for mode in &losses.upright {
             add(format!(
@@ -934,12 +978,18 @@ pub fn import_into(catalog: &Library, source: &Source) -> Result<ImportReport, S
     for photo in source.photos.iter().filter(|p| p.copy_of.is_none()) {
         if !photo.path.is_file() {
             report.missing += 1;
+            if report.missing_examples.len() < 3 {
+                report
+                    .missing_examples
+                    .push(photo.path.display().to_string());
+            }
             continue;
         }
         match import_photo(catalog, photo) {
             Ok((asset, imported)) => {
                 report.imported += 1;
-                report.with_settings += usize::from(imported.translated);
+                report.already_there += usize::from(imported.already_there);
+                report.with_settings += usize::from(imported.translated && !imported.already_there);
                 report.ai_masks_on_open += usize::from(imported.ai_masks);
                 report.crops_clipped += imported.crops_clipped;
                 report.warnings.extend(import_warnings(photo));
@@ -979,6 +1029,7 @@ pub fn import_into(catalog: &Library, source: &Source) -> Result<ImportReport, S
                     },
                 );
                 report.copies += 1;
+                report.copies_already_there += usize::from(imported.already_there);
                 report.ai_masks_on_open += usize::from(imported.ai_masks);
                 report.crops_clipped += imported.crops_clipped;
                 report.warnings.extend(import_warnings(photo));
@@ -1283,6 +1334,8 @@ pub(crate) fn has_ai_masks_on_open(adjustments: &Value) -> bool {
 /// What the import made of one photograph's (or copy's) edits.
 #[derive(Debug, Default)]
 struct Imported {
+    /// The photograph or copy was in the catalog before this import.
+    already_there: bool,
     losses: LightroomLosses,
     translated: bool,
     /// Its edit waits for a model when opened (`has_ai_masks_on_open`).
@@ -1799,6 +1852,9 @@ fn recipe_reporting(
     profile_for: LightroomProfileOf,
     losses: &mut LightroomLosses,
 ) -> Option<(Value, bool)> {
+    if let Develop::LightroomXmp(xmp) = develop {
+        losses.untranslated(xmp);
+    }
     let translated = translate(develop);
     let mut adjustments = translated.clone().unwrap_or_else(|| json!({}));
     // Capture One's lens choice and CA switch are edits of their own: a
@@ -2994,6 +3050,7 @@ fn import_photo(catalog: &Library, photo: &Photo) -> anyhow::Result<(String, Imp
     };
     let (id, rule, before) = match catalog.asset_at(&photo.path)? {
         Some(asset) => {
+            imported.already_there = true;
             let mut contents = contents;
             let own = own_adjustments(&asset.id)?;
             let version = catalog.version_for(&asset.id, None)?;
@@ -3032,6 +3089,7 @@ fn import_photo(catalog: &Library, photo: &Photo) -> anyhow::Result<(String, Imp
                 .pop()
                 .ok_or_else(|| anyhow::anyhow!("Nothing was registered"))?;
             if !added {
+                imported.already_there = true;
                 catalog.apply_contents(&id, &contents)?;
             }
             (id, Reimport::Apply, None)
@@ -3152,7 +3210,8 @@ fn import_copy(
     for attempt in 0..16 {
         let candidate = copy_id(asset, &origin, attempt);
         if known.contains(&candidate) {
-            let kept = reimport_copy(catalog, asset, &candidate, photo)?;
+            let mut kept = reimport_copy(catalog, asset, &candidate, photo)?;
+            kept.already_there = true;
             // Its derived sidecar is published again if it is missing (an
             // earlier import could not write beside the photograph), so
             // listings find the copy.
@@ -5487,6 +5546,174 @@ mod tests {
                 assert!((shadows_amount_v21(photo) - 59.0).abs() < 1e-6, "{photo}");
             }
         }
+    }
+
+    fn lua_photo(key: &str, path: &Path, lua: &str) -> Photo {
+        let xmp =
+            rawtonic_interop::lightroom_settings::to_xmp(&format!("s = {{ {lua} }}")).unwrap();
+        photo(key, path.into(), Develop::LightroomXmp(xmp), None)
+    }
+
+    fn lightroom_source(photos: Vec<Photo>) -> Source {
+        Source {
+            name: "LR".into(),
+            photos,
+            albums: vec![],
+            stacks: vec![],
+            keywords: Vec::new(),
+            not_read: Default::default(),
+        }
+    }
+
+    fn settings_lines(path: &Path, lua: &str) -> Vec<String> {
+        let mut losses = LightroomLosses::default();
+        let photo = lua_photo("1", path, lua);
+        losses.recipe(&photo);
+        let mut groups = WarningGroups::default();
+        groups.record(&photo, &losses);
+        groups.lines().collect()
+    }
+
+    const OLD_LOCAL: &str = r#"{ { What = "Correction", CorrectionActive = true, CorrectionAmount = 1, LocalExposure2012 = -0.3, LocalToningHue = 0 } }"#;
+
+    #[test]
+    fn lightroom_import_names_each_setting_it_leaves_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("A.png");
+        image::RgbImage::new(100, 80).save(&path).unwrap();
+        let adobe_color = r#"Look = { Name = "Adobe Color", Amount = 1 }"#;
+        let gradients = format!("GradientBasedCorrections = {OLD_LOCAL}");
+        let radials = format!("CircularGradientBasedCorrections = {OLD_LOCAL}");
+        let brushes = format!("PaintBasedCorrections = {OLD_LOCAL}");
+        let camera = format!(r#"CameraProfile = "Camera Landscape", {adobe_color}"#);
+        for (lua, expected) in [
+            (camera.as_str(), "profile \u{201c}Camera Landscape\u{201d}"),
+            (
+                r#"CameraProfile = "Camera Landscape""#,
+                "profile \u{201c}Camera Landscape\u{201d}",
+            ),
+            (
+                r#"CameraProfile = "Adobe Standard", Look = { Name = "Adobe Vivid", Amount = 1 }"#,
+                "profile \u{201c}Adobe Vivid\u{201d}",
+            ),
+            ("RedHue = 40", "Calibration"),
+            ("RedSaturation = 20", "Calibration"),
+            ("BlueSaturation = 30", "Calibration"),
+            ("ShadowTint = 30", "Calibration"),
+            (
+                r#"RetouchAreas = { { SpotType = "heal_patchmatch", Opacity = 1 } }"#,
+                "Remove areas",
+            ),
+            ("LensBlur = { Active = true, BlurAmount = 60 }", "Lens Blur"),
+            (
+                "CurveRefineSaturation = 50, ToneCurvePV2012 = { 0, 0, 64, 56, 255, 255 }",
+                "Refine Saturation",
+            ),
+            (
+                "CurveRefineSaturation = 50, ParametricShadows = 20",
+                "Refine Saturation",
+            ),
+            (gradients.as_str(), "before Lightroom 11"),
+            (radials.as_str(), "before Lightroom 11"),
+            (brushes.as_str(), "before Lightroom 11"),
+            (
+                "EnhanceDenoiseAlreadyApplied = false, EnhanceDenoiseLumaAmount = 50",
+                "AI Denoise",
+            ),
+        ] {
+            let lines = settings_lines(&path, lua);
+            assert_eq!(lines.len(), 1, "{lua}: {lines:?}");
+            assert!(lines[0].contains(expected), "{lua}: {lines:?}");
+        }
+    }
+
+    #[test]
+    fn lightroom_import_is_silent_about_settings_that_change_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("A.png");
+        image::RgbImage::new(100, 80).save(&path).unwrap();
+        let untouched = lightroom_source(vec![photo("1", path.clone(), Develop::None, None)]);
+        let catalog = Library::create(&dir.path().join("Library"), "Main", Mode::Catalog).unwrap();
+        let report = import_into(&catalog, &untouched).unwrap();
+        assert!(report.warnings.is_empty(), "{report:?}");
+        let off = OLD_LOCAL.replace("CorrectionActive = true", "CorrectionActive = false");
+        let zero = OLD_LOCAL.replace("-0.3", "0");
+        for lua in [
+            // Lightroom's defaults, as every adjusted photo lists them.
+            r#"CameraProfile = "Adobe Standard", Look = { Name = "Adobe Color", Amount = 1 }, RedHue = 0, ShadowTint = 0, CurveRefineSaturation = 100, ToneCurvePV2012 = { 0, 0, 255, 255 }, LensBlur = {}, Exposure2012 = 1"#,
+            r#"CameraProfile = "Embedded""#,
+            r#"Look = { Name = "Adobe Vivid", Amount = 0 }"#,
+            // No curve for Refine Saturation to act on.
+            "CurveRefineSaturation = 50, ToneCurvePV2012 = { 0, 0, 255, 255 }",
+            // Switched off.
+            "RedHue = 40, EnableCalibration = false",
+            r#"RetouchAreas = { { SpotType = "heal_patchmatch", Opacity = 1 } }, EnableRetouch = false"#,
+            r#"RetouchAreas = { { SpotType = "heal_patchmatch", Opacity = 0 } }"#,
+            "LensBlur = { Active = false, BlurAmount = 60 }",
+            "LensBlur = { Active = true, BlurAmount = 0 }",
+            &format!("GradientBasedCorrections = {off}"),
+            &format!("PaintBasedCorrections = {zero}"),
+            &format!(
+                "GradientBasedCorrections = {OLD_LOCAL}, EnableGradientBasedCorrections = false"
+            ),
+            // Applied to the file's pixels already.
+            "EnhanceDenoiseAlreadyApplied = true, EnhanceDenoiseLumaAmount = 50",
+        ] {
+            let lines = settings_lines(&path, lua);
+            assert!(lines.is_empty(), "{lua}: {lines:?}");
+        }
+    }
+
+    #[test]
+    fn a_setting_left_out_of_fifty_photos_is_one_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = Library::create(&dir.path().join("Library"), "Main", Mode::Catalog).unwrap();
+        let photos = (0..50)
+            .map(|i| {
+                let path = dir.path().join(format!("{i:02}.png"));
+                image::RgbImage::new(4, 4).save(&path).unwrap();
+                lua_photo(&i.to_string(), &path, r#"CameraProfile = "Camera Vivid""#)
+            })
+            .collect();
+        let report = import_into(&catalog, &lightroom_source(photos)).unwrap();
+        assert_eq!(report.warnings.len(), 1, "{report:?}");
+        assert!(report.warnings[0].starts_with("50 photos ("), "{report:?}");
+        assert_eq!(report.warnings[0].matches(".png").count(), 3, "{report:?}");
+        assert!(report.warnings[0].contains("Camera Vivid"), "{report:?}");
+    }
+
+    #[test]
+    fn a_second_import_counts_what_was_there_and_names_missing_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = Library::create(&dir.path().join("Library"), "Main", Mode::Catalog).unwrap();
+        let path = dir.path().join("A.png");
+        image::RgbImage::new(100, 80).save(&path).unwrap();
+        let original = lua_photo("1", &path, "Exposure2012 = 1");
+        let mut copy = lua_photo("2", &path, "Exposure2012 = 2");
+        copy.copy_of = Some("1".into());
+        let mut photos = vec![original, copy];
+        for i in 0..4 {
+            let gone = dir.path().join(format!("gone{i}.png"));
+            photos.push(lua_photo(&format!("g{i}"), &gone, "Exposure2012 = 1"));
+        }
+        let source = lightroom_source(photos);
+        let first = import_into(&catalog, &source).unwrap();
+        assert_eq!(
+            (first.imported, first.already_there, first.with_settings),
+            (1, 0, 1),
+            "{first:?}"
+        );
+        assert_eq!((first.copies, first.copies_already_there), (1, 0));
+        assert_eq!(first.missing, 4);
+        assert_eq!(first.missing_examples.len(), 3, "{first:?}");
+        assert!(first.missing_examples[0].ends_with("gone0.png"));
+        let again = import_into(&catalog, &source).unwrap();
+        assert_eq!(
+            (again.imported, again.already_there, again.with_settings),
+            (1, 1, 0),
+            "{again:?}"
+        );
+        assert_eq!((again.copies, again.copies_already_there), (1, 1));
     }
 
     #[test]
@@ -8049,8 +8276,7 @@ ProcessVersion = "15.4" }}"#,
         // A repeated import makes no second stack.
         let again = import_into(&catalog, &lib).unwrap();
         println!(
-            "again: {} stacks made, {} in the catalog",
-            again.stacks,
+            "again: {again:?}; {} stacks in the catalog",
             catalog.stacks().unwrap().len()
         );
     }

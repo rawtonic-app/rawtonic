@@ -461,8 +461,14 @@ function keywordNoteNames(notRead: ImportPreview['notRead'], field: (typeof KEYW
 
 interface ImportReport {
   imported: number;
+  /** Of `imported`, photos the catalog held before. */
+  alreadyThere?: number;
+  /** Newly added photos that brought an edit. */
   withSettings: number;
   missing: number;
+  /** Up to three of the files not found. */
+  missingExamples?: string[];
+  copiesAlreadyThere?: number;
   copiesSkipped: number;
   smartAlbumsSkipped?: string[];
   smartAlbumsByFacts?: string[];
@@ -1386,15 +1392,29 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
         sourceFingerprint: importPreview.sourceFingerprint,
         relinks: relinkList()
       });
+      // A repeated import says what was there already instead of counting it
+      // as imported again.
+      const added = report.imported - (report.alreadyThere ?? 0);
+      const addedCopies = (report.copies ?? 0) - (report.copiesAlreadyThere ?? 0);
+      const missing = report.missingExamples ?? [];
       notify.success(
         [
-          t('session.toasts.imported', {
-            count: report.imported,
-            withSettings: report.withSettings,
-            albums: report.albums
-          }),
-          report.missing ? t('session.toasts.importNotFound', { count: report.missing }) : null,
-          report.copies ? t('session.toasts.importCopies', { count: report.copies }) : null,
+          added || !report.alreadyThere
+            ? t('session.toasts.imported', {
+                count: added,
+                withSettings: report.withSettings,
+                albums: report.albums
+              })
+            : null,
+          report.alreadyThere ? t('session.toasts.importAlreadyThere', { count: report.alreadyThere }) : null,
+          report.missing
+            ? t('session.toasts.importNotFound', { count: report.missing }) +
+              (missing.length ? `: ${missing.join(', ')}${report.missing > missing.length ? ', …' : ''}` : '')
+            : null,
+          addedCopies ? t('session.toasts.importCopies', { count: addedCopies }) : null,
+          report.copiesAlreadyThere
+            ? t('session.toasts.importCopiesAlreadyThere', { count: report.copiesAlreadyThere })
+            : null,
           report.copiesSkipped ? t('session.toasts.importCopiesSkipped', { count: report.copiesSkipped }) : null,
           report.stacks ? t('session.toasts.importStacks', { count: report.stacks }) : null,
           report.recipeChanges?.length
