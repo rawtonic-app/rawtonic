@@ -18,7 +18,7 @@
 //! imported again. Select Subject and Select Sky need a model and keep
 //! waiting for the open photo.
 
-use nalgebra::{Matrix2, Matrix3, Vector2, Vector3};
+use nalgebra::{Matrix3, Vector2};
 use rawtonic_recipe::geometry;
 use rawtonic_recipe::masks;
 use serde_json::{Value, json};
@@ -341,9 +341,9 @@ pub(crate) fn placed_layer(
 
 /// Moves the pending components through `matrix` (nine values by rows,
 /// normalised to the unrotated raw of `width` x `height` pixels, as the
-/// components are). A radial gradient stays the exact ellipse, a linear one
-/// keeps its middle and the slope there, a stroke its dabs with their mean
-/// size.
+/// components are) the way Camera Raw 19.1 does under an Upright: a linear
+/// gradient by its two points, a radial one and a dab by the centre, with
+/// their shape and angle kept and one change of size.
 pub(crate) fn apply_perspective(
     adjustments: &mut Value,
     matrix: &[f64; 9],
@@ -407,12 +407,13 @@ impl Perspective {
         (q.z > 1e-6).then(|| q.xy() / q.z)
     }
 
-    /// The map's slope at `p`.
-    fn slope(&self, p: Vector2<f64>) -> Option<Matrix2<f64>> {
+    /// The change of size at `p`: the mean along the two image axes. Camera
+    /// Raw's dabs have it within 0.4 %, its radial gradients within 2.5 %.
+    fn scale(&self, p: Vector2<f64>) -> Option<f64> {
         let to = self.pixel(p)?;
         let w = (self.m * p.push(1.0)).z;
-        let rows = self.m.fixed_view::<2, 2>(0, 0) - to * self.m.fixed_view::<1, 2>(2, 0);
-        Some(rows / w)
+        let slope = (self.m.fixed_view::<2, 2>(0, 0) - to * self.m.fixed_view::<1, 2>(2, 0)) / w;
+        Some((slope.column(0).norm() + slope.column(1).norm()) / 2.0)
     }
 
     fn point(&self, g: &Value, x: &str, y: &str) -> Option<Vector2<f64>> {
@@ -426,54 +427,21 @@ impl Perspective {
     }
 
     fn linear(&self, g: &mut Value) -> Option<()> {
-        let zero = self.point(g, "zeroX", "zeroY")?;
-        let full = self.point(g, "fullX", "fullY")?;
-        let middle = (zero + full) / 2.0;
-        let ramp = full - zero;
-        // Along the lines of equal strength, before and after.
-        let along = self.slope(middle)? * Vector2::new(-ramp.y, ramp.x);
-        let across = Vector2::new(along.y, -along.x).try_normalize(1e-9)?;
-        let moved = self.pixel(full)? - self.pixel(zero)?;
-        let half = across * (moved.dot(&across) / 2.0);
-        let middle = self.pixel(middle)?;
-        self.set(g, ("zeroX", "zeroY"), middle - half);
-        self.set(g, ("fullX", "fullY"), middle + half);
+        let zero = self.pixel(self.point(g, "zeroX", "zeroY")?)?;
+        let full = self.pixel(self.point(g, "fullX", "fullY")?)?;
+        self.set(g, ("zeroX", "zeroY"), zero);
+        self.set(g, ("fullX", "fullY"), full);
         Some(())
     }
 
     fn radial(&self, g: &mut Value) -> Option<()> {
         let a = self.point(g, "left", "top")?;
         let b = self.point(g, "right", "bottom")?;
-        let angle = g["angle"].as_f64().unwrap_or(0.0).to_radians();
-        let turn = Matrix2::new(angle.cos(), -angle.sin(), angle.sin(), angle.cos());
-        let radii = (turn.transpose() * (b - a) / 2.0).abs();
         let centre = (a + b) / 2.0;
-        self.pixel(centre)?;
-        // The unit circle to the ellipse to its picture, as a conic.
-        let axes = turn * Matrix2::from_diagonal(&radii);
-        let shape = Matrix3::new(
-            axes.m11, axes.m12, centre.x, axes.m21, axes.m22, centre.y, 0.0, 0.0, 1.0,
-        );
-        let back = (self.m * shape).try_inverse()?;
-        let conic = back.transpose() * Matrix3::from_diagonal(&Vector3::new(1.0, 1.0, -1.0)) * back;
-        let form = conic.fixed_view::<2, 2>(0, 0).into_owned();
-        let centre = -(form.try_inverse()? * conic.fixed_view::<2, 1>(0, 2));
-        let level = -(conic.m33 + conic.fixed_view::<2, 1>(0, 2).dot(&centre));
-        let eigen = (form / level).symmetric_eigen();
-        if !eigen.eigenvalues.iter().all(|v| v.is_finite() && *v > 0.0) {
-            return None;
-        }
-        // The axis nearest the one that was the first.
-        let first = self.slope((a + b) / 2.0)? * turn.column(0);
-        let along = |i: usize| eigen.eigenvectors.column(i).dot(&first).abs();
-        let i = usize::from(along(1) > along(0));
-        let u = eigen.eigenvectors.column(i).into_owned();
-        let u = if u.dot(&first) < 0.0 { -u } else { u };
-        let v = Vector2::new(-u.y, u.x);
-        let half = u / eigen.eigenvalues[i].sqrt() + v / eigen.eigenvalues[1 - i].sqrt();
+        let half = (b - a) / 2.0 * self.scale(centre)?;
+        let centre = self.pixel(centre)?;
         self.set(g, ("left", "top"), centre - half);
         self.set(g, ("right", "bottom"), centre + half);
-        g["angle"] = json!(u.y.atan2(u.x).to_degrees());
         Some(())
     }
 
@@ -503,9 +471,9 @@ impl Perspective {
             let mut scales = Vec::new();
             for dab in stroke["dabs"].as_array_mut()? {
                 if let Some(from) = self.list(dab)
-                    && let Some(slope) = from.first().and_then(|p| self.slope(*p))
+                    && let Some(scale) = from.first().and_then(|p| self.scale(*p))
                 {
-                    scales.push(slope.determinant().abs().sqrt());
+                    scales.push(scale);
                 }
             }
             if let Some(radius) = stroke["radius"].as_f64()
@@ -592,8 +560,9 @@ mod tests {
         ]})
     }
 
-    /// Masks move with the photo's content: the outline of a radial, the
-    /// middle and the lines of a linear gradient, dabs and colour samples.
+    /// Masks move with the photo's content as in Camera Raw: a linear gradient
+    /// by its points, a radial one by its centre with its proportions and
+    /// angle, dabs and colour samples.
     #[test]
     fn components_follow_a_perspective() {
         let (w, h) = (6000.0, 4000.0);
@@ -611,51 +580,38 @@ mod tests {
         let n = |g: &Value, k: &str| g[k].as_f64().unwrap();
 
         let (a, b) = (part(&before, 0, 1), part(&after, 0, 1));
-        let axes = |g: &Value| {
-            let (sin, cos) = n(g, "angle").to_radians().sin_cos();
-            let (dx, dy) = (
-                (n(g, "right") - n(g, "left")) * w / 2.0,
-                (n(g, "bottom") - n(g, "top")) * h / 2.0,
-            );
-            (sin, cos, dx * cos + dy * sin, dy * cos - dx * sin)
+        let size = |g: &Value| {
+            (
+                (n(g, "right") - n(g, "left")) * w,
+                (n(g, "bottom") - n(g, "top")) * h,
+            )
         };
         let middle = |g: &Value| {
             (
-                (n(g, "left") + n(g, "right")) * w / 2.0,
-                (n(g, "top") + n(g, "bottom")) * h / 2.0,
+                (n(g, "left") + n(g, "right")) / 2.0,
+                (n(g, "top") + n(g, "bottom")) / 2.0,
             )
         };
-        let ((sin, cos, rx, ry), (cx, cy)) = (axes(&a), middle(&a));
-        let ((sin2, cos2, rx2, ry2), (cx2, cy2)) = (axes(&b), middle(&b));
-        for i in 0..12 {
-            let (s, c) = (f64::from(i) * 30.0).to_radians().sin_cos();
-            let (x, y) = (
-                cx + rx * c * cos - ry * s * sin,
-                cy + rx * c * sin + ry * s * cos,
-            );
-            let (x, y) = to(x / w, y / h);
-            let (dx, dy) = (x - cx2, y - cy2);
-            let r = ((dx * cos2 + dy * sin2) / rx2).hypot((dy * cos2 - dx * sin2) / ry2);
-            assert!((r - 1.0).abs() < 1e-6, "{i}: {r}");
-        }
+        let (cx, cy) = middle(&a);
+        let (x, y) = to(cx, cy);
+        let (cx2, cy2) = middle(&b);
+        assert!((cx2 * w - x).abs() < 1e-6 && (cy2 * h - y).abs() < 1e-6);
+        let ((sx, sy), (sx2, sy2)) = (size(&a), size(&b));
+        let step = 1e-3;
+        let along = |dx: f64, dy: f64| {
+            let (x1, y1) = to(cx + dx / w, cy + dy / h);
+            (x1 - x).hypot(y1 - y) / step
+        };
+        let scale = (along(step, 0.0) + along(0.0, step)) / 2.0;
+        assert!((sx2 / sx - scale).abs() < 1e-4, "{} {scale}", sx2 / sx);
+        assert!((sy2 / sy - scale).abs() < 1e-4, "{} {scale}", sy2 / sy);
+        assert_eq!(a["angle"], b["angle"]);
 
         let (a, b) = (part(&before, 0, 0), part(&after, 0, 0));
-        let (mx, my) = (
-            (n(&a, "zeroX") + n(&a, "fullX")) / 2.0,
-            (n(&a, "zeroY") + n(&a, "fullY")) / 2.0,
-        );
-        let (x, y) = to(mx, my);
-        assert!((x - (n(&b, "zeroX") + n(&b, "fullX")) * w / 2.0).abs() < 1e-6);
-        assert!((y - (n(&b, "zeroY") + n(&b, "fullY")) * h / 2.0).abs() < 1e-6);
-        // A line of equal strength through the middle stays one.
-        let (dx, dy) = (
-            (n(&a, "fullX") - n(&a, "zeroX")) * w,
-            (n(&a, "fullY") - n(&a, "zeroY")) * h,
-        );
-        let (x1, y1) = to(mx - dy / w * 1e-3, my + dx / h * 1e-3);
-        let across = (x1 - x) * (n(&b, "fullX") - n(&b, "zeroX")) * w
-            + (y1 - y) * (n(&b, "fullY") - n(&b, "zeroY")) * h;
-        assert!(across.abs() < (x1 - x).hypot(y1 - y) * dx.hypot(dy) * 1e-3);
+        for (kx, ky) in [("zeroX", "zeroY"), ("fullX", "fullY")] {
+            let (x, y) = to(n(&a, kx), n(&a, ky));
+            assert!((n(&b, kx) * w - x).abs() < 1e-6 && (n(&b, ky) * h - y).abs() < 1e-6);
+        }
 
         let (a, b) = (part(&before, 2, 0), part(&after, 2, 0));
         let dab = &b["strokes"][0]["dabs"][0];
