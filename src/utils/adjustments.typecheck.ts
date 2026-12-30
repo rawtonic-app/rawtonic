@@ -185,6 +185,7 @@ interface OldAdjustments {
   transformDistortion: number;
   autoChromaticAberration?: boolean;
   autoCaVersion?: number;
+  perspectiveFocalLength: number;
   transformVertical: number;
   transformHorizontal: number;
   transformRotate: number;

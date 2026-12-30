@@ -18,6 +18,8 @@ pub const ORIENTATION_STEPS: Key<OrientationSteps> =
 pub const FLIP_HORIZONTAL: Key<bool> = Key::new("flipHorizontal", false, 1);
 pub const FLIP_VERTICAL: Key<bool> = Key::new("flipVertical", false, 1);
 pub const TRANSFORM_DISTORTION: Key<f64> = Key::new("transformDistortion", 0.0, 1);
+/// Equivalent focal length in mm. EXIF stores a positive unsigned short.
+pub const PERSPECTIVE_FOCAL_LENGTH: Key<f64> = Key::new("perspectiveFocalLength", 0.0, 1);
 pub const TRANSFORM_VERTICAL: Key<f64> = Key::new("transformVertical", 0.0, 1);
 pub const TRANSFORM_HORIZONTAL: Key<f64> = Key::new("transformHorizontal", 0.0, 1);
 pub const TRANSFORM_ROTATE: Key<f64> = Key::new("transformRotate", 0.0, 1);
@@ -38,9 +40,10 @@ pub const GUIDED_PERSPECTIVE: Key<GuidedPerspective> = Key::new(
 );
 
 /// Numeric slider keys (other value types have their own typed constants).
-pub const KEYS: [&Key<f64>; 9] = [
+pub const KEYS: [&Key<f64>; 10] = [
     &ROTATION,
     &TRANSFORM_DISTORTION,
+    &PERSPECTIVE_FOCAL_LENGTH,
     &TRANSFORM_VERTICAL,
     &TRANSFORM_HORIZONTAL,
     &TRANSFORM_ROTATE,
@@ -216,6 +219,7 @@ pub struct Geometry {
     pub flip_horizontal: bool,
     pub flip_vertical: bool,
     pub distortion: Amount,
+    pub perspective_focal_length: f64,
     pub vertical: Amount,
     pub horizontal: Amount,
     pub rotate: Degrees,
@@ -235,6 +239,7 @@ impl Geometry {
             flip_horizontal: stored.get_or_default(&FLIP_HORIZONTAL),
             flip_vertical: stored.get_or_default(&FLIP_VERTICAL),
             distortion: Amount::new(stored.get_or_default(&TRANSFORM_DISTORTION)),
+            perspective_focal_length: stored.get_or_default(&PERSPECTIVE_FOCAL_LENGTH),
             vertical: Amount::new(stored.get_or_default(&TRANSFORM_VERTICAL)),
             horizontal: Amount::new(stored.get_or_default(&TRANSFORM_HORIZONTAL)),
             rotate: Degrees::new(stored.get_or_default(&TRANSFORM_ROTATE)),
@@ -258,6 +263,7 @@ pub const TS: TsSection = TsSection {
         TsField::new(FLIP_HORIZONTAL, ""),
         TsField::new(FLIP_VERTICAL, ""),
         TsField::new(TRANSFORM_DISTORTION, ""),
+        TsField::new(PERSPECTIVE_FOCAL_LENGTH, ""),
         TsField::new(TRANSFORM_VERTICAL, ""),
         TsField::new(TRANSFORM_HORIZONTAL, ""),
         TsField::new(TRANSFORM_ROTATE, ""),

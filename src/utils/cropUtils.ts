@@ -360,6 +360,7 @@ export const REFRAMING_KEYS = [
   'flipHorizontal',
   'flipVertical',
   'transformDistortion',
+  'perspectiveFocalLength',
   'transformVertical',
   'transformHorizontal',
   'transformRotate',

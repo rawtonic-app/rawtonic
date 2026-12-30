@@ -10795,6 +10795,7 @@ mod drawn_mask_frame_tests {
                   {"id":"1","type":"vertical","p1":{"x":0.2,"y":0.1},"p2":{"x":0.1,"y":0.9}},
                   {"id":"2","type":"vertical","p1":{"x":0.8,"y":0.1},"p2":{"x":0.9,"y":0.9}}]}}),
                 json!({"transformVertical":40}),
+                json!({"transformVertical":40,"transformHorizontal":-20,"perspectiveFocalLength":200}),
                 json!({"lensDistortionEnabled":true,"lensDistortionAmount":100,"lensDistortionParams":{"model":0,"k1":-0.15,"k2":0,"k3":0}}),
             ] {
                 let (x, y) = (w as f64 * 0.2, h as f64 * 0.22);

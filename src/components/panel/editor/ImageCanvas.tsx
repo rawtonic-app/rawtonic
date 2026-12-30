@@ -2121,6 +2121,7 @@ const ImageCanvas = memo(
         try {
           manual = await invoke<number[]>(Invokes.CalculateManualTransform, {
             adjustments: {
+              perspectiveFocalLength: adjustments.perspectiveFocalLength ?? 0,
               transformVertical: adjustments.transformVertical ?? 0,
               transformHorizontal: adjustments.transformHorizontal ?? 0,
               transformRotate: adjustments.transformRotate ?? 0,
@@ -2157,6 +2158,7 @@ const ImageCanvas = memo(
       adjustments.guidedPerspective?.importedMatrix,
       adjustments.guidedPerspective?.upright,
       adjustments.guidedPerspective?.autoCrop,
+      adjustments.perspectiveFocalLength,
       adjustments.transformVertical,
       adjustments.transformHorizontal,
       adjustments.transformRotate,

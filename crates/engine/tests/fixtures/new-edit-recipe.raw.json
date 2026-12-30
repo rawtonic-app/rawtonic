@@ -350,6 +350,7 @@
   "toneMapper": "standard",
   "baseCurve": "standard",
   "transformDistortion": 0,
+  "perspectiveFocalLength": 0,
   "transformVertical": 0,
   "transformHorizontal": 0,
   "transformRotate": 0,

@@ -16,6 +16,7 @@ export const BEFORE_FRAMING_KEYS: Array<keyof Adjustments> = [
   'orientationSteps',
   'aspectRatio',
   'transformDistortion',
+  'perspectiveFocalLength',
   'transformVertical',
   'transformHorizontal',
   'transformRotate',

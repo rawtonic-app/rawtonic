@@ -2151,6 +2151,7 @@
       "ingestResumeFailed": "无法完成中断的导入：{{error}}",
       "ingestRetry": "立即导入",
       "ingestWaiting": "中断的导入中有 {{n}} 张照片正在等待其存储卡或驱动器；连接后打开图库即可继续导入。",
+      "perspectiveStrength": "透视校正强度可能有所不同。",
       "showImported": "显示",
       "sidecarsCopied_other": "已复制 {{count}} 个 XMP 附属文件",
       "sourceGeometryAll": "应用 Capture One 的拉直，并按各图像的宽高比替换裁剪（{{n}} 张照片）",
@@ -3326,6 +3327,7 @@
         "vignetteStyle": "暗角样式"
       },
       "geometry": {
+        "strength": "按 {{mm}} mm 调整强度",
         "transform": "变换"
       },
       "groups": {

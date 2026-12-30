@@ -2235,6 +2235,7 @@
       "ingestResumeFailed": "Der unterbrochene Import konnte nicht abgeschlossen werden: {{error}}",
       "ingestRetry": "Jetzt importieren",
       "ingestWaiting": "{{n}} Fotos eines unterbrochenen Imports warten auf ihre Karte oder ihr Laufwerk; der Import geht weiter, sobald die Bibliothek mit angeschlossenem Datenträger geöffnet wird.",
+      "perspectiveStrength": "Die Stärke der Perspektivkorrektur kann abweichen.",
       "showImported": "Anzeigen",
       "sidecarsCopied_one": "{{count}} XMP-Sidecar-Datei kopiert",
       "sidecarsCopied_other": "{{count}} XMP-Sidecar-Dateien kopiert",
@@ -3431,6 +3432,7 @@
         "vignetteStyle": "Vignettierungsstil"
       },
       "geometry": {
+        "strength": "Stärke für {{mm}} mm",
         "transform": "Transformieren"
       },
       "groups": {

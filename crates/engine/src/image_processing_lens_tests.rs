@@ -13,6 +13,7 @@ fn geometry_params_match_recorded_main_values() {
         // recipes; the rest as recorded.
         let debug = format!("{params:?}")
             .replace("lens_fill_exact: false, ", "")
+            .replace("perspective_focal_length: 0.0, ", "")
             .replace("guided_matrix: None, ", "")
             .replace("tca_vr1: 0.0, tca_vb1: 0.0, ", "");
         assert_eq!(

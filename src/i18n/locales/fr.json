@@ -2359,6 +2359,7 @@
       "ingestResumeFailed": "L'importation interrompue n'a pas pu être terminée : {{error}}",
       "ingestRetry": "Importer maintenant",
       "ingestWaiting": "{{n}} photos d'une importation interrompue attendent leur carte ou leur disque ; l'importation reprend à l'ouverture de la bibliothèque avec celui-ci connecté.",
+      "perspectiveStrength": "L’intensité de la correction de perspective peut varier.",
       "showImported": "Afficher",
       "sidecarsCopied_one": "{{count}} fichier annexe XMP copié",
       "sidecarsCopied_many": "{{count}} fichiers annexes XMP copiés",
@@ -3593,6 +3594,7 @@
         "vignetteStyle": "Style du vignettage"
       },
       "geometry": {
+        "strength": "Intensité pour {{mm}} mm",
         "transform": "Transformation"
       },
       "groups": {

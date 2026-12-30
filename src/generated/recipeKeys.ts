@@ -118,6 +118,7 @@ export interface RecipeKeys {
   flipHorizontal?: boolean;
   flipVertical?: boolean;
   transformDistortion?: number;
+  perspectiveFocalLength?: number;
   transformVertical?: number;
   transformHorizontal?: number;
   transformRotate?: number;
