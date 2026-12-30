@@ -1,3 +1,3 @@
 ### Fixes
 
-- Grid thumbnails update sooner when you paste new settings on the same photos again.
+- Grid thumbnails no longer pause unnecessarily when a single preview needs several steps to render.
