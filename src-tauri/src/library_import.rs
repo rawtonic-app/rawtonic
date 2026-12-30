@@ -781,13 +781,17 @@ struct LightroomLosses {
 }
 
 impl LightroomLosses {
-    fn upright_mode(&mut self, attrs: &HashMap<String, String>, guided: bool) {
+    /// Notes the edit's Upright mode unless it was `imported`.
+    fn upright_mode(&mut self, attrs: &HashMap<String, String>, imported: bool) {
+        if imported {
+            return;
+        }
         let mode = match attrs.get("PerspectiveUpright").map(|v| v.trim()) {
             Some("1") => "Auto",
             Some("2") => "Full",
             Some("3") => "Level",
             Some("4") => "Vertical",
-            Some("5") if !guided => "Guided",
+            Some("5") => "Guided",
             _ => return,
         };
         self.upright.insert(mode);
@@ -1793,8 +1797,16 @@ fn recipe_reporting(
         Develop::LightroomXmp(xmp) => rawtonic_interop::lightroom_hdr::hdr_settings(xmp),
         _ => Default::default(),
     };
+    // Lightroom's solved Upright, an edit of its own as well.
+    let upright = match develop {
+        Develop::LightroomXmp(xmp) => {
+            rawtonic_engine::lightroom_upright::solution_for_file(xmp, path)
+        }
+        _ => None,
+    };
     let edited = translated.is_some()
         || !hdr.is_empty()
+        || upright.is_some()
         || adjustments.as_object().is_some_and(|m| !m.is_empty());
     if !edited && c1_layers.is_empty() {
         // Unsupported settings may be the only settings on this photo.
@@ -1902,26 +1914,24 @@ fn recipe_reporting(
         let attrs = crate::preset_converter::crs_attributes(xmp);
         losses.profile |= lightroom_lens(&attrs, path, &mut adjustments);
         clipped = lightroom_crop(&attrs, path, &mut adjustments);
-        // Guided Upright's guides, through the photo's own lens correction;
-        // Lightroom's crop, when imported, frames the corrected photo.
-        let guided = if is_raw {
-            let has_crop = adjustments
-                .get(geometry::CROP.name())
-                .is_some_and(|c| !c.is_null());
-            let profile = attrs
-                .get("LensProfileEnable")
-                .is_some_and(|v| v.trim() == "1");
-            rawtonic_engine::lightroom_upright::apply(
-                &mut adjustments,
-                xmp,
-                path,
-                profile,
-                has_crop,
-            )
-        } else {
-            false
-        };
-        losses.upright_mode(&attrs, guided);
+        // Upright's solution, and Guided Upright's guides through the photo's
+        // own lens correction; Lightroom's crop, when imported, frames the
+        // corrected photo.
+        let has_crop = adjustments
+            .get(geometry::CROP.name())
+            .is_some_and(|c| !c.is_null());
+        let profile = attrs
+            .get("LensProfileEnable")
+            .is_some_and(|v| v.trim() == "1");
+        let imported = rawtonic_engine::lightroom_upright::apply(
+            &mut adjustments,
+            xmp,
+            path,
+            upright.as_ref(),
+            profile,
+            has_crop,
+        );
+        losses.upright_mode(&attrs, imported);
     }
     let manual = matches!(develop, Develop::LightroomXmp(_))
         && MANUAL_AXES
@@ -1950,6 +1960,10 @@ fn recipe_reporting(
     {
         let orientation = crate::image_loader::source_orientation(&bytes, &path.to_string_lossy());
         crate::capture_one_layers::set_orientation(&mut adjustments, orientation);
+    }
+    // With the manual sliders in the photo's frame (above).
+    if let Some(solution) = &upright {
+        rawtonic_engine::lightroom_upright::move_masks(&mut adjustments, solution);
     }
     Some((adjustments, clipped))
 }
@@ -5430,6 +5444,93 @@ mod tests {
             Path::new("A.nef"),
             &mut corrected
         ));
+    }
+
+    /// Every Upright mode comes over with Lightroom's solution, turned to the
+    /// photo, and is not reported; the crop frames it as it is.
+    #[test]
+    fn lightroom_upright_imports_its_saved_solution() {
+        const SOLVED: &str = "1.166578437,-0.001313514,-0.029109896,0.063860704,1.107176198,-0.059596128,0.063710896,0.045122592,1.000000000";
+        let dir = tempfile::tempdir().unwrap();
+        let photo_at = |orientation: u16| {
+            let path = dir.path().join(format!("{orientation}.jpg"));
+            image::DynamicImage::new_rgb8(600, 400).save(&path).unwrap();
+            let mut metadata = little_exif::metadata::Metadata::new();
+            metadata.set_tag(little_exif::exif_tag::ExifTag::Orientation(vec![
+                orientation,
+            ]));
+            metadata.write_to_file(&path).unwrap();
+            path
+        };
+        let import = |path: &Path, settings: &str| {
+            let xmp =
+                rawtonic_interop::lightroom_settings::to_xmp(&format!("s = {{ {settings} }}"))
+                    .unwrap();
+            let mut losses = LightroomLosses::default();
+            let recipe = losses.recipe(&photo(
+                "1",
+                path.to_path_buf(),
+                Develop::LightroomXmp(xmp),
+                None,
+            ));
+            (recipe.map(|(recipe, _)| recipe), losses.upright)
+        };
+        let upright = photo_at(1);
+        for (n, mode) in [
+            (1, "auto"),
+            (2, "full"),
+            (3, "level"),
+            (4, "vertical"),
+            (5, "guided"),
+        ] {
+            // The only setting of the edit.
+            let solved = format!(r#"PerspectiveUpright = {n}, UprightTransform_{n} = "{SOLVED}""#);
+            let (recipe, lost) = import(&upright, &solved);
+            let guided = recipe.unwrap()[geometry::GUIDED_PERSPECTIVE.name()].clone();
+            assert_eq!(guided["upright"], mode);
+            assert_eq!(guided["enabled"], true);
+            assert_eq!(guided["autoCrop"], true);
+            assert_eq!(guided["importedMatrix"][0], json!(1.166578437));
+            assert!(lost.is_empty(), "{lost:?}");
+        }
+        let auto = format!(r#"PerspectiveUpright = 1, UprightTransform_1 = "{SOLVED}""#);
+        let crop = "CropLeft = 0.1, CropTop = 0.1, CropRight = 0.8, CropBottom = 0.8";
+        for (more, auto_crop) in [
+            ("CropConstrainToWarp = 0".to_string(), false),
+            ("CropConstrainToWarp = 1".to_string(), true),
+            (crop.to_string(), false),
+            (format!("{crop}, CropConstrainToWarp = 1"), false),
+        ] {
+            let (recipe, _) = import(&upright, &format!("{auto}, {more}"));
+            let recipe = recipe.unwrap();
+            assert_eq!(
+                recipe[geometry::GUIDED_PERSPECTIVE.name()]["autoCrop"],
+                auto_crop,
+                "{more}"
+            );
+            assert_eq!(
+                recipe[geometry::CROP.name()].is_object(),
+                more.contains("CropLeft")
+            );
+        }
+        // A quarter turn swaps the axes: the raw's right edge is the bottom.
+        let (recipe, _) = import(&photo_at(6), &auto);
+        let turned = recipe.unwrap()[geometry::GUIDED_PERSPECTIVE.name()]["importedMatrix"].clone();
+        assert_eq!(turned[7], json!(0.063710896));
+        // No usable solution: left out and named, as before.
+        for broken in ["1,0,0", "0,0,0,0,0,0,0,0,0"] {
+            let settings = format!(
+                r#"Exposure2012 = 1, PerspectiveUpright = 2, UprightTransform_2 = "{broken}""#
+            );
+            let (recipe, lost) = import(&upright, &settings);
+            assert!(
+                recipe
+                    .unwrap()
+                    .get(geometry::GUIDED_PERSPECTIVE.name())
+                    .is_none()
+            );
+            assert!(lost.contains("Full"));
+        }
     }
 
     #[test]

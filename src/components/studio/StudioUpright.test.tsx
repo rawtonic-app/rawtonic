@@ -98,6 +98,68 @@ describe('Upright', () => {
     expect(guided().autoCrop).toBe(false);
   });
 
+  describe('imported from Lightroom', () => {
+    const importedMatrix = [1.17, 0, -0.03, 0.06, 1.1, -0.06, 0.06, 0.05, 1];
+    const show = (guidedPerspective: Partial<Adjustments['guidedPerspective']>) => {
+      useEditorStore.setState({
+        adjustments: {
+          ...INITIAL_ADJUSTMENTS,
+          guidedPerspective: { enabled: true, lines: [], autoCrop: false, importedMatrix, ...guidedPerspective }
+        } as Adjustments
+      });
+      render(<StudioUpright />);
+    };
+
+    it('names its mode and is switched off and on without losing it', () => {
+      show({ upright: 'auto' });
+      const before = guided();
+      const toggle = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Imported: Auto' });
+      expect(toggle.checked).toBe(true);
+      fireEvent.click(toggle);
+      expect(guided()).toEqual({ ...before, enabled: false });
+      expect(screen.getByText('Off').getAttribute('aria-checked')).toBe('true');
+      fireEvent.click(toggle);
+      expect(guided()).toEqual(before);
+      fireEvent.click(screen.getByText('Off'));
+      expect(guided()).toEqual({ ...before, enabled: false });
+    });
+
+    it('stays when an own Upright finds nothing, and is replaced when it succeeds', async () => {
+      show({ upright: 'full' });
+      const before = guided();
+      mockInvoke.mockResolvedValueOnce(null);
+      await act(async () => {
+        fireEvent.click(screen.getByText('Vertical'));
+      });
+      expect(guided()).toEqual(before);
+      mockInvoke.mockResolvedValueOnce({ lines, applied: 'vertical', segments: 40, agreeing: 9 });
+      await act(async () => {
+        fireEvent.click(screen.getByText('Vertical'));
+      });
+      expect(guided()).toEqual({ enabled: true, lines, autoCrop: false, upright: 'vertical' });
+      expect(screen.queryByText(/^Imported:/)).toBeNull();
+    });
+
+    it('keeps imported guides until they are edited', () => {
+      show({ upright: 'guided', lines: lines as never });
+      const before = guided();
+      fireEvent.click(screen.getByText('Edit guides'));
+      expect(guided()).toEqual(before);
+      fireEvent.click(screen.getByText('Off'));
+      fireEvent.click(screen.getByText('Guided'));
+      expect(guided()).toEqual(before);
+      expect(useEditorStore.getState().isGuidedPerspectiveActive).toBe(true);
+      fireEvent.click(screen.getByText('Clear'));
+      expect(guided()).toEqual({ enabled: false, lines: [], autoCrop: false, upright: 'guided' });
+    });
+
+    it('goes when Guided is chosen over an automatic mode', () => {
+      show({ upright: 'level' });
+      fireEvent.click(screen.getByText('Guided'));
+      expect(guided()).toEqual({ enabled: false, lines: [], autoCrop: false, upright: 'guided' });
+    });
+  });
+
   it('drops lines that arrive after another photograph opened', async () => {
     let finish!: (value: unknown) => void;
     mockInvoke.mockReturnValue(

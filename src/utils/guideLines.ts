@@ -1,4 +1,4 @@
-import type { GuideLine, GuideOrientation } from './adjustments';
+import type { GuidedPerspective, GuideLine, GuideOrientation } from './adjustments';
 
 /** Guided Upright: lines within 35° of an axis count for that axis. */
 const MAX_TILT = Math.tan((35 * Math.PI) / 180);
@@ -25,6 +25,14 @@ export function guideRejection(lines: GuideLine[], type: GuideOrientation | null
   if (!type) return 'angle' as const;
   if (lines.filter((l) => l.type === type).length >= MAX_GUIDES_PER_AXIS) return 'full' as const;
   return null;
+}
+
+/** The correction with the photographer's own `lines`, solved from them: an
+ * imported solution belonged to the lines before. Under two guides it pauses
+ * until another is drawn. */
+export function withGuideLines(guided: GuidedPerspective, lines: GuideLine[]): GuidedPerspective {
+  const { importedMatrix: _, ...own } = guided;
+  return { ...own, lines, enabled: lines.length >= 2 };
 }
 
 /** "2 vertical · 1 horizontal" for the Upright panel. */

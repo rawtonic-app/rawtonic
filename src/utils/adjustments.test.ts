@@ -815,6 +815,31 @@ describe('RAW detail defaults', () => {
   });
 });
 
+describe('imported Upright solution', () => {
+  const matrix = [1.17, 0, -0.03, 0.06, 1.1, -0.06, 0.06, 0.05, 1];
+  const saved = (importedMatrix: unknown) =>
+    ({ guidedPerspective: { enabled: true, lines: [], autoCrop: false, upright: 'auto', importedMatrix } }) as never;
+
+  it('survives loading and saving, switched off as well', () => {
+    const loaded = normalizeLoadedAdjustments(saved(matrix), true);
+    const again = normalizeLoadedAdjustments(JSON.parse(JSON.stringify(loaded)), true);
+    expect(again.guidedPerspective).toEqual({
+      enabled: true,
+      lines: [],
+      autoCrop: false,
+      upright: 'auto',
+      importedMatrix: matrix
+    });
+  });
+
+  it('is left out when it is not nine numbers, and by recipes without one', () => {
+    for (const broken of [null, 'x', matrix.slice(1), [...matrix.slice(1), null], [...matrix.slice(1), '1']]) {
+      expect('importedMatrix' in normalizeLoadedAdjustments(saved(broken), true).guidedPerspective).toBe(false);
+    }
+    expect('importedMatrix' in INITIAL_ADJUSTMENTS.guidedPerspective).toBe(false);
+  });
+});
+
 describe('sameAdjustmentValue', () => {
   it('ignores object key order and undefined members', () => {
     expect(sameAdjustmentValue({ hue: 0, saturation: 0 }, { saturation: 0, hue: 0 })).toBe(true);

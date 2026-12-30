@@ -160,7 +160,15 @@ export interface GuidedPerspective {
   lines: GuideLine[];
   autoCrop: boolean;
   upright?: UprightMode;
+  /** Lightroom's solved correction (nine values, geometry.rs), rendered
+   * instead of one solved from `lines` until those are edited or another
+   * Upright replaces it. */
+  importedMatrix?: number[];
 }
+
+/** Nine finite numbers, as the engine reads `importedMatrix`. */
+const isImportedMatrix = (value: unknown): value is number[] =>
+  Array.isArray(value) && value.length === 9 && value.every((v) => Number.isFinite(v));
 
 export interface ColorCalibration {
   shadowsTint: number;
@@ -2900,6 +2908,9 @@ export const normalizeLoadedAdjustments = (loadedAdjustments: Adjustments, isRaw
         autoCrop: loadedAdjustments.guidedPerspective?.autoCrop ?? true,
         ...(loadedAdjustments.guidedPerspective?.upright
           ? { upright: loadedAdjustments.guidedPerspective.upright }
+          : {}),
+        ...(isImportedMatrix(loadedAdjustments.guidedPerspective?.importedMatrix)
+          ? { importedMatrix: loadedAdjustments.guidedPerspective.importedMatrix }
           : {})
       },
       lutIsSceneReferred: loadedAdjustments.lutIsSceneReferred ?? false,

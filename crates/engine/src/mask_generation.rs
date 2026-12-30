@@ -172,6 +172,7 @@ impl PhotoGeometry {
             lens_distortion_enabled: false,
             guided_lines: Vec::new(),
             guided_perspective_enabled: false,
+            guided_matrix: None,
             ..now.clone()
         };
         (warp_key(&then) != self.warp_key).then(|| WarpChange {

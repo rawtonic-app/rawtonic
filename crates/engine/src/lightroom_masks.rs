@@ -18,6 +18,7 @@
 //! imported again. Select Subject and Select Sky need a model and keep
 //! waiting for the open photo.
 
+use nalgebra::{Matrix2, Matrix3, Vector2, Vector3};
 use rawtonic_recipe::geometry;
 use rawtonic_recipe::masks;
 use serde_json::{Value, json};
@@ -338,6 +339,200 @@ pub(crate) fn placed_layer(
     placed
 }
 
+/// Moves the pending components through `matrix` (nine values by rows,
+/// normalised to the unrotated raw of `width` x `height` pixels, as the
+/// components are). A radial gradient stays the exact ellipse, a linear one
+/// keeps its middle and the slope there, a stroke its dabs with their mean
+/// size.
+pub(crate) fn apply_perspective(
+    adjustments: &mut Value,
+    matrix: &[f64; 9],
+    (width, height): (f64, f64),
+) {
+    let map = Perspective {
+        // From and to raw pixels.
+        m: Matrix3::from_row_slice(&[width, 0.0, 0.0, 0.0, height, 0.0, 0.0, 0.0, 1.0])
+            * Matrix3::from_row_slice(matrix)
+            * Matrix3::from_row_slice(&[
+                1.0 / width,
+                0.0,
+                0.0,
+                0.0,
+                1.0 / height,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+            ]),
+        size: Vector2::new(width, height),
+    };
+    for sub in adjustments
+        .get_mut(masks::MASKS.name())
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+        .filter_map(|m| {
+            m.get_mut(masks::SUB_MASKS.name())
+                .and_then(Value::as_array_mut)
+        })
+        .flatten()
+    {
+        let kind = sub[masks::TYPE.name()].as_str().map(str::to_owned);
+        let Some(g) = sub
+            .get_mut(masks::PARAMETERS.name())
+            .and_then(|p| p.get_mut(PENDING))
+        else {
+            continue;
+        };
+        // One the correction moves behind the horizon stays where it was.
+        let _ = match kind.as_deref() {
+            Some("linear") => map.linear(g),
+            Some("radial") => map.radial(g),
+            Some("brush") => map.brush(g),
+            Some("color") => map.color(g),
+            _ => None,
+        };
+    }
+}
+
+/// A perspective on the pixels of the unrotated raw.
+struct Perspective {
+    m: Matrix3<f64>,
+    size: Vector2<f64>,
+}
+
+impl Perspective {
+    fn pixel(&self, p: Vector2<f64>) -> Option<Vector2<f64>> {
+        let q = self.m * p.push(1.0);
+        (q.z > 1e-6).then(|| q.xy() / q.z)
+    }
+
+    /// The map's slope at `p`.
+    fn slope(&self, p: Vector2<f64>) -> Option<Matrix2<f64>> {
+        let to = self.pixel(p)?;
+        let w = (self.m * p.push(1.0)).z;
+        let rows = self.m.fixed_view::<2, 2>(0, 0) - to * self.m.fixed_view::<1, 2>(2, 0);
+        Some(rows / w)
+    }
+
+    fn point(&self, g: &Value, x: &str, y: &str) -> Option<Vector2<f64>> {
+        Some(Vector2::new(g[x].as_f64()?, g[y].as_f64()?).component_mul(&self.size))
+    }
+
+    fn set(&self, g: &mut Value, (x, y): (&str, &str), p: Vector2<f64>) {
+        let p = p.component_div(&self.size);
+        g[x] = json!(p.x);
+        g[y] = json!(p.y);
+    }
+
+    fn linear(&self, g: &mut Value) -> Option<()> {
+        let zero = self.point(g, "zeroX", "zeroY")?;
+        let full = self.point(g, "fullX", "fullY")?;
+        let middle = (zero + full) / 2.0;
+        let ramp = full - zero;
+        // Along the lines of equal strength, before and after.
+        let along = self.slope(middle)? * Vector2::new(-ramp.y, ramp.x);
+        let across = Vector2::new(along.y, -along.x).try_normalize(1e-9)?;
+        let moved = self.pixel(full)? - self.pixel(zero)?;
+        let half = across * (moved.dot(&across) / 2.0);
+        let middle = self.pixel(middle)?;
+        self.set(g, ("zeroX", "zeroY"), middle - half);
+        self.set(g, ("fullX", "fullY"), middle + half);
+        Some(())
+    }
+
+    fn radial(&self, g: &mut Value) -> Option<()> {
+        let a = self.point(g, "left", "top")?;
+        let b = self.point(g, "right", "bottom")?;
+        let angle = g["angle"].as_f64().unwrap_or(0.0).to_radians();
+        let turn = Matrix2::new(angle.cos(), -angle.sin(), angle.sin(), angle.cos());
+        let radii = (turn.transpose() * (b - a) / 2.0).abs();
+        let centre = (a + b) / 2.0;
+        self.pixel(centre)?;
+        // The unit circle to the ellipse to its picture, as a conic.
+        let axes = turn * Matrix2::from_diagonal(&radii);
+        let shape = Matrix3::new(
+            axes.m11, axes.m12, centre.x, axes.m21, axes.m22, centre.y, 0.0, 0.0, 1.0,
+        );
+        let back = (self.m * shape).try_inverse()?;
+        let conic = back.transpose() * Matrix3::from_diagonal(&Vector3::new(1.0, 1.0, -1.0)) * back;
+        let form = conic.fixed_view::<2, 2>(0, 0).into_owned();
+        let centre = -(form.try_inverse()? * conic.fixed_view::<2, 1>(0, 2));
+        let level = -(conic.m33 + conic.fixed_view::<2, 1>(0, 2).dot(&centre));
+        let eigen = (form / level).symmetric_eigen();
+        if !eigen.eigenvalues.iter().all(|v| v.is_finite() && *v > 0.0) {
+            return None;
+        }
+        // The axis nearest the one that was the first.
+        let first = self.slope((a + b) / 2.0)? * turn.column(0);
+        let along = |i: usize| eigen.eigenvectors.column(i).dot(&first).abs();
+        let i = usize::from(along(1) > along(0));
+        let u = eigen.eigenvectors.column(i).into_owned();
+        let u = if u.dot(&first) < 0.0 { -u } else { u };
+        let v = Vector2::new(-u.y, u.x);
+        let half = u / eigen.eigenvalues[i].sqrt() + v / eigen.eigenvalues[1 - i].sqrt();
+        self.set(g, ("left", "top"), centre - half);
+        self.set(g, ("right", "bottom"), centre + half);
+        g["angle"] = json!(u.y.atan2(u.x).to_degrees());
+        Some(())
+    }
+
+    /// A list of [x, y, …] in place; None (unchanged) when one point is lost.
+    fn list(&self, points: &mut Value) -> Option<Vec<Vector2<f64>>> {
+        let values: Vec<f64> = points
+            .as_array()?
+            .iter()
+            .map(Value::as_f64)
+            .collect::<Option<_>>()?;
+        let from: Vec<Vector2<f64>> = values
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[x, y]| Vector2::new(x, y).component_mul(&self.size))
+            .collect();
+        let to: Vec<Vector2<f64>> = from.iter().map(|p| self.pixel(*p)).collect::<Option<_>>()?;
+        for (i, p) in to.iter().enumerate() {
+            points[2 * i] = json!(p.x / self.size.x);
+            points[2 * i + 1] = json!(p.y / self.size.y);
+        }
+        Some(from)
+    }
+
+    fn brush(&self, g: &mut Value) -> Option<()> {
+        for stroke in g["strokes"].as_array_mut()? {
+            let mut scales = Vec::new();
+            for dab in stroke["dabs"].as_array_mut()? {
+                if let Some(from) = self.list(dab)
+                    && let Some(slope) = from.first().and_then(|p| self.slope(*p))
+                {
+                    scales.push(slope.determinant().abs().sqrt());
+                }
+            }
+            if let Some(radius) = stroke["radius"].as_f64()
+                && !scales.is_empty()
+            {
+                let mean = scales.iter().sum::<f64>() / scales.len() as f64;
+                stroke["radius"] = json!(radius * mean);
+            }
+        }
+        Some(())
+    }
+
+    fn color(&self, g: &mut Value) -> Option<()> {
+        for key in [masks::POINTS.name(), "areas"] {
+            for points in g
+                .get_mut(key)
+                .and_then(Value::as_array_mut)
+                .into_iter()
+                .flatten()
+            {
+                self.list(points);
+            }
+        }
+        Some(())
+    }
+}
+
 /// Whether a pending brush component holds an Auto Mask stroke (its layer
 /// needs the photo's pixels, as a placed one does).
 pub(crate) fn has_auto_mask_stroke(parameters: &Value) -> bool {
@@ -395,6 +590,101 @@ mod tests {
                     "areas": [[0.5, 0.5, 0.7, 0.5, 0.7, 0.6, 0.5, 0.6]], "refine": 40.0})),
             ]),
         ]})
+    }
+
+    /// Masks move with the photo's content: the outline of a radial, the
+    /// middle and the lines of a linear gradient, dabs and colour samples.
+    #[test]
+    fn components_follow_a_perspective() {
+        let (w, h) = (6000.0, 4000.0);
+        let matrix = [1.2, 0.05, -0.1, 0.03, 1.1, -0.04, 0.35, -0.2, 1.0];
+        let to = |x: f64, y: f64| {
+            let at = |r: usize| matrix[r] * x + matrix[r + 1] * y + matrix[r + 2];
+            (at(0) / at(6) * w, at(3) / at(6) * h)
+        };
+        let before = imported(None);
+        let mut after = before.clone();
+        apply_perspective(&mut after, &matrix, (w, h));
+        let part = |recipe: &Value, layer: usize, sub: usize| {
+            recipe["masks"][layer]["subMasks"][sub]["parameters"][PENDING].clone()
+        };
+        let n = |g: &Value, k: &str| g[k].as_f64().unwrap();
+
+        let (a, b) = (part(&before, 0, 1), part(&after, 0, 1));
+        let axes = |g: &Value| {
+            let (sin, cos) = n(g, "angle").to_radians().sin_cos();
+            let (dx, dy) = (
+                (n(g, "right") - n(g, "left")) * w / 2.0,
+                (n(g, "bottom") - n(g, "top")) * h / 2.0,
+            );
+            (sin, cos, dx * cos + dy * sin, dy * cos - dx * sin)
+        };
+        let middle = |g: &Value| {
+            (
+                (n(g, "left") + n(g, "right")) * w / 2.0,
+                (n(g, "top") + n(g, "bottom")) * h / 2.0,
+            )
+        };
+        let ((sin, cos, rx, ry), (cx, cy)) = (axes(&a), middle(&a));
+        let ((sin2, cos2, rx2, ry2), (cx2, cy2)) = (axes(&b), middle(&b));
+        for i in 0..12 {
+            let (s, c) = (f64::from(i) * 30.0).to_radians().sin_cos();
+            let (x, y) = (
+                cx + rx * c * cos - ry * s * sin,
+                cy + rx * c * sin + ry * s * cos,
+            );
+            let (x, y) = to(x / w, y / h);
+            let (dx, dy) = (x - cx2, y - cy2);
+            let r = ((dx * cos2 + dy * sin2) / rx2).hypot((dy * cos2 - dx * sin2) / ry2);
+            assert!((r - 1.0).abs() < 1e-6, "{i}: {r}");
+        }
+
+        let (a, b) = (part(&before, 0, 0), part(&after, 0, 0));
+        let (mx, my) = (
+            (n(&a, "zeroX") + n(&a, "fullX")) / 2.0,
+            (n(&a, "zeroY") + n(&a, "fullY")) / 2.0,
+        );
+        let (x, y) = to(mx, my);
+        assert!((x - (n(&b, "zeroX") + n(&b, "fullX")) * w / 2.0).abs() < 1e-6);
+        assert!((y - (n(&b, "zeroY") + n(&b, "fullY")) * h / 2.0).abs() < 1e-6);
+        // A line of equal strength through the middle stays one.
+        let (dx, dy) = (
+            (n(&a, "fullX") - n(&a, "zeroX")) * w,
+            (n(&a, "fullY") - n(&a, "zeroY")) * h,
+        );
+        let (x1, y1) = to(mx - dy / w * 1e-3, my + dx / h * 1e-3);
+        let across = (x1 - x) * (n(&b, "fullX") - n(&b, "zeroX")) * w
+            + (y1 - y) * (n(&b, "fullY") - n(&b, "zeroY")) * h;
+        assert!(across.abs() < (x1 - x).hypot(y1 - y) * dx.hypot(dy) * 1e-3);
+
+        let (a, b) = (part(&before, 2, 0), part(&after, 2, 0));
+        let dab = &b["strokes"][0]["dabs"][0];
+        let (x, y) = to(0.3, 0.5);
+        assert!((dab[0].as_f64().unwrap() * w - x).abs() < 1e-6);
+        assert!((dab[1].as_f64().unwrap() * h - y).abs() < 1e-6);
+        assert_ne!(a["strokes"][0]["radius"], b["strokes"][0]["radius"]);
+        let sample = &part(&after, 3, 0)["points"][0];
+        let (x, y) = to(0.25, 0.75);
+        assert!((sample[0].as_f64().unwrap() * w - x).abs() < 1e-6);
+        assert!((sample[1].as_f64().unwrap() * h - y).abs() < 1e-6);
+
+        // No correction, no change (but for rounding).
+        let mut same = before.clone();
+        apply_perspective(
+            &mut same,
+            &[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            (w, h),
+        );
+        for (layer, sub, kind) in [(0, 0, "linear"), (0, 1, "radial"), (1, 0, "radial")] {
+            for o in [1, 6] {
+                let place = |g: Value| placed_parameters(kind, &g, w, h, o).unwrap();
+                assert_eq!(
+                    place(part(&before, layer, sub)),
+                    place(part(&same, layer, sub)),
+                    "{kind} {o}"
+                );
+            }
+        }
     }
 
     /// The photo as decoded: 300 × 200 with colours varying across it.

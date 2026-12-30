@@ -6514,6 +6514,7 @@
       "failed": "Prostowanie perspektywy nie powiodło się: {{error}}",
       "finding": "Szukanie prostych linii na zdjęciu…",
       "guideCount": "Pionowe: {{vertical}} · poziome: {{horizontal}}",
+      "imported": "Zaimportowano: {{mode}}",
       "modes": {
         "auto": {
           "label": "Auto",

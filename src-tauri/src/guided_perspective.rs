@@ -5,11 +5,18 @@ pub use rawtonic_engine::guided_perspective::*;
 #[tauri::command]
 pub fn calculate_guided_perspective(
     lines: Vec<GuideLine>,
+    matrix: Option<[f64; 9]>,
     width: f64,
     height: f64,
     fill: Option<bool>,
 ) -> GuidedResultJson {
-    match guided_homography(&lines, width, height, fill.unwrap_or(false)) {
+    match perspective_homography(
+        matrix.as_ref(),
+        &lines,
+        width,
+        height,
+        fill.unwrap_or(false),
+    ) {
         Some(result) => GuidedResultJson {
             forward_h: flatten_row_major(&result.forward_h),
             crop: compute_max_inscribed_crop(&result.forward_h, width, height),
