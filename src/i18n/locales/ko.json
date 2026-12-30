@@ -2151,6 +2151,7 @@
       "ingestResumeFailed": "중단된 가져오기를 완료할 수 없습니다: {{error}}",
       "ingestRetry": "지금 가져오기",
       "ingestWaiting": "중단된 가져오기의 사진 {{n}}장이 카드나 드라이브를 기다립니다. 연결된 상태로 라이브러리를 열면 가져오기가 계속됩니다.",
+      "perspectiveStrength": "원근 보정 강도가 다를 수 있습니다.",
       "showImported": "보기",
       "sidecarsCopied_other": "XMP 사이드카 {{count}}개 복사됨",
       "sourceGeometryAll": "Capture One의 수평 보정을 적용하고 각 이미지의 종횡비로 자르기를 대체 ({{n}}장)",
@@ -3326,6 +3327,7 @@
         "vignetteStyle": "비네트 스타일"
       },
       "geometry": {
+        "strength": "{{mm}} mm 기준 강도",
         "transform": "변형"
       },
       "groups": {

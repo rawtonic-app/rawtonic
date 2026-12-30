@@ -151,6 +151,8 @@ pub use rawtonic_recipe::geometry::Crop;
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct GeometryParams {
     pub distortion: f32,
+    #[serde(default)]
+    pub perspective_focal_length: f64,
     pub vertical: f32,
     pub horizontal: f32,
     pub rotate: f32,
@@ -324,6 +326,7 @@ impl Default for GeometryParams {
     fn default() -> Self {
         Self {
             distortion: 0.0,
+            perspective_focal_length: 0.0,
             vertical: 0.0,
             horizontal: 0.0,
             rotate: 0.0,
@@ -386,6 +389,7 @@ pub fn get_geometry_params_from_json(adjustments: &serde_json::Value) -> Geometr
 
     let mut params = GeometryParams {
         distortion: geometry.distortion.get() as f32,
+        perspective_focal_length: geometry.perspective_focal_length,
         vertical: geometry.vertical.get() as f32,
         horizontal: geometry.horizontal.get() as f32,
         rotate: geometry.rotate.get() as f32,
@@ -1217,11 +1221,23 @@ pub fn manual_transform(params: &GeometryParams, width: f64, height: f64) -> [[f
         -0.006 * params.horizontal as f64,
         -0.006 * params.vertical as f64,
     ];
+    let f = params.perspective_focal_length;
+    let calibrated = (1.0..=65535.0).contains(&f);
+    let p = if calibrated {
+        p.map(|v| v * (50.0 / f).min(1.0))
+    } else {
+        p
+    };
     let magnitude = p[0].hypot(p[1]);
     let mut perspective = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [p[0], p[1], 1.0]];
     if magnitude > 1e-9 {
-        // Fitted on 26 renders (|p| ≤ 0.6), within 0.0012.
-        let k = 1.0 + magnitude.powi(2) * (0.0911 + magnitude * (4.3799 - 2.3034 * magnitude));
+        let k = if calibrated {
+            // In half-diagonal units, 36 × 24 mm equivalent (notes: reference/transform.md).
+            (1.0 + magnitude) * (1.0 - magnitude).hypot(magnitude * f / 468_f64.sqrt())
+        } else {
+            // Fitted on 26 renders (|p| ≤ 0.6), within 0.0012.
+            1.0 + magnitude.powi(2) * (0.0911 + magnitude * (4.3799 - 2.3034 * magnitude))
+        };
         let (ux, uy) = (p[0] / magnitude, p[1] / magnitude);
         perspective[0][0] += (k - 1.0) * ux * ux;
         perspective[0][1] += (k - 1.0) * ux * uy;
@@ -10896,6 +10912,29 @@ mod manual_distortion_tests {
 
 #[cfg(test)]
 mod manual_transform_tests {
+    #[test]
+    fn focal_length_follows_slider_changes() {
+        let mut edit = serde_json::json!({"perspectiveFocalLength":200, "transformVertical":30});
+        let matrix =
+            |edit: &serde_json::Value| normalised(&get_geometry_params_from_json(edit), 600., 400.);
+        assert!((matrix(&edit)[2][1] + 0.045).abs() < 1e-10);
+        edit["transformVertical"] = 60.into();
+        let h = matrix(&edit);
+        assert!((h[2][1] + 0.09).abs() < 1e-10);
+        assert!((h[1][1] - 1.09 * (0.91_f64.powi(2) + 324. / 468.).sqrt()).abs() < 1e-10);
+        edit["transformHorizontal"] = (-80).into();
+        let h = matrix(&edit);
+        assert!((h[2][0] - 0.12).abs() < 1e-10 && h[0][1] < 0.);
+        edit.as_object_mut()
+            .unwrap()
+            .remove("perspectiveFocalLength");
+        let legacy = matrix(&edit);
+        for invalid in [-1, 0, 65536] {
+            edit["perspectiveFocalLength"] = invalid.into();
+            assert_eq!(matrix(&edit), legacy);
+        }
+    }
+
     use super::*;
 
     /// The homography in half diagonals, normalised to h[2][2] = 1.

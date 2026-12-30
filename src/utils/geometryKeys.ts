@@ -6,6 +6,7 @@ import type { Adjustments } from './adjustments';
  * face retouch follow it. */
 export const GEOMETRY_KEYS = [
   'transformDistortion',
+  'perspectiveFocalLength',
   'transformVertical',
   'transformHorizontal',
   'transformRotate',

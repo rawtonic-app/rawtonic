@@ -114,6 +114,7 @@ keysOf('transform', [
   'flipVertical',
   'orientationSteps',
   'transformDistortion',
+  'perspectiveFocalLength',
   'transformVertical',
   'transformHorizontal',
   'transformRotate',

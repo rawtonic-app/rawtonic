@@ -122,6 +122,7 @@ export enum CreativeAdjustment {
 
 enum TransformAdjustment {
   TransformDistortion = 'transformDistortion',
+  PerspectiveFocalLength = 'perspectiveFocalLength',
   TransformVertical = 'transformVertical',
   TransformHorizontal = 'transformHorizontal',
   TransformRotate = 'transformRotate',
@@ -712,6 +713,7 @@ type HeldRecipeKey =
   | 'flipHorizontal'
   | 'flipVertical'
   | 'transformDistortion'
+  | 'perspectiveFocalLength'
   | 'transformVertical'
   | 'transformHorizontal'
   | 'transformRotate'
@@ -1518,6 +1520,7 @@ export const INITIAL_ADJUSTMENTS: Adjustments = {
   toneMapper: 'standard',
   baseCurve: 'standard',
   transformDistortion: 0,
+  perspectiveFocalLength: 0,
   transformVertical: 0,
   transformHorizontal: 0,
   transformRotate: 0,
@@ -2277,6 +2280,7 @@ export const pastedAdjustments = (
   const picked: Partial<Adjustments> = {};
   for (const key of includedAdjustments) {
     if (
+      key === 'perspectiveFocalLength' ||
       key === 'sharpenVersion' ||
       key === 'lumaNoiseVersion' ||
       key === 'grainVersion' ||
@@ -2534,9 +2538,24 @@ export const layersUseStructure = (adjustments: Partial<Adjustments>): boolean =
 export const layersUseDehaze = (adjustments: Partial<Adjustments>): boolean =>
   (adjustments.masks ?? []).some((mask) => ((mask?.adjustments?.dehaze as number | undefined) ?? 0) !== 0);
 
-/** The Clarity and Dehaze responses and the Structure travel, each going along with its values. */
-export const withDetailVersions = <T extends Partial<Adjustments>>(picked: T, source?: Partial<Adjustments>) =>
-  withDehazeVersion(withStructureVersion(withClarityVersion(picked, source), source), source);
+function validPerspectiveFocalLength(mm?: number) {
+  return typeof mm === 'number' && mm >= 1 && mm <= 65535 ? mm : 0;
+}
+
+// Sync, paste and presets all pass through here. A source without calibration
+// explicitly clears the target's when either perspective axis is transferred.
+export const withDetailVersions = <T extends Partial<Adjustments>>(picked: T, source?: Partial<Adjustments>) => {
+  const values =
+    picked.transformVertical !== undefined || picked.transformHorizontal !== undefined
+      ? {
+          ...picked,
+          perspectiveFocalLength: validPerspectiveFocalLength(
+            picked.perspectiveFocalLength ?? source?.perspectiveFocalLength
+          )
+        }
+      : picked;
+  return withDehazeVersion(withStructureVersion(withClarityVersion(values, source), source), source);
+};
 
 /** As `withBwVersion` for manual chromatic aberration: values saved without
  * their sampling would read as whole-pixel wherever applied (a paste states
@@ -2973,6 +2992,7 @@ export const normalizeLoadedAdjustments = (loadedAdjustments: Adjustments, isRaw
       lensVignetteEnabled: loadedAdjustments.lensVignetteEnabled ?? INITIAL_ADJUSTMENTS.lensVignetteEnabled,
       lensDistortionParams: loadedAdjustments.lensDistortionParams ?? INITIAL_ADJUSTMENTS.lensDistortionParams,
       transformDistortion: loadedAdjustments.transformDistortion ?? INITIAL_ADJUSTMENTS.transformDistortion,
+      perspectiveFocalLength: validPerspectiveFocalLength(loadedAdjustments.perspectiveFocalLength),
       transformVertical: loadedAdjustments.transformVertical ?? INITIAL_ADJUSTMENTS.transformVertical,
       transformHorizontal: loadedAdjustments.transformHorizontal ?? INITIAL_ADJUSTMENTS.transformHorizontal,
       transformRotate: loadedAdjustments.transformRotate ?? INITIAL_ADJUSTMENTS.transformRotate,
@@ -3195,6 +3215,7 @@ export const ADJUSTMENT_GROUPS: Record<string, AdjustmentGroup[]> = {
         'flipVertical',
         'orientationSteps',
         TransformAdjustment.TransformDistortion,
+        TransformAdjustment.PerspectiveFocalLength,
         TransformAdjustment.TransformVertical,
         TransformAdjustment.TransformHorizontal,
         TransformAdjustment.TransformRotate,

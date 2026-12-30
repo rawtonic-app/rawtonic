@@ -2482,6 +2482,7 @@
       "ingestResumeFailed": "Nie udało się dokończyć przerwanego importu: {{error}}",
       "ingestRetry": "Importuj teraz",
       "ingestWaiting": "Zdjęcia przerwanego importu czekające na kartę lub dysk: {{n}}; import będzie kontynuowany po otwarciu biblioteki z podłączonym nośnikiem.",
+      "perspectiveStrength": "Siła korekcji perspektywy może się różnić.",
       "showImported": "Pokaż",
       "sidecarsCopied_one": "skopiowano {{count}} plik XMP",
       "sidecarsCopied_few": "skopiowano {{count}} pliki XMP",
@@ -3754,6 +3755,7 @@
         "vignetteStyle": "Styl winiety"
       },
       "geometry": {
+        "strength": "Siła dla {{mm}} mm",
         "transform": "Przekształcenie"
       },
       "groups": {

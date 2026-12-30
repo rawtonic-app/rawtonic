@@ -31,6 +31,8 @@ const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
  * response makes of it. */
 export const COPIED_ALONG: Partial<Record<string, string[]>> = {
   // A LUT selection includes its baked table, input space and reading.
+  transformVertical: ['perspectiveFocalLength'],
+  transformHorizontal: ['perspectiveFocalLength'],
   lutPath: ['lutName', 'lutSize', 'lutData', 'lutIsSceneReferred', 'lutVersion'],
   colorNoiseReduction: ['colorNoiseVersion'],
   colorNoiseDetail: ['colorNoiseVersion'],

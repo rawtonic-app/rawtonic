@@ -2579,6 +2579,7 @@ export default function StudioDevelop() {
               onReset={() =>
                 reset([
                   'transformDistortion',
+                  'perspectiveFocalLength',
                   'transformVertical',
                   'transformHorizontal',
                   'transformRotate',
@@ -2598,6 +2599,11 @@ export default function StudioDevelop() {
               {control(t('studio.develop.sliders.distortion'), 'transformDistortion')}
               {control(t('studio.develop.sliders.vertical'), 'transformVertical')}
               {control(t('studio.develop.sliders.horizontal'), 'transformHorizontal')}
+              {adjustments.perspectiveFocalLength >= 1 && adjustments.perspectiveFocalLength <= 65535 && (
+                <div className="text-xs opacity-70">
+                  {t('studio.develop.geometry.strength', { mm: adjustments.perspectiveFocalLength })}
+                </div>
+              )}
               {control(t('studio.develop.sliders.rotation'), 'transformRotate', -45, 45, 0.1)}
               {control(t('studio.develop.sliders.aspect'), 'transformAspect')}
               {control(t('studio.develop.sliders.scale'), 'transformScale', 50, 150)}

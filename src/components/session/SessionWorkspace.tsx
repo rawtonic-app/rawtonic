@@ -1423,7 +1423,13 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
       });
       if (report.warnings?.length)
         notify.warning(t('session.toasts.importUnconvertedSettings', { n: report.warnings.length }), {
-          detail: report.warnings.join('\n'),
+          detail: report.warnings
+            .map((line) =>
+              line.endsWith(': Perspective strength may differ.')
+                ? line.slice(0, -'Perspective strength may differ.'.length) + t('session.toasts.perspectiveStrength')
+                : line
+            )
+            .join('\n'),
           autoClose: false,
           ...(offers.length
             ? {

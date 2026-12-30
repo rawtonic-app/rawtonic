@@ -51,6 +51,7 @@ function canShowCameraPreview(recipe: Partial<Adjustments> | null | undefined) {
     'orientationSteps',
     'rotation',
     'transformDistortion',
+    'perspectiveFocalLength',
     'transformVertical',
     'transformHorizontal',
     'transformRotate',

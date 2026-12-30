@@ -2222,6 +2222,7 @@ export default function Editor({ onContextMenu, transformWrapperRef }: EditorPro
       'flipVertical',
       'orientationSteps',
       'transformDistortion',
+      'perspectiveFocalLength',
       'transformVertical',
       'transformHorizontal',
       'transformRotate',

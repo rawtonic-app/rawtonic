@@ -776,6 +776,7 @@ pub fn translate(develop: &Develop) -> Option<Value> {
 /// the same mode. Keep the report bounded for large batches.
 #[derive(Debug, Default)]
 struct LightroomLosses {
+    physical_only: bool,
     upright: std::collections::BTreeSet<&'static str>,
     profile: bool,
 }
@@ -826,6 +827,9 @@ impl WarningGroups {
                 examples.push(name);
             }
         };
+        if losses.physical_only {
+            add("Perspective strength may differ.".into());
+        }
         for mode in &losses.upright {
             add(format!(
                 "Lightroom Upright ({mode}) was not imported. A crop made with it will show a different part of the photo."
@@ -1972,6 +1976,20 @@ fn recipe_reporting(
         let orientation = crate::image_loader::source_orientation(&bytes, &path.to_string_lossy());
         if manual {
             orient_lightroom_transform(&mut adjustments, orientation);
+            if MANUAL_AXES[..2]
+                .iter()
+                .any(|key| geometry_value(Some(&adjustments), key) != 0.0)
+            {
+                if let Some(metadata) = crate::exif_processing::read_exif(&bytes) {
+                    set_perspective_focal_length(&mut adjustments, &metadata, losses);
+                } else if crate::exif_processing::read_raw_metadata(&bytes)
+                    .and_then(|metadata| metadata.exif.focal_length)
+                    .is_some_and(|f| f.n > 0 && f.d > 0)
+                {
+                    // Some RAW containers expose only the physical length through the decoder.
+                    losses.physical_only = true;
+                }
+            }
         }
         rawtonic_engine::lightroom_retouch::set_orientation(&mut adjustments, orientation);
         rawtonic_engine::lightroom_masks::set_orientation(&mut adjustments, orientation);
@@ -1989,6 +2007,24 @@ fn recipe_reporting(
         rawtonic_engine::lightroom_upright::move_masks(&mut adjustments, solution);
     }
     Some((adjustments, clipped))
+}
+
+fn set_perspective_focal_length(
+    edit: &mut Value,
+    metadata: &exif::Exif,
+    losses: &mut LightroomLosses,
+) {
+    let primary = |tag| metadata.get_field(tag, exif::In::PRIMARY);
+    if let Some(mm @ 1..=65535) =
+        primary(exif::Tag::FocalLengthIn35mmFilm).and_then(|field| field.value.get_uint(0))
+    {
+        edit[geometry::PERSPECTIVE_FOCAL_LENGTH.name()] = json!(mm);
+    } else if let Some(exif::Value::Rational(values)) =
+        primary(exif::Tag::FocalLength).map(|field| &field.value)
+        && values.first().is_some_and(|v| v.num > 0 && v.denom > 0)
+    {
+        losses.physical_only = true;
+    }
 }
 
 const MANUAL_AXES: [&str; 5] = [
@@ -5513,6 +5549,60 @@ mod tests {
             &mut corrected,
             rawtonic_engine::embedded_lens::lensfun_for_lightroom,
         ));
+    }
+
+    #[test]
+    fn perspective_uses_only_stated_equivalent() {
+        use little_exif::{exif_tag::ExifTag, metadata::Metadata, rational::uR64};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        for (orientation, equivalent, physical, v, h) in [
+            (1, 300, true, 30, 0),
+            (6, 70, false, 0, -40),
+            (6, 35, true, 30, -40),
+            (1, 0, true, 30, 0),
+            (1, 0, false, 30, 0),
+            (1, 50, true, 0, 0),
+        ] {
+            image::DynamicImage::new_rgb8(600, 400).save(&path).unwrap();
+            let mut metadata = Metadata::new();
+            metadata.set_tag(ExifTag::Orientation(vec![orientation]));
+            if equivalent != 0 {
+                metadata.set_tag(ExifTag::FocalLengthIn35mmFormat(vec![equivalent]));
+            }
+            if physical {
+                metadata.set_tag(ExifTag::FocalLength(vec![uR64 {
+                    nominator: 200,
+                    denominator: 1,
+                }]));
+            }
+            metadata.write_to_file(&path).unwrap();
+            let xmp = rawtonic_interop::lightroom_settings::to_xmp(&format!(r#"s = {{ Exposure2012 = 1, PerspectiveVertical = {v}, PerspectiveHorizontal = {h}, PerspectiveUpright = 1, UprightTransform_1 = "1,0,0,0,1,0,0.03,0,1", HasCrop = true, CropLeft = 0.1, CropTop = 0.1, CropRight = 0.9, CropBottom = 0.9 }}"#)).unwrap();
+            let mut losses = LightroomLosses::default();
+            let (recipe, _) = losses
+                .recipe(&photo("1", path.clone(), Develop::LightroomXmp(xmp), None))
+                .unwrap();
+            assert_eq!(
+                recipe["perspectiveFocalLength"]
+                    .as_u64()
+                    .unwrap_or_default(),
+                if v == 0 && h == 0 {
+                    0
+                } else {
+                    equivalent as u64
+                }
+            );
+            assert_eq!(losses.physical_only, physical && equivalent == 0);
+            assert!(recipe["guidedPerspective"]["importedMatrix"].is_array());
+            let expected = if orientation == 6 { (-v, h) } else { (h, v) };
+            assert_eq!(
+                MANUAL_AXES[..2]
+                    .iter()
+                    .map(|k| geometry_value(Some(&recipe), k))
+                    .collect::<Vec<_>>(),
+                [expected.0 as f64, expected.1 as f64]
+            );
+        }
     }
 
     /// Every Upright mode comes over with Lightroom's solution, turned to the

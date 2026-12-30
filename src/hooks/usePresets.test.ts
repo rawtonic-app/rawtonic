@@ -19,6 +19,17 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(() => Promise.resolve()) 
 const options = { includeMasks: false, includeCropTransform: false, presetType: 'tool' as const };
 
 describe('collectPresetAdjustments', () => {
+  it('never changes perspective strength through a preset without either axis', () => {
+    const defaults = initialAdjustmentsFor(true);
+    const save = (transformVertical: number) =>
+      collectPresetAdjustments({ ...defaults, perspectiveFocalLength: 174, transformVertical }, defaults, {
+        ...options,
+        includeCropTransform: true
+      });
+    expect(save(0)).not.toHaveProperty('perspectiveFocalLength');
+    expect(save(30)).toMatchObject({ transformVertical: 30, perspectiveFocalLength: 174 });
+  });
+
   it('saves AI mask intent without bitmaps or source geometry and keeps the photo unchanged', () => {
     const current = {
       masks: [

@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 pub const GEOMETRY_KEYS: &[&str] = &[
     geometry::TRANSFORM_DISTORTION.name(),
+    geometry::PERSPECTIVE_FOCAL_LENGTH.name(),
     geometry::TRANSFORM_VERTICAL.name(),
     geometry::TRANSFORM_HORIZONTAL.name(),
     geometry::TRANSFORM_ROTATE.name(),
@@ -523,6 +524,9 @@ mod resampling_hash_tests {
             recipe
         };
         for hash in [calculate_geometry_hash, calculate_transform_hash] {
+            let mut calibrated = recipe(None);
+            calibrated["perspectiveFocalLength"] = 174.into();
+            assert_ne!(hash(&recipe(None)), hash(&calibrated));
             assert_eq!(hash(&recipe(None)), hash(&recipe(Some(1))));
             assert_ne!(hash(&recipe(Some(1))), hash(&recipe(Some(2))));
         }
