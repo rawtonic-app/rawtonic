@@ -5788,30 +5788,33 @@ pub(crate) fn start_preview_worker(app_handle: tauri::AppHandle) {
             // One baseline for both passes: a load begun during the region
             // pass supersedes the whole frame too.
             let newer = Arc::new(newer_request_waits(&app_handle, newest));
+            let turns = gpu_processing::PreviewJobTurns::default();
             if region_first {
                 let check = Arc::clone(&newer);
                 let region = gpu_processing::supersedable(
                     move || check(),
                     || {
-                        process_editor_preview_job(
-                            &app_handle,
-                            app_handle.state::<AppState>(),
-                            app_handle.state::<DevelopSession>(),
-                            job.adjustments.clone(),
-                            false,
-                            false,
-                            job.target_resolution,
-                            job.roi,
-                            false,
-                            false,
-                            None,
-                            job.mask_overlay.as_ref(),
-                            false,
-                            job.browser_full_zoom,
-                            job.generation,
-                            FramePass::RegionFirst,
-                            None,
-                        )
+                        turns.run(|| {
+                            process_editor_preview_job(
+                                &app_handle,
+                                app_handle.state::<AppState>(),
+                                app_handle.state::<DevelopSession>(),
+                                job.adjustments.clone(),
+                                false,
+                                false,
+                                job.target_resolution,
+                                job.roi,
+                                false,
+                                false,
+                                None,
+                                job.mask_overlay.as_ref(),
+                                false,
+                                job.browser_full_zoom,
+                                job.generation,
+                                FramePass::RegionFirst,
+                                None,
+                            )
+                        })
                     },
                 );
                 // Edit all selected: the other cells' live frames go before
@@ -5842,25 +5845,27 @@ pub(crate) fn start_preview_worker(app_handle: tauri::AppHandle) {
                 gpu_processing::supersedable(
                     move || newer(),
                     || {
-                        process_editor_preview_job(
-                            &app_handle,
-                            state,
-                            develop,
-                            job.adjustments,
-                            job.is_interactive,
-                            job.grain_drag,
-                            job.target_resolution,
-                            job.roi,
-                            job.request_analytics,
-                            job.compute_waveform,
-                            job.active_waveform_channel.as_deref(),
-                            job.mask_overlay.as_ref(),
-                            job.crop_edit,
-                            job.browser_full_zoom,
-                            job.generation,
-                            FramePass::Requested,
-                            job.visible_roi,
-                        )
+                        turns.run(|| {
+                            process_editor_preview_job(
+                                &app_handle,
+                                state,
+                                develop,
+                                job.adjustments,
+                                job.is_interactive,
+                                job.grain_drag,
+                                job.target_resolution,
+                                job.roi,
+                                job.request_analytics,
+                                job.compute_waveform,
+                                job.active_waveform_channel.as_deref(),
+                                job.mask_overlay.as_ref(),
+                                job.crop_edit,
+                                job.browser_full_zoom,
+                                job.generation,
+                                FramePass::Requested,
+                                job.visible_roi,
+                            )
+                        })
                     },
                 )
             };

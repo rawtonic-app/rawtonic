@@ -43,10 +43,38 @@ const FRAMES_FOLLOW: Duration = Duration::from_millis(500);
 const PREPARATION_LIMIT: Duration = Duration::from_secs(1);
 
 thread_local! {
+    static PREVIEW_JOB: Cell<Option<usize>> = const { Cell::new(None) };
+
     /// The slot with turns (address) whose `scoped` render this thread runs,
     /// and how many of its turns that render has ended without the result
     /// being known yet.
     static SHARED_SCOPE: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
+}
+
+/// One preview job can take several foreground turns, for example for
+/// tone measurements before the display pass. Only its first turn decides
+/// whether it follows another frame. Live cells between passes take their
+/// own turns outside this scope.
+pub struct PreviewJobTurns(usize);
+
+impl Default for PreviewJobTurns {
+    fn default() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+impl PreviewJobTurns {
+    pub fn run<R>(&self, render: impl FnOnce() -> R) -> R {
+        struct Restore(Option<usize>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                PREVIEW_JOB.set(self.0);
+            }
+        }
+        let _restore = Restore(PREVIEW_JOB.replace(Some(self.0)));
+        render()
+    }
 }
 
 #[cfg(test)]
@@ -71,6 +99,8 @@ struct State {
     ended: Option<Instant>,
     /// When the last foreground render ended.
     frame_ended: Option<Instant>,
+    /// None for independent turns outside the preview worker.
+    preview_job: Option<usize>,
     /// The foreground render under way, or the last one, followed another.
     follows: bool,
     /// A frame was prepared and has not ended yet: its preparation decided
@@ -87,6 +117,11 @@ struct State {
 impl State {
     /// A foreground render is asked for, or its preparation begins.
     fn frame_begins(&mut self) {
+        let job = PREVIEW_JOB.get();
+        if job.is_some() && job == self.preview_job {
+            return;
+        }
+        self.preview_job = job;
         if !self.prepared {
             self.follows = self.foreground_runs
                 || self.waiting > 0
@@ -320,6 +355,7 @@ impl ProcessorTurns {
                 prepares_since: None,
                 ended: None,
                 frame_ended: None,
+                preview_job: None,
                 follows: false,
                 prepared: false,
                 pauses: false,
@@ -714,6 +750,36 @@ mod tests {
             drop(turns.lock(&slot, false).unwrap());
             assert!(ended.elapsed() < FOREGROUND_PAUSE / 2, "{prepared}");
         }
+    }
+
+    #[test]
+    fn only_another_preview_job_starts_a_run_of_frames() {
+        for prepared in [false, true] {
+            let turns = turns();
+            let slot = ProcessorSlot::new(());
+            for follows in [false, true] {
+                let job = PreviewJobTurns::default();
+                if prepared {
+                    job.run(|| drop(turns.prepare()));
+                }
+                for _ in 0..3 {
+                    job.run(|| drop(turns.lock(&slot, true).unwrap()));
+                    assert_eq!(turns.state().pauses, follows);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_live_cell_between_preview_passes_counts_as_another_frame() {
+        let turns = turns();
+        let slot = ProcessorSlot::new(());
+        let job = PreviewJobTurns::default();
+        job.run(|| drop(turns.lock(&slot, true).unwrap()));
+        drop(turns.lock(&slot, true).unwrap());
+        assert!(turns.state().pauses);
+        job.run(|| drop(turns.lock(&slot, true).unwrap()));
+        assert!(turns.state().pauses);
     }
 
     /// A frame whose base takes long to prepare still follows the one
