@@ -54,6 +54,7 @@ export function collectPresetAdjustments(
     if (!includeMasks && MASK_KEYS.includes(key)) continue;
     if (!includeCropTransform && GEOMETRY_KEYS.includes(key)) continue;
     if (
+      key === 'perspectiveFocalLength' ||
       key === 'sharpenVersion' ||
       key === 'lumaNoiseVersion' ||
       key === 'grainVersion' ||
