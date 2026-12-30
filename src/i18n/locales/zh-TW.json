@@ -2142,6 +2142,7 @@
       "importSmartAlbumsByFacts": "依相機、鏡頭、ISO 或拍攝日期建立的智慧相簿會隨檔案拍攝資料的讀取逐步填入，相機與鏡頭的詞可能比對到與 Lightroom 不同的照片：{{n}}。",
       "importSmartAlbumsSkipped": "因規則沒有對應項而略過的智慧型收藏夾：{{n}}。",
       "importStacks_other": "已匯入 {{count}} 個堆疊",
+      "importStillRemoved_other": "{{count}} 張先前從圖庫移除的照片仍不顯示",
       "importUnconvertedSettings": "包含無法轉換的設定的已匯入編輯：{{n}} 個。",
       "importUnsavedEdits": "有些編輯尚未儲存（{{n}}）。請在儲存後再次匯入，以免匯入覆寫它們。",
       "importWarnings_other": "{{count}} 張照片已匯入，但有警告。{{error}}",
@@ -5467,7 +5468,6 @@
         "untranslated": "未轉換 — {{files}}"
       },
       "untranslated": {
-        "aiDenoise": "AI 降噪",
         "Brightness": "亮度",
         "calibration": "校準",
         "Clarity": "清晰度",

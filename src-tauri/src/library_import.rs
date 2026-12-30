@@ -202,6 +202,9 @@ pub struct ImportReport {
     /// Those the catalog held before this import (an earlier import, or added
     /// here).
     pub already_there: usize,
+    /// Of `imported`, those removed from the library here earlier: they stay
+    /// out of it (Remove from Library keeps their record).
+    pub still_removed: usize,
     /// Newly added photographs that brought an edit.
     pub with_settings: usize,
     pub missing: usize,
@@ -814,7 +817,6 @@ impl LightroomLosses {
                     "The tone curve\u{2019}s Refine Saturation was not imported.".into()
                 }
                 "localCorrections" => "Local adjustments from before Lightroom 11 (gradients, radial filters, brushes) were not imported.".into(),
-                "aiDenoise" => "AI Denoise was not imported.".into(),
                 // The rest is imported (crop) or has a line of its own
                 // (Upright, lens profile, `import_warnings`).
                 _ => continue,
@@ -972,6 +974,7 @@ pub fn import_into(catalog: &Library, source: &Source) -> Result<ImportReport, S
     let mut report = ImportReport::default();
     let mut groups = WarningGroups::default();
     let mut assets: HashMap<&str, String> = HashMap::new();
+    let mut removed: HashSet<String> = HashSet::new();
     // Source keys → stack members here (photographs and virtual copies).
     let mut members: HashMap<&str, Member> = HashMap::new();
     let _batch = catalog.import_batch(rawtonic_catalog::ImportKind::Add);
@@ -989,7 +992,13 @@ pub fn import_into(catalog: &Library, source: &Source) -> Result<ImportReport, S
             Ok((asset, imported)) => {
                 report.imported += 1;
                 report.already_there += usize::from(imported.already_there);
-                report.with_settings += usize::from(imported.translated && !imported.already_there);
+                report.still_removed += usize::from(imported.still_removed);
+                report.with_settings += usize::from(
+                    imported.translated && !imported.already_there && !imported.still_removed,
+                );
+                if imported.still_removed {
+                    removed.insert(asset.clone());
+                }
                 report.ai_masks_on_open += usize::from(imported.ai_masks);
                 report.crops_clipped += imported.crops_clipped;
                 report.warnings.extend(import_warnings(photo));
@@ -1028,8 +1037,11 @@ pub fn import_into(catalog: &Library, source: &Source) -> Result<ImportReport, S
                         copy: copy.clone(),
                     },
                 );
-                report.copies += 1;
-                report.copies_already_there += usize::from(imported.already_there);
+                // A removed photograph's copies are out of the library with it.
+                if !removed.contains(asset) {
+                    report.copies += 1;
+                    report.copies_already_there += usize::from(imported.already_there);
+                }
                 report.ai_masks_on_open += usize::from(imported.ai_masks);
                 report.crops_clipped += imported.crops_clipped;
                 report.warnings.extend(import_warnings(photo));
@@ -1336,6 +1348,8 @@ pub(crate) fn has_ai_masks_on_open(adjustments: &Value) -> bool {
 struct Imported {
     /// The photograph or copy was in the catalog before this import.
     already_there: bool,
+    /// The photograph was removed from the library and stays out of it.
+    still_removed: bool,
     losses: LightroomLosses,
     translated: bool,
     /// Its edit waits for a model when opened (`has_ai_masks_on_open`).
@@ -3050,7 +3064,8 @@ fn import_photo(catalog: &Library, photo: &Photo) -> anyhow::Result<(String, Imp
     };
     let (id, rule, before) = match catalog.asset_at(&photo.path)? {
         Some(asset) => {
-            imported.already_there = true;
+            imported.still_removed = asset.removed;
+            imported.already_there = !asset.removed;
             let mut contents = contents;
             let own = own_adjustments(&asset.id)?;
             let version = catalog.version_for(&asset.id, None)?;
@@ -5616,10 +5631,6 @@ mod tests {
             (gradients.as_str(), "before Lightroom 11"),
             (radials.as_str(), "before Lightroom 11"),
             (brushes.as_str(), "before Lightroom 11"),
-            (
-                "EnhanceDenoiseAlreadyApplied = false, EnhanceDenoiseLumaAmount = 50",
-                "AI Denoise",
-            ),
         ] {
             let lines = settings_lines(&path, lua);
             assert_eq!(lines.len(), 1, "{lua}: {lines:?}");
@@ -5656,8 +5667,6 @@ mod tests {
             &format!(
                 "GradientBasedCorrections = {OLD_LOCAL}, EnableGradientBasedCorrections = false"
             ),
-            // Applied to the file's pixels already.
-            "EnhanceDenoiseAlreadyApplied = true, EnhanceDenoiseLumaAmount = 50",
         ] {
             let lines = settings_lines(&path, lua);
             assert!(lines.is_empty(), "{lua}: {lines:?}");
@@ -5714,6 +5723,28 @@ mod tests {
             "{again:?}"
         );
         assert_eq!((again.copies, again.copies_already_there), (1, 1));
+    }
+
+    #[test]
+    fn a_reimport_does_not_call_a_removed_photo_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = Library::create(&dir.path().join("Library"), "Main", Mode::Catalog).unwrap();
+        let path = dir.path().join("A.png");
+        image::RgbImage::new(100, 80).save(&path).unwrap();
+        let original = lua_photo("1", &path, "Exposure2012 = 1");
+        let mut copy = lua_photo("2", &path, "Exposure2012 = 2");
+        copy.copy_of = Some("1".into());
+        let source = lightroom_source(vec![original, copy]);
+        import_into(&catalog, &source).unwrap();
+        catalog.remove_photos(std::slice::from_ref(&path)).unwrap();
+        let again = import_into(&catalog, &source).unwrap();
+        assert_eq!(
+            (again.imported, again.still_removed, again.already_there),
+            (1, 1, 0),
+            "{again:?}"
+        );
+        assert_eq!((again.copies, again.copies_already_there), (0, 0));
+        assert!(catalog.asset_at(&path).unwrap().unwrap().removed);
     }
 
     #[test]

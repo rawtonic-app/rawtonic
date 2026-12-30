@@ -2225,6 +2225,8 @@
       "importSmartAlbumsSkipped": "Smart collections left out because a rule has no counterpart: {{n}}.",
       "importStacks_one": "{{count}} stack imported",
       "importStacks_other": "{{count}} stacks imported",
+      "importStillRemoved_one": "{{count}} photo removed from the library earlier stays out",
+      "importStillRemoved_other": "{{count}} photos removed from the library earlier stay out",
       "importUnconvertedSettings": "Imported edits with settings that could not be converted: {{n}}.",
       "importUnsavedEdits": "Some edits are not saved yet ({{n}}). Import again once they are saved, so the import cannot overwrite them.",
       "importWarnings_one": "{{count}} photo was imported with a warning. {{error}}",
@@ -5621,7 +5623,6 @@
         "untranslated": "Not translated — {{files}}"
       },
       "untranslated": {
-        "aiDenoise": "AI Denoise",
         "Brightness": "brightness",
         "calibration": "calibration",
         "Clarity": "clarity",

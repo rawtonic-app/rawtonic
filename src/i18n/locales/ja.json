@@ -2142,6 +2142,7 @@
       "importSmartAlbumsByFacts": "カメラ、レンズ、ISO、撮影日のスマートアルバムは、ファイルの撮影データを読み込むにつれて埋まります。カメラとレンズの語は Lightroom と異なる写真に一致することがあります: {{n}}。",
       "importSmartAlbumsSkipped": "対応するルールがないため省略したスマートコレクション: {{n}}。",
       "importStacks_other": "スタック {{count}} 件を読み込みました",
+      "importStillRemoved_other": "以前ライブラリから削除した {{count}} 枚の写真は除外されたままです",
       "importUnconvertedSettings": "変換できなかった設定を含む読み込み済みの編集: {{n}} 件。",
       "importUnsavedEdits": "保存されていない編集があります（{{n}}）。保存されてからもう一度読み込んでください。読み込みで上書きされないようにするためです。",
       "importWarnings_other": "{{count}} 枚の写真を警告付きで読み込みました。{{error}}",
@@ -5467,7 +5468,6 @@
         "untranslated": "変換されなかった設定 — {{files}}"
       },
       "untranslated": {
-        "aiDenoise": "AI ノイズ除去",
         "Brightness": "明るさ",
         "calibration": "キャリブレーション",
         "Clarity": "明瞭度",

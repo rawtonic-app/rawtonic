@@ -2470,6 +2470,10 @@
       "importStacks_few": "{{count}} stosy zaimportowane",
       "importStacks_many": "{{count}} stosów zaimportowanych",
       "importStacks_other": "{{count}} stosu zaimportowanego",
+      "importStillRemoved_one": "{{count}} zdjęcie usunięte wcześniej z biblioteki pozostaje poza nią",
+      "importStillRemoved_few": "{{count}} zdjęcia usunięte wcześniej z biblioteki pozostają poza nią",
+      "importStillRemoved_many": "{{count}} zdjęć usuniętych wcześniej z biblioteki pozostaje poza nią",
+      "importStillRemoved_other": "{{count}} zdjęcia usuniętego wcześniej z biblioteki pozostaje poza nią",
       "importUnconvertedSettings": "Zaimportowane edycje z ustawieniami, których nie udało się przekonwertować: {{n}}.",
       "importUnsavedEdits": "Niektóre edycje nie są jeszcze zapisane ({{n}}). Zaimportuj ponownie, gdy zostaną zapisane, aby import ich nie nadpisał.",
       "importWarnings_one": "{{count}} zdjęcie zaimportowano z ostrzeżeniem. {{error}}",
@@ -6066,7 +6070,6 @@
         "untranslated": "Nie przeniesiono — {{files}}"
       },
       "untranslated": {
-        "aiDenoise": "odszumianie AI",
         "Brightness": "jasność",
         "calibration": "kalibracja",
         "Clarity": "przejrzystość",

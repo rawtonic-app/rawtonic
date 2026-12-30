@@ -463,6 +463,8 @@ interface ImportReport {
   imported: number;
   /** Of `imported`, photos the catalog held before. */
   alreadyThere?: number;
+  /** Of `imported`, photos removed from the library earlier: they stay out. */
+  stillRemoved?: number;
   /** Newly added photos that brought an edit. */
   withSettings: number;
   missing: number;
@@ -1394,12 +1396,13 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
       });
       // A repeated import says what was there already instead of counting it
       // as imported again.
-      const added = report.imported - (report.alreadyThere ?? 0);
+      const notNew = (report.alreadyThere ?? 0) + (report.stillRemoved ?? 0);
+      const added = report.imported - notNew;
       const addedCopies = (report.copies ?? 0) - (report.copiesAlreadyThere ?? 0);
       const missing = report.missingExamples ?? [];
       notify.success(
         [
-          added || !report.alreadyThere
+          added || !notNew
             ? t('session.toasts.imported', {
                 count: added,
                 withSettings: report.withSettings,
@@ -1407,6 +1410,7 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
               })
             : null,
           report.alreadyThere ? t('session.toasts.importAlreadyThere', { count: report.alreadyThere }) : null,
+          report.stillRemoved ? t('session.toasts.importStillRemoved', { count: report.stillRemoved }) : null,
           report.missing
             ? t('session.toasts.importNotFound', { count: report.missing }) +
               (missing.length ? `: ${missing.join(', ')}${report.missing > missing.length ? ', …' : ''}` : '')

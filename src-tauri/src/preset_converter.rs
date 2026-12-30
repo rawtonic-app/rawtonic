@@ -2342,9 +2342,11 @@ fn old_local_corrections(xmp: &str, attrs: &HashMap<String, String>) -> bool {
 /// Settings in a Lightroom photo or preset that `convert_xmp_to_preset` does
 /// not translate, as codes the import reports name (`profile`, `calibration`,
 /// `lensProfile`, `crop`, `upright`, `removeAreas`, `lensBlur`,
-/// `curveSaturation`, `localCorrections`, `aiDenoise`, …), and the profile's
+/// `curveSaturation`, `localCorrections`, …), and the profile's
 /// name. Only settings that change the picture: defaults, zero values and
-/// switched-off panels are not reported. A catalog import does translate or
+/// switched-off panels are not reported. AI Denoise is not detected: how
+/// Lightroom records it as a develop setting is not documented and we hold no
+/// catalog of Lightroom's own with it. A catalog import does translate or
 /// name some of them itself (`library_import::LightroomLosses`).
 pub fn untranslated_settings(xmp_content: &str) -> (Vec<&'static str>, Option<String>) {
     let own = without_look(xmp_content);
@@ -2407,10 +2409,6 @@ pub fn untranslated_settings(xmp_content: &str) -> (Vec<&'static str>, Option<St
     }
     if old_local_corrections(xmp_content, &attrs) {
         out.push("localCorrections");
-    }
-    // Where Lightroom has already applied it, the file holds the result.
-    if !is("EnhanceDenoiseAlreadyApplied", "True") && nonzero("EnhanceDenoiseLumaAmount") {
-        out.push("aiDenoise");
     }
     (out, profile)
 }

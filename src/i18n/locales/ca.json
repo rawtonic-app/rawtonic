@@ -2348,6 +2348,9 @@
       "importStacks_one": "{{count}} pila importada",
       "importStacks_many": "{{count}} piles importades",
       "importStacks_other": "{{count}} piles importades",
+      "importStillRemoved_one": "{{count}} foto treta abans de la biblioteca continua fora",
+      "importStillRemoved_many": "{{count}} fotos tretes abans de la biblioteca continuen fora",
+      "importStillRemoved_other": "{{count}} fotos tretes abans de la biblioteca continuen fora",
       "importUnconvertedSettings": "Edicions importades amb ajustos que no s’han pogut convertir: {{n}}.",
       "importUnsavedEdits": "Algunes edicions encara no s’han desat ({{n}}). Torna a importar quan estiguin desades, perquè la importació no les sobreescrigui.",
       "importWarnings_one": "{{count}} foto s’ha importat amb un avís. {{error}}",
@@ -5844,7 +5847,6 @@
         "untranslated": "No traduït — {{files}}"
       },
       "untranslated": {
-        "aiDenoise": "reducció de soroll amb IA",
         "Brightness": "brillantor",
         "calibration": "calibratge",
         "Clarity": "claredat",

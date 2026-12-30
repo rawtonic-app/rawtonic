@@ -2470,6 +2470,10 @@
       "importStacks_few": "{{count}} стопки импортированы",
       "importStacks_many": "{{count}} стопок импортировано",
       "importStacks_other": "{{count}} стопки импортировано",
+      "importStillRemoved_one": "{{count}} ранее удалённое из библиотеки фото не возвращено",
+      "importStillRemoved_few": "{{count}} ранее удалённых из библиотеки фото не возвращены",
+      "importStillRemoved_many": "{{count}} ранее удалённых из библиотеки фото не возвращено",
+      "importStillRemoved_other": "{{count}} ранее удалённого из библиотеки фото не возвращено",
       "importUnconvertedSettings": "Импортированные правки с настройками, которые не удалось преобразовать: {{n}}.",
       "importUnsavedEdits": "Некоторые обработки ещё не сохранены ({{n}}). Импортируйте снова, когда они сохранятся, чтобы импорт их не перезаписал.",
       "importWarnings_one": "{{count}} фотография импортирована с предупреждением. {{error}}",
@@ -6066,7 +6070,6 @@
         "untranslated": "Не перенесено — {{files}}"
       },
       "untranslated": {
-        "aiDenoise": "шумоподавление ИИ",
         "Brightness": "яркость",
         "calibration": "калибровка",
         "Clarity": "чёткость",

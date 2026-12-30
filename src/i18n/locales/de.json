@@ -2225,6 +2225,8 @@
       "importSmartAlbumsSkipped": "Smart-Sammlungen ausgelassen, weil eine Regel keine Entsprechung hat: {{n}}.",
       "importStacks_one": "{{count}} Stapel importiert",
       "importStacks_other": "{{count}} Stapel importiert",
+      "importStillRemoved_one": "{{count}} früher aus der Bibliothek entferntes Foto bleibt draußen",
+      "importStillRemoved_other": "{{count}} früher aus der Bibliothek entfernte Fotos bleiben draußen",
       "importUnconvertedSettings": "Importierte Bearbeitungen mit Einstellungen, die nicht konvertiert werden konnten: {{n}}.",
       "importUnsavedEdits": "Einige Bearbeitungen sind noch nicht gespeichert ({{n}}). Importiere erneut, sobald sie gespeichert sind, damit der Import sie nicht überschreibt.",
       "importWarnings_one": "{{count}} Foto wurde mit einer Warnung importiert. {{error}}",
@@ -5621,7 +5623,6 @@
         "untranslated": "Nicht übernommen — {{files}}"
       },
       "untranslated": {
-        "aiDenoise": "KI-Entrauschen",
         "Brightness": "Helligkeit",
         "calibration": "Kalibrierung",
         "Clarity": "Klarheit",

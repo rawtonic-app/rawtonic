@@ -2348,6 +2348,9 @@
       "importStacks_one": "{{count}} pila importada",
       "importStacks_many": "{{count}} pilas importadas",
       "importStacks_other": "{{count}} pilas importadas",
+      "importStillRemoved_one": "{{count}} foto quitada antes de la biblioteca sigue fuera",
+      "importStillRemoved_many": "{{count}} fotos quitadas antes de la biblioteca siguen fuera",
+      "importStillRemoved_other": "{{count}} fotos quitadas antes de la biblioteca siguen fuera",
       "importUnconvertedSettings": "Ediciones importadas con ajustes que no se pudieron convertir: {{n}}.",
       "importUnsavedEdits": "Algunas ediciones aún no se han guardado ({{n}}). Vuelve a importar cuando estén guardadas, para que la importación no las sobrescriba.",
       "importWarnings_one": "{{count}} foto se importó con una advertencia. {{error}}",
@@ -5844,7 +5847,6 @@
         "untranslated": "No traducido — {{files}}"
       },
       "untranslated": {
-        "aiDenoise": "reducción de ruido con IA",
         "Brightness": "brillo",
         "calibration": "calibración",
         "Clarity": "claridad",
