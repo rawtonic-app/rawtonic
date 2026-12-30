@@ -18,6 +18,7 @@
 //! imported again. Select Subject and Select Sky need a model and keep
 //! waiting for the open photo.
 
+use nalgebra::{Matrix3, Vector2};
 use rawtonic_recipe::geometry;
 use rawtonic_recipe::masks;
 use serde_json::{Value, json};
@@ -192,9 +193,15 @@ pub fn placed_parameters(
                         .iter()
                         .filter_map(|d| {
                             let (x, y) = pixel(d[0].as_f64()?, d[1].as_f64()?);
-                            Some(json!({masks::X.name(): round(x), masks::Y.name(): round(y)}))
+                            let mut point =
+                                json!({masks::X.name(): round(x), masks::Y.name(): round(y)});
+                            if let Some(share) = d[2].as_f64() {
+                                point["p"] = json!(share);
+                            }
+                            Some(point)
                         })
                         .collect();
+                    let sized = points.iter().any(|point| point.get("p").is_some());
                     let radius = stroke["radius"].as_f64()? * long;
                     (!points.is_empty() && radius > 0.0).then(|| {
                         let mut line = json!({
@@ -216,6 +223,10 @@ pub fn placed_parameters(
                                 stroke[masks::AUTO_MASK.name()].as_bool().unwrap_or(false),
                             masks::FRAME.name(): frame,
                         });
+                        // Dabs an Upright changed in size (`apply_perspective`).
+                        if sized {
+                            line[masks::PRESSURE_SIZE.name()] = json!(true);
+                        }
                         // A stroke painted below value 1 (Lightroom's `MaskValue`).
                         if let Some(opacity) = stroke[masks::OPACITY.name()].as_f64() {
                             line[masks::OPACITY.name()] = json!(round(opacity));
@@ -338,6 +349,177 @@ pub(crate) fn placed_layer(
     placed
 }
 
+/// Moves the pending components through `matrix` (nine values by rows,
+/// normalised to the unrotated raw of `width` x `height` pixels, as the
+/// components are) the way Camera Raw 19.1 does under an Upright: a linear
+/// gradient by its two points, a radial one and a dab by the centre, with
+/// their shape and angle kept and one change of size.
+pub(crate) fn apply_perspective(
+    adjustments: &mut Value,
+    matrix: &[f64; 9],
+    (width, height): (f64, f64),
+) {
+    let map = Perspective {
+        // From and to raw pixels.
+        m: Matrix3::from_row_slice(&[width, 0.0, 0.0, 0.0, height, 0.0, 0.0, 0.0, 1.0])
+            * Matrix3::from_row_slice(matrix)
+            * Matrix3::from_row_slice(&[
+                1.0 / width,
+                0.0,
+                0.0,
+                0.0,
+                1.0 / height,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+            ]),
+        size: Vector2::new(width, height),
+    };
+    for sub in adjustments
+        .get_mut(masks::MASKS.name())
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+        .filter_map(|m| {
+            m.get_mut(masks::SUB_MASKS.name())
+                .and_then(Value::as_array_mut)
+        })
+        .flatten()
+    {
+        let kind = sub[masks::TYPE.name()].as_str().map(str::to_owned);
+        let Some(g) = sub
+            .get_mut(masks::PARAMETERS.name())
+            .and_then(|p| p.get_mut(PENDING))
+        else {
+            continue;
+        };
+        // One the correction moves behind the horizon stays where it was.
+        let _ = match kind.as_deref() {
+            Some("linear") => map.linear(g),
+            Some("radial") => map.radial(g),
+            Some("brush") => map.brush(g),
+            Some("color") => map.color(g),
+            _ => None,
+        };
+    }
+}
+
+/// A perspective on the pixels of the unrotated raw.
+struct Perspective {
+    m: Matrix3<f64>,
+    size: Vector2<f64>,
+}
+
+impl Perspective {
+    fn pixel(&self, p: Vector2<f64>) -> Option<Vector2<f64>> {
+        let q = self.m * p.push(1.0);
+        (q.z > 1e-6).then(|| q.xy() / q.z)
+    }
+
+    /// The change of size at `p`: the mean along the two image axes. Camera
+    /// Raw's dabs have it within 0.4 %, its radial gradients within 2.5 %.
+    fn scale(&self, p: Vector2<f64>) -> Option<f64> {
+        let to = self.pixel(p)?;
+        let w = (self.m * p.push(1.0)).z;
+        let slope = (self.m.fixed_view::<2, 2>(0, 0) - to * self.m.fixed_view::<1, 2>(2, 0)) / w;
+        Some((slope.column(0).norm() + slope.column(1).norm()) / 2.0)
+    }
+
+    fn point(&self, g: &Value, x: &str, y: &str) -> Option<Vector2<f64>> {
+        Some(Vector2::new(g[x].as_f64()?, g[y].as_f64()?).component_mul(&self.size))
+    }
+
+    fn set(&self, g: &mut Value, (x, y): (&str, &str), p: Vector2<f64>) {
+        let p = p.component_div(&self.size);
+        g[x] = json!(p.x);
+        g[y] = json!(p.y);
+    }
+
+    fn linear(&self, g: &mut Value) -> Option<()> {
+        let zero = self.pixel(self.point(g, "zeroX", "zeroY")?)?;
+        let full = self.pixel(self.point(g, "fullX", "fullY")?)?;
+        self.set(g, ("zeroX", "zeroY"), zero);
+        self.set(g, ("fullX", "fullY"), full);
+        Some(())
+    }
+
+    fn radial(&self, g: &mut Value) -> Option<()> {
+        let a = self.point(g, "left", "top")?;
+        let b = self.point(g, "right", "bottom")?;
+        let centre = (a + b) / 2.0;
+        let half = (b - a) / 2.0 * self.scale(centre)?;
+        let centre = self.pixel(centre)?;
+        self.set(g, ("left", "top"), centre - half);
+        self.set(g, ("right", "bottom"), centre + half);
+        Some(())
+    }
+
+    /// A list of [x, y, …] in place; None (unchanged) when one point is lost.
+    fn list(&self, points: &mut Value) -> Option<Vec<Vector2<f64>>> {
+        let values: Vec<f64> = points
+            .as_array()?
+            .iter()
+            .map(Value::as_f64)
+            .collect::<Option<_>>()?;
+        let from: Vec<Vector2<f64>> = values
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[x, y]| Vector2::new(x, y).component_mul(&self.size))
+            .collect();
+        let to: Vec<Vector2<f64>> = from.iter().map(|p| self.pixel(*p)).collect::<Option<_>>()?;
+        for (i, p) in to.iter().enumerate() {
+            points[2 * i] = json!(p.x / self.size.x);
+            points[2 * i + 1] = json!(p.y / self.size.y);
+        }
+        Some(from)
+    }
+
+    /// Every dab changes its size by itself: its share of the stroke's
+    /// largest goes beside its place, as a pen's pressure does.
+    fn brush(&self, g: &mut Value) -> Option<()> {
+        for stroke in g["strokes"].as_array_mut()? {
+            let radius = stroke["radius"].as_f64()?;
+            let dabs = stroke["dabs"].as_array_mut()?;
+            let scales: Vec<f64> = dabs
+                .iter_mut()
+                .map(|dab| {
+                    self.list(dab)
+                        .and_then(|from| self.scale(*from.first()?))
+                        .unwrap_or(1.0)
+                })
+                .collect();
+            let largest = scales.iter().copied().fold(0.0, f64::max);
+            if largest <= 0.0 {
+                continue;
+            }
+            for (dab, scale) in dabs.iter_mut().zip(scales) {
+                if let Some(dab) = dab.as_array_mut() {
+                    dab.truncate(2);
+                    dab.push(json!((scale / largest * 1e4).round() / 1e4));
+                }
+            }
+            stroke["radius"] = json!(radius * largest);
+        }
+        Some(())
+    }
+
+    fn color(&self, g: &mut Value) -> Option<()> {
+        for key in [masks::POINTS.name(), "areas"] {
+            for points in g
+                .get_mut(key)
+                .and_then(Value::as_array_mut)
+                .into_iter()
+                .flatten()
+            {
+                self.list(points);
+            }
+        }
+        Some(())
+    }
+}
+
 /// Whether a pending brush component holds an Auto Mask stroke (its layer
 /// needs the photo's pixels, as a placed one does).
 pub(crate) fn has_auto_mask_stroke(parameters: &Value) -> bool {
@@ -395,6 +577,107 @@ mod tests {
                     "areas": [[0.5, 0.5, 0.7, 0.5, 0.7, 0.6, 0.5, 0.6]], "refine": 40.0})),
             ]),
         ]})
+    }
+
+    /// Masks move with the photo's content as in Camera Raw: a linear gradient
+    /// by its points, a radial one by its centre with its proportions and
+    /// angle, dabs and colour samples.
+    #[test]
+    fn components_follow_a_perspective() {
+        let (w, h) = (6000.0, 4000.0);
+        let matrix = [1.2, 0.05, -0.1, 0.03, 1.1, -0.04, 0.35, -0.2, 1.0];
+        let to = |x: f64, y: f64| {
+            let at = |r: usize| matrix[r] * x + matrix[r + 1] * y + matrix[r + 2];
+            (at(0) / at(6) * w, at(3) / at(6) * h)
+        };
+        let before = imported(None);
+        let mut after = before.clone();
+        apply_perspective(&mut after, &matrix, (w, h));
+        let part = |recipe: &Value, layer: usize, sub: usize| {
+            recipe["masks"][layer]["subMasks"][sub]["parameters"][PENDING].clone()
+        };
+        let n = |g: &Value, k: &str| g[k].as_f64().unwrap();
+
+        let (a, b) = (part(&before, 0, 1), part(&after, 0, 1));
+        let size = |g: &Value| {
+            (
+                (n(g, "right") - n(g, "left")) * w,
+                (n(g, "bottom") - n(g, "top")) * h,
+            )
+        };
+        let middle = |g: &Value| {
+            (
+                (n(g, "left") + n(g, "right")) / 2.0,
+                (n(g, "top") + n(g, "bottom")) / 2.0,
+            )
+        };
+        let (cx, cy) = middle(&a);
+        let (x, y) = to(cx, cy);
+        let (cx2, cy2) = middle(&b);
+        assert!((cx2 * w - x).abs() < 1e-6 && (cy2 * h - y).abs() < 1e-6);
+        let ((sx, sy), (sx2, sy2)) = (size(&a), size(&b));
+        let step = 1e-3;
+        let along = |dx: f64, dy: f64| {
+            let (x1, y1) = to(cx + dx / w, cy + dy / h);
+            (x1 - x).hypot(y1 - y) / step
+        };
+        let scale = (along(step, 0.0) + along(0.0, step)) / 2.0;
+        assert!((sx2 / sx - scale).abs() < 1e-4, "{} {scale}", sx2 / sx);
+        assert!((sy2 / sy - scale).abs() < 1e-4, "{} {scale}", sy2 / sy);
+        assert_eq!(a["angle"], b["angle"]);
+
+        let (a, b) = (part(&before, 0, 0), part(&after, 0, 0));
+        for (kx, ky) in [("zeroX", "zeroY"), ("fullX", "fullY")] {
+            let (x, y) = to(n(&a, kx), n(&a, ky));
+            assert!((n(&b, kx) * w - x).abs() < 1e-6 && (n(&b, ky) * h - y).abs() < 1e-6);
+        }
+
+        let (a, b) = (part(&before, 2, 0), part(&after, 2, 0));
+        let dab = &b["strokes"][0]["dabs"][0];
+        let (x, y) = to(0.3, 0.5);
+        assert!((dab[0].as_f64().unwrap() * w - x).abs() < 1e-6);
+        assert!((dab[1].as_f64().unwrap() * h - y).abs() < 1e-6);
+        // Each dab has its own change of size, also as drawn.
+        let size_at = |x: f64, y: f64| {
+            let (x0, y0) = to(x, y);
+            let along = |dx: f64, dy: f64| {
+                let (x1, y1) = to(x + dx / w, y + dy / h);
+                (x1 - x0).hypot(y1 - y0) / 1e-3
+            };
+            (along(1e-3, 0.0) + along(0.0, 1e-3)) / 2.0
+        };
+        let line = &placed_parameters("brush", &b, w, h, 1).unwrap()["lines"][0];
+        assert_eq!(line["pressureSize"], true);
+        let radius = a["strokes"][0]["radius"].as_f64().unwrap() * w;
+        let dabs = a["strokes"][0]["dabs"].as_array().unwrap();
+        assert!(dabs.len() > 1);
+        for (dab, point) in dabs.iter().zip(line["points"].as_array().unwrap()) {
+            let expected = radius * size_at(dab[0].as_f64().unwrap(), dab[1].as_f64().unwrap());
+            let drawn = line["brushSize"].as_f64().unwrap() / 2.0 * point["p"].as_f64().unwrap();
+            assert!((drawn / expected - 1.0).abs() < 1e-3, "{drawn} {expected}");
+        }
+        let sample = &part(&after, 3, 0)["points"][0];
+        let (x, y) = to(0.25, 0.75);
+        assert!((sample[0].as_f64().unwrap() * w - x).abs() < 1e-6);
+        assert!((sample[1].as_f64().unwrap() * h - y).abs() < 1e-6);
+
+        // No correction, no change (but for rounding).
+        let mut same = before.clone();
+        apply_perspective(
+            &mut same,
+            &[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            (w, h),
+        );
+        for (layer, sub, kind) in [(0, 0, "linear"), (0, 1, "radial"), (1, 0, "radial")] {
+            for o in [1, 6] {
+                let place = |g: Value| placed_parameters(kind, &g, w, h, o).unwrap();
+                assert_eq!(
+                    place(part(&before, layer, sub)),
+                    place(part(&same, layer, sub)),
+                    "{kind} {o}"
+                );
+            }
+        }
     }
 
     /// The photo as decoded: 300 × 200 with colours varying across it.

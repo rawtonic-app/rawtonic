@@ -6290,6 +6290,7 @@
       "failed": "Falha ao endireitar: {{error}}",
       "finding": "Procurando linhas retas na foto…",
       "guideCount": "{{vertical}} vertical · {{horizontal}} horizontal",
+      "imported": "Importado: {{mode}}",
       "modes": {
         "auto": {
           "label": "Auto",

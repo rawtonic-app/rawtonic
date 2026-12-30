@@ -6290,6 +6290,7 @@
       "failed": "Error en el redreçament: {{error}}",
       "finding": "Cercant línies rectes a la foto…",
       "guideCount": "{{vertical}} vertical · {{horizontal}} horitzontal",
+      "imported": "Importat: {{mode}}",
       "modes": {
         "auto": {
           "label": "Auto",

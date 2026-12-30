@@ -6065,6 +6065,7 @@
       "failed": "Perspektivkorrektur fehlgeschlagen: {{error}}",
       "finding": "Gerade Linien im Foto werden gesucht…",
       "guideCount": "{{vertical}} vertikal · {{horizontal}} horizontal",
+      "imported": "Importiert: {{mode}}",
       "modes": {
         "auto": {
           "label": "Auto",

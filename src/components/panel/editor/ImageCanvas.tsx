@@ -63,7 +63,7 @@ import CropFrame from './CropFrame';
 import type { CropSelection } from './cropSelection';
 import { useStore } from 'zustand';
 import { DEFAULT_BRUSH_SIZE } from '../../../utils/brushSize';
-import { GUIDE_COLORS, guideOrientation, guideRejection } from '../../../utils/guideLines';
+import { GUIDE_COLORS, guideOrientation, guideRejection, withGuideLines } from '../../../utils/guideLines';
 import { useContextMenu } from '../../../context/ContextMenuContext';
 import { Invokes, OPTION_SEPARATOR, Panel, canRenderSource } from '../../ui/AppProperties';
 import { DEFAULT_COLOR_RANGE } from '../../../utils/maskKinds';
@@ -1431,7 +1431,7 @@ const ImageCanvas = memo(
           const lines = ids ? (prev.guidedPerspective?.lines || []).filter((l) => !ids.includes(l.id)) : [];
           return {
             ...prev,
-            guidedPerspective: { ...prev.guidedPerspective, lines, enabled: lines.length >= 2 }
+            guidedPerspective: withGuideLines(prev.guidedPerspective, lines)
           };
         });
       },
@@ -2071,7 +2071,8 @@ const ImageCanvas = memo(
         const Oh = selectedImage.height;
         let guidedH = IDENTITY_3X3;
         const lines = adjustments.guidedPerspective?.lines || [];
-        if (lines.length >= 2) {
+        const matrix = adjustments.guidedPerspective?.importedMatrix;
+        if (adjustments.guidedPerspective?.enabled && (matrix || lines.length >= 2)) {
           try {
             // Upright corrections zoom to fill the frame (Constrain crop,
             // stored as autoCrop), as the engine does.
@@ -2082,6 +2083,7 @@ const ImageCanvas = memo(
             );
             const res: GuidedPerspectiveResult = await invoke(Invokes.CalculateGuidedPerspective, {
               lines,
+              matrix,
               width: Ow,
               height: Oh,
               fill
@@ -2130,7 +2132,9 @@ const ImageCanvas = memo(
     }, [
       selectedImage?.width,
       selectedImage?.height,
+      adjustments.guidedPerspective?.enabled,
       adjustments.guidedPerspective?.lines,
+      adjustments.guidedPerspective?.importedMatrix,
       adjustments.guidedPerspective?.upright,
       adjustments.guidedPerspective?.autoCrop,
       adjustments.transformVertical,
@@ -2922,9 +2926,7 @@ const ImageCanvas = memo(
             return {
               ...prev,
               guidedPerspective: {
-                ...prev.guidedPerspective,
-                enabled: newLines.length >= 2,
-                lines: newLines,
+                ...withGuideLines(prev.guidedPerspective, newLines),
                 autoCrop: true
               }
             };
@@ -4153,9 +4155,7 @@ const ImageCanvas = memo(
                                     setAdjustments((prev) => ({
                                       ...prev,
                                       guidedPerspective: {
-                                        ...prev.guidedPerspective,
-                                        lines: localDragLines,
-                                        enabled: localDragLines.length >= 2,
+                                        ...withGuideLines(prev.guidedPerspective, localDragLines),
                                         autoCrop: true
                                       }
                                     }));
@@ -4189,9 +4189,7 @@ const ImageCanvas = memo(
                                     setAdjustments((prev) => ({
                                       ...prev,
                                       guidedPerspective: {
-                                        ...prev.guidedPerspective,
-                                        lines: localDragLines,
-                                        enabled: localDragLines.length >= 2,
+                                        ...withGuideLines(prev.guidedPerspective, localDragLines),
                                         autoCrop: true
                                       }
                                     }));

@@ -1,5 +1,14 @@
-//! Lightroom's and Camera Raw's Guided Upright (`crs:PerspectiveUpright` 5)
-//! as Rawtonic's guided perspective lines.
+//! Lightroom's and Camera Raw's Upright (`crs:PerspectiveUpright`) as
+//! Rawtonic's guided perspective.
+//!
+//! Every mode keeps its solution as `crs:UprightTransform_N` (N: the mode),
+//! nine values by rows from the lens-corrected photo to the corrected one,
+//! both 0-1 from the top left corner in the raw's own, unoriented frame.
+//! It is applied before the manual Transform sliders and the crop, and alone
+//! gives Camera Raw 19.1's picture within 0.02 % of the long edge (notes:
+//! benchmark-results/lrgeo3-2026-12-30). It is imported turned into the photo
+//! as shown (`GuidedPerspective::imported_matrix`), with the guides of Guided
+//! Upright beside it so the correction can be edited.
 //!
 //! Lightroom stores each guide as `crs:UprightFourSegments_N="x1,y1,x2,y2"`
 //! (`UprightFourSegmentsCount` of them), normalised to Lightroom's whole
@@ -25,26 +34,175 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::guided_perspective::{GuideLine, GuideOrientation, GuidePoint};
+use rawtonic_recipe::KeyValue;
+use rawtonic_recipe::geometry::GuidedPerspective;
+
+use crate::guided_perspective::{
+    GuideLine, GuideOrientation, GuidePoint, flatten_row_major, matmul,
+};
 use crate::image_processing::{GeometryParams, WarpPoints, get_geometry_params_from_json};
 
 /// Lightroom's Guided Upright mode (`crs:PerspectiveUpright`).
 pub const GUIDED: f64 = 5.0;
+
+/// `crs:key` of Lightroom's XMP, in its attribute or its element form.
+fn value(xmp: &str, key: &str) -> Option<String> {
+    let attribute = regex::Regex::new(&format!(r#"crs:{key}\s*=\s*"([^"]*)""#)).ok()?;
+    let element = regex::Regex::new(&format!(r"<crs:{key}>([^<]*)</crs:{key}>")).ok()?;
+    attribute
+        .captures(xmp)
+        .or_else(|| element.captures(xmp))
+        .map(|c| c[1].trim().to_string())
+}
+
+fn number(xmp: &str, key: &str) -> Option<f64> {
+    value(xmp, key).and_then(|v| v.trim_start_matches('+').parse::<f64>().ok())
+}
+
+/// The solution of the Upright mode in use: its name as in
+/// `GuidedPerspective::upright` and its nine values, as stored. None without
+/// Upright, for an unknown mode and for anything but nine numbers.
+fn stored_solution(xmp: &str) -> Option<(&'static str, [f64; 9])> {
+    let index = number(xmp, "PerspectiveUpright")?;
+    let mode = [
+        (1.0, "auto"),
+        (2.0, "full"),
+        (3.0, "level"),
+        (4.0, "vertical"),
+        (GUIDED, "guided"),
+    ]
+    .into_iter()
+    .find_map(|(i, mode)| (i == index).then_some(mode))?;
+    let values: Vec<f64> = value(xmp, &format!("UprightTransform_{index}"))?
+        .split(',')
+        .map(|v| v.trim().parse::<f64>().ok().filter(|v| v.is_finite()))
+        .collect::<Option<_>>()?;
+    Some((mode, values.try_into().ok()?))
+}
+
+/// A stored solution turned from the raw's own frame into the photo shown
+/// with EXIF `orientation`.
+fn oriented_matrix(matrix: &[f64; 9], orientation: u16) -> [f64; 9] {
+    let turn = |orientation: u16| {
+        let at = |x, y| crate::lightroom_retouch::orient_point(orientation, x, y);
+        let (o, x, y) = (at(0.0, 0.0), at(1.0, 0.0), at(0.0, 1.0));
+        [
+            [x.0 - o.0, y.0 - o.0, o.0],
+            [x.1 - o.1, y.1 - o.1, o.1],
+            [0.0, 0.0, 1.0],
+        ]
+    };
+    let m: [[f64; 3]; 3] = std::array::from_fn(|r| std::array::from_fn(|c| matrix[3 * r + c]));
+    flatten_row_major(&matmul(
+        &turn(orientation),
+        &matmul(&m, &turn(undone(orientation))),
+    ))
+}
+
+/// The orientation that undoes `orientation`: 6 and 8 undo each other, the
+/// others themselves.
+fn undone(orientation: u16) -> u16 {
+    match orientation {
+        6 => 8,
+        8 => 6,
+        o => o,
+    }
+}
+
+/// A solved Upright of another editor's edit, ready for the recipe.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Solution {
+    /// `GuidedPerspective::upright`.
+    pub mode: &'static str,
+    /// `GuidedPerspective::imported_matrix`.
+    pub matrix: [f64; 9],
+    /// The photo's size as shown, and its EXIF orientation.
+    size: (f64, f64),
+    orientation: u16,
+}
+
+impl Solution {
+    /// The photo's size before its EXIF orientation.
+    fn raw_size(&self) -> (f64, f64) {
+        let (w, h) = self.size;
+        if (5..=8).contains(&self.orientation) {
+            (h, w)
+        } else {
+            (w, h)
+        }
+    }
+}
+
+/// Moves the masks of a Lightroom edit (`lightroom_masks`, still in
+/// Lightroom's form) with the perspective of its recipe `adjustments`, which
+/// holds `solution`. Lightroom keeps them on the photo before Upright (Camera
+/// Raw 19.1 draws a radial gradient where the correction takes its content),
+/// Rawtonic draws its masks on the corrected photo.
+pub fn move_masks(adjustments: &mut Value, solution: &Solution) {
+    let (w, h) = solution.size;
+    let params = get_geometry_params_from_json(adjustments);
+    let centred = crate::image_processing::perspective(&params, w, h);
+    let from_unit = [[w, 0.0, -w / 2.0], [0.0, h, -h / 2.0], [0.0, 0.0, 1.0]];
+    let to_unit = [[1.0 / w, 0.0, 0.5], [0.0, 1.0 / h, 0.5], [0.0, 0.0, 1.0]];
+    let shown = flatten_row_major(&matmul(&to_unit, &matmul(&centred, &from_unit)));
+    let raw = oriented_matrix(&shown, undone(solution.orientation));
+    crate::lightroom_masks::apply_perspective(adjustments, &raw, solution.raw_size());
+}
+
+/// The solution stored in `xmp` for a photo of `width` x `height` pixels (in
+/// the raw's own frame) shown with EXIF `orientation`. None when there is
+/// none or it is no correction (`guided_perspective::imported_homography`).
+pub fn solution(xmp: &str, (width, height): (f64, f64), orientation: u16) -> Option<Solution> {
+    let (mode, stored) = stored_solution(xmp)?;
+    let matrix = oriented_matrix(&stored, orientation);
+    let (width, height) = if (5..=8).contains(&orientation) {
+        (height, width)
+    } else {
+        (width, height)
+    };
+    crate::guided_perspective::imported_homography(&matrix, width, height)?;
+    Some(Solution {
+        mode,
+        matrix,
+        size: (width, height),
+        orientation,
+    })
+}
+
+/// [`solution`] for the photo at `path`. None as well where Lightroom's
+/// image is not the frame Rawtonic develops (an aspect ratio set in the
+/// camera, a DNG's crop): the solution belongs to the whole sensor image.
+pub fn solution_for_file(xmp: &str, path: &Path) -> Option<Solution> {
+    stored_solution(xmp)?;
+    if !crate::formats::is_raw_file(path) {
+        let bytes = std::fs::read(path).ok()?;
+        let orientation = crate::image_loader::source_orientation(&bytes, &path.to_string_lossy());
+        let (w, h) = image::image_dimensions(path).ok()?;
+        return solution(xmp, (f64::from(w), f64::from(h)), orientation);
+    }
+    let source = rawler::rawsource::RawSource::new(path).ok()?;
+    let (frame, sensor) = rawtonic_rawdecode::source_frame::frame_and_sensor(
+        &source,
+        rawtonic_rawdecode::source_frame::VERSION,
+    )?;
+    if frame.rect != sensor
+        || skips_unsettled_aspect_frame(path, sensor, || {
+            rawtonic_rawdecode::source_frame::frame(&source, 1).map(|aspect| aspect.rect)
+        })
+    {
+        return None;
+    }
+    let [_, _, w, h] = frame.rect;
+    solution(xmp, (w as f64, h as f64), frame.orientation)
+}
 
 /// The guides of a Guided Upright edit, as stored (x1, y1, x2, y2,
 /// normalised to the sensor image), from Lightroom's XMP; none for other
 /// Upright modes, no Upright, or no guides. Reads both the attribute and the
 /// element form of the keys.
 pub fn segments(xmp: &str) -> Vec<[f64; 4]> {
-    let value = |key: &str| -> Option<String> {
-        let attribute = regex::Regex::new(&format!(r#"crs:{key}\s*=\s*"([^"]*)""#)).ok()?;
-        let element = regex::Regex::new(&format!(r"<crs:{key}>([^<]*)</crs:{key}>")).ok()?;
-        attribute
-            .captures(xmp)
-            .or_else(|| element.captures(xmp))
-            .map(|c| c[1].trim().to_string())
-    };
-    let number = |key: &str| value(key).and_then(|v| v.trim_start_matches('+').parse::<f64>().ok());
+    let value = |key: &str| value(xmp, key);
+    let number = |key: &str| number(xmp, key);
     if number("PerspectiveUpright") != Some(GUIDED) {
         return Vec::new();
     }
@@ -144,6 +302,7 @@ fn lens_warp(adjustments: &Value, path: &Path, width: u32, height: u32) -> WarpP
         guided_lines: Vec::new(),
         guided_perspective_enabled: false,
         guided_fill: false,
+        guided_matrix: None,
         ..get_geometry_params_from_json(&probe)
     };
     WarpPoints::new(&lens_only, width, height)
@@ -159,13 +318,7 @@ pub fn through_lens(
     orientation: u16,
     (width, height): (f64, f64),
 ) -> impl Fn(f64, f64) -> Option<(f64, f64)> + '_ {
-    // `orient_point`'s inverse: 6 and 8 undo each other, the others
-    // themselves.
-    let back = match orientation {
-        6 => 8,
-        8 => 6,
-        o => o,
-    };
+    let back = undone(orientation);
     move |x, y| {
         let (nx, ny) = crate::lightroom_retouch::orient_point(orientation, x, y);
         let (ox, oy) = warp.to_output((nx * width) as f32, (ny * height) as f32)?;
@@ -258,33 +411,47 @@ fn skips_unsettled_aspect_frame(
         && aspect().is_some_and(|rect| rect != sensor)
 }
 
-/// Sets `guidedPerspective` from Lightroom's Guided Upright, with Rawtonic's
-/// Constrain crop unless Lightroom's own crop was imported (`has_crop`: the
-/// photographer framed the corrected photo there). False when there was
-/// nothing to import.
+/// Sets `guidedPerspective` from Lightroom's Upright: its `solution`
+/// (`solution_for_file`), the guides of Guided Upright, or both. Constrain
+/// crop is Lightroom's own switch, on where the edit has none, and always off
+/// when Lightroom's crop was imported (`has_crop`): it frames the corrected
+/// photo as it is, not zoomed. False when there was nothing to import.
 pub fn apply(
     adjustments: &mut Value,
     xmp: &str,
     path: &Path,
+    solution: Option<&Solution>,
     profile: bool,
     has_crop: bool,
 ) -> bool {
-    let lines = lines_for_file(xmp, path, adjustments, profile);
-    if lines.len() < 2 {
+    let lines = if crate::formats::is_raw_file(path) {
+        lines_for_file(xmp, path, adjustments, profile)
+    } else {
+        solution.map_or_else(Vec::new, |s| {
+            // Lightroom's image of a finished photo is the whole photo.
+            let (w, h) = s.size;
+            let warp = profile.then(|| lens_warp(adjustments, path, w as u32, h as u32));
+            let (w, h) = s.raw_size();
+            let whole = [0.0, 0.0, w, h];
+            guide_lines(&segments(xmp), whole, whole, s.orientation, warp.as_ref())
+        })
+    };
+    if solution.is_none() && lines.len() < 2 {
         return false;
     }
+    let constrain = value(xmp, "CropConstrainToWarp").is_none_or(|v| v != "0" && v != "false");
     let Some(map) = adjustments.as_object_mut() else {
         return false;
     };
-    map.insert(
-        rawtonic_recipe::geometry::GUIDED_PERSPECTIVE.name().into(),
-        serde_json::json!({
-            "enabled": true,
-            "lines": lines,
-            "upright": "guided",
-            "autoCrop": !has_crop,
-        }),
-    );
+    let guided = GuidedPerspective {
+        enabled: true,
+        lines,
+        upright: Some(solution.map_or("guided", |s| s.mode).to_owned()),
+        auto_crop: Some(constrain && !has_crop),
+        imported_matrix: solution.map(|s| s.matrix),
+    };
+    let key = rawtonic_recipe::geometry::GUIDED_PERSPECTIVE;
+    map.insert(key.name().into(), guided.to_json());
     true
 }
 
@@ -297,6 +464,210 @@ mod tests {
         crs:UprightFourSegmentsCount="2"
         crs:UprightFourSegments_0="0.200000000,0.100000000,0.250000000,0.900000000"
         crs:UprightFourSegments_1="0.800000000,0.100000000,0.750000000,0.900000000"/>"#;
+
+    /// Lightroom's solution for a real edit (raw frame, 3:2).
+    const SOLVED: [f64; 9] = [
+        1.166578437,
+        -0.001313514,
+        -0.029109896,
+        0.063860704,
+        1.107176198,
+        -0.059596128,
+        0.063710896,
+        0.045122592,
+        1.0,
+    ];
+
+    fn solved(mode: u32, matrix: &str) -> String {
+        format!(
+            r#"<rdf:Description crs:PerspectiveUpright="{mode}" crs:UprightTransformCount="6"
+            crs:UprightTransform_{mode}="{matrix}"/>"#
+        )
+    }
+
+    fn listed(matrix: &[f64; 9]) -> String {
+        matrix.map(|v| format!("{v:.9}")).join(",")
+    }
+
+    fn project(m: &[f64; 9], (x, y): (f64, f64)) -> (f64, f64) {
+        let w = m[6] * x + m[7] * y + m[8];
+        (
+            (m[0] * x + m[1] * y + m[2]) / w,
+            (m[3] * x + m[4] * y + m[5]) / w,
+        )
+    }
+
+    /// Whatever the photo's EXIF orientation, mirrored ones too, the solution
+    /// moves the same content to the same place; as rendered as well, and in
+    /// both forms of the XMP.
+    #[test]
+    fn a_solution_follows_the_photos_orientation() {
+        use crate::lightroom_retouch::orient_point;
+        let xmp = solved(1, &listed(&SOLVED));
+        for orientation in 1..=8u16 {
+            let found = solution(&xmp, (6000.0, 4000.0), orientation).unwrap();
+            assert_eq!(found.mode, "auto");
+            let (w, h) = if orientation >= 5 {
+                (4000.0, 6000.0)
+            } else {
+                (6000.0, 4000.0)
+            };
+            let params = get_geometry_params_from_json(&serde_json::json!({
+                "guidedPerspective": {"enabled": true, "lines": [], "upright": "auto",
+                    "autoCrop": false, "importedMatrix": found.matrix}}));
+            let warp = WarpPoints::new(&params, w as u32, h as u32);
+            for point in [(0.1, 0.2), (0.9, 0.3), (0.5, 0.5), (0.35, 0.85)] {
+                let to = project(&SOLVED, point);
+                let from = orient_point(orientation, point.0, point.1);
+                let to = orient_point(orientation, to.0, to.1);
+                let turned = project(&found.matrix, from);
+                assert!(
+                    (turned.0 - to.0).abs() < 1e-8 && (turned.1 - to.1).abs() < 1e-8,
+                    "{orientation}: {turned:?} {to:?}"
+                );
+                let shown = warp
+                    .to_output((from.0 * w) as f32, (from.1 * h) as f32)
+                    .unwrap();
+                assert!(
+                    (f64::from(shown.0) - to.0 * w).abs() < 0.05
+                        && (f64::from(shown.1) - to.1 * h).abs() < 0.05,
+                    "{orientation}: {shown:?} {to:?}"
+                );
+            }
+        }
+        let element = format!(
+            "<crs:PerspectiveUpright>4</crs:PerspectiveUpright>\
+             <crs:UprightTransform_1>1,0,0,0,1,0,0,0,1</crs:UprightTransform_1>\
+             <crs:UprightTransform_4>{}</crs:UprightTransform_4>",
+            listed(&SOLVED)
+        );
+        let found = solution(&element, (6000.0, 4000.0), 1).unwrap();
+        assert_eq!(found.mode, "vertical");
+        assert!((found.matrix[0] - SOLVED[0]).abs() < 1e-12);
+    }
+
+    /// The manual Transform sliders act on the corrected photo, as in
+    /// Lightroom, and the solution wins over guides beside it.
+    #[test]
+    fn a_solution_comes_before_the_manual_sliders() {
+        let (w, h) = (6000.0, 4000.0);
+        let mut recipe = serde_json::json!({"transformVertical": 30.0, "transformHorizontal": -40.0,
+            "transformRotate": 3.0, "transformScale": 110.0});
+        let manual = get_geometry_params_from_json(&recipe);
+        let manual = crate::image_processing::manual_transform(&manual, w, h);
+        let manual = flatten_row_major(&manual);
+        recipe["guidedPerspective"] = serde_json::json!({"enabled": true, "upright": "guided",
+            "autoCrop": false, "importedMatrix": SOLVED,
+            "lines": guide_lines(&segments(XMP), [0.0, 0.0, w, h], [0.0, 0.0, w, h], 1, None)});
+        let warp = WarpPoints::new(&get_geometry_params_from_json(&recipe), w as u32, h as u32);
+        for (x, y) in [(0.2, 0.2), (0.8, 0.3), (0.5, 0.5), (0.3, 0.8)] {
+            let upright = project(&SOLVED, (x, y));
+            let centred = ((upright.0 - 0.5) * w, (upright.1 - 0.5) * h);
+            let (ex, ey) = project(&manual, centred);
+            let (sx, sy) = warp.to_output((x * w) as f32, (y * h) as f32).unwrap();
+            assert!(
+                (f64::from(sx) - ex - w / 2.0).abs() < 0.1
+                    && (f64::from(sy) - ey - h / 2.0).abs() < 0.1,
+                "{sx},{sy} {ex},{ey}"
+            );
+            // A preview, a quarter of the size, shows the same frame, zoomed to
+            // fill as well.
+            for fill in [false, true] {
+                recipe["guidedPerspective"]["autoCrop"] = fill.into();
+                let params = get_geometry_params_from_json(&recipe);
+                let at = |w: f64, h: f64| {
+                    let warp = WarpPoints::new(&params, w as u32, h as u32);
+                    let (px, py) = warp.to_output((x * w) as f32, (y * h) as f32).unwrap();
+                    (f64::from(px) / w, f64::from(py) / h)
+                };
+                let (full, small) = (at(w, h), at(w / 4.0, h / 4.0));
+                assert!(
+                    (full.0 - small.0).abs() < 1e-4 && (full.1 - small.1).abs() < 1e-4,
+                    "{full:?} {small:?}"
+                );
+            }
+        }
+    }
+
+    /// Anything no editor solves is left alone, in the import and in a
+    /// recipe, where the guides then render.
+    #[test]
+    fn broken_solutions_are_no_correction() {
+        let size = (6000.0, 4000.0);
+        assert!(solution(&solved(0, &listed(&SOLVED)), size, 1).is_none());
+        assert!(solution(&solved(6, &listed(&SOLVED)), size, 1).is_none());
+        assert!(solution(r#"<x crs:PerspectiveUpright="1"/>"#, size, 1).is_none());
+        for text in [
+            "",
+            "1,0,0,0,1,0,0,0",
+            "1,0,0,0,1,0,0,0,1,0",
+            "1,0,0,0,x,0,0,0,1",
+            "1,0,0,0,NaN,0,0,0,1",
+            "1,0,0,0,1,0,0,0,inf",
+        ] {
+            assert!(solution(&solved(1, text), size, 1).is_none(), "{text}");
+        }
+        let lines = guide_lines(
+            &segments(XMP),
+            [0.0, 0.0, 6000.0, 4000.0],
+            [0.0, 0.0, 6000.0, 4000.0],
+            1,
+            None,
+        );
+        let guided = crate::guided_perspective::guided_homography(&lines, 6000.0, 4000.0, false)
+            .unwrap()
+            .forward_h;
+        for (why, matrix) in [
+            ("zero", [0.0; 9]),
+            ("singular", [1.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0]),
+            ("mirrored", [-1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]),
+            (
+                "horizon in the photo",
+                [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.5, 0.0, 1.0],
+            ),
+            ("moved away", [1.0, 0.0, 3.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]),
+            ("tiny", [0.1, 0.0, 0.45, 0.0, 0.1, 0.45, 0.0, 0.0, 1.0]),
+            ("huge", [10.0, 0.0, -4.5, 0.0, 10.0, -4.5, 0.0, 0.0, 1.0]),
+        ] {
+            assert!(
+                solution(&solved(1, &listed(&matrix)), size, 1).is_none(),
+                "{why}"
+            );
+            let rendered = crate::guided_perspective::perspective_homography(
+                Some(&matrix),
+                &lines,
+                6000.0,
+                4000.0,
+                false,
+            );
+            assert_eq!(rendered.unwrap().forward_h, guided, "{why}");
+        }
+        // The same solution at another overall factor is the same picture.
+        let scaled = solution(&solved(1, &listed(&SOLVED.map(|v| v * -2.0))), size, 1).unwrap();
+        let h = |m| crate::guided_perspective::imported_homography(m, 6000.0, 4000.0).unwrap();
+        for (a, b) in flatten_row_major(&h(&scaled.matrix))
+            .iter()
+            .zip(flatten_row_major(&h(&SOLVED)))
+        {
+            assert!((a - b).abs() < 1e-5, "{a} {b}");
+        }
+    }
+
+    /// Auto on a photo without straight lines saves the identity: nothing is
+    /// warped (and resampled) for it.
+    #[test]
+    fn a_solution_that_changes_nothing_renders_nothing() {
+        use crate::image_processing::is_geometry_identity;
+        let params = |matrix: [f64; 9], enabled: bool| {
+            get_geometry_params_from_json(&serde_json::json!({
+                "guidedPerspective": {"enabled": enabled, "lines": [], "upright": "auto",
+                    "importedMatrix": matrix}}))
+        };
+        let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        assert!(is_geometry_identity(&params(identity, true)));
+        assert!(!is_geometry_identity(&params(SOLVED, true)));
+        assert!(is_geometry_identity(&params(SOLVED, false)));
+    }
 
     /// Points kept before the lens correction land where the correction
     /// shows their content, in the unrotated frame whatever the photo's

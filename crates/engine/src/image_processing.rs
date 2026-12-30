@@ -1,4 +1,4 @@
-use crate::guided_perspective::{GuideLine, count_valid_lines, guided_homography};
+use crate::guided_perspective::{GuideLine, is_identity_matrix, perspective_homography};
 use crate::lens_correction::RadialTable;
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Vec2, Vec3};
@@ -222,6 +222,10 @@ pub struct GeometryParams {
     /// Upright corrections (guidedPerspective.upright set) zoom to fill the
     /// frame unless `autoCrop` (Constrain crop) is false.
     pub guided_fill: bool,
+    /// Another editor's solved correction, instead of `guided_lines`'
+    /// (`GuidedPerspective::imported_matrix`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guided_matrix: Option<[f64; 9]>,
     /// Lightroom's Remove Chromatic Aberration / Capture One's analysis:
     /// red and blue scaled to green by the photo's own edges
     /// (`lateral_ca::estimate`), instead of the lens profile's TCA.
@@ -357,6 +361,7 @@ impl Default for GeometryParams {
             guided_lines: Vec::new(),
             guided_perspective_enabled: false,
             guided_fill: false,
+            guided_matrix: None,
             auto_ca: false,
             auto_ca_version: 0,
             auto_ca_versus_own: false,
@@ -420,6 +425,7 @@ pub fn get_geometry_params_from_json(adjustments: &serde_json::Value) -> Geometr
         guided_lines: geometry.guided.lines,
         guided_perspective_enabled: geometry.guided.enabled,
         guided_fill,
+        guided_matrix: geometry.guided.imported_matrix,
         auto_ca: false,
         auto_ca_version: AutoCaVersion::of(adjustments).get(),
         auto_ca_versus_own: false,
@@ -1248,6 +1254,32 @@ pub fn manual_transform(params: &GeometryParams, width: f64, height: f64) -> [[f
     ]
 }
 
+/// The guided or imported correction of `params`, on centred pixel
+/// coordinates (source to output).
+fn guided_correction(params: &GeometryParams, width: f64, height: f64) -> Option<[[f64; 3]; 3]> {
+    if !params.guided_perspective_enabled {
+        return None;
+    }
+    perspective_homography(
+        params.guided_matrix.as_ref(),
+        &params.guided_lines,
+        width,
+        height,
+        params.guided_fill,
+    )
+    .map(|result| result.forward_h)
+}
+
+/// The whole perspective of `params`, Upright and then the manual sliders, on
+/// centred pixel coordinates (source to output).
+pub(crate) fn perspective(params: &GeometryParams, width: f64, height: f64) -> [[f64; 3]; 3] {
+    let manual = manual_transform(params, width, height);
+    match guided_correction(params, width, height) {
+        Some(guided) => crate::guided_perspective::matmul(&manual, &guided),
+        None => manual,
+    }
+}
+
 fn build_transform_matrices(
     params: &GeometryParams,
     width: f32,
@@ -1260,33 +1292,10 @@ fn build_transform_matrices(
     let t_center = NaMatrix3::new(1.0, 0.0, cx, 0.0, 1.0, cy, 0.0, 0.0, 1.0);
     let t_uncenter = NaMatrix3::new(1.0, 0.0, -cx, 0.0, 1.0, -cy, 0.0, 0.0, 1.0);
 
-    let guided_m = if params.guided_perspective_enabled
-        && count_valid_lines(&params.guided_lines, width as f64, height as f64) >= 2
-    {
-        if let Some(res) = guided_homography(
-            &params.guided_lines,
-            width as f64,
-            height as f64,
-            params.guided_fill,
-        ) {
-            let h = res.forward_h;
-            NaMatrix3::new(
-                h[0][0] as f32,
-                h[0][1] as f32,
-                h[0][2] as f32,
-                h[1][0] as f32,
-                h[1][1] as f32,
-                h[1][2] as f32,
-                h[2][0] as f32,
-                h[2][1] as f32,
-                h[2][2] as f32,
-            )
-        } else {
-            NaMatrix3::identity()
-        }
-    } else {
-        NaMatrix3::identity()
-    };
+    let guided_m = guided_correction(params, width as f64, height as f64)
+        .map_or_else(NaMatrix3::identity, |h| {
+            NaMatrix3::from_fn(|r, c| h[r][c] as f32)
+        });
 
     let forward = t_center * m_manual * guided_m * t_uncenter;
     let half_diagonal =
@@ -4597,8 +4606,14 @@ pub fn apply_flip<'a>(
 }
 
 pub fn is_geometry_identity(params: &GeometryParams) -> bool {
-    if params.guided_perspective_enabled && params.guided_lines.len() >= 2 {
-        return false;
+    if params.guided_perspective_enabled {
+        let corrects = match &params.guided_matrix {
+            Some(matrix) => !is_identity_matrix(matrix),
+            None => params.guided_lines.len() >= 2,
+        };
+        if corrects {
+            return false;
+        }
     }
 
     let dist_identity = !params.lens_distortion_enabled

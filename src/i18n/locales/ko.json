@@ -5912,6 +5912,7 @@
       "failed": "수직 보정 실패: {{error}}",
       "finding": "사진에서 직선을 찾는 중…",
       "guideCount": "세로 {{vertical}} · 가로 {{horizontal}}",
+      "imported": "가져옴: {{mode}}",
       "modes": {
         "auto": {
           "label": "자동",

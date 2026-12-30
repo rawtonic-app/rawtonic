@@ -6290,6 +6290,7 @@
       "failed": "Échec du redressement : {{error}}",
       "finding": "Recherche des lignes droites dans la photo…",
       "guideCount": "{{vertical}} vertical(s) · {{horizontal}} horizontal(s)",
+      "imported": "Importé : {{mode}}",
       "modes": {
         "auto": {
           "label": "Auto",
