@@ -193,9 +193,15 @@ pub fn placed_parameters(
                         .iter()
                         .filter_map(|d| {
                             let (x, y) = pixel(d[0].as_f64()?, d[1].as_f64()?);
-                            Some(json!({masks::X.name(): round(x), masks::Y.name(): round(y)}))
+                            let mut point =
+                                json!({masks::X.name(): round(x), masks::Y.name(): round(y)});
+                            if let Some(share) = d[2].as_f64() {
+                                point["p"] = json!(share);
+                            }
+                            Some(point)
                         })
                         .collect();
+                    let sized = points.iter().any(|point| point.get("p").is_some());
                     let radius = stroke["radius"].as_f64()? * long;
                     (!points.is_empty() && radius > 0.0).then(|| {
                         let mut line = json!({
@@ -217,6 +223,10 @@ pub fn placed_parameters(
                                 stroke[masks::AUTO_MASK.name()].as_bool().unwrap_or(false),
                             masks::FRAME.name(): frame,
                         });
+                        // Dabs an Upright changed in size (`apply_perspective`).
+                        if sized {
+                            line[masks::PRESSURE_SIZE.name()] = json!(true);
+                        }
                         // A stroke painted below value 1 (Lightroom's `MaskValue`).
                         if let Some(opacity) = stroke[masks::OPACITY.name()].as_f64() {
                             line[masks::OPACITY.name()] = json!(round(opacity));
@@ -466,22 +476,31 @@ impl Perspective {
         Some(from)
     }
 
+    /// Every dab changes its size by itself: its share of the stroke's
+    /// largest goes beside its place, as a pen's pressure does.
     fn brush(&self, g: &mut Value) -> Option<()> {
         for stroke in g["strokes"].as_array_mut()? {
-            let mut scales = Vec::new();
-            for dab in stroke["dabs"].as_array_mut()? {
-                if let Some(from) = self.list(dab)
-                    && let Some(scale) = from.first().and_then(|p| self.scale(*p))
-                {
-                    scales.push(scale);
+            let radius = stroke["radius"].as_f64()?;
+            let dabs = stroke["dabs"].as_array_mut()?;
+            let scales: Vec<f64> = dabs
+                .iter_mut()
+                .map(|dab| {
+                    self.list(dab)
+                        .and_then(|from| self.scale(*from.first()?))
+                        .unwrap_or(1.0)
+                })
+                .collect();
+            let largest = scales.iter().copied().fold(0.0, f64::max);
+            if largest <= 0.0 {
+                continue;
+            }
+            for (dab, scale) in dabs.iter_mut().zip(scales) {
+                if let Some(dab) = dab.as_array_mut() {
+                    dab.truncate(2);
+                    dab.push(json!((scale / largest * 1e4).round() / 1e4));
                 }
             }
-            if let Some(radius) = stroke["radius"].as_f64()
-                && !scales.is_empty()
-            {
-                let mean = scales.iter().sum::<f64>() / scales.len() as f64;
-                stroke["radius"] = json!(radius * mean);
-            }
+            stroke["radius"] = json!(radius * largest);
         }
         Some(())
     }
@@ -618,7 +637,25 @@ mod tests {
         let (x, y) = to(0.3, 0.5);
         assert!((dab[0].as_f64().unwrap() * w - x).abs() < 1e-6);
         assert!((dab[1].as_f64().unwrap() * h - y).abs() < 1e-6);
-        assert_ne!(a["strokes"][0]["radius"], b["strokes"][0]["radius"]);
+        // Each dab has its own change of size, also as drawn.
+        let size_at = |x: f64, y: f64| {
+            let (x0, y0) = to(x, y);
+            let along = |dx: f64, dy: f64| {
+                let (x1, y1) = to(x + dx / w, y + dy / h);
+                (x1 - x0).hypot(y1 - y0) / 1e-3
+            };
+            (along(1e-3, 0.0) + along(0.0, 1e-3)) / 2.0
+        };
+        let line = &placed_parameters("brush", &b, w, h, 1).unwrap()["lines"][0];
+        assert_eq!(line["pressureSize"], true);
+        let radius = a["strokes"][0]["radius"].as_f64().unwrap() * w;
+        let dabs = a["strokes"][0]["dabs"].as_array().unwrap();
+        assert!(dabs.len() > 1);
+        for (dab, point) in dabs.iter().zip(line["points"].as_array().unwrap()) {
+            let expected = radius * size_at(dab[0].as_f64().unwrap(), dab[1].as_f64().unwrap());
+            let drawn = line["brushSize"].as_f64().unwrap() / 2.0 * point["p"].as_f64().unwrap();
+            assert!((drawn / expected - 1.0).abs() < 1e-3, "{drawn} {expected}");
+        }
         let sample = &part(&after, 3, 0)["points"][0];
         let (x, y) = to(0.25, 0.75);
         assert!((sample[0].as_f64().unwrap() * w - x).abs() < 1e-6);
