@@ -10915,7 +10915,8 @@ mod manual_transform_tests {
     #[test]
     fn focal_length_follows_slider_changes() {
         let mut edit = serde_json::json!({"perspectiveFocalLength":200, "transformVertical":30});
-        let matrix = |edit| normalised(&get_geometry_params_from_json(edit), 600., 400.);
+        let matrix =
+            |edit: &serde_json::Value| normalised(&get_geometry_params_from_json(edit), 600., 400.);
         assert!((matrix(&edit)[2][1] + 0.045).abs() < 1e-10);
         edit["transformVertical"] = 60.into();
         let h = matrix(&edit);
