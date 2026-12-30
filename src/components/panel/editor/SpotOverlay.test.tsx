@@ -269,7 +269,7 @@ describe('spot removal overlay', () => {
     expect(useEditorStore.getState().adjustments.spots.map((s) => s.mode)).toEqual(['heal', 'clone']);
   });
 
-  it('moves a stroke without moving its source anchor and hit-tests along its path', () => {
+  it('moves a stroke with its source and hit-tests along its path', () => {
     const points = [
       { x: 200, y: 150 },
       { x: 300, y: 150 }
@@ -302,7 +302,7 @@ describe('spot removal overlay', () => {
     fireEvent.pointerUp(el, { clientX: 90, clientY: 50, pointerId: 1 });
     expect(useEditorStore.getState().adjustments.spots[0]).toMatchObject({
       x: 220,
-      sourceX: 200,
+      sourceX: 220,
       sourceY: 200,
       points: [
         { x: 220, y: 150 },
@@ -325,6 +325,81 @@ describe('spot removal overlay', () => {
     opacity: 100,
     visible
   });
+  const lensOverlay = async () => {
+    const spot = {
+      ...circle('lens', 200, 150),
+      frame: { orientationSteps: 0, rotation: 0, flipHorizontal: false, flipVertical: false, warp: {} }
+    };
+    const replies: Array<(v: unknown) => void> = [];
+    invoke.mockImplementation(() => new Promise((resolve) => replies.push(resolve)));
+    useEditorStore.setState((s) => ({
+      selectedImage: { ...s.selectedImage!, width: 600, height: 400 },
+      adjustments: {
+        ...s.adjustments,
+        lensDistortionEnabled: true,
+        lensDistortionParams: {
+          model: 0,
+          k1: -0.15,
+          k2: 0,
+          k3: 0,
+          tca_vr: 0,
+          tca_vb: 0,
+          vig_k1: 0,
+          vig_k2: 0,
+          vig_k3: 0
+        },
+        spots: [spot]
+      }
+    }));
+    const el = overlay();
+    await act(async () => replies[0]([spot]));
+    const drag = (x: number) => {
+      fireEvent.pointerDown(el, { button: 0, clientX: x, clientY: 50, pointerId: 1 });
+      fireEvent.pointerMove(el, { clientX: x + 20, clientY: 50, pointerId: 1 });
+      fireEvent.pointerUp(el, { clientX: x + 20, clientY: 50, pointerId: 1 });
+    };
+    return { drag, replies, cx: () => el.querySelector('.spot-target circle')?.getAttribute('cx') };
+  };
+
+  it('keeps a just-dragged target at release while its lens projection is pending', async () => {
+    const { drag, cx } = await lensOverlay();
+    drag(50);
+    expect(cx()).toBe('70');
+    expect(useEditorStore.getState().adjustments.spots[0].sourceX).toBe(260);
+  });
+
+  it('accepts a second drag in the same frame before the projection arrives', async () => {
+    const { drag } = await lensOverlay();
+    drag(50);
+    drag(70);
+    expect(useEditorStore.getState().adjustments.spots[0].x).toBe(280);
+  });
+
+  it('still accepts a same-frame drag after a rejected request', async () => {
+    const { drag } = await lensOverlay();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      invoke.mockRejectedValueOnce(new Error('projection unavailable'));
+      drag(50);
+      await act(async () => {});
+      expect(log).toHaveBeenCalled();
+      drag(70);
+      expect(useEditorStore.getState().adjustments.spots[0].x).toBe(280);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('keeps the last handle on a null projection but refuses to write it in another frame', async () => {
+    const { drag, replies, cx } = await lensOverlay();
+    act(() => useEditorStore.setState((s) => ({ adjustments: { ...s.adjustments, transformVertical: 80 } })));
+    await act(async () => replies[1]([null]));
+    expect(cx()).toBe('50');
+    const before = useEditorStore.getState().adjustments;
+    drag(50);
+    expect(useEditorStore.getState().adjustments).toBe(before);
+  });
+
   it('uses only the newest projection for display and source hit testing, never to rewrite the spot', async () => {
     const spot = {
       ...circle('s1', 200, 150),

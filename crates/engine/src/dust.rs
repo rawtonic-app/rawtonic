@@ -1053,7 +1053,8 @@ pub fn heal_spots(
                 (source.0 - c.centre.0, source.1 - c.centre.1),
             )?;
             Some(json!({
-                "frame":crate::mask_generation::shape_frame(adjustments,Some((w as f64,h as f64))),"x": round(spot.x),
+                "frame": crate::mask_generation::shape_frame(adjustments, Some((w as f64, h as f64))),
+                "x": round(spot.x),
                 "y": round(spot.y),
                 "radius": round(spot.radius),
                 "sourceX": round(sx),

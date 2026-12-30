@@ -1,3 +1,4 @@
+import type { ShapeFrame } from './maskGeometry';
 import { normalizeRelight, type RelightLight, type RelightDepth } from './relight';
 import { v4 as uuidv4 } from 'uuid';
 import { SubMask, SubMaskMode } from '../components/panel/right/Masks';
@@ -1064,7 +1065,7 @@ export interface AiPatchData {
 /** One spot of the spot removal tool, in mask coordinates (the photo after
  * orientation and straightening, before the crop). */
 export interface Spot {
-  frame?: import('./maskGeometry').ShapeFrame;
+  frame?: ShapeFrame;
   id: string;
   mode: 'heal' | 'clone';
   x: number;

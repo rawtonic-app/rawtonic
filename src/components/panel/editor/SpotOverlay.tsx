@@ -13,7 +13,14 @@ import { errorMessage } from '../../../shared/ipc/errors';
 import { notify } from '../../../activity/notify';
 import { getTransformAdjustments } from '../../../hooks/useAiMasking';
 import { createSubMask } from '../../../utils/maskUtils';
-import { spotAsShown, needsDrawnWarp, shapeFrame, type SizedFrame } from '../../../utils/maskGeometry';
+import {
+  frameGeometry,
+  sameFrameGeometry,
+  spotAsShown,
+  needsDrawnWarp,
+  shapeFrame,
+  type SizedFrame
+} from '../../../utils/maskGeometry';
 import { warpedRemoval, fillRemoval, removalArea, removalPatch, type SpotPlan } from '../../../utils/spotFill';
 import { withoutSpotItems } from '../../../utils/spotItems';
 import { findAnotherSource, resetTurnedDown, resetTurnedDownForPhoto } from '../../../utils/spotSource';
@@ -315,14 +322,19 @@ export default function SpotOverlay({ rect, cropX, cropY, scale, zoom }: Props) 
     const patches = (aiPatches ?? []).filter((p) => p.name === 'Remove');
     return { photoPath, now, spots, patches, native: !!native };
   }, [photoPath, now, spots, aiPatches]);
-  const [last, setLast] = useState<{ request: typeof request; spots: ShownSpot[]; patches: AiPatch[] }>();
+  const [last, setLast] = useState<{
+    request: typeof request;
+    spots: Map<string, ShownSpot>;
+    failed: Set<string>;
+    patches: AiPatch[];
+  }>();
   useEffect(() => {
     let active = true;
     const patches = request.patches.map((p) => warpedRemoval(p, now) ?? p);
     if (!request.native && patches.every((p, i) => p === request.patches[i])) return;
     const placed =
       request.native && now
-        ? invoke<ShownSpot[]>(Invokes.WarpDrawnShape, {
+        ? invoke<(ShownSpot | null)[]>(Invokes.WarpDrawnShape, {
             kind: 'spots',
             params: spots,
             warp: { ...now.warp, ...now },
@@ -332,7 +344,19 @@ export default function SpotOverlay({ rect, cropX, cropY, scale, zoom }: Props) 
         : spots.map((s) => spotAsShown(s, now));
     Promise.all([placed, Promise.all(patches)])
       .then(([spots, patches]) => {
-        if (active) setLast({ request, spots, patches });
+        if (!active) return;
+        setLast((previous) => {
+          const placed = new Map<string, ShownSpot>();
+          const failed = new Set<string>();
+          request.spots.forEach((spot, i) => {
+            const projected = spots[i];
+            if (!projected) failed.add(spot.id);
+            const fallback =
+              previous && previous.request.photoPath === request.photoPath ? previous.spots.get(spot.id) : undefined;
+            placed.set(spot.id, projected ?? fallback ?? spotAsShown(spot, request.now));
+          });
+          return { request, spots: placed, failed, patches };
+        });
       })
       .catch(console.error);
     return () => {
@@ -349,9 +373,23 @@ export default function SpotOverlay({ rect, cropX, cropY, scale, zoom }: Props) 
     }),
     now
   );
-  const shown: ShownSpot[] = spots.map((s) =>
-    draft?.id === s.id ? draft : (request.native && prior?.spots.find((v) => v.id === s.id)) || spotAsShown(s, now)
-  );
+  // Only a change of frame requires a reply before dragging. In the
+  // current frame the engine contributes just the source outline.
+  const locked = new Set<string>();
+  const shown: ShownSpot[] = spots.map((s) => {
+    if (!request.native || !now) return draft?.id === s.id ? draft : spotAsShown(s, now);
+    const ready = prior?.request === request;
+    const projected = prior?.spots.get(s.id);
+    const failed = ready && prior.failed.has(s.id);
+    const current =
+      !s.frame || (sameFrameGeometry(frameGeometry(s.frame), now) && !needsDrawnWarp('brush', { lines: [s] }, now));
+    if (failed || (!current && !ready)) locked.add(s.id);
+    if (draft?.id === s.id) return draft;
+    if (!current) return projected ?? spotAsShown(s, now);
+    return ready && !failed && projected
+      ? { ...s, sourcePoints: projected.sourcePoints, sourceRadius: projected.sourceRadius }
+      : s;
+  });
   // One screen pixel in mask pixels.
   const pixel = 1 / (scale * zoom);
 
@@ -617,7 +655,7 @@ export default function SpotOverlay({ rect, cropX, cropY, scale, zoom }: Props) 
       const toTarget = distanceToSpot(x, y, spot);
       const toSource = distanceToSpot(x, y, sourceOf(spot));
       const hit = (kind: 'target' | 'source' | 'radius') => {
-        if (request.native && last?.request !== request) return;
+        if (locked.has(spot.id)) return;
         const { sourcePoints: _path, sourceRadius: _radius, ...saved } = spot;
         const current = { ...saved, frame: now };
         capture();
@@ -709,7 +747,8 @@ export default function SpotOverlay({ rect, cropX, cropY, scale, zoom }: Props) 
         ...d.spot,
         x: d.spot.x + dx,
         y: d.spot.y + dy,
-
+        sourceX: d.spot.sourceX + (isStroke(d.spot) ? dx : 0),
+        sourceY: d.spot.sourceY + (isStroke(d.spot) ? dy : 0),
         ...(d.spot.points && { points: d.spot.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) })
       });
     } else {
@@ -771,7 +810,7 @@ export default function SpotOverlay({ rect, cropX, cropY, scale, zoom }: Props) 
       else void place(first.x, first.y, d.points);
       return;
     }
-    if (d && draft && JSON.stringify(draft) !== JSON.stringify(d.spot)) {
+    if (d && draft && !locked.has(draft.id) && JSON.stringify(draft) !== JSON.stringify(d.spot)) {
       resetTurnedDown(draft.id);
       commit(draft);
     }

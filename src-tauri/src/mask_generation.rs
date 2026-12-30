@@ -394,7 +394,7 @@ pub async fn warp_drawn_shape(
                 .flatten()
                 .map(|item| {
                     crate::spot_removal::shown_spot(item, &warp, width as u32, height as u32)
-                        .unwrap_or_else(|| item.clone())
+                        .unwrap_or(Value::Null)
                 })
                 .collect(),
         );
