@@ -32,7 +32,7 @@
 # exact HEAD with a clean tree (stamp written by check.sh). Then
 # scripts/review.sh must approve this exact HEAD (its stored verdict is reused);
 # its summary and findings go into the pull request. A change to
-# shader.wgsl, gpu_processing.rs or editor_preview.rs also needs a pass of
+# the preview hot paths or an export input (changed_scope.speed_files) also needs a pass of
 # scripts/speed-gate.sh for this exact HEAD against v0.1.0-beta.4: it runs here on a host set up for it,
 # elsewhere the merge is refused (--no-merge still opens the pull request, and
 # the gate and the merge run on the measuring Mac). If main moved since the

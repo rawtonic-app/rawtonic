@@ -9,6 +9,49 @@ from unittest.mock import patch
 import changed_scope
 
 
+class ExportScopeTest(unittest.TestCase):
+    def test_speed_gate(self):
+        for path in ("crates/gpu/src/shaders/a.wgsl", "crates/engine/src/tone.rs", "crates/rawdecode/src/lib.rs",
+                     "crates/export/src/encode.rs", "src-tauri/src/export_queue.rs", "Cargo.lock", "unknown/input"):
+            self.assertEqual(changed_scope.export_files([path]), [path])
+            self.assertEqual(changed_scope.speed_files([path]), [path])
+        self.assertTrue(changed_scope.export_files(None))
+        preview = ["src-tauri/src/editor_preview.rs"]
+        self.assertFalse(changed_scope.export_files(preview))
+        self.assertEqual(changed_scope.speed_files(preview), preview)
+        with patch.object(changed_scope, "workspace", side_effect=ValueError):
+            self.assertTrue(changed_scope.export_files(["crates/other/input.rs"]))
+        self.assertFalse(changed_scope.export_files(["docs/a.md", "src/App.tsx", "scripts/speed-gate/gate.py"]))
+
+
+    def test_no_export_from_checks_tests_or_windows(self):
+        files = ["scripts/free_space.sh", "scripts/check.sh", "scripts/check_order_test.py",
+                 "scripts/git-hooks/pre-push", "crates/tether/tests/helper.rs",
+                 "crates/gpu/src/gpu_processing_tests.rs", "crates/export/src/tests.rs",
+                 "crates/export/src/encode/tests/jpeg.rs", "src-tauri/resources/licenses/LICENSE.txt"]
+        files += ["src-tauri/src/" + item for item in ("app_quit/windows_session.rs", "app_quit.rs",
+                  "camera_tethering.rs", "second_window.rs", "proxy_worker.rs", "file_management/quick_tiles.rs")]
+        self.assertEqual(changed_scope.speed_files(files), [])
+        for file in ("Cargo.toml", "src-tauri/Cargo.toml", "rust-toolchain.toml", "scripts/unknown.sh"):
+            self.assertEqual(changed_scope.speed_files([file]), [file])
+        graph = ({"crates/test": "example"}, {}, {"example": {"rawtonic-export"}})
+        with patch.object(changed_scope, "workspace", return_value=graph):
+            self.assertFalse(changed_scope.speed_files(["crates/test/src/lib.rs"]))
+
+    def test_shared_modules_keep_their_export_paths(self):
+        for file, addition in [
+            ("crates/gpu/src/idle_compiles.rs", "#[cfg(test)]\nmod tests {\n    fn check() {}\n}\n"),
+            ("src-tauri/src/photo_activity.rs", "    pub(super) fn previews() -> Self {\n        foo()\n    }\n"),
+            ("src-tauri/src/lib.rs", "            #[cfg(windows)]\n            if !is_headless {\n"
+                                     "                app_quit::set_shutdown_order();\n            }\n"),
+            ("src-tauri/src/app_settings.rs", "    #[serde(default)]\n    pub zoom_click: Option<bool>,\n"),
+        ]:
+            for extra, expected in [("", []), ("fn export() {}\n", [file])]:
+                with self.subTest(file=file, extra=extra), patch.object(
+                        changed_scope, "git", side_effect=["fn shared() {}\n", "fn shared() {}\n" + addition + extra]):
+                    self.assertEqual(changed_scope.speed_files([file], ("base", "head")), expected)
+
+
 class ArtefactScopeTest(unittest.TestCase):
     def test_direct_inputs(self):
         for path in ("crates/engine/src/a.rs", "crates/gpu/tests/data/a.tsv",

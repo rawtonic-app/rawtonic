@@ -15,6 +15,7 @@ from unittest.mock import patch
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 import changed_scope  # noqa: E402
+import exports  # noqa: E402
 import gate  # noqa: E402
 import logic  # noqa: E402
 import probe  # noqa: E402
@@ -294,7 +295,7 @@ class RecordTests(unittest.TestCase):
     def judge(self, result, matrix="merge", **options):
         """The exit code of a run that measures this candidate against 20 ms, or ends with this error."""
         args = argparse.Namespace(**{"candidate": "c" * 40, "reference": None, "matrix": matrix, "cells": "",
-                                     "blocks": None, **options})
+                                     "blocks": None, "exports_only": False, **options})
 
         def measure(_):
             if isinstance(result, Exception):
@@ -307,10 +308,14 @@ class RecordTests(unittest.TestCase):
 
     def host(self):
         """Commits are named by themselves; nothing is built, fetched or launched."""
-        return patch.multiple(
-            gate, cannot_run=lambda: "", enough_space=lambda: None, photos=lambda: [], build=lambda sha: self.dir, runs=lambda: self.dir,
+        stack = contextlib.ExitStack()
+        stack.enter_context(patch.dict(gate.os.environ, {"RAWTONIC_BUILD_LOCK": "locked"}))
+        stack.enter_context(patch.object(exports, "measure", lambda cell, *_: logic.export_row(cell, [100]*3, [100]*3)))
+        stack.enter_context(patch.multiple(
+            gate, needs=lambda _: (True, False), host=contextlib.nullcontext, cannot_run=lambda: "", enough_space=lambda: None, photos=lambda: [], build=lambda sha: self.dir, runs=lambda: self.dir,
             approved=lambda _: {}, stamp_file=lambda sha: self.dir / "stamps" / f"{sha}.json",
-            git=lambda *a: a[-1].replace("^{commit}", ""))
+            git=lambda *a: "{}" if a[0] == "show" else a[-1].replace("^{commit}", "")))
+        return stack
 
     def passed(self, full=False):
         with self.host():
@@ -349,6 +354,65 @@ class RecordTests(unittest.TestCase):
         self.judge(turns(20, 20))
         self.assertEqual(self.judge(turns(20, 30), reference="v0.1.0-beta.5"), 1)
         self.assertTrue(self.passed())
+
+
+    def test_diagnostic_export_never_grants_a_pass(self):
+        self.assertEqual(self.judge(None, exports_only=True), 2)
+        self.assertFalse(self.passed())
+
+    def test_export_only_change_records_only_export(self):
+        with self.host(), patch.object(gate, "needs", return_value=(False, True)), \
+                patch.object(gate, "photos", side_effect=AssertionError), \
+                patch.object(gate.Run, "measure", side_effect=AssertionError):
+            args = argparse.Namespace(candidate="c"*40, reference=None, matrix="merge", cells="", blocks=None,
+                                      exports_only=False)
+            self.assertEqual(gate.judge(args), 0)
+            stamp, _ = gate.recorded(args.candidate)
+            self.assertEqual((stamp["sliders"], stamp["exports"]), (False, True))
+            self.assertIsNone(gate.recorded(args.candidate, True)[0])
+        self.assertFalse(self.passed())
+
+    def test_preview_pass_cannot_cover_export(self):
+        self.judge(turns(20, 20))
+        with self.host(), patch.object(gate, "needs", return_value=(False, True)):
+            self.assertIsNone(gate.recorded("c" * 40)[0])
+
+
+class ExportTests(unittest.TestCase):
+    def test_medians_limit_noise_and_approval(self):
+        key = ("exp19", "export")
+        def result(times, approved={}):
+            row = logic.export_row(key[0], [1000, 999, 1001], times)
+            return logic.verdict([row], [key], approved)[0]
+        self.assertEqual(result([1050, 1060, 1050]), "pass")
+        self.assertEqual(result([1051]*3), "fail")
+        self.assertEqual(result([1051]*3, {key: 51}), "accepted")
+        self.assertEqual(result([1000, 1000, 1051]), "invalid")
+        self.assertEqual(result([1051, 1100, 1200]), "invalid")
+        self.assertEqual(result([1052, 1100, 1200]), "fail")
+        for times in ([1000]*2, [30000]*3, [0]*3):
+            with self.assertRaises(logic.Invalid):
+                result(times)
+
+    def test_warm_up_and_three_alternating_rounds(self):
+        order = []
+        def launch(side, *_):
+            order.append(side)
+            return 9000 if len(order) <= 2 else 1000
+        with tempfile.TemporaryDirectory() as tmp, patch.object(exports, "launch", launch), \
+                patch.object(exports, "inputs", return_value=(None, None, {})):
+            row = exports.measure("exp19", dict(zip(exports.SIDES, "AB")),
+                                  dict.fromkeys(exports.SIDES, {"toneVersion": 1}), Path(tmp), lambda _: None)
+        self.assertEqual("".join(order), "ABABBAAB")
+        self.assertEqual(row["samples"], ([1000]*3, [1000]*3))
+
+    def test_version_keys_and_missing_inputs(self):
+        self.assertEqual(exports.adjustments({"clarity": 15, "oldVersion": 3}, {"adjustments": {"toneVersion": 28}}),
+                         {"clarity": 15, "toneVersion": 28})
+        with patch.dict(gate.os.environ, {"RAWTONIC_SPEED_EXPORT": ""}), self.assertRaises(logic.Invalid):
+            exports.inputs("exp19")
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaises(logic.Invalid):
+            exports.check_output(Path(tmp), "sony37")
 
 
 class FreeSpace(unittest.TestCase):
@@ -422,7 +486,7 @@ class ScopeTests(unittest.TestCase):
                      "src-tauri/src/editor_preview.rs"):
             self.assertTrue((gate.ROOT / path).is_file(), path)
             self.assertEqual(changed_scope.speed_files(["README.md", path]), [path])
-        self.assertEqual(changed_scope.speed_files(["crates/gpu/src/gpu_processing_tests.rs", "Cargo.lock"]), [])
+        self.assertEqual(changed_scope.speed_files(["README.md", "src/App.tsx"]), [])
         self.assertTrue(changed_scope.speed_files(None))   # an unreadable change is measured
 
 

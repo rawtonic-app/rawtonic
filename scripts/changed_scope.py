@@ -235,16 +235,109 @@ def artefact_needed(files):
 
 
 # A merge that touches the main shader, its passes or the preview's jobs needs a short
-# run of scripts/speed-gate.sh (speed limits of 2026-12-22). `scope()["pixels"]` is wider: exports too.
+# run of scripts/speed-gate.sh (speed limits of 2026-12-22).
 SPEED_FILES = {
     "crates/gpu/src/shaders/shader.wgsl", "crates/gpu/src/gpu_processing.rs", "src-tauri/src/gpu_processing.rs",
     "src-tauri/src/editor_preview.rs",
 }
 
 
-def speed_files(files):
-    """The changed files that make the speed gate necessary; an unreadable change needs it."""
-    return ["?"] if files is None else sorted(SPEED_FILES & set(files))
+# LaunchRequest::HeadlessExport bypasses the window, quit handlers, tether and
+# preview workers. Keep shared startup, decode settings and photo activity by default.
+WINDOW_MODULES = {
+    "app_quit", "app_menu", "second_window", "camera_tethering", "camera_preview",
+    "editor_preview", "browser_preview_transport", "browser_colour", "proxy_worker",
+    "gpu_idle_helper", "snap_layout", "window_menu", "window_state", "window_capture", "window_limits",
+    "window_customizer", "zoom_motion", "preview_proxy", "profile_thumbnails",
+}
+WINDOW_FILES = {"file_management/quick_tiles.rs", "file_management/thumbnails.rs",
+                "file_management/tile_tickets.rs", "state/thumbnails.rs"}
+
+
+def non_export_change(path, revisions):
+    """For mixed modules compare both versions. Without the diff, err on the safe side."""
+    if not revisions or not path.startswith(("src-tauri/src/", "crates/")) or not path.endswith(".rs"):
+        return False
+    try:
+        before, after = (git("show", f"{rev}:{path}") for rev in revisions)
+    except (OSError, UnicodeError, subprocess.CalledProcessError):
+        return False
+
+    def relevant(text):
+        # Only top-level cfg(test) modules, never test-support or a shared item.
+        text = re.sub(r"(?ms)^#\[cfg\(test\)\]\nmod \w+ \{\n.*?^\}\n", "", text)
+        if path == "src-tauri/src/photo_activity.rs":
+            # The export constructor and the shared begin/drop stay visible.
+            text = re.sub(r"(?ms)^    pub\(super\) fn (?:previews|import)\(\) -> Self \{\n.*?^    \}\n", "", text)
+        elif path == "src-tauri/src/app_settings.rs":
+            text = re.sub(r"(?m)^    #\[serde\(default\)\]\n    pub zoom_\w+: Option<bool>,\n", "", text)
+            text = re.sub(r"(?m)^            zoom_\w+: Some\((?:true|false)\),\n", "", text)
+        elif path == "src-tauri/src/file_management.rs":
+            text = re.sub(r"(?m)^mod (quick_tiles|tile_tickets|thumbnails);$", "", text)
+        elif path == "src-tauri/src/lib.rs":
+            # Ignore only whole quit handlers, never a changed guard on its own.
+            text = re.sub(r"(?m)^            #\[cfg\(windows\)\]\n            app_quit::\w+\(&window\);$", "", text)
+            text = re.sub(r"(?m)^            #\[cfg\(.+\)\]\n            if !is_headless \{\n"
+                          r"                app_quit::\w+\(\);\n            \}$", "", text)
+            text = re.sub(r'(?m)^            #\[cfg\(.+\)\]\n            if !is_headless\n'
+                          r'                && let Err\(error\) = app_quit::.+\n            \{\n'
+                          r'                log::warn!\(.+\);\n            \}$', "", text)
+        elif path in {"src-tauri/src/ai_faces.rs", "src-tauri/src/file_management/edits.rs"}:
+            # Editor batch commands and their tiles. Keep shared sidecar/selection helpers.
+            text = re.sub(r"(?ms)^pub async fn apply_\w+_to_paths\(.*?^\}\n", "", text)
+            if path.endswith("/edits.rs"):
+                text = re.sub(r"(?m)^use super::quick_tiles;$", "", text)
+                text = re.sub(r"(?ms)^(?:pub(?:\(crate\))? )?(?:async )?fn "
+                              r"(?:\w*thumbnail\w*|show_quick_tile|each_in_pool<[^>]+>|save_then_regenerate|recorded_batch\w*|"
+                              r"replace_recipes|set_recipe_values)\(.*?^\}\n", "", text)
+        return [line for line in text.splitlines() if line.strip() and not line.lstrip().startswith(("//", "#[allow(clippy::"))]
+
+    return relevant(before) == relevant(after)
+
+
+def export_files(files, revisions=None):
+    """Folder export inputs. Missing graph, unreadable changes and unknown paths count."""
+    if files is None:
+        return ["?"]
+    hits = []
+    for path in files:
+        name = Path(path).name
+        if name in {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rust-toolchain"}:
+            hits.append(path)
+            continue
+        if path.startswith(("crates/", "src-tauri/")) and TEST_SOURCE.search(path):
+            continue
+        if path.startswith("src-tauri/src/"):
+            module = path.removeprefix("src-tauri/src/")
+            if module.split("/")[0].removesuffix(".rs") in WINDOW_MODULES or module in WINDOW_FILES:
+                continue
+        if (path.startswith(DOC_PREFIXES + SCRIPT_PREFIXES + ("services/relay/", "src-tauri/resources/licenses/",
+                                                             "scripts/tests/", "scripts/ui-shots/"))
+                or path in DOC_FILES | SCRIPT_FILES | FRONTEND_FILES | {
+                    "scripts/changed_scope.py", "scripts/check.sh", "scripts/check_order_test.py",
+                    "scripts/git-hooks_test.sh", "scripts/free_space.sh", "clippy.toml", "deny.toml"}
+                or name.startswith(("LICENSE", "NOTICE")) or (path.endswith(".md") and "/" not in path)):
+            continue
+        if path.startswith(FRONTEND_PREFIXES) and Path(path).suffix not in SHADER_SUFFIXES:
+            continue  # rawtonic-app export never loads the webview
+        if path.startswith("crates/") and not path.startswith(ARTEFACT_PREFIXES + ("crates/export/",)):
+            try:
+                dirs, users, _ = workspace()
+                owner = owner_dir(path, dirs)
+                if owner and not closure({dirs[owner]}, users).intersection({
+                        "rawtonic-export", "rawtonic-denoise", "rawtonic-segment", "rawtonic-faces",
+                        "rawtonic-catalog", "rawtonic-superres"}):
+                    continue
+            except (OSError, ValueError, subprocess.CalledProcessError):
+                hits.append(path)
+                continue
+        if not non_export_change(path, revisions):
+            hits.append(path)
+    return sorted(hits)
+
+
+def speed_files(files, revisions=None):
+    return sorted(set(export_files(files, revisions)) | (SPEED_FILES & set(files or [])))
 
 
 def renders(path):
