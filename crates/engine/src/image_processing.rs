@@ -2679,7 +2679,16 @@ pub(crate) fn gpu_warp_uniforms(
         return None;
     }
     let estimate = MeasuredCa::of_params(&params, Some(image));
-    Some(WarpKernel::with_estimate(&params, width, height, estimate).uniforms())
+    Some(whole_warp_uniforms(&params, width, height, estimate))
+}
+
+pub(crate) fn whole_warp_uniforms(
+    params: &GeometryParams,
+    width: u32,
+    height: u32,
+    estimate: Option<MeasuredCa>,
+) -> WarpUniforms {
+    WarpKernel::with_estimate(params, width, height, estimate).uniforms()
 }
 
 /// The projective positions of an output row's pixels, in order

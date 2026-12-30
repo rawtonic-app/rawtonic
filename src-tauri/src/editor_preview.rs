@@ -1,6 +1,9 @@
 //! The open photograph in Develop: its decoded source and warped/patched
 //! variants, the interactive preview pipeline (workers, jobs, native
 //! presentation) and the commands that drive it. Moved out of `lib.rs`.
+mod drag;
+pub(crate) use drag::DragSource;
+
 use crate::adjustment_utils::apply_all_transformations;
 use crate::adjustment_utils::normalize_editor_recipe;
 use crate::app_state::AnalyticsJob;
@@ -1823,6 +1826,7 @@ fn preview_base(
     adjustments: &serde_json::Value,
     base_adjustments: &serde_json::Value,
     build_dim: u32,
+    keep_drag: bool,
     preparation_key: u64,
 ) -> Result<preview_cache::PreviewBase, String> {
     let offline = is_offline(state, loaded_image);
@@ -1880,7 +1884,14 @@ fn preview_base(
             None,
             None,
         )?
+    } else if keep_drag
+        && let Some(base) = drag::preview(develop, loaded_image, base_adjustments, build_dim)?
+    {
+        base
     } else {
+        if keep_drag {
+            *lock_recover(&develop.drag_source) = None;
+        }
         generate_shared_transformed_preview(
             develop,
             loaded_image,
@@ -4269,6 +4280,17 @@ fn process_preview_job(
     render_generation: usize,
     pass: FramePass,
 ) -> Result<Vec<u8>, CommandError> {
+    let dragging = is_interactive && crop_edit && roi.is_none() && !browser_full_zoom;
+    let keep_drag = drag::enabled(
+        develop,
+        dragging,
+        if dragging {
+            crate::memory_pressure::total_memory()
+        } else {
+            0
+        },
+        dragging && crate::memory_pressure::under_pressure(),
+    );
     let region_only = pass == FramePass::RegionFirst;
     let fn_start = std::time::Instant::now();
     #[cfg(feature = "performance-profiling")]
@@ -4480,6 +4502,7 @@ fn process_preview_job(
             &adjustments_clone,
             base_adjustments,
             build_dim,
+            keep_drag,
             preparation_key,
         )?;
         (
@@ -7020,6 +7043,7 @@ fn develop_split_before(
                 adjustments,
                 adjustments,
                 preview_dim,
+                false,
                 preparation_key,
             )?;
             (
