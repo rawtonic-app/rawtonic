@@ -388,6 +388,27 @@ describe('spot list and deleting', () => {
     });
   });
 
+  // Imported from Lightroom, not yet placed: no id, so a row's button would
+  // act on all of them at once.
+  it.each([
+    ['heal', 'spots', 2],
+    ['redEye', 'redEyes', 1]
+  ] as const)('lists no unplaced item and keeps it (%s)', (mode, key, listed) => {
+    const unplaced = { visible: true, lrNormalized: { x: 0.5, y: 0.5 } };
+    useEditorStore.setState((s) => ({
+      spotSettings: { mode, size: 60, feather: 0, opacity: 100 },
+      adjustments: {
+        ...s.adjustments,
+        aiPatches: [],
+        [key]: [...(s.adjustments[key] ?? []), unplaced, unplaced] as never
+      }
+    }));
+    render(<StudioSpotList />);
+    expect(rows()).toHaveLength(listed);
+    fireEvent.click(screen.getByRole('button', { name: 'spotRemoval.list.deleteAll' }));
+    expect(useEditorStore.getState().adjustments[key]).toEqual([unplaced, unplaced]);
+  });
+
   it('lists red eye corrections in Red eye mode', () => {
     useEditorStore.setState({ spotSettings: { mode: 'redEye', size: 60, feather: 0, opacity: 100 } });
     render(<StudioSpotList />);

@@ -230,7 +230,11 @@ type FillProgress = { taskId: string; download?: number; phase?: 'preparing'; do
 
 export default function SpotOverlay({ rect, cropX, cropY, scale, zoom }: Props) {
   const { t } = useTranslation();
-  const spots = useEditorStore((s) => s.adjustments.spots) ?? EMPTY_SPOTS;
+  const recipeSpots = useEditorStore((s) => s.adjustments.spots) ?? EMPTY_SPOTS;
+  // Lightroom's imported spots have no id, and no place, until they are
+  // placed in the open photo: till then they are neither shown nor taken.
+  // Writes go to the recipe's own list, which keeps them.
+  const spots = useMemo(() => recipeSpots.filter((s) => s.id), [recipeSpots]);
   const aiPatches = useEditorStore((s) => s.adjustments.aiPatches);
   const crop = useEditorStore((s) => s.adjustments.crop);
   const frameKey = useEditorStore((s) =>
@@ -826,7 +830,8 @@ export default function SpotOverlay({ rect, cropX, cropY, scale, zoom }: Props) 
     photoPath,
     now,
     crop,
-    spots,
+    // The unplaced ones too: the backend's view renders them.
+    recipeSpots,
     (aiPatches ?? []).map((p) => [p.id, p.visible !== false])
   ]);
   useEffect(() => {

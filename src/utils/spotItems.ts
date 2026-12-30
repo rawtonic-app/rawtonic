@@ -12,15 +12,21 @@ export interface SpotItem {
 }
 
 /** The spot tool's items in the recipe: the red eye corrections in Red eye
- * mode, else the spots, then the removals, each in the order made. */
+ * mode, else the spots, then the removals, each in the order made. Without
+ * Lightroom's not yet placed: they have no id until then, so one row's button
+ * would act on all of them. */
 export function spotItems(
   adjustments: Pick<Adjustments, 'spots' | 'aiPatches' | 'redEyes'>,
   redEye: boolean
 ): SpotItem[] {
   if (redEye)
-    return (adjustments.redEyes ?? []).map((eye) => ({ id: eye.id, kind: eye.kind, visible: eye.visible !== false }));
+    return (adjustments.redEyes ?? [])
+      .filter((eye) => eye.id)
+      .map((eye) => ({ id: eye.id, kind: eye.kind, visible: eye.visible !== false }));
   return [
-    ...(adjustments.spots ?? []).map((spot) => ({ id: spot.id, kind: spot.mode, visible: spot.visible !== false })),
+    ...(adjustments.spots ?? [])
+      .filter((spot) => spot.id)
+      .map((spot) => ({ id: spot.id, kind: spot.mode, visible: spot.visible !== false })),
     ...(adjustments.aiPatches ?? [])
       .filter((patch) => patch.name === 'Remove')
       .map((patch) => ({
