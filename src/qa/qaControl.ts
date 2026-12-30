@@ -174,6 +174,10 @@ function firePointer(target: Element, type: string, x: number, y: number, button
   target.dispatchEvent(new PointerCtor(`pointer${type}`, init));
   const mouse = type === 'down' ? 'mousedown' : type === 'up' ? 'mouseup' : 'mousemove';
   target.dispatchEvent(new MouseEvent(mouse, init));
+  // A synthetic pointerup does not implicitly release the real mouse's capture.
+  if (type === 'up' && target.hasPointerCapture?.(init.pointerId)) {
+    target.releasePointerCapture(init.pointerId);
+  }
 }
 
 /** Synthetic (untrusted) DOM click; native input.click is closer to real input.

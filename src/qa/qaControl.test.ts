@@ -105,6 +105,31 @@ describe('QA control bridge', () => {
     expect(result).toMatchObject({ restored: true });
   });
 
+  it.each([false, true])('releases the range pointer capture (interrupted: %s)', async (interrupted) => {
+    const field = document.getElementById('search') as HTMLInputElement;
+    field.type = 'range';
+    let capturedPointer: number | undefined;
+    field.setPointerCapture = (id) => {
+      capturedPointer = id;
+    };
+    field.hasPointerCapture = (id) => capturedPointer === id;
+    field.releasePointerCapture = (id) => {
+      if (field.hasPointerCapture(id)) capturedPointer = undefined;
+    };
+    field.addEventListener('pointerdown', (event) => field.setPointerCapture((event as PointerEvent).pointerId));
+    if (interrupted) field.addEventListener('input', () => field.remove(), { once: true });
+
+    const sequence = handleQaRequest('ui.range_sequence', {
+      selector: '#search',
+      values: [1, 2],
+      interval_ms: 4
+    });
+    expect(field.hasPointerCapture(1)).toBe(true);
+    if (interrupted) await expect(sequence).rejects.toThrow('range was removed during the sequence');
+    else await sequence;
+    expect(field.hasPointerCapture(1)).toBe(false);
+  });
+
   it('counts animation frames during a measured range sequence', async () => {
     const field = document.getElementById('search') as HTMLInputElement;
     field.type = 'range';
