@@ -14,7 +14,14 @@ import { Invokes } from '../ui/AppProperties';
 import { useSettingsStore } from '../../store/useSettingsStore';
 import { shortcutHint } from '../../utils/keyboardUtils';
 import type { Spot } from '../../utils/adjustments';
-import { spotItems, withoutSpotItems, withSpotItemsVisible, type SpotItemKind } from '../../utils/spotItems';
+import {
+  spotItems,
+  withAllSpotItemsVisible,
+  withoutAllSpotItems,
+  withoutSpotItems,
+  withSpotItemsVisible,
+  type SpotItemKind
+} from '../../utils/spotItems';
 import { flipSpotItem } from '../../utils/spotFill';
 import { findAnotherSource, resetTurnedDown } from '../../utils/spotSource';
 import StudioRedEyeControls from './StudioRedEyeControls';
@@ -307,7 +314,9 @@ export function StudioSpotList() {
   const osPlatform = useSettingsStore((s) => s.osPlatform);
   const sourceKey = shortcutHint('spot_new_source', keybinds, osPlatform);
   if (items.length === 0) return null;
-  const all = new Set(items.map((item) => item.id));
+  // Lightroom's not yet placed have no id: counted and part of the header's
+  // actions, but without a row, whose buttons would act on all of them.
+  const rows = items.filter((item) => item.id);
   const anyShown = items.some((item) => item.visible);
   const numbers = new Map<SpotItemKind, number>();
   const select = (id: string) => {
@@ -331,20 +340,25 @@ export function StudioSpotList() {
           className="studio-row-icon"
           aria-label={t(anyShown ? 'spotRemoval.list.hideAll' : 'spotRemoval.list.showAll')}
           title={t(anyShown ? 'spotRemoval.list.hideAll' : 'spotRemoval.list.showAll')}
-          onClick={() => show(all, !anyShown)}
+          onClick={() => updateAdjustments((prev) => withAllSpotItemsVisible(prev, redEye, !anyShown))}
         />
         <button
           type="button"
           className="studio-row-icon"
           aria-label={t('spotRemoval.list.deleteAll')}
           title={t('spotRemoval.list.deleteAll')}
-          onClick={() => remove(all)}
+          onClick={() => {
+            rows.forEach((item) => resetTurnedDown(item.id));
+            updateAdjustments((prev) => withoutAllSpotItems(prev, redEye));
+            const { activeSpotId: selected, setEditor } = useEditorStore.getState();
+            if (rows.some((item) => item.id === selected)) setEditor({ activeSpotId: null });
+          }}
         >
           <Trash2 size={12} />
         </button>
       </div>
       <div className="studio-layer-list" role="list" aria-label={t('spotRemoval.list.aria')}>
-        {items.map((item) => {
+        {rows.map((item) => {
           const number = (numbers.get(item.kind) ?? 0) + 1;
           numbers.set(item.kind, number);
           const kind =

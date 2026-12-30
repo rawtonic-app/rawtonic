@@ -31,6 +31,23 @@ export function spotItems(
   ];
 }
 
+/** The recipe without any item of the tool's mode (Delete all), Lightroom's
+ * not yet placed, which have no id to name them by, included. */
+export function withoutAllSpotItems(prev: Adjustments, redEye: boolean): Adjustments {
+  if (redEye) return { ...prev, redEyes: [] };
+  return { ...prev, spots: [], aiPatches: prev.aiPatches?.filter((patch) => patch.name !== 'Remove') };
+}
+
+/** `withoutAllSpotItems` for Show all and Hide all. */
+export function withAllSpotItemsVisible(prev: Adjustments, redEye: boolean, visible: boolean): Adjustments {
+  if (redEye) return { ...prev, redEyes: prev.redEyes?.map((eye) => ({ ...eye, visible })) };
+  return {
+    ...prev,
+    spots: prev.spots?.map((spot) => ({ ...spot, visible })),
+    aiPatches: prev.aiPatches?.map((patch) => (patch.name === 'Remove' ? { ...patch, visible } : patch))
+  };
+}
+
 /** The recipe without the spot tool items `ids` (other AI patches stay). */
 export function withoutSpotItems(prev: Adjustments, ids: ReadonlySet<string>): Adjustments {
   return {

@@ -83,6 +83,98 @@ describe('Find Dust preview', () => {
   });
 });
 
+// Spots imported from a Lightroom catalog have no id and no place until
+// their photo is open and they are placed in it.
+describe('Lightroom spots not yet placed', () => {
+  const unplaced = (x: number) => ({
+    mode: 'heal',
+    opacity: 100,
+    feather: 0,
+    visible: true,
+    lrNormalized: { x, y: 0.5, radius: 0.01, sourceX: x, sourceY: 0.6, points: [] }
+  });
+  const spot = { id: 's1', mode: 'clone' as const, x: 200, y: 150, radius: 20, sourceX: 260, sourceY: 150 };
+  const placed = { ...spot, feather: 50, opacity: 100, visible: true };
+  const openPhoto = (path: string, spots: unknown[], extra: object = {}) =>
+    act(() =>
+      useEditorStore.setState({
+        selectedImage: { path, isReady: true, isRaw: true, width: 1000, height: 800 } as never,
+        adjustments: { ...structuredClone(INITIAL_ADJUSTMENTS), ...extra, spots: spots as never },
+        activeSpotId: null
+      })
+    );
+  const drawn = () => [...document.querySelectorAll('[data-spot]')].map((g) => g.getAttribute('data-spot'));
+  const spots = () => useEditorStore.getState().adjustments.spots;
+
+  it.each([
+    ['one', [unplaced(0.2)], []],
+    ['several', [unplaced(0.2), unplaced(0.4), unplaced(0.7)], []],
+    ['mixed with placed ones', [unplaced(0.2), placed, unplaced(0.7)], ['s1']]
+  ])('switches with the tool open to a photo with unplaced spots: %s', async (_name, list, ids) => {
+    const errors = vi.spyOn(console, 'error');
+    try {
+      openPhoto('/s/a.NEF', [placed]);
+      const el = overlay();
+      openPhoto('/s/b.NEF', list);
+      expect(drawn()).toEqual(ids);
+      // Nothing to take: a press where none is drawn moves nothing.
+      fireEvent.pointerMove(el, { clientX: 150, clientY: 100 });
+      expect(spots()).toEqual(list);
+      // Duplicate or missing React keys are reported here.
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it('switches to unplaced spots under a warp that needs the backend for handles', async () => {
+    invoke.mockImplementation((_command: string, args: { params: unknown[] }) => Promise.resolve(args.params));
+    overlay();
+    await act(async () => {
+      openPhoto('/s/b.NEF', [unplaced(0.2), placed], { transformVertical: 10 });
+    });
+    expect(drawn()).toEqual(['s1']);
+    expect(invoke).toHaveBeenCalledWith('warp_drawn_shape', expect.objectContaining({ params: [placed] }));
+  });
+
+  it('shows them as soon as they are placed', () => {
+    openPhoto('/s/b.NEF', [unplaced(0.2), unplaced(0.4)]);
+    overlay();
+    expect(drawn()).toEqual([]);
+    act(() =>
+      useEditorStore.setState((s) => ({
+        adjustments: { ...s.adjustments, spots: [placed, { ...placed, id: 's2', x: 300 }] }
+      }))
+    );
+    expect(drawn()).toEqual(['s1', 's2']);
+  });
+
+  it('keeps them in the recipe while another spot is resized, moved and deleted', () => {
+    const list = [unplaced(0.2), placed, unplaced(0.7)];
+    openPhoto('/s/b.NEF', list);
+    act(() => useEditorStore.setState({ activeSpotId: 's1' }));
+    const el = overlay();
+    fireEvent.keyDown(window, { key: ']' });
+    expect(spots()[1].radius).toBeCloseTo(23);
+    fireEvent.pointerDown(el, { button: 0, clientX: 50, clientY: 50, pointerId: 1 });
+    fireEvent.pointerMove(el, { clientX: 50, clientY: 60, pointerId: 1 });
+    fireEvent.pointerUp(el, { clientX: 50, clientY: 60, pointerId: 1 });
+    expect(spots()[1].y).toBe(170);
+    expect([spots()[0], spots()[2]]).toEqual([list[0], list[2]]);
+    fireEvent.keyDown(window, { key: 'Delete' });
+    expect(spots()).toEqual([list[0], list[2]]);
+  });
+
+  it('keeps them in the recipe when an Alt-drag deletes what its box reaches', () => {
+    openPhoto('/s/b.NEF', [unplaced(0.2), placed]);
+    const el = overlay();
+    fireEvent.pointerDown(el, { button: 0, altKey: true, clientX: 0, clientY: 0, pointerId: 1 });
+    fireEvent.pointerMove(el, { clientX: 200, clientY: 150, pointerId: 1 });
+    fireEvent.pointerUp(el, { clientX: 200, clientY: 150, pointerId: 1 });
+    expect(spots()).toEqual([unplaced(0.2)]);
+  });
+});
+
 describe('spot removal overlay', () => {
   it("places nothing on macOS's Ctrl+click, which opens the settings like a right-click", async () => {
     useSettingsStore.setState({ osPlatform: 'macos' });
