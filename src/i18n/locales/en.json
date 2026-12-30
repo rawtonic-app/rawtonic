@@ -6065,6 +6065,7 @@
       "failed": "Perspective correction failed: {{error}}",
       "finding": "Finding straight lines in the photo…",
       "guideCount": "{{vertical}} vertical · {{horizontal}} horizontal",
+      "imported": "Imported: {{mode}}",
       "modes": {
         "auto": {
           "label": "Auto",

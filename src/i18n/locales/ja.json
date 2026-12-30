@@ -5912,6 +5912,7 @@
       "failed": "垂直補正に失敗しました: {{error}}",
       "finding": "写真の直線を検出しています…",
       "guideCount": "垂直 {{vertical}} · 水平 {{horizontal}}",
+      "imported": "読み込み済み: {{mode}}",
       "modes": {
         "auto": {
           "label": "自動",

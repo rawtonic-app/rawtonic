@@ -5,7 +5,7 @@ import { panelsShowReady, useEditorStore } from '../../store/useEditorStore';
 import { useUIStore } from '../../store/useUIStore';
 import { isCurrentEditorImage, useEditorActions } from '../../hooks/useEditorActions';
 import type { GuideLine, UprightMode } from '../../utils/adjustments';
-import { GUIDE_COLORS } from '../../utils/guideLines';
+import { GUIDE_COLORS, withGuideLines } from '../../utils/guideLines';
 import { Invokes, Panel } from '../ui/AppProperties';
 
 /** `calculate_upright` (UprightResult in upright.rs). */
@@ -47,7 +47,12 @@ export default function StudioUpright() {
   const [busy, setBusy] = useState<UprightMode | null>(null);
   const [note, setNote] = useState('');
   const lines = guided?.lines ?? [];
-  const mode: UprightMode = guided?.upright ?? (guided?.enabled && lines.length >= 2 ? 'guided' : 'off');
+  // Lightroom's solution: switched off it stays, to be switched on again.
+  const imported = guided?.importedMatrix ? (guided.upright ?? 'off') : null;
+  const mode: UprightMode =
+    imported && !guided?.enabled
+      ? 'off'
+      : (guided?.upright ?? (guided?.enabled && lines.length >= 2 ? 'guided' : 'off'));
   // Keeps its look while the next photograph loads (the tools are inert).
   const ready = useEditorStore(panelsShowReady);
   const drawingNow = drawing && activePanel === Panel.Crop;
@@ -59,11 +64,17 @@ export default function StudioUpright() {
     setEditor({ isGuidedPerspectiveActive: true });
     useUIStore.getState().setPanel(Panel.Crop);
   };
+  const switchImported = (enabled: boolean) =>
+    setAdjustments((prev) => ({ ...prev, guidedPerspective: { ...prev.guidedPerspective, enabled } }));
   const choose = async (next: UprightMode) => {
     setNote('');
     const autoCrop = guided?.autoCrop ?? true;
     if (next === 'off') {
       stopDrawing();
+      if (imported) {
+        switchImported(false);
+        return;
+      }
       setAdjustments((prev) => ({
         ...prev,
         guidedPerspective: { enabled: false, lines: [], autoCrop, upright: 'off' }
@@ -71,7 +82,10 @@ export default function StudioUpright() {
       return;
     }
     if (next === 'guided') {
-      if (mode !== 'guided')
+      // Imported guides are edited where they are.
+      if (imported === 'guided') {
+        if (!guided?.enabled) switchImported(true);
+      } else if (mode !== 'guided')
         setAdjustments((prev) => ({
           ...prev,
           guidedPerspective: { enabled: false, lines: [], autoCrop, upright: 'guided' }
@@ -108,7 +122,7 @@ export default function StudioUpright() {
   const clearGuides = () =>
     setAdjustments((prev) => ({
       ...prev,
-      guidedPerspective: { ...prev.guidedPerspective, enabled: false, lines: [] }
+      guidedPerspective: withGuideLines(prev.guidedPerspective, [])
     }));
 
   return (
@@ -127,6 +141,20 @@ export default function StudioUpright() {
           </button>
         ))}
       </div>
+      {imported && (
+        <label className="studio-inline studio-check">
+          <input
+            type="checkbox"
+            checked={guided?.enabled ?? false}
+            disabled={!ready || busy !== null}
+            onChange={(e) => {
+              if (!e.target.checked) stopDrawing();
+              switchImported(e.target.checked);
+            }}
+          />
+          {t('studio.upright.imported', { mode: t(`studio.upright.modes.${imported}.label`) })}
+        </label>
+      )}
       {busy && <p className="studio-metadata-note">{t('studio.upright.finding')}</p>}
       {mode === 'guided' && (
         <div className="studio-upright-guided">
@@ -140,7 +168,7 @@ export default function StudioUpright() {
                 }}
               />
             </p>
-          ) : (
+          ) : imported ? null : (
             <p className="studio-metadata-note">
               {lines.length < 2 ? t('studio.upright.drawTwo') : t('studio.upright.corrected')}
             </p>

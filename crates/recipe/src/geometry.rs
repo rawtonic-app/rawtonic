@@ -32,6 +32,7 @@ pub const GUIDED_PERSPECTIVE: Key<GuidedPerspective> = Key::new(
         lines: Vec::new(),
         upright: None,
         auto_crop: None,
+        imported_matrix: None,
     },
     1,
 );
@@ -159,6 +160,12 @@ pub struct GuidedPerspective {
     pub upright: Option<String>,
     #[serde(rename = "autoCrop", skip_serializing_if = "Option::is_none")]
     pub auto_crop: Option<bool>,
+    /// Another editor's solved correction (Lightroom's Upright), rendered
+    /// instead of one solved from `lines`: nine values by rows, from the
+    /// lens-corrected photo to the corrected one, both 0-1 from the top left
+    /// corner of the photo as decoded (EXIF orientation applied).
+    #[serde(rename = "importedMatrix", skip_serializing_if = "Option::is_none")]
+    pub imported_matrix: Option<[f64; 9]>,
 }
 impl GuidedPerspective {
     pub fn fill(&self) -> bool {
@@ -183,6 +190,9 @@ impl KeyValue for GuidedPerspective {
                 .and_then(Value::as_str)
                 .map(str::to_owned),
             auto_crop: fields.get("autoCrop").and_then(Value::as_bool),
+            imported_matrix: fields
+                .get("importedMatrix")
+                .and_then(|v| serde_json::from_value(v.clone()).ok()),
         })
     }
     fn to_json(&self) -> Value {
@@ -435,6 +445,39 @@ mod tests {
                     && old.and_then(|g| g.get("autoCrop")).and_then(Value::as_bool) != Some(false),
                 "{recipe}"
             );
+        }
+    }
+
+    #[test]
+    fn an_imported_matrix_needs_nine_numbers_and_is_absent_otherwise() {
+        let nine = json!([1.1, 0, 0.01, 0, 1.2, 0, 0.05, 0, 1]);
+        let read = |matrix: Value| {
+            let recipe = json!({"guidedPerspective": {"enabled": true, "lines": [],
+                "upright": "auto", "importedMatrix": matrix}});
+            crate::normalize(StoredRef::new(&recipe), false)
+                .geometry
+                .guided
+        };
+        let guided = read(nine);
+        assert_eq!(
+            guided.imported_matrix,
+            Some([1.1, 0.0, 0.01, 0.0, 1.2, 0.0, 0.05, 0.0, 1.0])
+        );
+        assert_eq!(
+            GuidedPerspective::from_json(&guided.to_json()),
+            Some(guided)
+        );
+        for broken in [
+            Value::Null,
+            json!([]),
+            json!([1, 0, 0, 0, 1, 0, 0, 0]),
+            json!([1, 0, 0, 0, 1, 0, 0, 0, "1"]),
+            json!([1, 0, 0, 0, 1, 0, 0, 0, null]),
+            json!("1,0,0,0,1,0,0,0,1"),
+        ] {
+            let guided = read(broken.clone());
+            assert_eq!(guided.imported_matrix, None, "{broken}");
+            assert!(guided.to_json().get("importedMatrix").is_none());
         }
     }
 

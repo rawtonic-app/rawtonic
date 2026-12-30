@@ -6290,6 +6290,7 @@
       "failed": "Raddrizzamento non riuscito: {{error}}",
       "finding": "Ricerca delle linee rette nella foto…",
       "guideCount": "{{vertical}} verticali · {{horizontal}} orizzontali",
+      "imported": "Importato: {{mode}}",
       "modes": {
         "auto": {
           "label": "Auto",

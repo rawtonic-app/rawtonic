@@ -5912,6 +5912,7 @@
       "failed": "自動校正失敗：{{error}}",
       "finding": "正在尋找照片中的直線…",
       "guideCount": "垂直 {{vertical}} · 水平 {{horizontal}}",
+      "imported": "已匯入：{{mode}}",
       "modes": {
         "auto": {
           "label": "自動",

@@ -37,7 +37,7 @@ fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     ]
 }
 
-fn matmul(a: &[[f64; 3]; 3], b: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
+pub(crate) fn matmul(a: &[[f64; 3]; 3], b: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
     let mut out = [[0.0; 3]; 3];
     for i in 0..3 {
         for j in 0..3 {
@@ -122,11 +122,6 @@ fn filter_valid_lines(
         }
     }
     (verts, hors)
-}
-
-pub fn count_valid_lines(lines: &[GuideLine], width: f64, height: f64) -> usize {
-    let (verts, hors) = filter_valid_lines(lines, width, height);
-    verts.len() + hors.len()
 }
 
 fn vanishing_point(
@@ -678,14 +673,101 @@ pub fn guided_homography(
 ) -> Option<GuidedResult> {
     let mut result = compute_guided_homography(lines, width, height)?;
     if fill {
-        let zoom = fill_zoom(&result.forward_h, width, height);
-        for row in result.forward_h.iter_mut().take(2) {
-            for v in row.iter_mut() {
-                *v *= zoom;
-            }
-        }
+        zoom_to_fill(&mut result.forward_h, width, height);
     }
     Some(result)
+}
+
+fn zoom_to_fill(forward_h: &mut [[f64; 3]; 3], width: f64, height: f64) {
+    let zoom = fill_zoom(forward_h, width, height);
+    for row in forward_h.iter_mut().take(2) {
+        for v in row.iter_mut() {
+            *v *= zoom;
+        }
+    }
+}
+
+/// Whether an imported matrix leaves the photo as it is (Lightroom's Auto
+/// on a photo without straight lines).
+pub fn is_identity_matrix(matrix: &[f64; 9]) -> bool {
+    let scale = matrix[8];
+    let unit = |i: usize| if i.is_multiple_of(4) { scale } else { 0.0 };
+    scale != 0.0
+        && matrix
+            .iter()
+            .enumerate()
+            .all(|(i, v)| (v - unit(i)).abs() <= 1e-9 * scale.abs())
+}
+
+/// An imported correction (`GuidedPerspective::imported_matrix`) as a
+/// homography on centred pixels. None for one no editor solves: not
+/// invertible, a corner on or behind the horizon, the photo mirrored or
+/// folded, moved off the middle of the frame, or 16 times larger or smaller.
+pub fn imported_homography(matrix: &[f64; 9], width: f64, height: f64) -> Option<[[f64; 3]; 3]> {
+    if !(width > 0.0 && height > 0.0) || !matrix.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let m: [[f64; 3]; 3] = std::array::from_fn(|r| std::array::from_fn(|c| matrix[3 * r + c]));
+    let from_unit = [
+        [width, 0.0, -width / 2.0],
+        [0.0, height, -height / 2.0],
+        [0.0, 0.0, 1.0],
+    ];
+    let to_unit = [
+        [1.0 / width, 0.0, 0.5],
+        [0.0, 1.0 / height, 0.5],
+        [0.0, 0.0, 1.0],
+    ];
+    let h = matmul(&from_unit, &matmul(&m, &to_unit));
+    // The photo's middle in front of the camera, then every corner.
+    let middle = h[2][2];
+    if middle.abs() < 1e-9 {
+        return None;
+    }
+    let (hw, hh) = (width / 2.0, height / 2.0);
+    let corners = [(-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)];
+    if corners
+        .iter()
+        .any(|&(x, y)| (h[2][0] * x + h[2][1] * y + middle) / middle < 0.01)
+    {
+        return None;
+    }
+    let h = finalize_h(h, width, height)?;
+    let shown = corners.map(|(x, y)| project_h(&h, x, y).unwrap_or_default());
+    let area = (0..4)
+        .map(|i| {
+            let ((x0, y0), (x1, y1)) = (shown[i], shown[(i + 1) % 4]);
+            x0 * y1 - x1 * y0
+        })
+        .sum::<f64>()
+        / 2.0;
+    if !(1.0 / 16.0..=16.0).contains(&(area / (width * height))) {
+        return None;
+    }
+    let (x, y) = project_h(&invert3(&h)?, 0.0, 0.0)?;
+    (x.abs() <= hw && y.abs() <= hh).then_some(h)
+}
+
+/// The perspective correction of a recipe: the imported matrix where it is
+/// usable, else the one solved from the guides; zoomed to fill the frame
+/// when `fill`.
+pub fn perspective_homography(
+    matrix: Option<&[f64; 9]>,
+    lines: &[GuideLine],
+    width: f64,
+    height: f64,
+    fill: bool,
+) -> Option<GuidedResult> {
+    let Some(mut forward_h) = matrix.and_then(|m| imported_homography(m, width, height)) else {
+        return guided_homography(lines, width, height, fill);
+    };
+    if fill {
+        zoom_to_fill(&mut forward_h, width, height);
+    }
+    Some(GuidedResult {
+        forward_h,
+        debug_vp: [None, None],
+    })
 }
 
 #[cfg(test)]
