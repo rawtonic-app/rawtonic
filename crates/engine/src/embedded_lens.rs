@@ -2332,7 +2332,7 @@ fn default_lens(
     Ok(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         bytes.map_or_else(
             || lensfun_default(source),
-            |raw| lensfun_from_source(source, raw, false),
+            |raw| lensfun_from_source(source, raw, false, None),
         )
     }))
     .ok()
@@ -2647,7 +2647,7 @@ fn canon_ctmd_lens_source(
     if !matches!(
         model,
         "EOS R5m2" | "EOS R5 Mark II" | "EOS R6 Mark III" | "EOS R6m3" | "EOS R1"
-    ) && lensfun_from_source(path, source, false).is_some()
+    ) && lensfun_from_source(path, source, false, None).is_some()
     {
         return None;
     }
@@ -3017,18 +3017,30 @@ pub fn lensfun_default(source: &Path) -> Option<(String, String, LensDistortionP
 /// where the default (`lensfun_default`, camera data) has none. Not cached:
 /// read once per import.
 pub fn lensfun_for_photo(source: &Path) -> Option<(String, String, LensDistortionParams)> {
-    std::panic::catch_unwind(|| lensfun_uncached(source, true))
+    std::panic::catch_unwind(|| lensfun_uncached(source, true, None))
+        .ok()
+        .flatten()
+}
+
+/// Lightroom also knows lens names absent from the photo's EXIF LensModel.
+/// Check those names against the shot facts used by the Lens tool.
+pub fn lensfun_for_lightroom(
+    source: &Path,
+    names: &[&str],
+) -> Option<(String, String, LensDistortionParams)> {
+    std::panic::catch_unwind(|| lensfun_uncached(source, true, Some(names)))
         .ok()
         .flatten()
 }
 
 fn lensfun_default_uncached(source: &Path) -> Option<(String, String, LensDistortionParams)> {
-    lensfun_uncached(source, false)
+    lensfun_uncached(source, false, None)
 }
 
 fn lensfun_uncached(
     source: &Path,
     any_lens: bool,
+    import_names: Option<&[&str]>,
 ) -> Option<(String, String, LensDistortionParams)> {
     let extension = source.extension()?.to_str()?.to_ascii_lowercase();
     if !any_lens && !lensfun_default_format(&extension) {
@@ -3036,13 +3048,14 @@ fn lensfun_uncached(
     }
     crate::lens_correction::global_lens_db()?;
     let raw = source_reads::mapped(source, RawSource::new(source)).ok()?;
-    lensfun_from_source(source, &raw, any_lens)
+    lensfun_from_source(source, &raw, any_lens, import_names)
 }
 
 fn lensfun_from_source(
     source: &Path,
     raw: &RawSource,
     any_lens: bool,
+    import_names: Option<&[&str]>,
 ) -> Option<(String, String, LensDistortionParams)> {
     let extension = source.extension()?.to_str()?.to_ascii_lowercase();
     if !any_lens && !lensfun_default_format(&extension) {
@@ -3072,7 +3085,30 @@ fn lensfun_from_source(
             .clone()
             .filter(|m| !m.trim().is_empty())
             .unwrap_or_else(|| metadata.make.clone());
-        crate::lens_correction::find_lens_exact(&db, &maker, &lens_name)?
+        crate::lens_correction::find_lens_exact(&db, &maker, &lens_name).or_else(|| {
+            let names = import_names?;
+            let mut facts = crate::lens_detect::LensFacts::from_names(
+                &metadata.make,
+                &lens_name,
+                &metadata.model,
+            );
+            if let Some([min, max, aperture, _]) = metadata.exif.lens_spec {
+                facts.focal_range = facts.focal_range.or_else(|| {
+                    let (min, max) = (rational(min)?, rational(max)?);
+                    (min > 0.0 && max >= min).then_some((min, max))
+                });
+                facts.max_aperture = facts
+                    .max_aperture
+                    .or_else(|| rational(aperture).filter(|v| (0.7..=32.0).contains(v)));
+            }
+            let note_names = metadata.lens.iter().map(|lens| lens.lens_name.as_str());
+            crate::lens_detect::confirmed_import_lens(
+                &db,
+                &facts,
+                focal,
+                names.iter().copied().chain(note_names),
+            )
+        })?
     } else if matches!(extension.as_str(), "cr3" | "dng")
         && is_canon_eos_r(&metadata.make, &metadata.model)
     {

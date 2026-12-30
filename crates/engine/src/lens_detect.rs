@@ -739,6 +739,145 @@ fn fits_mount(lens: &Lens, mounts: Option<&[String]>) -> bool {
     })
 }
 
+/// The Lens tool can offer a similar spelling for the photographer to check.
+/// Import needs positive identification and a compatible mount before it
+/// can commit a profile to the recipe.
+pub(crate) fn confirmed_import_lens<'a>(
+    db: &'a LensDatabase,
+    facts: &LensFacts,
+    focal: f32,
+    names: impl IntoIterator<Item = &'a str>,
+) -> Option<&'a Lens> {
+    let mounts = mounts_for_camera(db, facts)?;
+    let mut confirmed: Option<&Lens> = None;
+    for name in names {
+        if !identifies_lens(name) {
+            continue;
+        }
+        let named_facts = LensFacts::from_names(&facts.maker, name, &facts.camera_model);
+        let markers = NameMarkers::read(name);
+        let normalized = name.to_ascii_lowercase();
+        for lens in &db.lenses {
+            let maker = lens.get_maker();
+            let maker_named = normalized.starts_with(&format!("{} ", maker.to_ascii_lowercase()));
+            if !maker_named && !maker.eq_ignore_ascii_case(&facts.maker) {
+                continue;
+            }
+            if lens.calibration.is_none()
+                || is_fixed_lens(lens)
+                || !fits_mount(lens, Some(&mounts))
+                || !consistent(lens, facts)
+                || !consistent(lens, &named_facts)
+                || !lens_spec(lens).0.is_some_and(|(min, max)| {
+                    (min..=max).contains(&focal)
+                        || close(min, focal, 0.03, 0.5)
+                        || close(max, focal, 0.03, 0.5)
+                })
+            {
+                continue;
+            }
+            if lens.model.iter().any(|model| {
+                matches_spelling(name, &model.value, &maker)
+                    || matches_variant(name, &model.value, &maker)
+                    || maker_named
+                        && import_model_code(name, &maker, &mounts).is_some_and(|code| {
+                            let model = NameMarkers::read(&model.value);
+                            model
+                                .model_code
+                                .is_some_and(|known| code.eq_ignore_ascii_case(known))
+                                && generations_agree(markers.generation, model.generation)
+                                && generations_agree(markers.format, model.format)
+                                && agrees(markers.aperture_suffix, [model.aperture_suffix])
+                        })
+            }) {
+                if confirmed.is_some_and(|other| !std::ptr::eq(other, lens)) {
+                    return None;
+                }
+                confirmed = Some(lens);
+            }
+        }
+    }
+    confirmed
+}
+
+/// Some lens makers append the mount to a model code. A suffix only counts
+/// when it is a known code for the camera's mount.
+fn import_model_code<'a>(name: &'a str, maker: &str, mounts: &[String]) -> Option<&'a str> {
+    let code = name.split_whitespace().last()?;
+    if let Some(base) = NameMarkers::read(code).model_code {
+        return Some(base);
+    }
+    // Tamron's SLR codes use E (Canon EF), N / NII (Nikon F),
+    // P (Pentax K) and S (Sony A).
+    if !maker.eq_ignore_ascii_case("Tamron") {
+        return None;
+    }
+    [
+        ("nii", "nikon f"),
+        ("n", "nikon f"),
+        ("e", "canon ef"),
+        ("p", "pentax k"),
+        ("s", "sony alpha"),
+    ]
+    .into_iter()
+    .find_map(|(suffix, mount)| {
+        let end = code.len().checked_sub(suffix.len())?;
+        let (base, ending) = code.split_at_checked(end)?;
+        (ending.eq_ignore_ascii_case(suffix) && mounts.iter().any(|name| name.starts_with(mount)))
+            .then(|| NameMarkers::read(base).model_code)
+            .flatten()
+    })
+}
+
+/// Lensfun sometimes spells out generations which share an optical formula
+/// with a slash-separated group at the end of the name. A source must
+/// actually name one of those variants. The group must include a generation
+/// marker so lists of mounts and marketing abbreviations do not count.
+fn matches_variant(name: &str, profile: &str, maker: &str) -> bool {
+    let Some((stem, variants)) = profile.rsplit_once(' ') else {
+        return false;
+    };
+    if !variants.contains('/')
+        || !variants
+            .split('/')
+            .any(|v| NameMarkers::read(v).generation != 0)
+    {
+        return false;
+    }
+    let words: Vec<_> = name.split_whitespace().collect();
+    for (index, word) in words.iter().enumerate() {
+        if !variants
+            .split('/')
+            .any(|variant| variant.eq_ignore_ascii_case(word))
+        {
+            continue;
+        }
+        let without_variant = words[..index]
+            .iter()
+            .chain(&words[index + 1..])
+            .copied()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if matches_spelling(&without_variant, stem, maker) {
+            return true;
+        }
+        // Some maker notes stop at the aperture and omit the design label
+        // after it. Retain the whole name through the aperture and require
+        // the variant word, which distinguishes it from the plain lens.
+        let (_, aperture, _) = spec_patterns();
+        if aperture
+            .find_iter(&without_variant)
+            .last()
+            .is_some_and(|m| m.end() == without_variant.len())
+            && let Some(aperture) = aperture.find_iter(stem).last()
+            && matches_spelling(&without_variant, &stem[..aperture.end()], maker)
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// The lens the EXIF name names: the best fuzzy match (the camera maker's
 /// lenses first) where the name states focal length and aperture and the
 /// lens agrees with the photo's facts (not its mount: an adapter reports
@@ -1259,5 +1398,51 @@ mod tests {
             parse_specification("8.5-0 mm, f/1.9-0"),
             (Some((8.5, 8.5)), Some(1.9))
         );
+    }
+    #[test]
+    fn imports_need_a_confirmed_optical_identity() {
+        let db = embedded_lens_db();
+        let canon = LensFacts::from_names("Canon", "17-50mm", "EOS 750D");
+        let tamron = "Tamron SP 17-50mm F/2.8 DiII A16E";
+        let match_name = |facts, focal, name| {
+            confirmed_import_lens(&db, facts, focal, [name]).map(Lens::get_canonical_model_name)
+        };
+        assert!(
+            match_name(&canon, 50.0, tamron)
+                .unwrap()
+                .ends_with("(Model A16)")
+        );
+        assert!(match_name(&canon, 50.0, "Tamron SP 17-50mm F/2.8 DiII").is_none());
+        assert!(match_name(&canon, 50.0, "Tamron SP 17-50mm F/2.8 DiII A16N").is_none());
+        assert!(match_name(&canon, 70.0, tamron).is_none());
+        let wrong_range = LensFacts::from_names("Canon", "18-50mm", "EOS 750D");
+        assert!(match_name(&wrong_range, 50.0, tamron).is_none());
+
+        let pentax = LensFacts::from_names("Pentax", "18-55mm", "K-r");
+        for name in [
+            "Pentax smc PENTAX-DA L 18-55mm F3.5-5.6",
+            "smc PENTAX-DA L 18-55mm F3.5-5.6 AL",
+        ] {
+            assert!(
+                match_name(&pentax, 55.0, name)
+                    .unwrap()
+                    .ends_with("AL II L WR")
+            );
+        }
+        assert!(
+            confirmed_import_lens(
+                &db,
+                &pentax,
+                55.0,
+                [
+                    "smc PENTAX-DA 18-55mm F3.5-5.6 AL",
+                    "smc PENTAX-DA L 18-55mm F3.5-5.6 AL",
+                ],
+            )
+            .is_none()
+        );
+
+        let nikon = LensFacts::from_names("Nikon", "11-20mm f/2.8", "D90");
+        assert!(match_name(&nikon, 20.0, "Tokina AT-X 11-20mm F2.8 PRO DX").is_none());
     }
 }
