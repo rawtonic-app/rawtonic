@@ -388,25 +388,34 @@ describe('spot list and deleting', () => {
     });
   });
 
-  // Imported from Lightroom, not yet placed: no id, so a row's button would
-  // act on all of them at once.
+  // Imported from Lightroom, not yet placed (and not placeable while the
+  // original is offline): no id, so a row's button would act on all of them.
+  // The header's actions take them, those of this mode only.
   it.each([
-    ['heal', 'spots', 2],
-    ['redEye', 'redEyes', 1]
-  ] as const)('lists no unplaced item and keeps it (%s)', (mode, key, listed) => {
+    ['heal', 'spots', 'redEyes', 2],
+    ['redEye', 'redEyes', 'spots', 1]
+  ] as const)('gives unplaced items no row, only the header actions (%s)', (mode, key, other, listed) => {
     const unplaced = { visible: true, lrNormalized: { x: 0.5, y: 0.5 } };
-    useEditorStore.setState((s) => ({
-      spotSettings: { mode, size: 60, feather: 0, opacity: 100 },
-      adjustments: {
-        ...s.adjustments,
-        aiPatches: [],
-        [key]: [...(s.adjustments[key] ?? []), unplaced, unplaced] as never
-      }
-    }));
-    render(<StudioSpotList />);
-    expect(rows()).toHaveLength(listed);
-    fireEvent.click(screen.getByRole('button', { name: 'spotRemoval.list.deleteAll' }));
-    expect(useEditorStore.getState().adjustments[key]).toEqual([unplaced, unplaced]);
+    const stored = () => useEditorStore.getState().adjustments;
+    for (const placed of [true, false]) {
+      useEditorStore.setState((s) => ({
+        spotSettings: { mode, size: 60, feather: 0, opacity: 100 },
+        adjustments: {
+          ...s.adjustments,
+          aiPatches: [],
+          [key]: [...(placed ? (s.adjustments[key] ?? []) : []), unplaced, unplaced] as never,
+          [other]: [unplaced] as never
+        }
+      }));
+      render(<StudioSpotList />);
+      expect(screen.queryAllByRole('listitem')).toHaveLength(placed ? listed : 0);
+      fireEvent.click(screen.getByRole('button', { name: 'spotRemoval.list.hideAll' }));
+      expect(stored()[key]!.map((item) => item.visible)).toEqual(Array(placed ? listed + 2 : 2).fill(false));
+      fireEvent.click(screen.getByRole('button', { name: 'spotRemoval.list.deleteAll' }));
+      expect(stored()[key]).toEqual([]);
+      expect(stored()[other]).toEqual([unplaced]);
+      cleanup();
+    }
   });
 
   it('lists red eye corrections in Red eye mode', () => {
