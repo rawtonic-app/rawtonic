@@ -5513,6 +5513,21 @@ mod tests {
                 more.contains("CropLeft")
             );
         }
+        // The guides of a finished photo come along, to be edited.
+        let guided = format!(
+            r#"PerspectiveUpright = 5, UprightTransform_5 = "{SOLVED}", UprightFourSegmentsCount = 2,
+            UprightFourSegments_0 = "0.2,0.1,0.25,0.9", UprightFourSegments_1 = "0.8,0.1,0.75,0.9""#
+        );
+        for (orientation, axis, x) in [(1, "vertical", 0.2), (6, "horizontal", 0.9)] {
+            let (recipe, _) = import(&photo_at(orientation), &guided);
+            let guided = recipe.unwrap()[geometry::GUIDED_PERSPECTIVE.name()].clone();
+            assert!(guided["importedMatrix"].is_array());
+            let lines = guided["lines"].as_array().unwrap();
+            assert_eq!(lines.len(), 2, "{orientation}");
+            assert_eq!(lines[0]["orientation"], axis);
+            let ends = ["p1", "p2"].map(|p| lines[0][p]["x"].as_f64().unwrap());
+            assert!(ends.iter().any(|v| (v - x).abs() < 1e-6), "{ends:?}");
+        }
         // A quarter turn swaps the axes: the raw's right edge is the bottom.
         let (recipe, _) = import(&photo_at(6), &auto);
         let turned = recipe.unwrap()[geometry::GUIDED_PERSPECTIVE.name()]["importedMatrix"].clone();

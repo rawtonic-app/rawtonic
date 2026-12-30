@@ -121,6 +121,18 @@ pub struct Solution {
     orientation: u16,
 }
 
+impl Solution {
+    /// The photo's size before its EXIF orientation.
+    fn raw_size(&self) -> (f64, f64) {
+        let (w, h) = self.size;
+        if (5..=8).contains(&self.orientation) {
+            (h, w)
+        } else {
+            (w, h)
+        }
+    }
+}
+
 /// Moves the masks of a Lightroom edit (`lightroom_masks`, still in
 /// Lightroom's form) with the perspective of its recipe `adjustments`, which
 /// holds `solution`. Lightroom keeps them on the photo before Upright (Camera
@@ -134,12 +146,7 @@ pub fn move_masks(adjustments: &mut Value, solution: &Solution) {
     let to_unit = [[1.0 / w, 0.0, 0.5], [0.0, 1.0 / h, 0.5], [0.0, 0.0, 1.0]];
     let shown = flatten_row_major(&matmul(&to_unit, &matmul(&centred, &from_unit)));
     let raw = oriented_matrix(&shown, undone(solution.orientation));
-    let size = if (5..=8).contains(&solution.orientation) {
-        (h, w)
-    } else {
-        (w, h)
-    };
-    crate::lightroom_masks::apply_perspective(adjustments, &raw, size);
+    crate::lightroom_masks::apply_perspective(adjustments, &raw, solution.raw_size());
 }
 
 /// The solution stored in `xmp` for a photo of `width` x `height` pixels (in
@@ -420,7 +427,14 @@ pub fn apply(
     let lines = if crate::formats::is_raw_file(path) {
         lines_for_file(xmp, path, adjustments, profile)
     } else {
-        Vec::new()
+        solution.map_or_else(Vec::new, |s| {
+            // Lightroom's image of a finished photo is the whole photo.
+            let (w, h) = s.size;
+            let warp = profile.then(|| lens_warp(adjustments, path, w as u32, h as u32));
+            let (w, h) = s.raw_size();
+            let whole = [0.0, 0.0, w, h];
+            guide_lines(&segments(xmp), whole, whole, s.orientation, warp.as_ref())
+        })
     };
     if solution.is_none() && lines.len() < 2 {
         return false;
