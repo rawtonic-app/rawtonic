@@ -353,6 +353,64 @@ it('previews and imports a Lightroom catalog into the open catalog', async () =>
   for (const [name, listener] of listeners) window.removeEventListener(name, listener);
 });
 
+it('says after a repeated import what was there already and names the files not found', async () => {
+  const user = userEvent.setup();
+  const catalog = { ...summary, manifest: { ...summary.manifest, mode: 'catalog' } };
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (command, args) =>
+    command === 'session_create' || command === 'session_summary'
+      ? catalog
+      : command === 'library_import_preview'
+        ? {
+            name: 'Lightroom Catalog',
+            sourceFingerprint: 'opaque-fingerprint',
+            kind: 'lightroom',
+            photos: 42,
+            copies: 73,
+            edited: 34,
+            albums: 1,
+            keywords: 0,
+            roots: [],
+            notRead: { smartAlbums: 0, localAdjustments: 0, unlocated: 0, keywordSynonyms: 0 }
+          }
+        : command === 'library_import'
+          ? {
+              imported: 38,
+              alreadyThere: 38,
+              withSettings: 0,
+              missing: 4,
+              missingExamples: ['/a.nef', '/b.nef', '/c.nef'],
+              copies: 73,
+              copiesAlreadyThere: 73,
+              copiesSkipped: 0,
+              albums: 1,
+              errors: []
+            }
+          : base(command, args)
+  );
+  render(
+    <ContextMenuProvider>
+      <SessionWorkspace onNavigate={vi.fn(async () => {})} />
+    </ContextMenuProvider>
+  );
+  await user.click(screen.getByRole('button', { name: 'Create a session' }));
+  await user.type(screen.getByLabelText('Session name'), 'Acme');
+  await user.click(screen.getByRole('button', { name: 'Location' }));
+  await user.click(screen.getByRole('button', { name: 'Create session' }));
+  await waitFor(() => expect(screen.getByTitle('/jobs/Acme')).toBeTruthy());
+  await user.click(screen.getByTitle('/jobs/Acme'));
+  await user.click(await screen.findByRole('menuitem', { name: /Import from Lightroom/ }));
+  await user.type(screen.getByLabelText('Library to import'), '/LR/Catalog.lrcat');
+  await user.click(screen.getByRole('button', { name: 'Check' }));
+  await user.click(await screen.findByRole('button', { name: /Import into Acme/ }));
+  await waitFor(() =>
+    expect(toast.success).toHaveBeenCalledWith(
+      '38 photos were already in the library · 4 not found: /a.nef, /b.nef, /c.nef, … · 73 virtual copies were already there',
+      { autoClose: 8000 }
+    )
+  );
+});
+
 it('requires another check when the catalog changed before import', async () => {
   const user = userEvent.setup();
   const catalog = { ...summary, manifest: { ...summary.manifest, mode: 'catalog' } };
