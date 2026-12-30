@@ -355,14 +355,35 @@ impl DrawnWarp {
         (p.0.is_finite() && p.1.is_finite()).then_some(p)
     }
 
+    /// How a step of one pixel along (`dx`, `dy`) is carried along at
+    /// (`x`, `y`). Central differences include the lens model as well as
+    /// perspective.
+    fn direction(&self, (x, y): (f64, f64), (dx, dy): (f64, f64)) -> Option<(f64, f64)> {
+        let a = self.point(x + dx, y + dy)?;
+        let b = self.point(x - dx, y - dy)?;
+        Some(((a.0 - b.0) * 0.5, (a.1 - b.1) * 0.5))
+    }
+
     fn scale(&self, x: f64, y: f64) -> Option<f64> {
-        // Central differences include the lens model as well as perspective.
-        let slope = |dx, dy| {
-            let a = self.point(x + dx, y + dy)?;
-            let b = self.point(x - dx, y - dy)?;
-            Some((a.0 - b.0).hypot(a.1 - b.1) * 0.5)
-        };
-        crate::lightroom_masks::local_scale(slope(1., 0.)?, slope(0., 1.)?)
+        let slope = |step| self.direction((x, y), step).map(|d| d.0.hypot(d.1));
+        crate::lightroom_masks::local_scale(slope((1., 0.))?, slope((0., 1.))?)
+    }
+
+    /// A radial's angle in degrees, its longer axis carried along at its
+    /// centre. The longer axis decides where the outline lies: under a
+    /// keystone each direction turns by a different amount, and the mean
+    /// turn would tilt an ellipse lying along the horizon, which stays level.
+    fn radial_angle(&self, p: &Value) -> Option<f64> {
+        let centre = (p["centerX"].as_f64()?, p["centerY"].as_f64()?);
+        let angle = p["rotation"].as_f64().unwrap_or(0.0);
+        let (sin, cos) = angle.to_radians().sin_cos();
+        let upright = p["radiusY"].as_f64()? > p["radiusX"].as_f64()?;
+        let axis = if upright { (-sin, cos) } else { (cos, sin) };
+        let (x, y) = self.direction(centre, axis)?;
+        // The turn on its own keeps the stored angle's winding.
+        let turn = (axis.0 * y - axis.1 * x).atan2(axis.0 * x + axis.1 * y);
+        let angle = angle + turn.to_degrees();
+        angle.is_finite().then_some(angle)
     }
 
     fn move_point(&self, p: &mut Value, x: &str, y: &str) -> Option<()> {
@@ -378,9 +399,11 @@ impl DrawnWarp {
             self.move_point(p, "endX", "endY")
         } else if kind == "radial" {
             let size = self.scale(p["centerX"].as_f64()?, p["centerY"].as_f64()?)?;
+            let angle = self.radial_angle(p)?;
             for key in ["radiusX", "radiusY"] {
                 p[key] = Value::from(p[key].as_f64()? * size);
             }
+            p["rotation"] = Value::from(angle);
             self.move_point(p, "centerX", "centerY")
         } else {
             let points = p["points"].as_array_mut()?;
@@ -10863,6 +10886,165 @@ mod drawn_mask_frame_tests {
                         "{kind} {edit}: {a},{b} expected {expected:?}"
                     );
                 }
+            }
+        }
+    }
+
+    /// Points on the outline of the radial `p`.
+    fn radial_outline(p: &Value) -> Vec<(f64, f64)> {
+        let num = |key: &str| p[key].as_f64().unwrap();
+        let (sin, cos) = num("rotation").to_radians().sin_cos();
+        (0..720)
+            .map(|i| {
+                let (v, u) = (i as f64 * 0.5).to_radians().sin_cos();
+                let (a, b) = (u * num("radiusX"), v * num("radiusY"));
+                (
+                    num("centerX") + a * cos - b * sin,
+                    num("centerY") + a * sin + b * cos,
+                )
+            })
+            .collect()
+    }
+
+    /// Largest distance from a point of `a` to the outline `b`.
+    fn outline_gap(a: &[(f64, f64)], b: &[(f64, f64)]) -> f64 {
+        a.iter()
+            .map(|p| {
+                b.iter()
+                    .map(|q| (p.0 - q.0).hypot(p.1 - q.1))
+                    .fold(f64::MAX, f64::min)
+            })
+            .fold(0.0, f64::max)
+    }
+
+    /// A radial turns with the photo when a correction turns it: its outline
+    /// against the same outline carried point by point, in the parameters
+    /// the handles use and in the rendered mask.
+    #[test]
+    fn a_radial_turns_with_the_corrected_photo() {
+        let upright = json!({"guidedPerspective":{"enabled":true,"upright":"vertical","lines":[
+            {"id":"1","type":"vertical","p1":{"x":0.2,"y":0.1},"p2":{"x":0.1,"y":0.9}},
+            {"id":"2","type":"vertical","p1":{"x":0.8,"y":0.1},"p2":{"x":0.9,"y":0.9}}]}});
+        for (w, h) in [(1200u32, 800u32), (800, 1200)] {
+            for (edit, turns) in [
+                (json!({"transformRotate": 8}), true),
+                (json!({"transformRotate": -8}), true),
+                (
+                    json!({"transformVertical": 40, "transformRotate": 5}),
+                    false,
+                ),
+                (json!({"transformVertical": 40}), false),
+                (upright.clone(), false),
+            ] {
+                for drawn_in in [
+                    json!({}),
+                    json!({"flipHorizontal": true}),
+                    json!({"orientationSteps": 1}),
+                ] {
+                    for (rx, ry, rotation) in
+                        [(160.0, 50.0, 0.0), (50.0, 160.0, 0.0), (160.0, 50.0, 40.0)]
+                    {
+                        let mut frame = shape_frame(&drawn_in, Some((w as f64, h as f64)));
+                        frame["warp"] = json!({});
+                        let drawn = SourceGeometry::from_adjustments(&drawn_in);
+                        let place = Placement::new(drawn, (w as f64, h as f64));
+                        let (x, y) = place.to_shown((w as f64 * 0.34, h as f64 * 0.36));
+                        let p = json!({"frame": frame, "centerX": x, "centerY": y, "radiusX": rx,
+                            "radiusY": ry, "rotation": rotation, "feather": 0.0});
+                        let mut now = drawn_in.clone();
+                        for (key, value) in edit.as_object().unwrap() {
+                            now[key] = value.clone();
+                        }
+                        let label = format!("{w}x{h} {now} {rx}/{ry} at {rotation}");
+                        let geometry = PhotoGeometry::from_adjustments(&now)
+                            .with_photo_size(w as f64, h as f64);
+                        let warp = WarpPoints::new(&get_geometry_params_from_json(&edit), w, h);
+                        let content: Vec<_> = radial_outline(&p)
+                            .into_iter()
+                            .map(|point| {
+                                let (a, b) = place.to_photo(point);
+                                let (a, b) = warp.to_output(a as f32, b as f32).unwrap();
+                                place.to_shown((a as f64, b as f64))
+                            })
+                            .collect();
+                        let moved = warp_drawn_parameters("radial", &p, &geometry).into_owned();
+                        let gap = outline_gap(&content, &radial_outline(&moved));
+                        let mut kept = moved.clone();
+                        kept["rotation"] = json!(rotation);
+                        let before = outline_gap(&content, &radial_outline(&kept));
+                        if turns {
+                            assert!(gap < 0.002 * 1200.0, "{label}: off by {gap}");
+                            assert!(before > 10.0, "{label}: {before} with the angle kept");
+                        } else {
+                            assert!(gap < before + 0.15, "{label}: {before} rose to {gap}");
+                        }
+                        // The renderer draws the shape the handles show.
+                        let mut adopted = moved;
+                        adopted["frame"]["warp"] = mask_warp(&now);
+                        let render = |p: &Value| {
+                            let mut def = layer("radial", p.clone());
+                            def.mask_version = Some(6);
+                            render_on(&def, &now, (w, h))
+                        };
+                        let (mask, shown) = (render(&p), render(&adopted));
+                        let other = mask.iter().zip(shown.iter()).filter(|(a, b)| a != b);
+                        assert_eq!(other.count(), 0, "{label}");
+                        // Adopting the correction (a dragged handle) and
+                        // switching it off again gives the first shape back.
+                        let off = PhotoGeometry::from_adjustments(&drawn_in)
+                            .with_photo_size(w as f64, h as f64);
+                        let back = warp_drawn_parameters("radial", &adopted, &off);
+                        assert!(
+                            (back["rotation"].as_f64().unwrap() - rotation).abs() < 0.05,
+                            "{label}: back at {}",
+                            back["rotation"]
+                        );
+                        // Undo restores the settings, not a computed shape.
+                        assert!(matches!(
+                            warp_drawn_parameters("radial", &p, &off),
+                            Cow::Borrowed(_)
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    /// The photo turned and flipped after drawing, with a correction on top,
+    /// and the mask pasted to a photo of another size.
+    #[test]
+    fn a_turned_radial_follows_later_flips_and_another_photo() {
+        let p = json!({"frame": {"width": 600, "height": 400, "warp": {}}, "centerX": 210.0,
+            "centerY": 150.0, "radiusX": 90.0, "radiusY": 28.0, "rotation": 20.0, "feather": 0.0});
+        for turned in GEOMETRIES {
+            let mut now: Value = serde_json::from_str(turned).unwrap();
+            now["transformRotate"] = json!(8);
+            for (w, h) in [(600u32, 400u32), (1200, 800)] {
+                let k = w as f64 / 600.0;
+                let mask = to_photo(&render_on(&layer("radial", p.clone()), &now, (w, h)), &now);
+                // The content's own angle after the turn, from the mapped
+                // ends of the long axis.
+                let warp = WarpPoints::new(&get_geometry_params_from_json(&now), w, h);
+                let (sin, cos) = 20f64.to_radians().sin_cos();
+                let end = |s: f64| {
+                    let (x, y) = ((210.0 + s * cos) * k, (150.0 + s * sin) * k);
+                    warp.to_output(x as f32, y as f32).unwrap()
+                };
+                let (a, b) = (end(-90.0), end(90.0));
+                let expected = ((b.1 - a.1) as f64).atan2((b.0 - a.0) as f64).to_degrees();
+                let (cx, cy) = centroid(&mask);
+                let (mut xx, mut xy, mut yy) = (0.0, 0.0, 0.0);
+                for (x, y, v) in mask.enumerate_pixels() {
+                    let (dx, dy, v) = (x as f64 - cx, y as f64 - cy, v[0] as f64);
+                    xx += v * dx * dx;
+                    xy += v * dx * dy;
+                    yy += v * dy * dy;
+                }
+                let angle = 0.5 * (2.0 * xy).atan2(xx - yy).to_degrees();
+                assert!(
+                    (angle - expected).abs() < 0.3,
+                    "{now} on {w}x{h}: {angle} degrees, content {expected}"
+                );
             }
         }
     }
