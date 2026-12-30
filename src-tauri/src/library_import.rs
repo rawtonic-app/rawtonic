@@ -800,6 +800,7 @@ impl LightroomLosses {
             &photo.path,
             photo.lens.as_deref(),
             &rawtonic_engine::lightroom_upright::lens_for_file,
+            rawtonic_engine::embedded_lens::lensfun_for_lightroom,
             self,
         )
     }
@@ -1769,9 +1770,17 @@ fn recipe_for_with(
         path,
         None,
         lens,
+        rawtonic_engine::embedded_lens::lensfun_for_lightroom,
         &mut LightroomLosses::default(),
     )
 }
+
+type ImportedLens = (
+    String,
+    String,
+    rawtonic_engine::lens_correction::LensDistortionParams,
+);
+type LightroomProfileOf = fn(&Path, &[&str]) -> Option<ImportedLens>;
 
 fn recipe_reporting(
     develop: &Develop,
@@ -1779,6 +1788,7 @@ fn recipe_reporting(
     path: &Path,
     catalog_lens: Option<&str>,
     lens: LensOf,
+    profile_for: LightroomProfileOf,
     losses: &mut LightroomLosses,
 ) -> Option<(Value, bool)> {
     let translated = translate(develop);
@@ -1810,7 +1820,14 @@ fn recipe_reporting(
                 .get("LensProfileEnable")
                 .is_some_and(|v| v.trim() == "1"))
     {
-        losses.profile |= lightroom_lens(attrs, xmp, catalog_lens, path, &mut adjustments);
+        losses.profile |= lightroom_lens(
+            attrs,
+            xmp,
+            catalog_lens,
+            path,
+            &mut adjustments,
+            profile_for,
+        );
     }
     let edited = edited || adjustments.get(lens::MODEL.name()).is_some();
     if !edited && c1_layers.is_empty() {
@@ -2163,11 +2180,7 @@ fn profile_where_default_has_none(
 
 fn write_imported_lens(
     map: &mut serde_json::Map<String, Value>,
-    correction: Option<(
-        String,
-        String,
-        rawtonic_engine::lens_correction::LensDistortionParams,
-    )>,
+    correction: Option<ImportedLens>,
 ) -> bool {
     let Some((maker, model, params)) = correction else {
         return false;
@@ -2735,6 +2748,7 @@ fn lightroom_lens(
     catalog_lens: Option<&str>,
     path: &Path,
     adjustments: &mut Value,
+    profile_for: LightroomProfileOf,
 ) -> bool {
     let Some(map) = adjustments.as_object_mut() else {
         return false;
@@ -2795,10 +2809,7 @@ fn lightroom_lens(
             .map(str::trim)
             .filter(|name| !name.is_empty())
             .collect();
-        return !write_imported_lens(
-            map,
-            rawtonic_engine::embedded_lens::lensfun_for_lightroom(path, &names),
-        );
+        return !write_imported_lens(map, profile_for(path, &names));
     }
     match default[lens::CORRECTION_MODE.name()].as_str() {
         Some(rawtonic_engine::embedded_lens::CAMERA_MODE) => {
@@ -3013,6 +3024,7 @@ fn import_snapshots(
             &photo.path,
             photo.lens.as_deref(),
             &rawtonic_engine::lightroom_upright::lens_for_file,
+            rawtonic_engine::embedded_lens::lensfun_for_lightroom,
             losses,
         )
         .unwrap_or((json!({}), false));
@@ -5485,8 +5497,68 @@ mod tests {
             "",
             None,
             Path::new("A.nef"),
-            &mut corrected
+            &mut corrected,
+            rawtonic_engine::embedded_lens::lensfun_for_lightroom,
         ));
+    }
+
+    #[test]
+    fn lightroom_profile_only_edit_is_saved_or_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let xmp =
+            rawtonic_interop::lightroom_settings::to_xmp("s = { LensProfileEnable = 1 }").unwrap();
+        let mut photo = photo(
+            "1",
+            dir.path().join("synthetic.dng"),
+            Develop::LightroomXmp(xmp),
+            None,
+        );
+        // Replace the RAW-dependent lookup and exercise the real recipe and report paths.
+        let profile_for: LightroomProfileOf = |_, names| {
+            assert_eq!(names.len(), 1);
+            (names[0] == "Synthetic 35mm F2").then(|| {
+                (
+                    "Synthetic".into(),
+                    "35mm F2".into(),
+                    rawtonic_engine::lens_correction::LensDistortionParams::ptlens(
+                        0.0, 0.01, 0.0, [0.0; 3],
+                    ),
+                )
+            })
+        };
+        for (name, found) in [("Synthetic 35mm F2", true), ("Unknown 35mm F2", false)] {
+            photo.lens = Some(name.into());
+            let mut losses = LightroomLosses::default();
+            let recipe = recipe_reporting(
+                &photo.develop,
+                &[],
+                &photo.path,
+                photo.lens.as_deref(),
+                &rawtonic_engine::lightroom_upright::lens_for_file,
+                profile_for,
+                &mut losses,
+            );
+            let mut report = WarningGroups::default();
+            report.record(&photo, &losses);
+            let warnings: Vec<_> = report.lines().collect();
+            if found {
+                let (recipe, _) = recipe.expect("profile correction is an edit");
+                assert_eq!(recipe[lens::CORRECTION_MODE.name()], "auto");
+                assert_eq!(recipe[lens::MAKER.name()], "Synthetic");
+                assert_eq!(recipe[lens::MODEL.name()], "35mm F2");
+                assert!(recipe[lens::DISTORTION_PARAMS.name()].is_object());
+                assert!(warnings.is_empty(), "{warnings:?}");
+            } else {
+                assert!(
+                    recipe.is_none(),
+                    "missing profile must leave the photo unedited"
+                );
+                assert_eq!(warnings.len(), 1);
+                assert!(warnings[0].ends_with(&format!(
+                    "Lens corrections were enabled in Lightroom, but no matching profile was found for {name}."
+                )));
+            }
+        }
     }
 
     #[test]
