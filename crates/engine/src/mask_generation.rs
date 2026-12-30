@@ -588,9 +588,7 @@ pub fn shape_frame(adjustments: &Value, size: Option<(f64, f64)>) -> Value {
 /// equal those of a sub-mask before the edit; masks the edit brings along
 /// keep their own frames. `size` is the photo's own size when known; without
 /// it the frame records none and the shape takes the photo's size when it
-/// is drawn. Heal and Clone spots keep no frame: they are carried to the
-/// new geometry (`spot_removal::keep_spots_on_photo`), which needs the
-/// photo's size. Returns whether anything was stamped or moved.
+/// is drawn. Heal and Clone record the same frame.
 pub fn keep_drawn_masks_on_photo(
     previous: &Value,
     next: &mut Value,
@@ -614,7 +612,7 @@ pub fn keep_drawn_masks_with_lens(
     {
         return false;
     }
-    let spots_moved = crate::spot_removal::keep_spots_on_photo(previous, next, size);
+    let spots = previous["spots"].as_array();
     let containers = [masks::MASKS.name(), "aiPatches"];
     let sub_masks = |adjustments: &Value| -> Vec<Value> {
         containers
@@ -632,7 +630,10 @@ pub fn keep_drawn_masks_with_lens(
     };
     let shown = sub_masks(previous);
     let mut frame = shape_frame(previous, size);
-    if !frame["warp"].is_object() && !shown.is_empty() && mask_warp(previous) != mask_warp(next) {
+    if !frame["warp"].is_object()
+        && (!shown.is_empty() || spots.is_some_and(|s| !s.is_empty()))
+        && mask_warp(previous) != mask_warp(next)
+    {
         let mut prepared = previous.clone();
         if prepare(&mut prepared) && !crate::lens_recipe::is_unresolved(&prepared) {
             frame["warp"] = mask_warp(&prepared);
@@ -698,7 +699,26 @@ pub fn keep_drawn_masks_with_lens(
             }
         }
     }
-    stamped || spots_moved
+    if let (Some(before), Some(after)) =
+        (spots, next.get_mut("spots").and_then(Value::as_array_mut))
+    {
+        for item in after {
+            if !item.is_object()
+                || item.get(crate::lightroom_retouch::PENDING).is_some()
+                || !before.contains(item)
+            {
+                continue;
+            }
+            if !item["frame"].is_object() {
+                item["frame"] = frame.clone();
+                stamped = true;
+            } else if !item["frame"]["warp"].is_object() && frame["warp"].is_object() {
+                item["frame"]["warp"] = frame["warp"].clone();
+                stamped = true;
+            }
+        }
+    }
+    stamped
 }
 
 /// Every drawn shape and stroke of `adjustments` (masks and AI patches,

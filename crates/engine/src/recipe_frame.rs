@@ -437,6 +437,15 @@ pub fn scale_geometry(adjustments: &mut Value, from: (u32, u32), to: (u32, u32))
     let radius = (sx + sy) / 2.0;
     if let Some(spots) = adjustments.get_mut("spots").and_then(Value::as_array_mut) {
         for spot in spots.iter_mut().filter(|s| s.is_object()) {
+            let (sx, sy) = if spot["frame"].is_object() {
+                let (a, b) = shown(&spot["frame"], from);
+                let (c, d) = shown(&spot["frame"], to);
+                spot["frame"]["width"] = json!(to.0);
+                spot["frame"]["height"] = json!(to.1);
+                (c / a, d / b)
+            } else {
+                (sx, sy)
+            };
             for (key, scale) in [
                 ("x", sx),
                 ("y", sy),
