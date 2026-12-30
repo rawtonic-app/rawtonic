@@ -5524,7 +5524,7 @@ mod tests {
             assert!(guided["importedMatrix"].is_array());
             let lines = guided["lines"].as_array().unwrap();
             assert_eq!(lines.len(), 2, "{orientation}");
-            assert_eq!(lines[0]["orientation"], axis);
+            assert_eq!(lines[0]["type"], axis);
             let ends = ["p1", "p2"].map(|p| lines[0][p]["x"].as_f64().unwrap());
             assert!(ends.iter().any(|v| (v - x).abs() < 1e-6), "{ends:?}");
         }
