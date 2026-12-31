@@ -32,6 +32,11 @@ import { useActivityStore } from '../../store/useActivityStore';
 import { refreshStacks } from '../../store/useStackStore';
 import { notify } from '../../activity/notify';
 import { catalogImportAction, type XmpReceipt } from '../../utils/appUndo';
+import { useLibraryStore } from '../../store/useLibraryStore';
+import { useUIStore } from '../../store/useUIStore';
+import { previousImport, SHOW_PREVIOUS_IMPORT } from '../../utils/folderSync';
+import { importEndView, watchUserActivity } from '../../utils/importInteraction';
+import { viewerShown } from '../../utils/viewerMode';
 
 export type ImportChoice = 'replace' | 'keep' | 'virtualCopy';
 /** What differs between the two catalogs for a changed photo. */
@@ -154,6 +159,10 @@ export async function runCatalogImport(
       });
     });
   }
+  // The import runs in the background: what the user does meanwhile decides
+  // whether the view may change at its end, as after an ingest.
+  const shownView = useLibraryStore.getState().currentFolderPath;
+  const activity = watchUserActivity();
   const run = invoke<Receipt>(Invokes.LibraryImportCatalog, { target, other, options });
   const unregister = registerQuitFlush(async () => {
     await run.catch(() => {});
@@ -184,18 +193,51 @@ export async function runCatalogImport(
     ]
       .filter(Boolean)
       .join('\n');
-    notify.success(t('session.catalogImport.done', { name }), {
-      source: 'import',
-      toastId: CATALOG_IMPORT_ACTIVITY,
-      detail
+    // Decided before `onDone` reopens the library.
+    const endView = importEndView({
+      imported: receipt.added > 0,
+      viewerShown: viewerShown(useUIStore.getState()),
+      sameView: useLibraryStore.getState().currentFolderPath === shownView,
+      acted: activity.acted()
     });
+    const title = t('session.catalogImport.done', { name });
+    const notice = { source: 'import' as const, toastId: CATALOG_IMPORT_ACTIVITY, detail };
+    if (endView === 'offer') {
+      // Show opens Previous Import only while that is still this import's batch.
+      const batch = previousImport(target).then(
+        (previous) => previous.batch?.id,
+        () => undefined
+      );
+      const show = () => {
+        void Promise.all([batch, previousImport(target)])
+          .then(([mine, { batch: newest }]) => {
+            if (mine !== undefined && newest?.id === mine && useLibraryStore.getState().sessionDirectory === target)
+              window.dispatchEvent(new Event(SHOW_PREVIOUS_IMPORT));
+          })
+          .catch(() => {});
+      };
+      const label = t('session.toasts.showImported');
+      // One button for the toast and the Activity Centre; it settles
+      // nothing, so the report stays.
+      notify.success(
+        <div>
+          <span>{title}</span>{' '}
+          <button type="button" onClick={show}>
+            {label}
+          </button>
+        </div>,
+        { ...notice, title, closeOnClick: false, autoClose: 8000 }
+      );
+    } else notify.success(title, notice);
     await onDone();
+    if (endView === 'show') window.dispatchEvent(new Event(SHOW_PREVIOUS_IMPORT));
     void refreshStacks(target);
   } catch (e) {
     useActivityStore.getState().resolve(id);
     if (errorCode(e) === 'cancelled') notify.info(t('session.catalogImport.cancelled', { name }), { source: 'import' });
     else notify.error(t('session.catalogImport.failed', { name }), { source: 'import', detail: errorMessage(e) });
   } finally {
+    activity.stop();
     unregister();
     stop?.();
   }
