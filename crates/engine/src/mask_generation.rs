@@ -4,6 +4,7 @@ use crate::masks::{
 };
 use base64::{Engine as _, engine::general_purpose};
 use image::{DynamicImage, GenericImageView, GrayImage, Luma, Rgba};
+use nalgebra::{Matrix2, Matrix3, Vector2};
 use rawtonic_recipe::geometry;
 use rawtonic_recipe::masks;
 use rayon::prelude::*;
@@ -331,6 +332,68 @@ impl WarpChange {
 struct DrawnWarp {
     change: WarpChange,
     placement: Placement,
+    /// The photo's own size in pixels.
+    size: Vector2<f64>,
+}
+
+/// An ellipse as the image of the unit circle: its centre and two conjugate
+/// half axes as columns.
+#[derive(Clone, Copy)]
+struct CarriedEllipse {
+    centre: Vector2<f64>,
+    axes: Matrix2<f64>,
+}
+
+impl CarriedEllipse {
+    /// The ellipse a perspective makes of this one, exact while the outline
+    /// stays before the horizon. The carried centre is not its centre: that
+    /// is the image of the point the horizon's pole marks, so the circle is
+    /// first mapped onto itself to bring that point to the middle.
+    /// Nearer to the horizon the ellipse grows without end and there is none
+    /// beyond it. The outline is held just before it, which stays drawable
+    /// and changes without a jump.
+    fn under(&self, perspective: &Matrix3<f64>) -> Self {
+        /// The share of the way from the centre to the horizon the outline
+        /// may reach.
+        const REACH: f64 = 0.95;
+        /// The centre's own distance to the horizon, 1 at the photo's centre.
+        /// The sliders keep the whole photo above 0.15.
+        const NEAREST: f64 = 0.05;
+        let (a, c) = (self.axes, self.centre);
+        let k = perspective * Matrix3::new(a.m11, a.m12, c.x, a.m21, a.m22, c.y, 0.0, 0.0, 1.0);
+        let k = k / k.m33.max(NEAREST);
+        let axes = k.fixed_view::<2, 2>(0, 0).into_owned();
+        let centre = Vector2::new(k.m13, k.m23);
+        let tilt = Vector2::new(k.m31, k.m32);
+        let tilt = tilt * (REACH / tilt.norm()).min(1.0);
+        let g = (1.0 - tilt.norm_squared()).sqrt().recip();
+        let onto_itself = Matrix2::identity() + tilt * tilt.transpose() * (g * g / (g + 1.0));
+        Self {
+            centre: (centre - axes * tilt) * (g * g),
+            axes: (axes * onto_itself - centre * tilt.transpose() * g) * g,
+        }
+    }
+
+    /// The ellipse the lens `map` makes of this one: that of the perspective
+    /// through the carried ends of both axes.
+    fn through(&self, map: impl Fn(Vector2<f64>) -> Vector2<f64>) -> Self {
+        let end = |i: usize, side: f64| map(self.centre + self.axes.column(i) * side);
+        let (right, left) = (end(0, 1.0), end(0, -1.0));
+        let (down, up) = (end(1, 1.0), end(1, -1.0));
+        let tilt = Matrix2::from_columns(&[right - left, up - down])
+            .try_inverse()
+            .map_or_else(Vector2::zeros, |m| m * (down + up - right - left));
+        let (r, l) = (right * (1.0 + tilt.x), left * (1.0 - tilt.x));
+        let (d, u) = (down * (1.0 + tilt.y), up * (1.0 - tilt.y));
+        let (x, y, c) = ((r - l) * 0.5, (d - u) * 0.5, (r + l) * 0.5);
+        Self {
+            centre: Vector2::zeros(),
+            axes: Matrix2::identity(),
+        }
+        .under(&Matrix3::new(
+            x.x, y.x, c.x, x.y, y.y, c.y, tilt.x, tilt.y, 1.0,
+        ))
+    }
 }
 
 impl DrawnWarp {
@@ -344,7 +407,38 @@ impl DrawnWarp {
         Some(Self {
             change,
             placement: Placement::new(drawn.geometry(), size),
+            size: Vector2::new(size.0, size.1),
         })
+    }
+
+    /// The change of the lens correction alone, between the two pictures
+    /// without their perspective. A lens model says nothing about the space
+    /// outside the photo and can fold there: the magnification goes on as it
+    /// changes towards the edge for a quarter of the way out, then stays.
+    fn lens(&self, p: Vector2<f64>) -> Vector2<f64> {
+        /// Where the change towards the edge is read, as a share of the way.
+        const INSIDE: f64 = 0.9;
+        /// The largest change from there to the edge that goes on. One of a
+        /// model that already folds at the edge is larger.
+        const STEEPEST: f64 = 0.05;
+        let middle = self.size * 0.5;
+        let map = |from: Vector2<f64>| {
+            let p = middle + from;
+            let (x, y) = self.change.then.lens_to_source(p.x as f32, p.y as f32);
+            let (x, y) = self.change.now.lens_to_output(x, y);
+            Vector2::new(x as f64, y as f64) - middle
+        };
+        let from = p - middle;
+        let way_out = from.component_div(&middle).amax();
+        if way_out <= 1.0 {
+            return middle + map(from);
+        }
+        let edge = from / way_out;
+        let (at_edge, inside) = (map(edge), map(edge * INSIDE) / INSIDE);
+        let change = at_edge - inside;
+        let change = change * (STEEPEST * at_edge.norm() / change.norm().max(1e-9)).min(1.0);
+        let further = (way_out - 1.0).min(0.25) / (1.0 - INSIDE);
+        middle + (at_edge + change * further) * way_out
     }
 
     fn point(&self, x: f64, y: f64) -> Option<(f64, f64)> {
@@ -369,40 +463,52 @@ impl DrawnWarp {
         crate::lightroom_masks::local_scale(slope((1., 0.))?, slope((0., 1.))?)
     }
 
-    /// A radial's radii and angle in degrees as the photo carries its
-    /// outline at the centre: the ellipse of the map there times the two half
-    /// axes. All three come from the one outline, so the shape changes as
-    /// smoothly as the photo does. Fixed proportions would make it jump where
-    /// the outline passes through a circle and its longer axis changes sides.
-    fn radial_ellipse(&self, p: &Value) -> Option<(f64, f64, f64)> {
+    /// A radial's centre, radii and angle in degrees: the ellipse of its
+    /// outline as the photo carries it. All of them come from the one
+    /// outline, so the shape changes as smoothly as the photo does. Fixed
+    /// proportions would make it jump where the outline passes through a
+    /// circle and its longer axis changes sides.
+    fn radial_ellipse(&self, p: &Value) -> Option<[f64; 5]> {
         /// Rounder than this, the outline's axes are rounding noise.
         const ROUND: f64 = 1e-3;
-        let centre = (p["centerX"].as_f64()?, p["centerY"].as_f64()?);
+        let (x, y) = (p["centerX"].as_f64()?, p["centerY"].as_f64()?);
         let (rx, ry) = (p["radiusX"].as_f64()?, p["radiusY"].as_f64()?);
         let angle = p["rotation"].as_f64().unwrap_or(0.0);
         let (sin, cos) = angle.to_radians().sin_cos();
-        let first = self.direction(centre, (cos, sin))?;
-        let second = self.direction(centre, (-sin, cos))?;
-        let carried = first.1.atan2(first.0);
-        // The half axes as columns, split into the parts that turn and that
-        // stretch: the axes' lengths are their sum and difference.
-        let (a, b) = (first.0 * rx, first.1 * rx);
-        let (c, d) = (second.0 * ry, second.1 * ry);
+        let photo = |x, y| Vector2::from(<[f64; 2]>::from(self.placement.to_photo((x, y))));
+        let shown = |p: Vector2<f64>| self.placement.to_shown((p.x, p.y));
+        let centre = photo(x, y);
+        let drawn = CarriedEllipse {
+            centre,
+            axes: Matrix2::from_columns(&[
+                photo(x + rx * cos, y + rx * sin) - centre,
+                photo(x - ry * sin, y + ry * cos) - centre,
+            ]),
+        };
+        let carried = drawn
+            .under(&self.change.then.without_perspective()?)
+            .through(|p| self.lens(p))
+            .under(&self.change.now.perspective());
+        let centre = shown(carried.centre);
+        let axis = |i: usize| {
+            let end = shown(carried.centre + carried.axes.column(i));
+            (end.0 - centre.0, end.1 - centre.1)
+        };
+        let ((a, b), (c, d)) = (axis(0), axis(1));
+        let own = b.atan2(a);
+        // The half axes split into the parts that turn and that stretch: the
+        // ellipse's own axes are as long as their sum and difference.
         let turning = ((a + d) * 0.5, (b - c) * 0.5);
         let stretching = ((a - d) * 0.5, (b + c) * 0.5);
         let mean = turning.0.hypot(turning.1);
         let half_difference = stretching.0.hypot(stretching.1);
         let (x, y, shown) = if half_difference <= ROUND * mean {
-            (
-                first.0.hypot(first.1) * rx,
-                second.0.hypot(second.1) * ry,
-                carried,
-            )
+            (a.hypot(b), c.hypot(d), own)
         } else {
             let longer = (turning.1.atan2(turning.0) + stretching.1.atan2(stretching.0)) * 0.5;
             // radiusX takes the axis nearest to where its own went, so its
             // handle stays within 45 degrees of it.
-            let quarters = ((carried - longer) / std::f64::consts::FRAC_PI_2).round();
+            let quarters = ((own - longer) / std::f64::consts::FRAC_PI_2).round();
             let (long, short) = (mean + half_difference, (mean - half_difference).abs());
             let (x, y) = if quarters.rem_euclid(2.0) == 0.0 {
                 (long, short)
@@ -414,8 +520,8 @@ impl DrawnWarp {
         let shown = shown.to_degrees();
         // Keep the winding of the stored angle.
         let shown = shown + ((angle - shown) / 360.0).round() * 360.0;
-        (x.is_finite() && y.is_finite() && x > 0.0 && y > 0.0 && shown.is_finite())
-            .then_some((x, y, shown))
+        let ellipse = [centre.0, centre.1, x, y, shown];
+        (ellipse.iter().all(|v| v.is_finite()) && x > 0.0 && y > 0.0).then_some(ellipse)
     }
 
     fn move_point(&self, p: &mut Value, x: &str, y: &str) -> Option<()> {
@@ -430,11 +536,12 @@ impl DrawnWarp {
             self.move_point(p, "startX", "startY")?;
             self.move_point(p, "endX", "endY")
         } else if kind == "radial" {
-            let (x, y, angle) = self.radial_ellipse(p)?;
-            p["radiusX"] = Value::from(x);
-            p["radiusY"] = Value::from(y);
-            p["rotation"] = Value::from(angle);
-            self.move_point(p, "centerX", "centerY")
+            let ellipse = self.radial_ellipse(p)?;
+            let keys = ["centerX", "centerY", "radiusX", "radiusY", "rotation"];
+            for (key, value) in keys.into_iter().zip(ellipse) {
+                p[key] = Value::from(value);
+            }
+            Some(())
         } else {
             let points = p["points"].as_array_mut()?;
             let mut sizes = Vec::with_capacity(points.len());
@@ -11132,6 +11239,214 @@ mod drawn_mask_frame_tests {
                 axes_change_sides || rotation != 0.0,
                 "never passed the circle"
             );
+        }
+    }
+
+    /// How far the radial `b` reaches beyond `a` or stays behind it, in the
+    /// direction where they differ most.
+    fn radial_shift(a: &Value, b: &Value) -> f64 {
+        let reach = |p: &Value, (u, v): (f64, f64)| {
+            let num = |key: &str| p[key].as_f64().unwrap();
+            let (sin, cos) = num("rotation").to_radians().sin_cos();
+            let along = num("radiusX") * (u * cos + v * sin);
+            let across = num("radiusY") * (v * cos - u * sin);
+            num("centerX") * u + num("centerY") * v + along.hypot(across)
+        };
+        (0..90)
+            .map(|i| (i as f64 * 4.0).to_radians().sin_cos())
+            .map(|u| (reach(a, u) - reach(b, u)).abs())
+            .fold(0.0, f64::max)
+    }
+
+    /// Which points of a grid over the photo the radial `p` covers.
+    fn covered(p: &Value) -> Vec<bool> {
+        const GRID: usize = 24;
+        let num = |key: &str| p[key].as_f64().unwrap();
+        let (sin, cos) = num("rotation").to_radians().sin_cos();
+        let size = |key: &str| p["frame"][key].as_f64().unwrap() / GRID as f64;
+        (0..GRID * GRID)
+            .map(|i| {
+                let dx = ((i % GRID) as f64 + 0.5) * size("width") - num("centerX");
+                let dy = ((i / GRID) as f64 + 0.5) * size("height") - num("centerY");
+                let along = (dx * cos + dy * sin) / num("radiusX");
+                along.hypot((dy * cos - dx * sin) / num("radiusY")) <= 1.0
+            })
+            .collect()
+    }
+
+    /// Long masks on a portrait and a landscape photo: in the middle, off
+    /// centre and reaching out of it.
+    fn long_radials((w, h): (u32, u32)) -> Vec<Value> {
+        [
+            (0.5, 0.49, 120.0, 330.0, 0.0),
+            (0.39, 0.5, 363.0, 55.0, -70.0),
+            (0.2, 0.75, 60.0, 260.0, 25.0),
+            (0.85, 0.3, 400.0, 80.0, 10.0),
+        ]
+        .map(|(x, y, rx, ry, rotation)| {
+            json!({"frame": {"width": w, "height": h, "warp": {}}, "centerX": x * w as f64,
+                "centerY": y * h as f64, "radiusX": rx, "radiusY": ry, "rotation": rotation,
+                "feather": 0.0})
+        })
+        .to_vec()
+    }
+
+    /// A perspective carries an ellipse to an ellipse: a long mask's outline
+    /// stays on the photo's content to its ends, not only at the centre.
+    #[test]
+    fn a_long_radial_keeps_its_ends_under_perspective() {
+        let upright = json!({"guidedPerspective":{"enabled":true,"upright":"vertical","lines":[
+            {"id":"1","type":"vertical","p1":{"x":0.2,"y":0.1},"p2":{"x":0.1,"y":0.9}},
+            {"id":"2","type":"vertical","p1":{"x":0.8,"y":0.1},"p2":{"x":0.9,"y":0.9}}]}});
+        let lens = json!({"lensDistortionEnabled":true,"lensDistortionAmount":100,
+            "lensDistortionParams":{"model":0,"k1":-0.05,"k2":0,"k3":0},"transformVertical":40});
+        for size in [(1200u32, 800u32), (800, 1200)] {
+            for (edit, limit) in [
+                (json!({"transformVertical": 40}), 0.05),
+                (json!({"transformVertical": 40, "transformRotate": 8}), 0.05),
+                (json!({"transformHorizontal": -40}), 0.05),
+                (upright.clone(), 0.05),
+                // The lens bends the outline, no ellipse follows it exactly.
+                (lens.clone(), 3.0),
+            ] {
+                for p in long_radials(size) {
+                    let label = format!("{size:?} {edit} {p}");
+                    let (moved, content) = radial_and_content(&p, &edit, size);
+                    // What was drawn beyond the photo has no content.
+                    let on_photo: Vec<_> = radial_outline(&p)
+                        .into_iter()
+                        .zip(content)
+                        .filter(|((x, y), _)| {
+                            (0.0..=size.0 as f64).contains(x) && (0.0..=size.1 as f64).contains(y)
+                        })
+                        .map(|(_, carried)| carried)
+                        .collect();
+                    let gap = outline_gap(&on_photo, &radial_outline(&moved));
+                    assert!(gap < limit, "{label}: off by {gap}");
+                    // The mask in the picture is the shape the handles show,
+                    // and a handle dragged by one pixel moves it by one.
+                    let mut dragged = moved.clone();
+                    dragged["frame"]["warp"] = mask_warp(&edit);
+                    let render = |p: &Value| {
+                        let mut def = layer("radial", p.clone());
+                        def.mask_version = Some(6);
+                        render_on(&def, &edit, size)
+                    };
+                    assert_eq!(render(&p), render(&dragged), "{label}");
+                    let radius = dragged["radiusX"].as_f64().unwrap() + 1.0;
+                    dragged["radiusX"] = json!(radius);
+                    let now = PhotoGeometry::from_adjustments(&edit)
+                        .with_photo_size(size.0 as f64, size.1 as f64);
+                    let after = warp_drawn_parameters("radial", &dragged, &now);
+                    assert!(radial_shift(&moved, &after) < 1.01, "{label}");
+                    // Without the correction the stored shape is untouched.
+                    let off = PhotoGeometry::from_adjustments(&json!({}))
+                        .with_photo_size(size.0 as f64, size.1 as f64);
+                    assert!(matches!(
+                        warp_drawn_parameters("radial", &p, &off),
+                        Cow::Borrowed(_)
+                    ));
+                }
+            }
+        }
+    }
+
+    /// Every slider walked slowly from end to end: a mask moves smoothly,
+    /// also where it passes through a circle, leaves the photo or meets the
+    /// horizon, behind which there is no ellipse.
+    #[test]
+    fn a_radial_never_jumps_on_a_slider() {
+        let lens = |k1: f64| {
+            json!({"lensDistortionEnabled": true, "lensDistortionAmount": 100,
+                "lensDistortionParams": {"model": 0, "k1": k1, "k2": 0, "k3": 0}})
+        };
+        let walks = [
+            ("transformVertical", -100.0, 100.0, json!({})),
+            (
+                "transformVertical",
+                -100.0,
+                100.0,
+                json!({"transformHorizontal": 100}),
+            ),
+            (
+                "transformHorizontal",
+                -100.0,
+                100.0,
+                json!({"transformVertical": -100, "transformRotate": 10}),
+            ),
+            (
+                "transformRotate",
+                -10.0,
+                10.0,
+                json!({"transformVertical": 100, "transformHorizontal": 100}),
+            ),
+            (
+                "transformAspect",
+                -100.0,
+                100.0,
+                json!({"transformVertical": 60}),
+            ),
+            (
+                "transformDistortion",
+                -100.0,
+                100.0,
+                json!({"transformVertical": 40}),
+            ),
+            ("lensDistortionAmount", 0.0, 200.0, lens(0.05)),
+            ("lensDistortionAmount", 0.0, 200.0, lens(-0.05)),
+            ("transformVertical", -100.0, 100.0, lens(-0.05)),
+        ];
+        {
+            let size = (800u32, 1200u32);
+            let (w, h) = (size.0 as f64, size.1 as f64);
+            let mut shapes = long_radials(size);
+            for (x, y, rx, ry) in [
+                (0.5, 0.5, 200.0, 200.0),
+                (0.55, 0.45, 210.0, 200.0),
+                // The outline crosses the horizon at the ends of a slider,
+                // for the last one its centre does.
+                (0.95, 0.95, 500.0, 300.0),
+                (1.3, 1.3, 200.0, 90.0),
+            ] {
+                let mut p = shapes[0].clone();
+                (p["centerX"], p["centerY"]) = (json!(x * w), json!(y * h));
+                (p["radiusX"], p["radiusY"]) = (json!(rx), json!(ry));
+                shapes.push(p);
+            }
+            for (key, first, last, others) in &walks {
+                for p in &shapes {
+                    let at = |value: f64| {
+                        let mut edit = others.clone();
+                        edit[*key] = json!(value);
+                        let now = PhotoGeometry::from_adjustments(&edit).with_photo_size(w, h);
+                        warp_drawn_parameters("radial", p, &now).into_owned()
+                    };
+                    // Four units of a slider at a time, then in quarters.
+                    let step = (last - first) / 200.0;
+                    let mut before = at(*first);
+                    for i in 0..50 {
+                        let value = first + step * 4.0 * i as f64;
+                        let steps = [1.0, 2.0, 3.0, 4.0].map(|part| at(value + step * part));
+                        let whole = radial_shift(&before, &steps[3]);
+                        for to in steps {
+                            let shift = radial_shift(&before, &to);
+                            let (a, b) = (covered(&before), covered(&to));
+                            let changed = a.iter().zip(&b).filter(|(a, b)| a != b).count();
+                            let label = format!("{key} near {value} with {others}, {p}");
+                            assert!(changed * 50 < a.len(), "{label}: {changed} of {}", a.len());
+                            // Beside the photo it may run to the horizon.
+                            let near = b.contains(&true)
+                                && to["radiusX"].as_f64().unwrap() < 2400.0
+                                && to["radiusY"].as_f64().unwrap() < 2400.0;
+                            assert!(
+                                !near || shift < whole * 0.5 + 2.0,
+                                "{label}: {shift} of {whole}"
+                            );
+                            before = to;
+                        }
+                    }
+                }
+            }
         }
     }
 
