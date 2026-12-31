@@ -1231,10 +1231,12 @@
     "quit": {
       "exportRunning": "{{label}}（書き出し中）",
       "exportWaiting": "{{label}}（待機中）",
+      "fileOperationNote": "ファイル操作を中止すると、一部の写真が両方の場所に残ることがあります。",
+      "fileOperationsWaiting": "待機中のファイル操作: {{number}}",
       "keepWorking": "作業を続ける",
       "quitAnyway": "終了する",
       "runningMessage": "実行中: {{work}}。終了すると停止します。書き出しは次回起動後にアクティビティから再開できます。",
-      "runningTitle": "書き出しまたは読み込みを実行中",
+      "runningTitle": "処理がまだ実行中です",
       "unsavedMessage": "次の変更を保存できませんでした: {{changes}}。今終了すると、これらの変更は失われます。キャンセルすると Rawtonic を開いたまま再試行できます。",
       "unsavedTitle": "未保存の変更"
     },
@@ -6291,7 +6293,7 @@
     "releasePage": "リリースページ",
     "restartAnyway": "それでも再起動",
     "restartNow": "今すぐ再起動",
-    "restartRunningMessage": "実行中: {{work}}。アップデートのために再起動すると停止します。書き出しは再起動後にアクティビティから再開できます。",
+    "restartRunningMessage": "実行中: {{work}}。再起動すると中止されます。書き出しは再起動後にアクティビティから再開できます。",
     "showWhatsNew": "アップデート後に新機能を表示",
     "startup": "起動時に更新を確認",
     "tryAgain": "再試行",

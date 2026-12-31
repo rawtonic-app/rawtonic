@@ -11,6 +11,7 @@ import { Invokes } from '../ui/AppProperties';
 import { notify } from '../../activity/notify';
 import { useActivityStore } from '../../store/useActivityStore';
 import { relaunchAfterSettingsSaves, useSettingsStore } from '../../store/useSettingsStore';
+import { confirmRestartIfRunning } from '../../utils/quit';
 import { useUIStore } from '../../store/useUIStore';
 
 /** What a start tells about the guard (`gpu_start_guard::Notice`). */
@@ -246,6 +247,8 @@ export function followCompiles(
  */
 export async function resetGraphicsAndRetry(restart: () => Promise<void> = relaunch): Promise<void> {
   try {
+    // Asked first, so that "Keep Working" changes nothing.
+    if (!(await confirmRestartIfRunning())) return;
     await gpuBackendUseAutomatic();
     const { appSettings, handleSettingsChange } = useSettingsStore.getState();
     if (appSettings && (appSettings.processingBackend ?? 'auto') !== 'auto') {

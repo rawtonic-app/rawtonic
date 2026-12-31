@@ -82,6 +82,7 @@ import {
   OPEN_FOLDER_SYNC_EVENT,
   PREVIOUS_IMPORT_VIEW_ID,
   SHOW_PREVIOUS_IMPORT,
+  openPreviousImport,
   previousImport,
   type OpenFolderSyncDetail
 } from '../../utils/folderSync';
@@ -1496,6 +1497,10 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
       void refreshAllFolderTrees();
       setForm(null);
       await refresh();
+      // Show the new photographs: the catalog's own folder can be empty, they
+      // stay where the other program had them. The dialog was modal while it
+      // ran, so there is no other work to take the user away from.
+      if (added > 0) window.dispatchEvent(new Event(SHOW_PREVIOUS_IMPORT));
       void refreshStacks(session.directory);
     } catch (e) {
       if (e === 'catalog_changed_since_check') {
@@ -1518,6 +1523,21 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
     if (request === summaryRequest.current && useLibraryStore.getState().sessionDirectory === session.directory)
       setSession(summary);
   }, [session]);
+  // An import asks for its new photographs. Heard here, not by the Albums
+  // tool: that is gone while the side panel is hidden.
+  useEffect(() => {
+    if (!onSelectAlbum) return;
+    const open = () => {
+      const directory = useLibraryStore.getState().sessionDirectory;
+      if (!directory) return;
+      void openPreviousImport(directory, i18n.t('studio.library.albums.previousImport'), (...view) => {
+        // Not for a library left while it was read.
+        if (useLibraryStore.getState().sessionDirectory === directory) return onSelectAlbum(...view);
+      }).catch((e) => notify.error(i18n.t('errors.operationFailed'), { detail: String(e) }));
+    };
+    window.addEventListener(SHOW_PREVIOUS_IMPORT, open);
+    return () => window.removeEventListener(SHOW_PREVIOUS_IMPORT, open);
+  }, [onSelectAlbum]);
   // A folder changed in Session Folders: the summary, the folders listed
   // beside the session and the fixed folders follow.
   const refreshFolders = useCallback(async (directory: string) => {
@@ -2717,7 +2737,8 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
             await switchLibraryAfterSaves(async () =>
               navigate(await invoke<SessionSummary>(Invokes.SessionOpen, { directory }))
             );
-            // New photos form an import batch: Previous Import shows them.
+            // New photos form an import batch: Previous Import counts them, and
+            // the dialog's run opens it (`runCatalogImport`).
             window.dispatchEvent(new Event(IMPORTS_CHANGED));
           }}
         />

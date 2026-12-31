@@ -14,6 +14,7 @@ import { invokeInOrder } from './catalogWrites';
 import { FILE_OPERATIONS_CHANGED, catalogChanged, xmpMetadataRead } from './catalogEvents';
 import { sortStoredTags } from '../hooks/useLibraryActions';
 import { photoWorkPending, reservePhotoWrites } from './photoWrites';
+import { registerWaitingFileActions } from './quit';
 import { writeCaptureTimes, type PlannedChange } from './captureTime';
 import { markLoadedRecipe } from './shownNotEdited';
 import { editUndoOrder, nextUndoOrder, onNewEdit } from './undoOrder';
@@ -202,6 +203,8 @@ const failureTokens = new WeakMap<Step, symbol>();
 const failureNoticeId = (direction: 'undo' | 'redo', step: Step) => `culling-${direction}-${step.order}`;
 interface PendingWork {
   lane: 'catalog' | 'file';
+  /** Its work has begun (it is no longer waiting for earlier work). */
+  started?: boolean;
   paths?: readonly string[];
   done: Promise<unknown>;
   /** A catalog step that has started: it gives its writes to the photos'
@@ -253,6 +256,8 @@ function pruneMoves() {
   completedMoves = completedMoves.filter((move) => move.order > oldest);
 }
 
+registerWaitingFileActions(() => [...pendingWork].filter((job) => job.lane === 'file' && !job.started).length);
+
 function enqueue<T>(
   work: (job: PendingWork) => Promise<T>,
   lane: 'catalog' | 'file' = 'file',
@@ -287,6 +292,7 @@ function enqueue<T>(
   // Nothing to wait for: it starts at once, so its writes join the photos'
   // write queues before anything given after it (utils/photoWrites).
   const start = () => {
+    job.started = true;
     const started = work(job);
     if (lane === 'catalog') job.submitted = true;
     return started;

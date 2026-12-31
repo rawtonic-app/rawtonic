@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { create } from 'zustand';
-import i18n from 'i18next';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { relaunch } from '@tauri-apps/plugin-process';
@@ -8,7 +7,7 @@ import { Invokes } from '../components/ui/AppProperties';
 import { relaunchAfterSettingsSaves } from './useSettingsStore';
 import { useEditorStore } from './useEditorStore';
 import { useLibraryStore } from './useLibraryStore';
-import { confirmWhileRunning, runningWork, type AskToQuitWhileRunning } from '../utils/quit';
+import { confirmRestartIfRunning, type AskToQuitWhileRunning } from '../utils/quit';
 
 /** The photo the restart reopens: the one shown when no library is open (a
  * library reopens by itself; a photo opened on its own had nothing to come
@@ -17,16 +16,6 @@ export function photoToReopen(): string | null {
   if (useLibraryStore.getState().sessionDirectory) return null;
   return useEditorStore.getState().selectedImage?.path ?? null;
 }
-
-/** Restarting to update stops running exports and imports, as quitting does. */
-const confirmRestartWhileRunning: AskToQuitWhileRunning = (work, restart, cancel) =>
-  confirmWhileRunning(
-    (running) => i18n.t('updates.restartRunningMessage', { work: running }),
-    i18n.t('updates.restartAnyway'),
-    work,
-    restart,
-    cancel
-  );
 
 /** Why the notice links to the browser instead of offering "Install update". */
 export type UpdateFallback =
@@ -154,21 +143,12 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
     set({ install: IDLE });
     await invoke(Invokes.UpdateCancelDownload).catch(console.error);
   },
-  restart: async (askWhileRunning = confirmRestartWhileRunning) => {
+  restart: async (askWhileRunning) => {
     const version = get().installVersion;
     if (!version || get().install.phase !== 'ready') return;
-    // Running exports and imports would stop: ask, as quitting does.
-    const work = runningWork();
-    if (work.length > 0) {
-      const go = await new Promise<boolean>((resolve) =>
-        askWhileRunning(
-          work,
-          () => resolve(true),
-          () => resolve(false)
-        )
-      );
-      if (!go) return;
-    }
+    // Running work would stop: ask, as quitting does.
+    if (!(await confirmRestartIfRunning(askWhileRunning))) return;
+    if (get().install.phase !== 'ready') return;
     set({ install: { phase: 'installing' } });
     try {
       // Every edit, setting and library change is written first (the

@@ -1247,10 +1247,12 @@
     "quit": {
       "exportRunning": "{{label}} (exporting)",
       "exportWaiting": "{{label}} (waiting)",
+      "fileOperationNote": "If a file operation is stopped, some photos can be in both places afterwards.",
+      "fileOperationsWaiting": "File operations waiting: {{number}}",
       "keepWorking": "Keep Working",
       "quitAnyway": "Quit Anyway",
       "runningMessage": "Still running: {{work}}. Quitting stops it; an export can be resumed from Activity after the next start.",
-      "runningTitle": "Exports or Imports Are Running",
+      "runningTitle": "Work Is Still Running",
       "unsavedMessage": "These changes could not be saved: {{changes}}. Quitting now loses them; cancel to keep Rawtonic open and try again.",
       "unsavedTitle": "Changes Not Saved"
     },
@@ -6453,7 +6455,7 @@
     "releasePage": "Release page",
     "restartAnyway": "Restart Anyway",
     "restartNow": "Restart now",
-    "restartRunningMessage": "Still running: {{work}}. Restarting to update stops it; an export can be resumed from Activity after the restart.",
+    "restartRunningMessage": "Still running: {{work}}. Restarting stops it; an export can be resumed from Activity after the restart.",
     "showWhatsNew": "Show what's new after an update",
     "startup": "Check for updates at startup",
     "tryAgain": "Try again",

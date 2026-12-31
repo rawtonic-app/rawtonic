@@ -1349,10 +1349,12 @@
     "quit": {
       "exportRunning": "{{label}} (trwa eksport)",
       "exportWaiting": "{{label}} (oczekuje)",
+      "fileOperationNote": "Jeśli operacja na plikach zostanie przerwana, niektóre zdjęcia mogą potem znajdować się w obu miejscach.",
+      "fileOperationsWaiting": "Oczekujące operacje na plikach: {{number}}",
       "keepWorking": "Pracuj dalej",
       "quitAnyway": "Mimo to zakończ",
       "runningMessage": "Nadal trwa: {{work}}. Zamknięcie to przerwie; eksport można wznowić w Aktywności po następnym uruchomieniu.",
-      "runningTitle": "Trwa eksport lub import",
+      "runningTitle": "Zadania wciąż trwają",
       "unsavedMessage": "Nie udało się zapisać tych zmian: {{changes}}. Po zakończeniu zostaną utracone; wybierz „Anuluj”, aby pozostawić Rawtonic otwarty i spróbować ponownie.",
       "unsavedTitle": "Zmiany niezapisane"
     },
@@ -6920,7 +6922,7 @@
     "releasePage": "Strona wydania",
     "restartAnyway": "Uruchom ponownie mimo to",
     "restartNow": "Uruchom ponownie",
-    "restartRunningMessage": "Wciąż trwa: {{work}}. Ponowne uruchomienie w celu aktualizacji to przerwie; eksport można wznowić w Aktywności po ponownym uruchomieniu.",
+    "restartRunningMessage": "Wciąż trwa: {{work}}. Ponowne uruchomienie to przerwie; eksport można wznowić z panelu Aktywność po ponownym uruchomieniu.",
     "showWhatsNew": "Pokazuj nowości po aktualizacji",
     "startup": "Sprawdzaj aktualizacje przy uruchamianiu",
     "tryAgain": "Spróbuj ponownie",

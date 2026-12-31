@@ -13,7 +13,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useGeometryOffers } from '../../utils/sourceGeometry';
 import { notify as toast } from '../../activity/notify';
 import { ContextMenuProvider } from '../../context/ContextMenuContext';
-import { IMPORTS_CHANGED } from '../../utils/folderSync';
+import { IMPORTS_CHANGED, SHOW_PREVIOUS_IMPORT } from '../../utils/folderSync';
 import { setupSessionWorkspaceTest, summary } from './SessionWorkspace.testSupport';
 import rustReport from './importReport.fixture.json';
 
@@ -308,7 +308,7 @@ it('previews and imports a Lightroom catalog into the open catalog', async () =>
   // The committed import is announced, so the folder tree and Previous
   // Import list what it added without a restart.
   const announced: string[] = [];
-  const listeners = [IMPORTS_CHANGED].map((name) => {
+  const listeners = [IMPORTS_CHANGED, SHOW_PREVIOUS_IMPORT].map((name) => {
     const listener = () => announced.push(name);
     window.addEventListener(name, listener);
     return [name, listener] as const;
@@ -352,6 +352,8 @@ it('previews and imports a Lightroom catalog into the open catalog', async () =>
     expect.anything()
   );
   await waitFor(() => expect(announced).toEqual(expect.arrayContaining([IMPORTS_CHANGED])));
+  // IMPVIEW1: the new photographs are shown, not the catalog's empty folder.
+  await waitFor(() => expect(announced).toContain(SHOW_PREVIOUS_IMPORT));
   // The disk trees are read again too (a folder made since the last read).
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('get_pinned_folder_trees', expect.anything()));
   for (const [name, listener] of listeners) window.removeEventListener(name, listener);
@@ -406,6 +408,8 @@ it('says after a repeated import what was there already and names the files not 
   await user.click(await screen.findByRole('menuitem', { name: /Import from Lightroom/ }));
   await user.type(screen.getByLabelText('Library to import'), '/LR/Catalog.lrcat');
   await user.click(screen.getByRole('button', { name: 'Check' }));
+  const shown = vi.fn();
+  window.addEventListener(SHOW_PREVIOUS_IMPORT, shown);
   await user.click(await screen.findByRole('button', { name: /Import into Acme/ }));
   await waitFor(() =>
     expect(toast.success).toHaveBeenCalledWith(
@@ -413,6 +417,11 @@ it('says after a repeated import what was there already and names the files not 
       { autoClose: 8000 }
     )
   );
+  // IMPVIEW1: nothing new came in, the view stays where it was.
+  await waitFor(() => expect(screen.queryByLabelText('Library to import')).toBeNull());
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(shown).not.toHaveBeenCalled();
+  window.removeEventListener(SHOW_PREVIOUS_IMPORT, shown);
 });
 
 it('requires another check when the catalog changed before import', async () => {
@@ -457,9 +466,13 @@ it('requires another check when the catalog changed before import', async () => 
   await user.type(screen.getByLabelText('New location of /Volumes/Old/2026'), '/Volumes/New/2026');
   const check = screen.getByRole<HTMLButtonElement>('button', { name: 'Check' });
   const importButton = screen.getByRole<HTMLButtonElement>('button', { name: /Import into Acme/ });
+  const shown = vi.fn();
+  window.addEventListener(SHOW_PREVIOUS_IMPORT, shown);
   await user.click(importButton);
   await screen.findByText('The catalog changed since it was checked. Check it again.');
   expect(check.disabled).toBe(false);
+  expect(shown).not.toHaveBeenCalled();
+  window.removeEventListener(SHOW_PREVIOUS_IMPORT, shown);
   expect(importButton.disabled).toBe(true);
   await user.click(check);
   await waitFor(() => expect(importButton.disabled).toBe(false));
@@ -977,4 +990,25 @@ it('forgets a pending Add to library… when the library dialog is cancelled', a
   await user.click(await screen.findByRole('button', { name: 'Close' }));
   await user.click(screen.getByRole('button', { name: 'Create a session' }));
   expect(screen.queryByRole('note')).toBeNull();
+});
+
+// IMPVIEW1: the side panel (and with it the Albums tool) can be hidden.
+it('opens Previous Import when an import asks for it, without the side panel', async () => {
+  const user = userEvent.setup();
+  const paths = ['/jobs/Acme/Capture/a.nef'];
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (command, args) =>
+    command === 'session_previous_import'
+      ? { batch: { id: 4, kind: 'add', created_at: '2026-12-31 10:00:00', count: 1 }, paths }
+      : base(command, args)
+  );
+  const select = vi.fn();
+  render(<SessionWorkspace onNavigate={vi.fn(async () => {})} onSelectAlbum={select} />);
+  await user.click(screen.getByRole('button', { name: 'Create a session' }));
+  await user.type(screen.getByLabelText('Session name'), 'Acme');
+  await user.click(screen.getByRole('button', { name: 'Location' }));
+  await user.click(screen.getByRole('button', { name: 'Create session' }));
+  await waitFor(() => expect(useLibraryStore.getState().sessionDirectory).toBe('/jobs/Acme'));
+  act(() => void window.dispatchEvent(new Event(SHOW_PREVIOUS_IMPORT)));
+  await waitFor(() => expect(select).toHaveBeenCalledWith('session-previous-import', 'Previous Import', paths, false));
 });

@@ -1231,10 +1231,12 @@
     "quit": {
       "exportRunning": "{{label}} (내보내는 중)",
       "exportWaiting": "{{label}} (대기 중)",
+      "fileOperationNote": "파일 작업이 중단되면 일부 사진이 양쪽 위치에 모두 남을 수 있습니다.",
+      "fileOperationsWaiting": "대기 중인 파일 작업: {{number}}",
       "keepWorking": "계속 작업",
       "quitAnyway": "그래도 종료",
       "runningMessage": "아직 실행 중: {{work}}. 종료하면 중지됩니다. 내보내기는 다음 시작 후 활동에서 재개할 수 있습니다.",
-      "runningTitle": "내보내기 또는 가져오기 실행 중",
+      "runningTitle": "아직 작업이 실행 중입니다",
       "unsavedMessage": "다음 변경 사항을 저장하지 못했습니다: {{changes}}. 지금 종료하면 이 변경 사항이 손실됩니다. 취소하면 Rawtonic을 열어 둔 채로 다시 시도할 수 있습니다.",
       "unsavedTitle": "저장되지 않은 변경 사항"
     },
@@ -6291,7 +6293,7 @@
     "releasePage": "릴리스 페이지",
     "restartAnyway": "그래도 다시 시작",
     "restartNow": "지금 다시 시작",
-    "restartRunningMessage": "아직 실행 중: {{work}}. 업데이트를 위해 다시 시작하면 중지됩니다. 내보내기는 다시 시작한 뒤 활동에서 이어서 할 수 있습니다.",
+    "restartRunningMessage": "아직 실행 중: {{work}}. 다시 시작하면 중단됩니다. 내보내기는 다시 시작한 후 활동에서 재개할 수 있습니다.",
     "showWhatsNew": "업데이트 후 새로운 기능 표시",
     "startup": "시작 시 업데이트 확인",
     "tryAgain": "다시 시도",

@@ -17,10 +17,8 @@ use crate::file_management::{
 use crate::formats::is_supported_image_file;
 use rawtonic_catalog::layout::SESSION_MANIFEST;
 use rawtonic_catalog::{Library, session_for};
-#[cfg(any(not(windows), test))]
-use rawtonic_fileops::SystemTrash;
 use rawtonic_fileops::{
-    CopyObserver, FileOpsError, Journal, KeptCopy, Operation, State, Step, Target,
+    CopyObserver, FileOpsError, Journal, KeptCopy, Operation, State, Step, SystemTrash, Target,
 };
 use rawtonic_fs::Canonical;
 use rawtonic_metadata::photo_ref::{self, PhotoRef};
@@ -283,9 +281,20 @@ fn with_journal<T>(
             .app_data_dir()
             .map_err(|e| e.to_string())?
             .join("file-operations.sqlite");
-        *guard = Some(Journal::open(&path).map_err(|e| format!("{e:#}"))?);
+        *guard = Some(open_journal(&path, &PlatformTrash)?);
     }
     f(guard.as_ref().expect("journal opened")).map_err(|e| format!("{e:#}"))
+}
+
+/// Opens the journal and recovers it before anything uses it: when the
+/// start-up's recovery failed, the next file operation recovers first, or is
+/// refused saying why, and never runs beside an interrupted one.
+fn open_journal(path: &Path, trash: &dyn SystemTrash) -> Result<Journal, String> {
+    let journal = Journal::open(path).map_err(|e| format!("{e:#}"))?;
+    journal
+        .recover(trash)
+        .map_err(|e| format!("The file operation journal cannot be recovered: {e:#}"))?;
+    Ok(journal)
 }
 
 /// What the frontend shows about an operation.
@@ -634,6 +643,7 @@ pub fn run_with_context(
     steps: Vec<Step>,
     context: Option<serde_json::Value>,
 ) -> Result<Operation, String> {
+    let _running = crate::running_operations::begin(label);
     // Album memberships of what goes to the system Trash, for undo.
     let trashed: Vec<String> = steps
         .iter()
@@ -681,6 +691,7 @@ pub fn undo_last(app: &AppHandle) -> Result<Option<Operation>, String> {
     let Some(last) = with_journal(app, |journal| journal.last_undoable())? else {
         return Ok(None);
     };
+    let _running = crate::running_operations::begin(&format!("Undo {}", last.label));
     let _resume = crate::session_move::before_reversal(
         &app.state::<crate::state::export::ExportState>(),
         &last,
@@ -706,6 +717,7 @@ pub fn redo_last(app: &AppHandle) -> Result<Option<Operation>, String> {
     let Some(next) = with_journal(app, |journal| journal.last_redoable())? else {
         return Ok(None);
     };
+    let _running = crate::running_operations::begin(&format!("Redo {}", next.label));
     let _resume = crate::session_move::before_reversal(
         &app.state::<crate::state::export::ExportState>(),
         &next,
@@ -787,6 +799,7 @@ pub async fn trash_kept_copy(
     path: String,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let _running = crate::running_operations::begin("Move a kept copy to the Trash");
         with_journal(&app, |journal| {
             journal.trash_kept_copy(&operation_id, Path::new(&path), &PlatformTrash)
         })
@@ -1367,6 +1380,7 @@ pub fn empty_trash(
     } else {
         format!("Empty Trash ({} photos)", contents.photos)
     };
+    let _running = crate::running_operations::begin(&label);
     if permanently {
         // Only the separate, explicit permanent-deletion confirmation reaches here.
         let op = with_journal(app, |journal| journal.purge("emptyTrash", &label, &plan))?;
@@ -1670,6 +1684,36 @@ mod tests {
         let dir = root.join("Job");
         rawtonic_catalog::Library::create(&dir, "Job", rawtonic_catalog::Mode::Session).unwrap();
         dir.canonical().unwrap()
+    }
+
+    /// A journal a failed start-up left unrecovered is recovered before the
+    /// next file operation gets it, and refused while that fails
+    /// (JOURNALIO1).
+    #[test]
+    fn nothing_runs_on_an_unrecovered_journal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonical().unwrap();
+        let (a, b) = (root.join("A.RAF"), root.join("B.RAF"));
+        fs::write(&a, "raw").unwrap();
+        let path = root.join("journal.sqlite");
+        let trash = rawtonic_fileops::NoSystemTrash;
+        let id = Journal::open(&path)
+            .unwrap()
+            .execute("rename", "Rename", vec![Step::rename(&a, &b)], &trash)
+            .unwrap()
+            .id;
+        // As a process that ended in the middle of it leaves it.
+        let raw = rusqlite::Connection::open(&path).unwrap();
+        raw.execute("UPDATE operations SET state='applying'", [])
+            .unwrap();
+        let journal = open_journal(&path, &trash).unwrap();
+        assert_eq!(journal.operation(&id).unwrap().state, State::RolledBack);
+        assert!(a.is_file() && !b.exists());
+        // One that cannot be recovered is not handed out.
+        raw.execute("UPDATE operations SET state='applying', payload='{'", [])
+            .unwrap();
+        let error = open_journal(&path, &trash).err().unwrap();
+        assert!(error.contains("cannot be recovered"), "{error}");
     }
 
     /// Only the copies a run left are offered, not those an earlier run

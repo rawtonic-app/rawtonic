@@ -8,6 +8,8 @@ The main-window close asks the webview to flush pending recipes and wait for que
 
 On Windows, send the session query and its result to both the main window and tao's hidden `Tao Thread Event Target` window of the QA process. In tao 0.37.1 the hidden window ends the process. Sending only to the main window can leave the baseline running and let its ordinary debounce save later. The Windows VM without GPU can edit and save a JPEG recipe through QA even though it cannot show a rendered preview.
 
+A restart on Windows starts the new instance while the old one is still ending, which releases its file locks before it unmaps its views. SQLite opening a WAL database in that gap takes itself for the first user, fails to truncate the mapped `-shm` file and reports "disk I/O error" (extended code 1546; JOURNALIO1). The new instance therefore waits for the old process (`restart_reopen::wait_for_old_instance`) before it opens any database; open nothing earlier in `setup`.
+
 On Unix the idle GPU compiler helper watches the parent's end of its stdin pipe, which closes when the app exits. To exercise it outside the default Windows compile limit, start the app with `RAWTONIC_GPU_COMPILE_CONCURRENCY=1` and quit while the helper is active.
 
 ## Builds and tests
@@ -115,6 +117,8 @@ The current tone response on 9547a4bce (Metal) already reverses some tones near 
 Browser Develop previews (Linux and when WGPU renderer is off) read back the picture and its analytics from the 8-bit preview pass. The export path can defer encoding even for 8-bit files, which uses a layout that cannot read back preview analytics. Select the preview shader by the output target in `src-tauri/src/gpu_processing.rs`, independent of the platform or caller label.
 
 ## Library and metadata
+
+A command that moves, copies, renames or trashes the user's files holds `running_operations::begin(label)` while it works (journaled ones get it through `file_operations::run_with_context`, undo and redo). Quit and restart ask only about what is listed there; a new file command without it is broken off without a word.
 
 Lightroom catalog imports orient manual Transform in `library_import::recipe_reporting`, after preset conversion, for photos, virtual copies and snapshots. The perspective row uses image axes, while positive Y offset points up. Use `lightroom_retouch::orient_direction` for both, negating Y offset before and after. Preset conversion alone has no photo orientation.
 

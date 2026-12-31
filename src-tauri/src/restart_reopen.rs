@@ -23,6 +23,32 @@ pub const FILE: &str = "reopen-after-restart.json";
 /// was open at the restart) decides instead of them.
 pub const RESTARTED_ENV: &str = "RAWTONIC_RESTARTED";
 
+/// The process id of the instance that restarts, set beside `RESTARTED_ENV`.
+pub const RESTART_PARENT_ENV: &str = "RAWTONIC_RESTART_PARENT";
+
+/// How long a restarted instance waits for the old one to end.
+#[cfg(windows)]
+const OLD_INSTANCE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Windows: the instance a restart started waits for the old one to end
+/// before it opens the databases that one still had open (the file
+/// operation journal, the export queue; `rawtonic_fs::wait_for_process_exit`).
+#[cfg(windows)]
+pub fn wait_for_old_instance(var: impl Fn(&str) -> Option<OsString>) {
+    let Some(pid) = var(RESTART_PARENT_ENV).and_then(|v| v.to_str()?.parse().ok()) else {
+        return;
+    };
+    let started = std::time::Instant::now();
+    if rawtonic_fs::wait_for_process_exit(pid, OLD_INSTANCE_WAIT) {
+        log::info!(
+            "The instance before the restart had ended after {:?}",
+            started.elapsed()
+        );
+    } else {
+        log::warn!("The instance before the restart still runs after {OLD_INSTANCE_WAIT:?}");
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct Note {
     /// None: nothing to reopen beside what restores itself.
