@@ -529,6 +529,8 @@ fn integrated_ai_gpu() -> bool {
         let Some(backends) = ai_backend(std::env::consts::OS) else {
             return false;
         };
+        // Declared before the instance, so that is gone when the turn ends.
+        let _turn = rawtonic_runtime::gpu_instance::creating();
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends,
             ..wgpu::InstanceDescriptor::new_without_display_handle()

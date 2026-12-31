@@ -10,6 +10,7 @@ pub use cancel::CancelToken;
 mod cancelled;
 pub use cancelled::Cancelled;
 pub mod driver_compile;
+pub mod gpu_instance;
 pub mod gpu_memory;
 pub mod local_time;
 pub mod memory_budget;

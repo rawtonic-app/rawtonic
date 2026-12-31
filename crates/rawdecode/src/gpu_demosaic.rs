@@ -527,10 +527,12 @@ mod tests {
     #[test]
     #[ignore = "needs a GPU"]
     fn gpu_matches_the_cpu_kernel() {
+        let turn = rawtonic_runtime::gpu_instance::creating();
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
                 .unwrap();
+        drop(turn);
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             required_limits: adapter.limits(),
             ..Default::default()

@@ -42,7 +42,7 @@ of the lists (rawdecode, engine, export, ingest and merge use it).
 
 | Crate | Owns | Depends on | Key modules | Tests/hooks |
 |---|---|---|---|---|
-| `runtime` | stage timing, allocator release, shared local time, the app-wide memory budget (`memory_budget`: reservations, priority classes, reclaim ledger; pure logic) | none | `performance`, `allocator`, `local_time`, `memory_broker` | Windows zone override regression test, `-p rawtonic-runtime memory_budget` |
+| `runtime` | stage timing, allocator release, shared local time, the app-wide memory budget (`memory_budget`: reservations, priority classes, reclaim ledger; pure logic), the turn to create a wgpu instance (`gpu_instance`) | none | `performance`, `allocator`, `local_time`, `memory_broker`, `gpu_instance` | Windows zone override regression test, `-p rawtonic-runtime memory_budget` |
 | `rawdecode` | RAW bytes → oriented linear RGB (and sensor-linear camera-RGB transmission + `SensorClip` for negatives) | `rawler`, `runtime` | `raw_processing`, `demosaic` | fixtures |
 | `recipe` | stored + resolved develop recipe, typed keys | serde, serde_json only | `stored`, `tone`, `color`, `detail`, `geometry`, `effects`, `lens`, `masks`, `resources` | `-p recipe` |
 | `engine` | develop model, masks, looks, lens, negative | fs, metadata, rawdecode, recipe, runtime | `image_processing`, `negative` | `-p engine` |
@@ -53,7 +53,7 @@ of the lists (rawdecode, engine, export, ingest and merge use it).
 
 | Crate | Owns | Depends on | Key modules | Tests/hooks |
 |---|---|---|---|---|
-| `onnx` | every ONNX model load, providers, the bundled VC++ runtime and DirectX Shader Compiler on Windows | none | `runtime`, `vc_runtime`, `dxc`, `check`, `background`, `watch`, `bench`, `optimized` | `rawtonic ai-bench` |
+| `onnx` | every ONNX model load, providers, the bundled VC++ runtime and DirectX Shader Compiler on Windows | `fs`, `runtime` | `runtime`, `vc_runtime`, `dxc`, `check`, `background`, `watch`, `bench`, `optimized` | `rawtonic ai-bench` |
 | `denoise` | AI Denoise on the Bayer mosaic | `onnx`, `rawdecode` | `coreml`, `tiles`, `noise` | model pack |
 | `faces` | detection, landmarks, parsing, retouch | `onnx` | `detect`, `parts`, `retouch` | ignored `real_photos` |
 | `segment` | Sky and Subject networks | `denoise`, `onnx` | `models`, `focus` | model pack |

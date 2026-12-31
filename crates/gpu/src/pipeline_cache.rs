@@ -413,6 +413,7 @@ mod tests {
         assert!(for_device(&second.device).is_none());
         // Nor a device of another backend with the same id.
         for backends in [wgpu::Backends::DX12, wgpu::Backends::GL] {
+            let turn = rawtonic_runtime::gpu_instance::creating();
             let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
                 backends,
                 ..wgpu::InstanceDescriptor::new_without_display_handle()
@@ -422,6 +423,7 @@ mod tests {
             ) else {
                 continue;
             };
+            drop(turn);
             let Ok((device, _queue)) =
                 pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
             else {

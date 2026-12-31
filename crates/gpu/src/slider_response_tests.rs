@@ -754,6 +754,7 @@ fn write_file(
 }
 
 fn adapter_name() -> String {
+    let _turn = rawtonic_runtime::gpu_instance::creating();
     let instance =
         wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
     pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
