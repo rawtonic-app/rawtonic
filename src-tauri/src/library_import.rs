@@ -44,6 +44,11 @@ use std::{
     time::SystemTime,
 };
 
+mod report;
+
+use crate::preset_converter::ToneCurveGap;
+pub use report::{LeftOut, LeftOutCode, SmartNote, SmartNoteCode, short_name};
+
 const CATALOG_CHANGED: &str = "catalog_changed_since_check";
 
 struct CatalogSource {
@@ -208,7 +213,7 @@ pub struct ImportReport {
     /// Newly added photographs that brought an edit.
     pub with_settings: usize,
     pub missing: usize,
-    /// Up to three of the files not found.
+    /// Up to three of the files not found ([`short_name`]).
     pub missing_examples: Vec<String>,
     pub copies_skipped: usize,
     /// Virtual copies imported as virtual copies of their photograph (or
@@ -233,14 +238,14 @@ pub struct ImportReport {
     pub ai_masks_on_open: usize,
     /// Smart collections left out, each with the criterion that has no
     /// counterpart (never imported with other rules or other members).
-    pub smart_albums_skipped: Vec<String>,
+    pub smart_albums_skipped: Vec<SmartNote>,
     /// Smart albums imported on camera, lens, ISO or capture date: the
     /// catalog fills them as the background pass reads the files, and
     /// camera words are matched in the camera's one make and model, not in
     /// the model alone as Lightroom does, so they can differ from
     /// Lightroom's. (Lens rules use
     /// Lightroom's own lens name for each photograph, kept by the import.)
-    pub smart_albums_by_facts: Vec<String>,
+    pub smart_albums_by_facts: Vec<SmartNote>,
     /// Edits here (photographs' and virtual copies') a repeated import
     /// brought up to date because they were still exactly as the last
     /// import left them: each one's whole recipe before and after, which the
@@ -258,6 +263,13 @@ pub struct ImportReport {
     /// (`library_apply_source_geometry`).
     pub geometry_offers: Vec<GeometryOffer>,
     pub errors: Vec<String>,
+    /// Settings the imported edits do not hold, one group each, the one that
+    /// affects the most photographs first.
+    pub left_out: Vec<LeftOut>,
+    /// Imported edits (photographs and virtual copies) named in `left_out` or
+    /// `warnings`, each once.
+    pub left_out_edits: usize,
+    /// Capture One's lines, one per photograph, in English.
     pub warnings: Vec<String>,
 }
 
@@ -323,35 +335,33 @@ pub fn smart_rule(rules: &SmartRules) -> Option<Rule> {
 }
 
 /// What a smart collection's rules depend on that the catalog reads from
-/// the files after the import: `Some(note)` for camera, lens, ISO or
+/// the files after the import: `Some(code)` for camera, lens, ISO or
 /// capture date. Lightroom may name a camera differently from what the file
 /// states, so those members can differ (lens rules match Lightroom's own
 /// lens names, kept by the import).
-fn smart_rule_facts_note(rules: &SmartRules) -> Option<&'static str> {
-    const TEXT: &str = "filled as the files' capture data is read; Lightroom may name a camera differently from the file, so the members can differ";
-    const FACTS: &str = "filled as the files' capture data is read";
+fn smart_rule_facts_note(rules: &SmartRules) -> Option<SmartNoteCode> {
     rules
         .rules
         .iter()
         .filter_map(|rule| match rule {
             SmartRule::Group(group) => smart_rule_facts_note(group),
             SmartRule::Condition { criteria, .. } => match criteria.as_str() {
-                "camera" => Some(TEXT),
+                "camera" => Some(SmartNoteCode::FilledFromFilesCamera),
                 "isoSpeedRating" | "aperture" | "focalLength" | "shutterSpeed" | "captureTime" => {
-                    Some(FACTS)
+                    Some(SmartNoteCode::FilledFromFiles)
                 }
                 _ => None,
             },
         })
-        .max_by_key(|note| note.len())
+        .max()
 }
 
 /// What stops a smart collection's rules from translating: the first
 /// criterion (or combination) without a counterpart, named as Lightroom
 /// names it.
-pub fn smart_rule_gap(rules: &SmartRules) -> Option<String> {
+pub fn smart_rule_gap(rules: &SmartRules) -> Option<(SmartNoteCode, String)> {
     if !matches!(rules.combine.as_str(), "intersect" | "union" | "exclude") {
-        return Some(format!("combination “{}”", rules.combine));
+        return Some((SmartNoteCode::Combination, rules.combine.clone()));
     }
     rules.rules.iter().find_map(|rule| match rule {
         SmartRule::Group(group) => smart_rule_gap(group),
@@ -363,7 +373,12 @@ pub fn smart_rule_gap(rules: &SmartRules) -> Option<String> {
             units,
         } => smart_condition(criteria, operation, value, value2, units.as_deref())
             .is_none()
-            .then(|| format!("“{criteria}” ({operation})")),
+            .then(|| {
+                (
+                    SmartNoteCode::NoCounterpart,
+                    format!("“{criteria}” ({operation})"),
+                )
+            }),
     })
 }
 
@@ -792,36 +807,72 @@ struct LightroomLosses {
     physical_only: bool,
     upright: std::collections::BTreeSet<&'static str>,
     profile: bool,
-    /// One report line per setting left out.
-    settings: std::collections::BTreeSet<String>,
+    /// The settings left out, each with its group's parameter.
+    settings: std::collections::BTreeSet<(LeftOutCode, Option<String>)>,
+    /// The old process's controls and the masks left out: listed together
+    /// per group, however they differ from photograph to photograph.
+    legacy: std::collections::BTreeSet<&'static str>,
+    masks: std::collections::BTreeSet<String>,
+    /// What only a snapshot loses, with the first such snapshot's name.
+    only_in: BTreeMap<(LeftOutCode, Option<String>), String>,
 }
 
 impl LightroomLosses {
+    /// The settings lost, the lens and the lists of controls and masks left
+    /// out of the key: what a snapshot can be the only one to lose.
+    fn kinds(&self) -> std::collections::BTreeSet<(LeftOutCode, Option<String>)> {
+        let mut kinds = self.settings.clone();
+        kinds.extend(
+            self.upright
+                .iter()
+                .map(|mode| (LeftOutCode::Upright, Some((*mode).to_string()))),
+        );
+        for (lost, code) in [
+            (self.physical_only, LeftOutCode::PerspectiveStrength),
+            (self.profile, LeftOutCode::LensProfile),
+            (!self.legacy.is_empty(), LeftOutCode::LegacyProcess),
+            (!self.masks.is_empty(), LeftOutCode::MasksSkipped),
+        ] {
+            if lost {
+                kinds.insert((code, None));
+            }
+        }
+        kinds
+    }
+
+    /// Adds the losses of the snapshot `name`.
+    fn add_snapshot(&mut self, name: &str, snapshot: Self) {
+        let known = self.kinds();
+        for kind in snapshot.kinds() {
+            if !known.contains(&kind) {
+                self.only_in.insert(kind, name.to_string());
+            }
+        }
+        self.physical_only |= snapshot.physical_only;
+        self.profile |= snapshot.profile;
+        self.upright.extend(snapshot.upright);
+        self.settings.extend(snapshot.settings);
+        self.legacy.extend(snapshot.legacy);
+        self.masks.extend(snapshot.masks);
+    }
+
     /// Notes the edit's settings that no recipe holds
     /// (`preset_converter::untranslated_settings`, as a preset import).
     fn untranslated(&mut self, xmp: &str) {
         let (codes, profile) = crate::preset_converter::untranslated_settings(xmp);
         for code in codes {
-            let line = match code {
-                "profile" => format!(
-                    "The Lightroom profile \u{201c}{}\u{201d} was not imported; Rawtonic\u{2019}s own rendering is used.",
-                    profile.as_deref().unwrap_or_default()
-                ),
-                "calibration" => "Calibration settings were not imported.".into(),
-                "removeAreas" => {
-                    "Remove areas were not imported: what they removed is still in the photo."
-                        .into()
-                }
-                "lensBlur" => "Lens Blur was not imported.".into(),
-                "curveSaturation" => {
-                    "The tone curve\u{2019}s Refine Saturation was not imported.".into()
-                }
-                "localCorrections" => "Local adjustments from before Lightroom 11 (gradients, radial filters, brushes) were not imported.".into(),
-                // The rest is imported (crop) or has a line of its own
-                // (Upright, lens profile, `import_warnings`).
+            let left_out = match code {
+                "profile" => (LeftOutCode::Profile, profile.clone()),
+                "calibration" => (LeftOutCode::Calibration, None),
+                "removeAreas" => (LeftOutCode::RemoveAreas, None),
+                "lensBlur" => (LeftOutCode::LensBlur, None),
+                "curveSaturation" => (LeftOutCode::CurveSaturation, None),
+                "localCorrections" => (LeftOutCode::LocalCorrections, None),
+                // The rest is imported (crop) or noted elsewhere (Upright,
+                // lens profile, `WarningGroups::record`).
                 _ => continue,
             };
-            self.settings.insert(line);
+            self.settings.insert(left_out);
         }
     }
 
@@ -831,17 +882,50 @@ impl LightroomLosses {
             return;
         }
         let mode = match attrs.get("PerspectiveUpright").map(|v| v.trim()) {
-            Some("1") => "Auto",
-            Some("2") => "Full",
-            Some("3") => "Level",
-            Some("4") => "Vertical",
-            Some("5") => "Guided",
+            Some("1") => "auto",
+            Some("2") => "full",
+            Some("3") => "level",
+            Some("4") => "vertical",
+            Some("5") => "guided",
             _ => return,
         };
         self.upright.insert(mode);
     }
 
+    /// Notes what one edit of the photograph (its own, or a snapshot taken
+    /// over) loses or only approximates.
+    fn note(&mut self, develop: &Develop) {
+        let Develop::LightroomXmp(xmp) = develop else {
+            return;
+        };
+        self.legacy
+            .extend(crate::preset_converter::legacy_process_settings(xmp));
+        match crate::preset_converter::tone_curve_gap(xmp) {
+            Some(ToneCurveGap::Approximate) => {
+                self.settings
+                    .insert((LeftOutCode::ToneCurveApproximate, None));
+            }
+            Some(ToneCurveGap::NoPoints(name)) => {
+                self.settings
+                    .insert((LeftOutCode::ToneCurveNoPoints, Some(name)));
+            }
+            None => {}
+        }
+        if crate::preset_converter::point_color_overflow(xmp) > 0 {
+            self.settings.insert((
+                LeftOutCode::PointColor,
+                Some(rawtonic_recipe::color::MAX_COLOR_RANGES.to_string()),
+            ));
+        }
+        if crate::preset_converter::lightroom_subtract_warning(xmp).is_some() {
+            self.settings.insert((LeftOutCode::Subtract, None));
+        }
+        self.masks
+            .extend(crate::preset_converter::lightroom_masks(xmp).1);
+    }
+
     fn recipe(&mut self, photo: &Photo) -> Option<(Value, bool)> {
+        self.note(&photo.develop);
         recipe_reporting(
             &photo.develop,
             &photo.capture_one_layers,
@@ -854,58 +938,117 @@ impl LightroomLosses {
     }
 }
 
+/// The settings left out, one group per setting.
 #[derive(Default)]
-struct WarningGroups(BTreeMap<String, (usize, Vec<String>)>);
+struct WarningGroups(BTreeMap<(LeftOutCode, Option<String>), Group>);
+
+#[derive(Default)]
+struct Group {
+    count: usize,
+    examples: Vec<String>,
+    /// Controls or masks of all the group's photographs: one group however
+    /// they differ from photograph to photograph.
+    names: std::collections::BTreeSet<String>,
+}
+
+/// Mask names a group lists before "…".
+const GROUP_NAMES: usize = 6;
 
 impl WarningGroups {
-    fn record(&mut self, photo: &Photo, losses: &LightroomLosses) {
-        let mut add = |message: String| {
-            let (count, examples) = self.0.entry(message).or_default();
-            *count += 1;
-            if examples.len() < 3 {
-                let mut name = photo.path.display().to_string();
-                if let Some(copy) = &photo.copy_name {
-                    name.push_str(&format!(" ({copy})"));
-                }
-                examples.push(name);
-            }
-        };
+    /// Adds one imported edit (a photograph or virtual copy); `true` when
+    /// something of it was left out.
+    fn record(&mut self, photo: &Photo, losses: &LightroomLosses) -> bool {
+        let mut found: BTreeMap<(LeftOutCode, Option<String>), Vec<String>> = losses
+            .settings
+            .iter()
+            .map(|key| (key.clone(), Vec::new()))
+            .collect();
         if losses.physical_only {
-            add("[perspectiveStrength]".into());
-        }
-        for line in &losses.settings {
-            add(line.clone());
+            found
+                .entry((LeftOutCode::PerspectiveStrength, None))
+                .or_default();
         }
         for mode in &losses.upright {
-            add(format!(
-                "Lightroom Upright ({mode}) was not imported. A crop made with it will show a different part of the photo."
-            ));
+            found
+                .entry((LeftOutCode::Upright, Some((*mode).to_string())))
+                .or_default();
         }
         if losses.profile {
             let lens = rawtonic_ingest::capture::read_capture(&photo.path)
                 .lens
                 .filter(|name| !name.trim().is_empty())
-                .or_else(|| photo.lens.clone().filter(|name| !name.trim().is_empty()))
-                .unwrap_or_else(|| "unknown lens".into());
-            add(format!(
-                "Lens corrections were enabled in Lightroom, but no matching profile was found for {lens}."
-            ));
+                .or_else(|| photo.lens.clone().filter(|name| !name.trim().is_empty()));
+            let code = if lens.is_some() {
+                LeftOutCode::LensProfile
+            } else {
+                LeftOutCode::LensProfileUnnamed
+            };
+            found.entry((code, lens)).or_default();
         }
+        if !losses.legacy.is_empty() {
+            found.insert(
+                (LeftOutCode::LegacyProcess, None),
+                losses.legacy.iter().map(|c| (*c).to_string()).collect(),
+            );
+        }
+        if !losses.masks.is_empty() {
+            found.insert(
+                (LeftOutCode::MasksSkipped, None),
+                losses.masks.iter().cloned().collect(),
+            );
+        }
+        let any = !found.is_empty();
+        for (key, names) in found {
+            let kind = match key.0 {
+                LeftOutCode::LensProfile | LeftOutCode::LensProfileUnnamed => {
+                    (LeftOutCode::LensProfile, None)
+                }
+                _ => key.clone(),
+            };
+            let group = self.0.entry(key).or_default();
+            group.count += 1;
+            if group.examples.len() < 3 {
+                let mut name = short_name(&photo.path, photo.copy_name.as_deref());
+                if let Some(snapshot) = losses.only_in.get(&kind) {
+                    name.push_str(&format!(" ({snapshot})"));
+                }
+                group.examples.push(name);
+            }
+            group.names.extend(names);
+        }
+        any
     }
 
-    fn lines(self) -> impl Iterator<Item = String> {
-        self.0.into_iter().map(|(message, (count, examples))| {
-            let names = examples.join(", ");
-            if count == 1 {
-                format!("{names}: {message}")
-            } else {
-                let more = if count > examples.len() { ", …" } else { "" };
-                format!("{count} photos ({names}{more}): {message}")
-            }
-        })
+    /// The groups, the one with the most photographs first.
+    fn groups(self) -> Vec<LeftOut> {
+        let mut groups: Vec<_> = self
+            .0
+            .into_iter()
+            .map(|((code, detail), group)| {
+                let names = (!group.names.is_empty()).then(|| {
+                    let more = if group.names.len() > GROUP_NAMES {
+                        ", …"
+                    } else {
+                        ""
+                    };
+                    let shown: Vec<_> = group.names.into_iter().take(GROUP_NAMES).collect();
+                    format!("{}{more}", shown.join(", "))
+                });
+                LeftOut {
+                    code,
+                    detail: names.or(detail),
+                    count: group.count,
+                    examples: group.examples,
+                }
+            })
+            .collect();
+        // Stable: equal counts keep the map's order (code, then parameter).
+        groups.sort_by_key(|group| std::cmp::Reverse(group.count));
+        groups
     }
 }
 
+/// Capture One's report lines for one photograph or variant.
 fn import_warnings(photo: &Photo) -> Vec<String> {
     let mut layers = match &photo.develop {
         Develop::CaptureOne(entries) => crate::costyle::shadows_limit_report(entries)
@@ -929,39 +1072,9 @@ fn import_warnings(photo: &Photo) -> Vec<String> {
         ));
     }
     layers.extend(crate::capture_one_layers::report(&photo.capture_one_layers));
-    let layers = layers
+    layers
         .into_iter()
-        .map(|line| format!("{}: {line}", photo.path.display()));
-    std::iter::once((None, &photo.develop))
-        .chain(
-            photo
-                .snapshots
-                .iter()
-                .map(|(name, develop)| (Some(name), develop)),
-        )
-        .flat_map(|(snapshot, develop)| {
-            let Develop::LightroomXmp(xmp) = develop else {
-                return Vec::new();
-            };
-            let context = photo
-                .copy_name
-                .iter()
-                .chain(snapshot)
-                .map(|name| format!(" ({name})"))
-                .collect::<String>();
-            [
-                crate::preset_converter::legacy_process_warning(xmp),
-                crate::preset_converter::tone_curve_warning(xmp),
-                crate::preset_converter::point_color_overflow_warning(xmp),
-                crate::preset_converter::lightroom_subtract_warning(xmp).map(str::to_string),
-                crate::preset_converter::skipped_masks_warning(xmp),
-            ]
-            .into_iter()
-            .flatten()
-            .map(|warning| format!("{}{}: {warning}", photo.path.display(), context))
-            .collect()
-        })
-        .chain(layers)
+        .map(|line| format!("{}: {line}", photo.path.display()))
         .collect()
 }
 
@@ -982,9 +1095,7 @@ pub fn import_into(catalog: &Library, source: &Source) -> Result<ImportReport, S
         if !photo.path.is_file() {
             report.missing += 1;
             if report.missing_examples.len() < 3 {
-                report
-                    .missing_examples
-                    .push(photo.path.display().to_string());
+                report.missing_examples.push(short_name(&photo.path, None));
             }
             continue;
         }
@@ -1001,8 +1112,7 @@ pub fn import_into(catalog: &Library, source: &Source) -> Result<ImportReport, S
                 }
                 report.ai_masks_on_open += usize::from(imported.ai_masks);
                 report.crops_clipped += imported.crops_clipped;
-                report.warnings.extend(import_warnings(photo));
-                groups.record(photo, &imported.losses);
+                note_left_out(&mut report, &mut groups, photo, &imported);
                 settle_reimport(
                     catalog,
                     &mut report,
@@ -1044,8 +1154,7 @@ pub fn import_into(catalog: &Library, source: &Source) -> Result<ImportReport, S
                 }
                 report.ai_masks_on_open += usize::from(imported.ai_masks);
                 report.crops_clipped += imported.crops_clipped;
-                report.warnings.extend(import_warnings(photo));
-                groups.record(photo, &imported.losses);
+                note_left_out(&mut report, &mut groups, photo, &imported);
                 settle_reimport(
                     catalog,
                     &mut report,
@@ -1062,18 +1171,24 @@ pub fn import_into(catalog: &Library, source: &Source) -> Result<ImportReport, S
             }
         }
     }
-    report.warnings.extend(groups.lines());
+    report.left_out = groups.groups();
     // Albums and groups, parents first; existing ones (a repeated import)
     // are reused.
     let existing = catalog.collections().map_err(|e| e.to_string())?;
     let mut created: HashMap<&str, String> = HashMap::new();
-    report.smart_albums_skipped.extend(
-        source
-            .not_read
-            .smart_album_names
-            .iter()
-            .map(|name| format!("{name}: its rules could not be read")),
-    );
+    report
+        .smart_albums_skipped
+        .extend(
+            source
+                .not_read
+                .smart_album_names
+                .iter()
+                .map(|name| SmartNote {
+                    name: name.clone(),
+                    code: SmartNoteCode::RulesUnreadable,
+                    detail: None,
+                }),
+        );
     let mut pending: Vec<&rawtonic_interop::Album> = source.albums.iter().collect();
     while !pending.is_empty() {
         let before = pending.len();
@@ -1095,15 +1210,15 @@ pub fn import_into(catalog: &Library, source: &Source) -> Result<ImportReport, S
                     Some(rule) => Some(rule),
                     // Announced in the preview as not imported, named here.
                     None => {
-                        report.smart_albums_skipped.push(format!(
-                            "{}: no counterpart for {}",
-                            album.name,
-                            album
-                                .smart
-                                .as_ref()
-                                .and_then(smart_rule_gap)
-                                .unwrap_or_else(|| "its rules".into())
-                        ));
+                        let (code, detail) = match album.smart.as_ref().and_then(smart_rule_gap) {
+                            Some((code, detail)) => (code, Some(detail)),
+                            None => (SmartNoteCode::RulesUnreadable, None),
+                        };
+                        report.smart_albums_skipped.push(SmartNote {
+                            name: album.name.clone(),
+                            code,
+                            detail,
+                        });
                         continue;
                     }
                 },
@@ -1112,9 +1227,11 @@ pub fn import_into(catalog: &Library, source: &Source) -> Result<ImportReport, S
             if smart.is_some()
                 && let Some(note) = album.smart.as_ref().and_then(smart_rule_facts_note)
             {
-                report
-                    .smart_albums_by_facts
-                    .push(format!("{}: {note}", album.name));
+                report.smart_albums_by_facts.push(SmartNote {
+                    name: album.name.clone(),
+                    code: note,
+                    detail: None,
+                });
             }
             let kind = if album.is_group {
                 GROUP
@@ -1186,6 +1303,22 @@ pub fn import_into(catalog: &Library, source: &Source) -> Result<ImportReport, S
         .added
         .len();
     Ok(report)
+}
+
+/// What one photograph's or copy's import left out, counted once however
+/// many settings.
+fn note_left_out(
+    report: &mut ImportReport,
+    groups: &mut WarningGroups,
+    photo: &Photo,
+    imported: &Imported,
+) {
+    let grouped = groups.record(photo, &imported.losses);
+    let lines = import_warnings(photo);
+    if grouped || !lines.is_empty() || imported.warning.is_some() {
+        report.left_out_edits += 1;
+    }
+    report.warnings.extend(lines);
 }
 
 /// The repeated-import part of one photograph's or copy's import: its
@@ -3164,6 +3297,8 @@ fn import_snapshots(
     }
     let mut clipped = 0;
     for (name, develop) in &photo.snapshots {
+        let mut lost = LightroomLosses::default();
+        lost.note(develop);
         // A snapshot at Lightroom's defaults is the photo as it develops
         // without an edit.
         let (adjustments, was_clipped) = recipe_reporting(
@@ -3173,9 +3308,10 @@ fn import_snapshots(
             photo.lens.as_deref(),
             &rawtonic_engine::lightroom_upright::lens_for_file,
             rawtonic_engine::embedded_lens::lensfun_for_lightroom,
-            losses,
+            &mut lost,
         )
         .unwrap_or((json!({}), false));
+        losses.add_snapshot(name, lost);
         clipped += usize::from(was_clipped);
         catalog.add_snapshot(version, name, adjustments)?;
     }
@@ -5436,14 +5572,18 @@ mod tests {
         };
         let report = import_into(&catalog, &source).unwrap();
         assert!(report.errors.is_empty(), "{report:?}");
-        assert_eq!(report.warnings.len(), 4);
-        assert!(
-            report.warnings[0]
-                .contains("A.png: Lightroom process before 2012: could not convert FillLight")
+        // The photograph and its copy, each once however many snapshots.
+        let [legacy] = &report.left_out[..] else {
+            panic!("{report:?}")
+        };
+        assert_eq!(
+            (legacy.code, legacy.detail.as_deref(), legacy.count),
+            (LeftOutCode::LegacyProcess, Some("FillLight"), 2)
         );
-        assert!(report.warnings[1].contains("(Earlier)"));
-        assert!(report.warnings[2].contains("(Alternate)"));
-        assert!(report.warnings[3].contains("(Alternate) (Earlier)"));
+        assert!(legacy.examples[0].ends_with("/A.png"), "{legacy:?}");
+        assert!(legacy.examples[1].ends_with("/A.png (Alternate)"));
+        assert_eq!(report.left_out_edits, 2);
+        assert!(report.warnings.is_empty(), "{report:?}");
         assert_eq!(report.imported, 1);
         assert_eq!(report.copies, 1);
         assert_eq!(
@@ -5580,13 +5720,13 @@ mod tests {
         }
     }
 
-    fn settings_lines(path: &Path, lua: &str) -> Vec<String> {
+    fn settings_left_out(path: &Path, lua: &str) -> Vec<LeftOut> {
         let mut losses = LightroomLosses::default();
         let photo = lua_photo("1", path, lua);
         losses.recipe(&photo);
         let mut groups = WarningGroups::default();
         groups.record(&photo, &losses);
-        groups.lines().collect()
+        groups.groups()
     }
 
     const OLD_LOCAL: &str = r#"{ { What = "Correction", CorrectionActive = true, CorrectionAmount = 1, LocalExposure2012 = -0.3, LocalToningHue = 0 } }"#;
@@ -5601,40 +5741,56 @@ mod tests {
         let radials = format!("CircularGradientBasedCorrections = {OLD_LOCAL}");
         let brushes = format!("PaintBasedCorrections = {OLD_LOCAL}");
         let camera = format!(r#"CameraProfile = "Camera Landscape", {adobe_color}"#);
-        for (lua, expected) in [
-            (camera.as_str(), "profile \u{201c}Camera Landscape\u{201d}"),
+        use LeftOutCode::*;
+        for (lua, code, detail) in [
+            (camera.as_str(), Profile, Some("Camera Landscape")),
             (
                 r#"CameraProfile = "Camera Landscape""#,
-                "profile \u{201c}Camera Landscape\u{201d}",
+                Profile,
+                Some("Camera Landscape"),
             ),
             (
                 r#"CameraProfile = "Adobe Standard", Look = { Name = "Adobe Vivid", Amount = 1 }"#,
-                "profile \u{201c}Adobe Vivid\u{201d}",
+                Profile,
+                Some("Adobe Vivid"),
             ),
-            ("RedHue = 40", "Calibration"),
-            ("RedSaturation = 20", "Calibration"),
-            ("BlueSaturation = 30", "Calibration"),
-            ("ShadowTint = 30", "Calibration"),
+            ("RedHue = 40", Calibration, None),
+            ("RedSaturation = 20", Calibration, None),
+            ("BlueSaturation = 30", Calibration, None),
+            ("ShadowTint = 30", Calibration, None),
             (
                 r#"RetouchAreas = { { SpotType = "heal_patchmatch", Opacity = 1 } }"#,
-                "Remove areas",
+                RemoveAreas,
+                None,
             ),
-            ("LensBlur = { Active = true, BlurAmount = 60 }", "Lens Blur"),
+            (
+                "LensBlur = { Active = true, BlurAmount = 60 }",
+                LensBlur,
+                None,
+            ),
             (
                 "CurveRefineSaturation = 50, ToneCurvePV2012 = { 0, 0, 64, 56, 255, 255 }",
-                "Refine Saturation",
+                CurveSaturation,
+                None,
             ),
             (
                 "CurveRefineSaturation = 50, ParametricShadows = 20",
-                "Refine Saturation",
+                CurveSaturation,
+                None,
             ),
-            (gradients.as_str(), "before Lightroom 11"),
-            (radials.as_str(), "before Lightroom 11"),
-            (brushes.as_str(), "before Lightroom 11"),
+            (gradients.as_str(), LocalCorrections, None),
+            (radials.as_str(), LocalCorrections, None),
+            (brushes.as_str(), LocalCorrections, None),
         ] {
-            let lines = settings_lines(&path, lua);
-            assert_eq!(lines.len(), 1, "{lua}: {lines:?}");
-            assert!(lines[0].contains(expected), "{lua}: {lines:?}");
+            let groups = settings_left_out(&path, lua);
+            let [group] = &groups[..] else {
+                panic!("{lua}: {groups:?}")
+            };
+            assert_eq!(
+                (group.code, group.detail.as_deref()),
+                (code, detail),
+                "{lua}"
+            );
         }
     }
 
@@ -5647,6 +5803,8 @@ mod tests {
         let catalog = Library::create(&dir.path().join("Library"), "Main", Mode::Catalog).unwrap();
         let report = import_into(&catalog, &untouched).unwrap();
         assert!(report.warnings.is_empty(), "{report:?}");
+        assert!(report.left_out.is_empty(), "{report:?}");
+        assert_eq!(report.left_out_edits, 0);
         let off = OLD_LOCAL.replace("CorrectionActive = true", "CorrectionActive = false");
         let zero = OLD_LOCAL.replace("-0.3", "0");
         for lua in [
@@ -5668,8 +5826,8 @@ mod tests {
                 "GradientBasedCorrections = {OLD_LOCAL}, EnableGradientBasedCorrections = false"
             ),
         ] {
-            let lines = settings_lines(&path, lua);
-            assert!(lines.is_empty(), "{lua}: {lines:?}");
+            let groups = settings_left_out(&path, lua);
+            assert!(groups.is_empty(), "{lua}: {groups:?}");
         }
     }
 
@@ -5685,10 +5843,227 @@ mod tests {
             })
             .collect();
         let report = import_into(&catalog, &lightroom_source(photos)).unwrap();
-        assert_eq!(report.warnings.len(), 1, "{report:?}");
-        assert!(report.warnings[0].starts_with("50 photos ("), "{report:?}");
-        assert_eq!(report.warnings[0].matches(".png").count(), 3, "{report:?}");
-        assert!(report.warnings[0].contains("Camera Vivid"), "{report:?}");
+        let [profile] = &report.left_out[..] else {
+            panic!("{report:?}")
+        };
+        assert_eq!((profile.count, report.left_out_edits), (50, 50));
+        assert_eq!(profile.examples.len(), 3, "{report:?}");
+        assert_eq!(profile.detail.as_deref(), Some("Camera Vivid"));
+    }
+
+    #[test]
+    fn a_thousand_photos_of_an_old_process_are_one_group() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = Library::create(&dir.path().join("Library"), "Main", Mode::Catalog).unwrap();
+        let path = dir.path().join("A.png");
+        image::RgbImage::new(4, 4).save(&path).unwrap();
+        let photos = (0..1000)
+            .map(|i| {
+                // Each photo changed other controls.
+                let changed = ["FillLight=\"10\"", "Brightness=\"60\"", "Clarity=\"5\""];
+                let xmp = format!(
+                    r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:ProcessVersion="5.7" crs:{}/></rdf:RDF></x:xmpmeta>"#,
+                    changed[i % 3]
+                );
+                let copy_of = (i > 0).then_some("0");
+                let mut copy = photo(
+                    &i.to_string(),
+                    path.clone(),
+                    Develop::LightroomXmp(xmp),
+                    copy_of,
+                );
+                copy.copy_name = (i > 0).then(|| format!("Copy {i}"));
+                copy
+            })
+            .collect();
+        let report = import_into(&catalog, &lightroom_source(photos)).unwrap();
+        let [legacy] = &report.left_out[..] else {
+            panic!("{:?}", report.left_out)
+        };
+        assert_eq!(
+            (legacy.code, legacy.count, report.left_out_edits),
+            (LeftOutCode::LegacyProcess, 1000, 1000)
+        );
+        assert_eq!(
+            legacy.detail.as_deref(),
+            Some("Brightness, Clarity, FillLight")
+        );
+    }
+
+    #[test]
+    fn a_snapshot_a_repeated_import_skips_is_not_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = Library::create(&dir.path().join("Library"), "Main", Mode::Catalog).unwrap();
+        let path = dir.path().join("A.png");
+        image::RgbImage::new(4, 4).save(&path).unwrap();
+        let mut photo = lua_photo("1", &path, "Exposure2012 = 1");
+        let snapshot = |lua| lua_photo("1", &path, lua).develop;
+        photo.snapshots = vec![("Clean".into(), snapshot("Exposure2012 = 0.5"))];
+        let first = import_into(&catalog, &lightroom_source(vec![photo])).unwrap();
+        assert!(first.left_out.is_empty(), "{first:?}");
+
+        // A second snapshot with a loss, added in Lightroom since: the photo
+        // here keeps its snapshots, so nothing of it came over.
+        let mut photo = lua_photo("1", &path, "Exposure2012 = 1");
+        photo.snapshots = vec![
+            ("Clean".into(), snapshot("Exposure2012 = 0.5")),
+            (
+                "Old".into(),
+                snapshot(r#"ProcessVersion = "5.7", FillLight = 10, RedHue = 40"#),
+            ),
+        ];
+        let again = import_into(&catalog, &lightroom_source(vec![photo])).unwrap();
+        assert!(again.errors.is_empty(), "{again:?}");
+        assert!(again.left_out.is_empty(), "{again:?}");
+        assert_eq!(again.left_out_edits, 0);
+    }
+
+    #[test]
+    fn a_loss_of_a_snapshot_alone_names_the_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = Library::create(&dir.path().join("Library"), "Main", Mode::Catalog).unwrap();
+        let path = dir.path().join("A.png");
+        image::RgbImage::new(4, 4).save(&path).unwrap();
+        let mut photo = lua_photo("1", &path, "RedHue = 40");
+        let snapshot = |lua| lua_photo("1", &path, lua).develop;
+        photo.snapshots = vec![
+            ("Clean".into(), snapshot("Exposure2012 = 0.5")),
+            (
+                "Old".into(),
+                snapshot(r#"ProcessVersion = "5.7", FillLight = 10, RedHue = 40"#),
+            ),
+        ];
+        let report = import_into(&catalog, &lightroom_source(vec![photo])).unwrap();
+        let example = |code| {
+            let group = report.left_out.iter().find(|g| g.code == code).unwrap();
+            assert_eq!(group.count, 1, "{report:?}");
+            group.examples[0].rsplit('/').next().unwrap().to_string()
+        };
+        // The edit itself loses Calibration; the old process is the snapshot's.
+        assert_eq!(example(LeftOutCode::Calibration), "A.png");
+        assert_eq!(example(LeftOutCode::LegacyProcess), "A.png (Old)");
+        assert_eq!(report.left_out_edits, 1);
+    }
+
+    #[test]
+    fn left_out_groups_order_by_photos_and_count_each_edit_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = Library::create(&dir.path().join("Library"), "Main", Mode::Catalog).unwrap();
+        // Two photographs of one name in different folders, and a third.
+        let paths: Vec<_> = ["2024-05 Wedding", "2024-06 Studio", "Other"]
+            .iter()
+            .map(|folder| {
+                let folder = dir.path().join(folder);
+                fs::create_dir(&folder).unwrap();
+                let path = folder.join("IMG_0001.png");
+                image::RgbImage::new(4, 4).save(&path).unwrap();
+                path
+            })
+            .collect();
+        let all = r#"RedHue = 40, CameraProfile = "Camera Vivid", LensBlur = { Active = true, BlurAmount = 60 }"#;
+        let photos = vec![
+            lua_photo("1", &paths[0], all),
+            lua_photo("2", &paths[1], all),
+            lua_photo("3", &paths[2], "RedHue = 40"),
+        ];
+        let report = import_into(&catalog, &lightroom_source(photos)).unwrap();
+        // Calibration first (3 photos); profile before Lens Blur (2 each).
+        assert_eq!(
+            report
+                .left_out
+                .iter()
+                .map(|g| (g.code, g.count))
+                .collect::<Vec<_>>(),
+            [
+                (LeftOutCode::Calibration, 3),
+                (LeftOutCode::Profile, 2),
+                (LeftOutCode::LensBlur, 2)
+            ]
+        );
+        assert_eq!(report.left_out_edits, 3);
+        assert_eq!(
+            report.left_out[1].examples,
+            [
+                "2024-05 Wedding/IMG_0001.png",
+                "2024-06 Studio/IMG_0001.png"
+            ]
+        );
+    }
+
+    /// The report the frontend's tests read (`importReport.test.ts`), written
+    /// by Rust: every code once, so a new code needs its sentences there.
+    #[test]
+    fn the_frontend_reads_the_report_rust_writes() {
+        let left_out = LeftOutCode::ALL
+            .iter()
+            .enumerate()
+            .map(|(index, &code)| {
+                let detail = match code {
+                    LeftOutCode::Profile => Some("Camera Vivid"),
+                    LeftOutCode::Upright => Some("level"),
+                    LeftOutCode::LensProfile => Some("Test 50mm F2"),
+                    LeftOutCode::LegacyProcess => Some("Brightness, FillLight"),
+                    LeftOutCode::ToneCurveNoPoints => Some("Custom"),
+                    LeftOutCode::PointColor => Some("8"),
+                    LeftOutCode::MasksSkipped => Some("Mask 1, Peaks"),
+                    _ => None,
+                };
+                let count = LeftOutCode::ALL.len() + 1 - index;
+                LeftOut {
+                    code,
+                    detail: detail.map(String::from),
+                    count,
+                    examples: (1..=count.min(3))
+                        .map(|n| {
+                            short_name(
+                                Path::new(&format!("/photos/2024-05 Wedding/IMG_{n:04}.CR2")),
+                                (n == 2).then_some("B&W"),
+                            )
+                        })
+                        .collect(),
+                }
+            })
+            .collect();
+        let notes = SmartNoteCode::ALL
+            .iter()
+            .map(|&code| SmartNote {
+                name: format!("Album {code:?}"),
+                code,
+                detail: match code {
+                    SmartNoteCode::NoCounterpart => Some("“touchTime” (inLast)".into()),
+                    SmartNoteCode::Combination => Some("sideways".into()),
+                    _ => None,
+                },
+            })
+            .collect::<Vec<_>>();
+        let (by_facts, skipped): (Vec<_>, Vec<_>) = notes.into_iter().partition(|note| {
+            matches!(
+                note.code,
+                SmartNoteCode::FilledFromFiles | SmartNoteCode::FilledFromFilesCamera
+            )
+        });
+        let report = ImportReport {
+            imported: 22,
+            left_out,
+            left_out_edits: 22,
+            warnings: vec!["/photos/A.NEF: Capture One line".into()],
+            smart_albums_skipped: skipped,
+            smart_albums_by_facts: by_facts,
+            ..Default::default()
+        };
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../src/components/session/importReport.fixture.json");
+        let written = serde_json::to_value(&report).unwrap();
+        if std::env::var_os("RAWTONIC_WRITE_FIXTURES").is_some() {
+            let mut text = serde_json::to_string_pretty(&written).unwrap();
+            text.push('\n');
+            fs::write(&path, text).unwrap();
+        }
+        let kept: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            written, kept,
+            "run this test with RAWTONIC_WRITE_FIXTURES=1 and translate new codes"
+        );
     }
 
     #[test]
@@ -5764,12 +6139,20 @@ mod tests {
             losses.recipe(&p);
             groups.record(&p, &losses);
         }
-        let lines: Vec<_> = groups.lines().collect();
-        assert_eq!(lines.len(), 1);
-        assert!(lines[0].starts_with(
-            "1000 photos (photo0.jpg, photo1.jpg, photo2.jpg, …): Lightroom Upright (Auto)"
-        ));
-        for (mode, name) in [(2, "Full"), (3, "Level"), (4, "Vertical"), (5, "Guided")] {
+        assert_eq!(
+            groups.groups(),
+            [LeftOut {
+                code: LeftOutCode::Upright,
+                detail: Some("auto".into()),
+                count: 1000,
+                examples: vec![
+                    "photo0.jpg".into(),
+                    "photo1.jpg".into(),
+                    "photo2.jpg".into()
+                ],
+            }]
+        );
+        for (mode, name) in [(2, "full"), (3, "level"), (4, "vertical"), (5, "guided")] {
             let mut losses = LightroomLosses::default();
             losses.recipe(&photo("1", "missing.jpg".into(), develop(mode), None));
             assert!(losses.upright.contains(name));
@@ -5809,19 +6192,23 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(report.warnings.len(), 2, "{report:?}");
-        assert!(
+        assert_eq!(report.left_out_edits, 2);
+        assert_eq!(
             report
-                .warnings
+                .left_out
                 .iter()
-                .all(|s| s.starts_with("2 photos") && s.contains("(Alternate)"))
+                .map(|g| (g.code, g.detail.as_deref(), g.count))
+                .collect::<Vec<_>>(),
+            [
+                (LeftOutCode::Upright, Some("level"), 2),
+                (LeftOutCode::LensProfile, Some("Test 50mm"), 2)
+            ]
         );
-        assert!(report.warnings.iter().any(|s| s.contains("Test 50mm")));
         assert!(
             report
-                .warnings
+                .left_out
                 .iter()
-                .any(|s| s.contains("Upright (Level)") && s.contains("crop"))
+                .all(|g| g.examples[1].ends_with("/A.png (Alternate)"))
         );
         let mut corrected =
             json!({lens::CORRECTION_MODE.name(): rawtonic_engine::embedded_lens::CAMERA_MODE});
@@ -5883,7 +6270,10 @@ mod tests {
         let mut groups = WarningGroups::default();
         groups.record(&p, &losses);
         assert_eq!(
-            groups.lines().any(|s| s.contains("perspectiveStrength")),
+            groups
+                .groups()
+                .iter()
+                .any(|g| g.code == LeftOutCode::PerspectiveStrength),
             expected.is_none()
         );
     }
@@ -6098,7 +6488,7 @@ mod tests {
                     .get(geometry::GUIDED_PERSPECTIVE.name())
                     .is_none()
             );
-            assert!(lost.contains("Full"));
+            assert!(lost.contains("full"));
         }
     }
 
@@ -6152,7 +6542,7 @@ mod tests {
             );
             let mut report = WarningGroups::default();
             report.record(&photo, &losses);
-            let warnings: Vec<_> = report.lines().collect();
+            let warnings = report.groups();
             if found || upright {
                 let (recipe, _) = recipe.expect("profile correction and Upright are edits");
                 assert_eq!(recipe[lens::MODEL.name()].is_string(), found);
@@ -6175,9 +6565,10 @@ mod tests {
                     "missing profile must leave the photo unedited"
                 );
                 assert_eq!(warnings.len(), 1);
-                assert!(warnings[0].ends_with(&format!(
-                    "Lens corrections were enabled in Lightroom, but no matching profile was found for {name}."
-                )));
+                assert_eq!(
+                    warnings[0].detail.as_deref().unwrap_or("unknown lens"),
+                    name
+                );
             }
         }
     }
@@ -6358,7 +6749,11 @@ mod tests {
         // What was left out or became something else is named, never silent.
         assert_eq!(
             report.smart_albums_skipped,
-            ["Recently edited: no counterpart for “touchTime” (inLast)"]
+            [SmartNote {
+                name: "Recently edited".into(),
+                code: SmartNoteCode::NoCounterpart,
+                detail: Some("“touchTime” (inLast)".into()),
+            }]
         );
         let asset = catalog.asset_at(&photos.join("A.NEF")).unwrap().unwrap();
         let meta = catalog.metadata(&asset.id).unwrap();
@@ -6790,13 +7185,13 @@ mod tests {
             ],
         );
         assert_eq!(
-            smart_rule_gap(&nested).as_deref(),
-            Some("“aspectRatio” (==)")
+            smart_rule_gap(&nested),
+            Some((SmartNoteCode::NoCounterpart, "“aspectRatio” (==)".into()))
         );
         assert!(smart_rule(&nested).is_none());
         assert_eq!(
-            smart_rule_gap(&rules("sideways", vec![])).as_deref(),
-            Some("combination “sideways”")
+            smart_rule_gap(&rules("sideways", vec![])),
+            Some((SmartNoteCode::Combination, "sideways".into()))
         );
         let fine = rules(
             "intersect",
@@ -7762,7 +8157,14 @@ ProcessVersion = "15.4" }}"#,
             assert!((p - l).abs() < 1e-6, "{photo_hues:?} {layer:?}");
         }
         let path = PathBuf::from("/photos/A.dng");
-        assert!(import_warnings(&photo("1", path.clone(), develop, None)).is_empty());
+        let left_out = |photo: &Photo| {
+            let mut groups = WarningGroups::default();
+            let mut losses = LightroomLosses::default();
+            losses.recipe(photo);
+            groups.record(photo, &losses);
+            groups.groups()
+        };
+        assert!(left_out(&photo("1", path.clone(), develop, None)).is_empty());
         let nine =
             Develop::LightroomXmp(rawtonic_interop::lightroom_settings::to_xmp(&lua(9)).unwrap());
         let layer = translate(&nine).unwrap()["masks"][0]["adjustments"]["colorRanges"]
@@ -7770,11 +8172,15 @@ ProcessVersion = "15.4" }}"#,
             .unwrap()
             .len();
         assert_eq!(layer, 8);
-        let warnings = import_warnings(&photo("1", path, nine, None));
-        assert_eq!(warnings.len(), 1, "{warnings:?}");
-        assert!(
-            warnings[0].contains("A.dng: Point Color: could not convert 1 swatch(es)"),
-            "{warnings:?}"
+        let groups = left_out(&photo("1", path, nine, None));
+        assert_eq!(
+            groups,
+            [LeftOut {
+                code: LeftOutCode::PointColor,
+                detail: Some("8".into()),
+                count: 1,
+                examples: vec!["photos/A.dng".into()],
+            }]
         );
     }
 
@@ -7820,12 +8226,11 @@ ProcessVersion = "15.4" }}"#,
         let report = import_into(&catalog, &source).unwrap();
         assert_eq!((report.imported, report.ai_masks_on_open), (1, 1));
         assert!(
-            report
-                .warnings
-                .iter()
-                .any(|w| w.contains("Lightroom masks not imported") && w.contains("Peaks")),
+            report.left_out.iter().any(
+                |g| g.code == LeftOutCode::MasksSkipped && g.detail.as_deref() == Some("Peaks")
+            ),
             "{:?}",
-            report.warnings
+            report.left_out
         );
         let asset = catalog.asset_at(&path).unwrap().unwrap();
         let state = catalog.editor_state(&asset.id).unwrap().unwrap();

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -24,6 +24,46 @@ function Body({ entry }: { entry: ActivityEntry }) {
   const body = entry.body;
   const content: ReactNode = typeof body === 'function' ? body({ closeToast: () => dismiss(entry.id) }) : body;
   return <div className="activity-entry-title">{content}</div>;
+}
+
+/** A long detail shows its first lines, and a button for all of it when
+ * text is really cut off. */
+function Detail({ text }: { text: string }) {
+  const { t } = useTranslation();
+  const id = useId();
+  const paragraph = useRef<HTMLParagraphElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [cut, setCut] = useState(false);
+  useLayoutEffect(() => {
+    const element = paragraph.current;
+    // Expanded, nothing is cut: the button stays as it is, to close again.
+    if (!element || expanded) return;
+    const measure = () => setCut(element.scrollHeight > element.clientHeight + 1);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [text, expanded]);
+  return (
+    <>
+      <p ref={paragraph} id={id} className={`activity-entry-detail${expanded ? ' is-expanded' : ''}`}>
+        {/* Opened, a blank line keeps long wrapped lines apart. */}
+        {expanded ? text.replace(/\n+/g, '\n\n') : text}
+      </p>
+      {cut && (
+        <button
+          type="button"
+          className="activity-entry-more"
+          aria-expanded={expanded}
+          aria-controls={id}
+          onClick={() => setExpanded((shown) => !shown)}
+        >
+          {t(expanded ? 'activity.showLess' : 'activity.showAll')}
+        </button>
+      )}
+    </>
+  );
 }
 
 function Entry({ entry }: { entry: ActivityEntry }) {
@@ -59,7 +99,7 @@ function Entry({ entry }: { entry: ActivityEntry }) {
           </span>
         )}
         <Body entry={entry} />
-        {entry.detail && <p className="activity-entry-detail">{entry.detail}</p>}
+        {entry.detail && <Detail text={entry.detail} />}
         {entry.status === 'running' && entry.progress && (
           <progress
             className="activity-entry-progress"

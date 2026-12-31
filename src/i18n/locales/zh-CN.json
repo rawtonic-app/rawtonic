@@ -123,6 +123,8 @@
       "done": "已完成",
       "running": "进行中"
     },
+    "showAll": "全部显示",
+    "showLess": "收起",
     "showPhotos": "显示照片",
     "slot": {
       "attention_other": "{{count}} 项需要处理",
@@ -1845,6 +1847,32 @@
       "subtitle": "星级、标签、关键字、调整和相册。另一个图库只会被读取。",
       "title": "从 Lightroom 或 Capture One 导入"
     },
+    "importLeftOut": {
+      "calibration": "未导入校准设置",
+      "curveSaturation": "未导入色调曲线的饱和度微调",
+      "legacyProcess": "2012 年之前的 Lightroom 处理版本：无法转换 {{detail}}（没有实测对应关系）",
+      "lensBlur": "未导入镜头模糊",
+      "lensProfile": "Lightroom 中启用了镜头校正，但未找到适用于 {{detail}} 的配置文件",
+      "lensProfileUnnamed": "Lightroom 中启用了镜头校正，但未找到适用于未知镜头的配置文件",
+      "line_other": "{{setting}} · {{count}} 张照片：{{examples}}",
+      "localCorrections": "未导入 Lightroom 11 之前的局部调整（渐变、径向滤镜、画笔）",
+      "masksSkipped": "未导入部分 Lightroom 蒙版（Rawtonic 无法读取的部件或工具）：{{detail}}",
+      "perspectiveStrength": "透视校正的强度可能不同",
+      "pointColor": "超出颜色编辑器每张照片和每个蒙版可容纳的 {{detail}} 个点颜色样本未转换",
+      "profile": "未导入 Lightroom 配置文件“{{detail}}”；使用 Rawtonic 自己的渲染",
+      "removeAreas": "未导入移除区域：被移除的内容仍在照片中",
+      "subtract": "强度不足 100% 的画笔笔触或计算蒙版的“减去”按 max(a − b, 0) 导入，在柔和边缘重叠处可能与 Lightroom 不同",
+      "toneCurveApproximate": "色调曲线来自旧版 Lightroom 处理版本，显示效果可能不同（近似）",
+      "toneCurveNoPoints": "Lightroom 色调曲线“{{detail}}”没有保存的控制点，无法转换",
+      "upright": "未导入 Lightroom Upright（{{detail}}）；据此所做的裁剪会显示照片的另一部分"
+    },
+    "importSmartNote": {
+      "combination": "组合方式“{{detail}}”没有对应项",
+      "filledFromFiles": "随着文件拍摄数据的读取逐步填充",
+      "filledFromFilesCamera": "随着文件拍摄数据的读取逐步填充；Lightroom 对相机的称呼可能与文件不同，因此成员可能有差异",
+      "noCounterpart": "{{detail}} 没有对应条件",
+      "rulesUnreadable": "无法读取其规则"
+    },
     "ingest": {
       "addFiles": "添加照片…",
       "addFolder": "添加文件夹…",
@@ -2154,7 +2182,6 @@
       "ingestResumeFailed": "无法完成中断的导入：{{error}}",
       "ingestRetry": "立即导入",
       "ingestWaiting": "中断的导入中有 {{n}} 张照片正在等待其存储卡或驱动器；连接后打开图库即可继续导入。",
-      "perspectiveStrength": "透视校正强度可能有所不同。",
       "showImported": "显示",
       "sidecarsCopied_other": "已复制 {{count}} 个 XMP 附属文件",
       "sourceGeometryAll": "应用 Capture One 的拉直，并按各图像的宽高比替换裁剪（{{n}} 张照片）",

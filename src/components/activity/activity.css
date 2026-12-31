@@ -180,7 +180,7 @@ span.activity-entry-title {
   margin: 0;
 }
 .activity-entry-detail {
-  /* A few lines; Copy details has all of it. */
+  /* A few lines until "Show all"; Copy details has all of it. */
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 4;
@@ -188,6 +188,10 @@ span.activity-entry-title {
   margin: 2px 0 0;
   color: var(--studio-shade-muted);
   white-space: pre-line;
+}
+.activity-entry-detail.is-expanded {
+  display: block;
+  overflow: visible;
 }
 .activity-entry-progress {
   display: block;
@@ -206,6 +210,7 @@ span.activity-entry-title {
 }
 .activity-entry-actions button,
 .activity-entry-title button,
+.activity-entry-more,
 .activity-clear {
   padding: 0;
   border: 0;
@@ -258,6 +263,7 @@ span.activity-entry-title {
   }
   .activity-entry-actions button,
   .activity-entry-title button,
+  .activity-entry-more,
   .activity-clear {
     color: LinkText;
   }

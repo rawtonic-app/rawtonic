@@ -134,6 +134,8 @@
       "done": "Erledigt",
       "running": "Läuft"
     },
+    "showAll": "Alles anzeigen",
+    "showLess": "Weniger anzeigen",
     "showPhotos": "Fotos zeigen",
     "slot": {
       "attention_one": "{{count}} Eintrag braucht Aufmerksamkeit",
@@ -1907,6 +1909,33 @@
       "subtitle": "Bewertungen, Farbmarkierungen, Stichwörter, Bearbeitungen und Alben. Die andere Bibliothek wird nur gelesen.",
       "title": "Aus Lightroom oder Capture One importieren"
     },
+    "importLeftOut": {
+      "calibration": "Die Kalibrierungseinstellungen wurden nicht importiert",
+      "curveSaturation": "„Sättigung verfeinern“ der Tonkurve wurde nicht importiert",
+      "legacyProcess": "Lightroom-Prozess von vor 2012: {{detail}} konnte nicht umgerechnet werden (keine gemessene Entsprechung)",
+      "lensBlur": "Die Objektivunschärfe wurde nicht importiert",
+      "lensProfile": "Objektivkorrekturen waren in Lightroom aktiv, aber für {{detail}} wurde kein passendes Profil gefunden",
+      "lensProfileUnnamed": "Objektivkorrekturen waren in Lightroom aktiv, aber für ein unbekanntes Objektiv wurde kein passendes Profil gefunden",
+      "line_one": "{{setting}} · {{count}} Foto: {{examples}}",
+      "line_other": "{{setting}} · {{count}} Fotos: {{examples}}",
+      "localCorrections": "Lokale Anpassungen aus der Zeit vor Lightroom 11 (Verläufe, Radialfilter, Pinsel) wurden nicht importiert",
+      "masksSkipped": "Lightroom-Masken wurden nicht importiert (ein Teil oder Werkzeug, das Rawtonic nicht lesen kann): {{detail}}",
+      "perspectiveStrength": "Die Stärke der Perspektivkorrektur kann abweichen",
+      "pointColor": "Punktfarben über die {{detail}} hinaus, die der Farbeditor je Foto und je Maske fasst, wurden nicht umgerechnet",
+      "profile": "Das Lightroom-Profil „{{detail}}“ wurde nicht importiert; es gilt Rawtonics eigene Darstellung",
+      "removeAreas": "Entfernen-Bereiche wurden nicht importiert: Das Entfernte ist noch im Foto",
+      "subtract": "Ein Subtrahieren eines Pinselstrichs oder einer berechneten Maske unter voller Stärke wird als max(a − b, 0) importiert und kann an weichen Maskenkanten von Lightroom abweichen",
+      "toneCurveApproximate": "Die Tonkurve stammt aus einem alten Lightroom-Prozess und kann anders aussehen (Näherung)",
+      "toneCurveNoPoints": "Die Lightroom-Tonkurve „{{detail}}“ hat keine gespeicherten Punkte und konnte nicht umgerechnet werden",
+      "upright": "Lightroom Upright ({{detail}}) wurde nicht importiert; ein damit erstellter Zuschnitt zeigt einen anderen Ausschnitt"
+    },
+    "importSmartNote": {
+      "combination": "keine Entsprechung für die Verknüpfung „{{detail}}“",
+      "filledFromFiles": "füllt sich, sobald die Aufnahmedaten der Dateien gelesen sind",
+      "filledFromFilesCamera": "füllt sich, sobald die Aufnahmedaten der Dateien gelesen sind; Lightroom benennt eine Kamera womöglich anders als die Datei, die Treffer können also abweichen",
+      "noCounterpart": "keine Entsprechung für {{detail}}",
+      "rulesUnreadable": "Die Regeln konnten nicht gelesen werden"
+    },
     "ingest": {
       "addFiles": "Fotos hinzufügen …",
       "addFolder": "Ordner hinzufügen…",
@@ -2241,7 +2270,6 @@
       "ingestResumeFailed": "Der unterbrochene Import konnte nicht abgeschlossen werden: {{error}}",
       "ingestRetry": "Jetzt importieren",
       "ingestWaiting": "{{n}} Fotos eines unterbrochenen Imports warten auf ihre Karte oder ihr Laufwerk; der Import geht weiter, sobald die Bibliothek mit angeschlossenem Datenträger geöffnet wird.",
-      "perspectiveStrength": "Die Stärke der Perspektivkorrektur kann abweichen.",
       "showImported": "Anzeigen",
       "sidecarsCopied_one": "{{count}} XMP-Sidecar-Datei kopiert",
       "sidecarsCopied_other": "{{count}} XMP-Sidecar-Dateien kopiert",

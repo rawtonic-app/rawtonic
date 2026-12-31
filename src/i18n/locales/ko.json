@@ -123,6 +123,8 @@
       "done": "완료",
       "running": "실행 중"
     },
+    "showAll": "모두 보기",
+    "showLess": "간략히 보기",
     "showPhotos": "사진 보기",
     "slot": {
       "attention_other": "확인 필요 {{count}}개",
@@ -1845,6 +1847,32 @@
       "subtitle": "별점, 레이블, 키워드, 조정, 앨범. 다른 라이브러리는 읽기만 합니다.",
       "title": "Lightroom 또는 Capture One에서 가져오기"
     },
+    "importLeftOut": {
+      "calibration": "보정(Calibration) 설정은 가져오지 않았습니다",
+      "curveSaturation": "톤 곡선의 채도 조정은 가져오지 않았습니다",
+      "legacyProcess": "2012년 이전 Lightroom 처리: {{detail}}은(는) 변환할 수 없습니다(측정된 대응 값 없음)",
+      "lensBlur": "렌즈 흐림은 가져오지 않았습니다",
+      "lensProfile": "Lightroom에서 렌즈 교정이 켜져 있었지만 {{detail}}에 맞는 프로필을 찾지 못했습니다",
+      "lensProfileUnnamed": "Lightroom에서 렌즈 교정이 켜져 있었지만 알 수 없는 렌즈에 맞는 프로필을 찾지 못했습니다",
+      "line_other": "{{setting}} · 사진 {{count}}장: {{examples}}",
+      "localCorrections": "Lightroom 11 이전의 부분 조정(그라디언트, 방사형 필터, 브러시)은 가져오지 않았습니다",
+      "masksSkipped": "Lightroom 마스크를 가져오지 않았습니다(Rawtonic이 읽을 수 없는 요소 또는 도구): {{detail}}",
+      "perspectiveStrength": "원근 교정 강도가 다를 수 있습니다",
+      "pointColor": "색상 편집기가 사진과 마스크마다 담는 {{detail}}개를 넘는 포인트 색상 견본은 변환하지 않았습니다",
+      "profile": "Lightroom 프로필 “{{detail}}”은(는) 가져오지 않았습니다. Rawtonic 자체 렌더링을 사용합니다",
+      "removeAreas": "제거 영역은 가져오지 않았습니다. 제거했던 것이 사진에 그대로 있습니다",
+      "subtract": "최대 강도 미만의 브러시 획이나 계산된 마스크 빼기는 max(a − b, 0)으로 가져오며, 부드러운 가장자리가 겹치는 곳에서 Lightroom과 다를 수 있습니다",
+      "toneCurveApproximate": "이전 Lightroom 처리에서 가져온 톤 곡선은 다르게 보일 수 있습니다(근사치)",
+      "toneCurveNoPoints": "Lightroom 톤 곡선 “{{detail}}”에는 저장된 점이 없어 변환할 수 없습니다",
+      "upright": "Lightroom Upright({{detail}})는 가져오지 않았습니다. 이를 사용해 자른 사진은 다른 부분을 보여 줍니다"
+    },
+    "importSmartNote": {
+      "combination": "결합 방식 “{{detail}}”에 해당하는 것이 없습니다",
+      "filledFromFiles": "파일의 촬영 데이터를 읽는 대로 채워집니다",
+      "filledFromFilesCamera": "파일의 촬영 데이터를 읽는 대로 채워집니다. Lightroom과 파일의 카메라 이름이 다를 수 있어 포함되는 사진이 달라질 수 있습니다",
+      "noCounterpart": "{{detail}}에 해당하는 조건이 없습니다",
+      "rulesUnreadable": "규칙을 읽을 수 없습니다"
+    },
     "ingest": {
       "addFiles": "사진 추가…",
       "addFolder": "폴더 추가…",
@@ -2154,7 +2182,6 @@
       "ingestResumeFailed": "중단된 가져오기를 완료할 수 없습니다: {{error}}",
       "ingestRetry": "지금 가져오기",
       "ingestWaiting": "중단된 가져오기의 사진 {{n}}장이 카드나 드라이브를 기다립니다. 연결된 상태로 라이브러리를 열면 가져오기가 계속됩니다.",
-      "perspectiveStrength": "원근 보정 강도가 다를 수 있습니다.",
       "showImported": "보기",
       "sidecarsCopied_other": "XMP 사이드카 {{count}}개 복사됨",
       "sourceGeometryAll": "Capture One의 수평 보정을 적용하고 각 이미지의 종횡비로 자르기를 대체 ({{n}}장)",
