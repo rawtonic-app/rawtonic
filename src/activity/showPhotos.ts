@@ -15,6 +15,12 @@ export function showPhotos(name: string, paths: string[]): void {
   window.dispatchEvent(new CustomEvent<ShowActivityPhotos>(SHOW_ACTIVITY_PHOTOS_EVENT, { detail: shown }));
 }
 
+/** Makes the grid's current listing this fixed view without listing it again:
+ * the caller sets the view's id (`ACTIVITY_PHOTOS_VIEW_ID`). */
+export function holdPhotos(name: string, paths: string[]): void {
+  shown = { name, paths: [...paths] };
+}
+
 /** The photographs of the activity view, at their current places. */
 export function shownActivityPhotos(): ShowActivityPhotos | null {
   return shown;

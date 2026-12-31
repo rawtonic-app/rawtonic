@@ -1424,6 +1424,9 @@ export async function recipesChangedOutside(paths: string[]): Promise<void> {
   paths.forEach((path) => globalImageCache.delete(path));
   writtenRevisions(paths, []);
   recipeWritten(paths, null);
+  // It counts as a write of each: a photograph still opening reads its saved
+  // edits again instead of showing those read before (useImageLoader).
+  void submitPhotoWrite(paths, async () => {}, { kind: 'outside', announce: false });
   await showWrittenRecipes(paths);
 }
 

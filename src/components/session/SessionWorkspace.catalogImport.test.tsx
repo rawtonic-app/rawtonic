@@ -1,5 +1,5 @@
 import '../../i18n';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { invoke } from '@tauri-apps/api/core';
@@ -10,7 +10,12 @@ import { useActivityStore } from '../../store/useActivityStore';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { clearSavedEdits, refusedRecipe } from '../../utils/unreadableEdits';
+import { registerRecipeFlush } from '../../hooks/useEditorActions';
+import { useSnapshotStore } from '../../store/useSnapshotStore';
+import { ACTIVITY_PHOTOS_VIEW_ID, shownActivityPhotos } from '../../activity/showPhotos';
+import { PREVIOUS_IMPORT_VIEW_ID } from '../../utils/folderSync';
 import { openDialog } from '../../utils/fileDialog';
+import { lastPhotoWrite } from '../../utils/photoWrites';
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -139,18 +144,22 @@ it.each([
 });
 
 /** The open photograph is one the import replaced: its saved edit now. */
-async function replaceOpenPhoto(unsaved: boolean) {
+async function replaceOpenPhoto(unsaved: boolean, beforeEnd = () => {}) {
   const { user, finish } = await startImport({ adjustments: { exposure: 1.5 }, recipeRevision: 'imported' });
   await user.click(importButton());
   work();
   // A save of the open photograph refused since the import changed it.
   if (unsaved) refusedRecipe(OPEN, 'The saved edits changed on disk (a). Nothing was overwritten.');
+  beforeEnd();
   await act(async () => finish({ ...counts, replaced: 1, changedPaths: [OPEN] }));
   await done();
 }
 
 it('shows an open photograph the import replaced in its new state', async () => {
+  const before = lastPhotoWrite(OPEN);
   await replaceOpenPhoto(false);
+  // A load still running reads the saved edits again.
+  expect(lastPhotoWrite(OPEN)).toBeGreaterThan(before);
   await waitFor(() => expect(useEditorStore.getState().adjustments.exposure).toBe(1.5));
   expect(useEditorStore.getState().selectedImage?.path).toBe(OPEN);
 });
@@ -162,4 +171,38 @@ it('never reloads an open photograph over an edit that could not be saved', asyn
   expect(useEditorStore.getState().adjustments).toBe(before);
   expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'load_metadata')).toEqual([]);
   clearSavedEdits();
+});
+
+/** Edit All Selected still holds an edit of the photograph that no save could write. */
+it('never reloads a photograph whose Edit All Selected edit is not saved', async () => {
+  let stop = () => {};
+  onTestFinished(() => stop());
+  const before = useEditorStore.getState().adjustments;
+  await replaceOpenPhoto(false, () => (stop = registerRecipeFlush(async () => [OPEN])));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(useEditorStore.getState().adjustments).toBe(before);
+  expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'load_metadata')).toEqual([]);
+});
+
+it('lists the snapshots of the open photograph again', async () => {
+  useSnapshotStore.setState({ path: OPEN, snapshots: [] });
+  await replaceOpenPhoto(false);
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith('snapshots_list', { path: OPEN }));
+  useSnapshotStore.setState({ path: null });
+});
+
+it('keeps the batch a photographer culls in Previous Import', async () => {
+  const { user, finish } = await startImport();
+  await user.click(importButton());
+  work();
+  useLibraryStore.getState().setLibrary({
+    activeAlbumId: PREVIOUS_IMPORT_VIEW_ID,
+    imageList: SELECTED.map((path) => ({ path }) as never)
+  });
+  await act(async () => finish({ ...counts, added: 2 }));
+  await done();
+  await waitFor(() => expect(useLibraryStore.getState().activeAlbumId).toBe(ACTIVITY_PHOTOS_VIEW_ID));
+  // What a refresh lists from now on: the batch that was shown, not the new one.
+  expect(shownActivityPhotos()?.paths).toEqual(SELECTED);
+  expect(useLibraryStore.getState().multiSelectedPaths).toEqual(SELECTED);
 });

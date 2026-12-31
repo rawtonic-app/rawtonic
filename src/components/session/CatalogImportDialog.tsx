@@ -35,7 +35,7 @@ import { catalogImportAction, type XmpReceipt } from '../../utils/appUndo';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useUIStore } from '../../store/useUIStore';
 import { previousImport, SHOW_PREVIOUS_IMPORT } from '../../utils/folderSync';
-import { importEndView, watchUserActivity } from '../../utils/importInteraction';
+import { type ImportEndView, importEndView, watchUserActivity } from '../../utils/importInteraction';
 import { viewerShown } from '../../utils/viewerMode';
 
 export type ImportChoice = 'replace' | 'keep' | 'virtualCopy';
@@ -140,7 +140,7 @@ export async function runCatalogImport(
   other: string,
   name: string,
   options: CatalogImportOptions,
-  onDone: (receipt: CatalogImportReceipt) => Promise<void>
+  onDone: (receipt: CatalogImportReceipt, endView: ImportEndView) => Promise<void>
 ) {
   const t = i18n.t.bind(i18n);
   const id = useActivityStore.getState().start({
@@ -230,7 +230,7 @@ export async function runCatalogImport(
       );
     } else notify.success(title, notice);
     // The import is in the catalog by now: a failure to show it is its own.
-    await onDone(receipt).catch((e) => notify.error(String(e), { source: 'import' }));
+    await onDone(receipt, endView).catch((e) => notify.error(String(e), { source: 'import' }));
     if (endView === 'show') window.dispatchEvent(new Event(SHOW_PREVIOUS_IMPORT));
     void refreshStacks(target);
   } catch (e) {
@@ -286,7 +286,7 @@ interface Props {
   /** The open catalog. */
   directory: string;
   onClose(): void;
-  onDone(receipt: CatalogImportReceipt): Promise<void>;
+  onDone(receipt: CatalogImportReceipt, endView: ImportEndView): Promise<void>;
 }
 
 export default function CatalogImportDialog({ directory, onClose, onDone }: Props) {

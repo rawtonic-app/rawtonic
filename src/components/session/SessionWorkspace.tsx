@@ -9,6 +9,8 @@ import { libraryKeywords } from '../../utils/keywordOps';
 import LibraryTransferDialog, { type TransferPurpose } from './LibraryTransferDialog';
 import CatalogExportDialog from './CatalogExportDialog';
 import { useTextMetadataCache } from '../studio/StudioMetadata';
+import { useSnapshotStore } from '../../store/useSnapshotStore';
+import { ACTIVITY_PHOTOS_VIEW_ID, holdPhotos } from '../../activity/showPhotos';
 import CatalogImportDialog, { type CatalogImportReceipt } from './CatalogImportDialog';
 import { leftOutLines, smartNoteLines, type LeftOut, type SmartNote } from './importReport';
 import FolderSyncDialog from './FolderSyncDialog';
@@ -75,7 +77,7 @@ import { MISSING_VIEW_ID, OFFLINE_CHANGED, OFFLINE_COUNTED, openMissingView, wat
 import { watchXmpSidecars } from '../../utils/xmpCheck';
 import { typedKeyword } from '../../utils/keywordTree';
 import { requestAutoAdvance } from '../../utils/photoStepping';
-import { importEndView, watchUserActivity, type UserActivity } from '../../utils/importInteraction';
+import { importEndView, watchUserActivity, type ImportEndView, type UserActivity } from '../../utils/importInteraction';
 import { hotFolderCommand } from '../../utils/hotFolderCommands';
 import {
   FOLDER_SYNC_APPLIED,
@@ -117,7 +119,12 @@ import { Status } from '../ui/ExportImportProperties';
 import { Trans, useTranslation } from 'react-i18next';
 import i18n from 'i18next';
 import { invokeInOrder } from '../../utils/catalogWrites';
-import { closeOpenPhotoForLibraryWrite, holdsUnsavedRecipe, recipesChangedOutside } from '../../hooks/useEditorActions';
+import {
+  closeOpenPhotoForLibraryWrite,
+  flushRecipeSaves,
+  holdsUnsavedRecipe,
+  recipesChangedOutside
+} from '../../hooks/useEditorActions';
 import { useLibraryActions } from '../../hooks/useLibraryActions';
 import { applySourceGeometry, rememberGeometryOffers, type GeometryOffer } from '../../utils/sourceGeometry';
 import {
@@ -1550,7 +1557,7 @@ export default function SessionWorkspace({
   /** An import from another catalog ended: what is shown follows it in
    * place, as after the other imports. The view, the selection and the open
    * photograph stay. */
-  const showImportedCatalog = async (receipt: CatalogImportReceipt) => {
+  const showImportedCatalog = async (receipt: CatalogImportReceipt, endView: ImportEndView) => {
     if (!session) return;
     const { directory } = session;
     // Another library was opened meanwhile: this one is read when it opens.
@@ -1558,10 +1565,26 @@ export default function SessionWorkspace({
     const { added, replaced, virtualCopies, stacks, albumsCreated, snapshotsKept, changedPaths } = receipt;
     if (!(added || replaced || virtualCopies || stacks || albumsCreated || snapshotsKept || changedPaths.length))
       return;
+    // Previous Import is now another batch. A photographer at work in the one
+    // shown keeps it (Show opens the new one).
+    const library = useLibraryStore.getState();
+    if (endView === 'offer' && added && library.activeAlbumId === PREVIOUS_IMPORT_VIEW_ID) {
+      holdPhotos(
+        t('studio.library.albums.previousImport'),
+        library.imageList.map((image) => image.path)
+      );
+      library.setLibrary({ activeAlbumId: ACTIVITY_PHOTOS_VIEW_ID });
+    }
     // Everything typed so far is saved first; what cannot be saved (the
     // import changed it meanwhile) stays in its editor, which says so.
     await flushBeforeQuit();
-    await recipesChangedOutside(changedPaths.filter((path) => !holdsUnsavedRecipe(path))).catch(() => {});
+    const unsaved = new Set(await flushRecipeSaves());
+    const saved = changedPaths.filter((path) => !unsaved.has(path) && !holdsUnsavedRecipe(path));
+    await recipesChangedOutside(saved).catch(() => {});
+    // The import may have kept a snapshot of a photograph whose list is shown.
+    const snapshots = useSnapshotStore.getState();
+    if (snapshots.path && changedPaths.includes(snapshots.path))
+      void snapshots.load(snapshots.path).catch((e) => notify.error(String(e)));
     window.dispatchEvent(new Event(SESSION_ALBUMS_CHANGED));
     window.dispatchEvent(new Event(IMPORTS_CHANGED));
     if (receipt.offline) window.dispatchEvent(new Event(OFFLINE_CHANGED));
