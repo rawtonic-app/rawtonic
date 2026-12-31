@@ -2,6 +2,126 @@
 
 ## Unreleased
 
+## 0.1.0-beta.8 — 2026-12-31
+
+Saved edits are better protected: for photos outside a library, your next edit no longer writes over an edit file that Rawtonic cannot read or that a sync service changed. Pending edits get time to save when the computer shuts down or you sign out. Lightroom catalogs keep their Upright, Vertical and Horizontal corrections, and the import lists settings it leaves out. Masks and repairs stay on their spot when you change perspective or lens correction. Dragging sliders at 100 % is smoother. Edits you started in beta.4 or earlier can look different, see Changes to existing edits.
+
+### Highlights
+
+- At 100 % in a large window, dragging Exposure, Clarity or Highlights follows the hand more closely, most of all with large files. In screen recordings on an M4 Pro with 24 GB, dragging Exposure went from about 16 to 32 pictures a second. Systems with less graphics memory may gain less.
+
+- Perspective and lens sliders update more often in large windows on the native display. At High live quality, slow drags use a smaller preview until you release the slider. The editor reuses the reduced photo when memory allows.
+
+- Photos imported from Lightroom keep their Upright correction (Auto, Full, Level, Vertical and Guided) as Lightroom solved it. Crop & geometry shows it as “Imported”, where you can switch it off and on or replace it. Your own guides can still be moved.
+
+### Fixes
+
+- Saved edits that are there but cannot be read (a file cut off by a sync, no permission, a network drive that fails for a moment) are no longer taken for "no edits". For photos outside a library, the next edit, paste, rating or keyword replaced that file, and with it whatever could still be rescued. For these photos Rawtonic now says which file it is, shows the photo without its edits, and none of these write over it any more; the other photos of a batch are still changed.
+
+- When a sync service brings back the edit file of a photo outside a library or changes it while you work, Rawtonic leaves those edits in place and offers Reload. If the file is damaged, you can keep it under a new name beside the photo and start over. A partial paste tells you how many photos received the settings and which ones failed.
+
+- A click on the photo at Fit now zooms to 100 % (one photo pixel per screen pixel), or to the zoom level you chose last, like Z. Before, it showed twice Fit, which on a large photo is well under 100 %, too small to judge sharpness and noise. The preference "Zoom photo to 100%" is gone. The second window follows the same rule; its 100 % button and Space stay at 100 %.
+
+- Develop shows the photo and histogram again on macOS and Windows when “WGPU renderer” is turned off.
+
+- Exports of photos taken above ISO 65,535 no longer state a wrong ISO. They write 65,535 and keep the camera's real value in the fields EXIF has for it. Rawtonic also shows the real value where the original states it in those fields; photos already in the library keep the value read at import.
+
+- Exports keep your Mac awake while the display can turn off, even when you hide the app.
+
+- Grid thumbnails no longer pause unnecessarily when a single preview needs several steps to render.
+
+- If Rawtonic was ended by force or crashed while it was still preparing the graphics, and no other graphics backend can start on that computer, the next start now tries the usual one again by itself, so photos can be developed and exported at once instead of only after another restart. If that attempt crashes too, the start after it stays without graphics, with the message and the reset button as before.
+
+- Your Mac now stays awake while Rawtonic copies photos from a card, even if you hide the app or resume an interrupted import.
+
+- Automatic lens detection now recognizes more Fujifilm GFX camera names, including the GFX100RF with its fixed lens.
+
+- Portrait photos corrected by hand in Lightroom now keep the direction of their perspective corrections when imported from a catalog.
+
+- After a Lightroom import you can now read everything that was left out: the Activity panel opens the whole list, one line per setting in your language, with the number of photos and examples.
+
+- A Lightroom catalog import now names what it leaves out (profile, Calibration, Remove areas, Lens Blur and more), which files it did not find, and which photos were already there.
+
+- Radial and linear gradients and painted masks stay on their subject when you change perspective or lens correction, including when you switch off imported Upright.
+
+- Pasting settings, a style or a preset onto a selection right after selecting it reaches every photo. While one of the selected photos was still loading in the background, nothing was written to any of them, without a message.
+
+- Your Mac stays awake while Rawtonic builds previews, even if you hide the app.
+
+- A drawn radial mask turns and stretches with the photo when you rotate it or change perspective or lens correction. Before, an elongated mask kept its angle while the photo turned away under it.
+
+- A long radial mask stays on its subject when you correct perspective. Before, strong Vertical or Horizontal moved it along its length, off the subject at both ends.
+
+- Raising Sharpening Radius above 1 now adds contrast to broader textures while keeping fine detail, so older edits with a radius above 1 will look sharper.
+
+- Heal, Clone and Remove stay on the same detail when you change perspective or lens correction.
+
+- On computers with more than 8 GB of memory, dragging Vertical or Horizontal on a photo with healing or cloning spots feels smoother, especially on large photos.
+
+- Lightroom catalog imports can recover more enabled lens corrections from the lens names in the catalog and the photo.
+
+- Imported Vertical and Horizontal corrections now use the 35 mm equivalent focal length stated in the photo or calculated from its focal length and the listed camera’s sensor size, keeping both sliders editable.
+
+- Auto, Reset and automatic lens correction now apply to the whole selection even while a photo is loading. Undo restores the selection in one step.
+
+- On Linux and macOS, Rawtonic saves pending edits when it gets a shutdown signal. It gives the saves up to ten seconds to finish.
+
+- Undo after Edit All Selected restores each photo's own settings and masks, even if you have changed the selection or opened another photo. Redo applies the same edit to the original group.
+- Undoing a paste after switching photos leaves previously untouched photos unedited.
+- A first paste onto an open RAW keeps the camera correction versions just like a paste onto a closed photo.
+
+- With Edit All Selected, resetting from the context menu or dragging a Relight control takes one Undo. Clicking a History entry restores each photo's own settings.
+- Retrying a failed Edit All write keeps Redo available. Undo cancels pending retries for that step. If the open photo cannot be restored, it shows its previous settings so you can try Undo again.
+
+- Rawtonic gives pending edits time to save when you sign out of Windows. Signing out about a tenth of a second after changing Exposure kept the edit in our Windows 11 tests.
+
+- On Linux, updated the library Rawtonic uses for D-Bus, the message service it needs to pass a second start on to the open window. In the old version, a message from another program could end Rawtonic's connection to that service or use up its memory (RUSTSEC-2026-0740).
+
+- Develop shows the current zoom. Fit and 100% highlight when active in Develop and the Library loupe.
+
+### Changes to existing edits
+
+- **Edits started in beta.4 or earlier can look visibly different.** All edits now use the tone response that new edits have had since beta.5. The difference shows most where Highlights, Shadows, Whites or Blacks were moved, and tends to be larger the older the edit is. It does not matter whether you continued the edit in a later version. Photos edited later can be affected too if their settings came from such an edit, for example by pasting, or through a style or Develop defaults made from it, no matter when you saved those.
+- **Slider numbers can change.** In edits from before alpha.19, Whites, Blacks and Shadows can show other numbers. Rawtonic converts them when it opens the photo so that the result stays closer to the old one.
+- **All other edits started in beta.5, beta.6 or beta.7 keep their look,** except for the Radius change below. Single pixels can differ by rounding too small to see.
+- **Sharpening Radius above 1 looks sharper,** in edits from every version. Fine detail gets clearer, bright and dark edges can stand out more, and grain can be more visible. Radius 1, the default, and below stay as they were.
+- **To keep an old look, export the photo before you update,** best as a 16-bit TIFF. In beta.8 there is no switch back to the old response. Rawtonic does not rewrite your saved edits by itself: the new values are saved the next time you change the photo.
+- Rawtonic makes the thumbnails of the photos with older tone edits once more.
+- **Fujifilm GFX100RF:** automatic lens correction now finds a profile for this camera's fixed lens where the photo states no lens. Photos change only when the correction is worked out for the first time or again.
+
+### Known gaps
+
+- On Linux with an NVIDIA card, the first use of the tone sliders after an update can take a minute or more until the finished picture is there, while the graphics driver prepares them. On one RTX 3080 (driver 620.85.02), with development builds before beta.8, that took about one minute after the first use of Shadows, down from two and a half. A first export with Highlights, Shadows, Whites and Blacks took a little over two minutes, down from almost five and a half. Other slider combinations can need this once more. After that they respond normally.
+- On Windows with AMD graphics, the first slider change or export after an update can take over a minute and needs about 8 GB of memory for an export and up to about 10 GB with a photo open in Develop (measured with beta.7 on one Radeon 680M laptop, not again for beta.8). After that it is quick.
+- The first time you paste settings onto many photos after starting Rawtonic, it usually takes just under 4 seconds until every photo shows the new look (31 photos on a Mac mini M4 Pro; one of our tries took 6.5 seconds). Later pastes take about one to two seconds. The final thumbnails follow a few seconds later.
+- Exports with raised Shadows are still slower than in earlier betas, by about a fifth against beta.1 in our tests on a Mac mini M4 Pro. We have not repeated this comparison for beta.8.
+- In a large window, the geometry and lens sliders still redraw the photo only several times per second, about seven for Vertical on a Mac mini M4 Pro, and the sharp picture follows about half a second after you let go. On photos with many repairs, Vertical and Horizontal are slower still.
+- Dragging a slider at 100 % in a large window is smoother than before but not yet as smooth as with the whole photo in view. Computers with little graphics memory may gain less. With 8 GB of memory or a separate graphics card, the sharp picture at 100 % can still follow about a second after you let go. If you move the photo right after letting go, a strip at the edge can briefly show the old brightness.
+- The Lightroom import does not yet tell you when a photo used AI Denoise. Check high-ISO photos after the import.
+- After an import from Capture One, the lines that name what was left out are in English in every language.
+- Under a strong Vertical or Horizontal correction, the inner edge of a soft, long radial mask can sit a little off, up to about 3 % of the photo's long side in our test at Vertical 40. The mask's outline stays on the subject.
+- The handles of a round radial mask can jump around its outline when you change the perspective. The mask itself stays where it is.
+- On Linux, after you let go of a geometry or lens slider, the photo takes about half a second to appear (measured on one RTX 3080).
+- Right after you let go of a slider, the next photo can take a moment to appear, most of all with files around 60 megapixels.
+- If the drive with your originals is disconnected at the moment Rawtonic is reading a photo from it, the app can quit. With mask export on, the finished photo can stay in the folder while its masks are reported as failed.
+- For photos in a library, the library itself keeps the edits. If the edit file beside such a photo is damaged, Rawtonic replaces it from the library, for example the next time you change or relink the photo. Anything that was only in the damaged file is lost.
+- If an exFAT or network drive is disconnected, or the app quits, just as an export or an import gives a file its final name, an empty file can stay behind. In the export queue the photo is listed as failed with the file's path: delete the empty file, then click Try again. An import that goes on afterwards can put the photo beside the empty file, with a number added to its name.
+- On an M1 Mac, changing Exposure on dark photos could turn the preview into black blocks. We have yet to confirm the fix on an M1.
+- After raising Exposure by two stops, lowering Highlights may still leave bright areas too light. Check for small shifts in brightness across a series.
+- Check bright edges and small spots where masks overlap. With strong Highlights and Shadows adjustments, the preview can be slower when the whole photo fits on screen.
+- Highlights at −100 can leave a milky veil. Ease the slider back if you see it.
+- Deep blue stage lights can look greenish. Strong adjustments can leave blue fringes around lights.
+- Raising Shadows all the way can leave a halo around bright lights.
+- Relight can leave a grey patch on a cheek. Turn Original light all the way up.
+- On one Windows laptop at 200% scaling, the second window could stay black. Compare photos in the main window.
+- On slower Windows laptops, selecting a subject can take time. Select objects before starting an export.
+- Batch edits from alpha.12 or earlier can keep older noise settings in deep blues. Reset noise reduction to update them.
+- Convert HE and HE\*, X3F, GPR, pixel-shift ARQ, some lossy DNGs and some action camera RAWs first.
+- Imported HDR settings are kept. You see and export photos in standard dynamic range.
+- For prints that need a printer or paper profile, export to your print software.
+- Some PCs with Intel graphics have trouble starting on Windows or Linux. Editing on older Intel graphics on Linux has had limited testing.
+- The Intel Mac version is experimental. It has only been tested under Rosetta.
+
 ## 0.1.0-beta.7 — 2026-12-27
 
 Pasted settings show in the Library within about a second, after a slower first paste. Dragging sliders in a large window is smoother, and the sharp picture at 100 % comes back sooner on Macs with Apple silicon and more than 8 GB of memory. Exports now work on network drives from a Mac, and an original whose drive goes away during an export no longer leads to a wrong picture that counts as exported. New RAW photos start with less noise reduction.
