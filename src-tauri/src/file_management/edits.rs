@@ -214,7 +214,7 @@ fn write_editor_save(
 /// Writes `adjustments` as the recipe of `path` (`save_metadata_blocking`)
 /// and gives the editor state written; its EXIF only the user's own
 /// overrides (`keep_own_exif`).
-fn write_editor_save_from(
+pub(crate) fn write_editor_save_from(
     path: &str,
     adjustments: Value,
     camera_crop_known: Option<bool>,

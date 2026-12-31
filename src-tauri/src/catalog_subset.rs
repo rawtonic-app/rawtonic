@@ -179,30 +179,8 @@ pub async fn library_import_catalog(
                 CANCEL_IMPORT.store(false, Ordering::Release);
                 let lib = rawtonic_catalog::Library::open(Path::new(&target))
                     .map_err(|e| e.to_string())?;
-                let receipt = rawtonic_ingest::catalog_import::import(
-                    &lib,
-                    Path::new(&other),
-                    &options,
-                    &CANCEL_IMPORT,
-                    |progress| {
-                        let _ = app.emit(IMPORT_PROGRESS, progress);
-                    },
-                )
-                // A failure after Cancel is the cancel, whichever step saw it.
-                .map_err(|e| {
-                    CommandError::internal(format!("{e:#}"))
-                        .or_cancelled(CANCEL_IMPORT.load(Ordering::Acquire))
-                })?;
-                // The editor and listings read an online photograph's
-                // edits and virtual copies from the sidecars beside it.
-                let _turn = crate::session_bridge::write_turn();
-                for id in &receipt.report.touched {
-                    crate::session_bridge::rederive(&lib, id);
-                }
-                let changed_paths = changed_paths(&lib, &receipt.report);
-                Ok::<_, CommandError>(CatalogImported {
-                    receipt,
-                    changed_paths,
+                import_catalog(&lib, Path::new(&other), &options, |progress| {
+                    let _ = app.emit(IMPORT_PROGRESS, progress);
                 })
             },
         )
@@ -212,6 +190,49 @@ pub async fn library_import_catalog(
     // Their tiles show what came in, as after a Lightroom import.
     crate::file_management::refresh_thumbnails(thumbnails, imported.changed_paths.clone());
     Ok(imported)
+}
+
+/// The import itself and the sidecars that follow it.
+fn import_catalog(
+    lib: &rawtonic_catalog::Library,
+    other: &Path,
+    options: &rawtonic_ingest::catalog_import::Options,
+    mut emit: impl FnMut(rawtonic_ingest::catalog_import::Progress),
+) -> Result<CatalogImported, CommandError> {
+    // Every other writer of a photograph's edits takes these turns. Held from
+    // before the database is written until the sidecars follow: a save made
+    // meanwhile then reads what came in and is refused, instead of checking
+    // the edit from before and writing over it, rating included.
+    let turns = || {
+        (
+            crate::file_management::sidecar_field_edit(),
+            crate::session_bridge::write_turn(),
+        )
+    };
+    let mut held = None;
+    let receipt =
+        rawtonic_ingest::catalog_import::import(lib, other, options, &CANCEL_IMPORT, |progress| {
+            if progress.phase == "applying" {
+                held = Some(turns());
+            }
+            emit(progress);
+        })
+        // A failure after Cancel is the cancel, whichever step saw it.
+        .map_err(|e| {
+            CommandError::internal(format!("{e:#}"))
+                .or_cancelled(CANCEL_IMPORT.load(Ordering::Acquire))
+        })?;
+    // The editor and listings read an online photograph's edits and virtual
+    // copies from the sidecars beside it.
+    let _turns = held.unwrap_or_else(turns);
+    for id in &receipt.report.touched {
+        crate::session_bridge::rederive(lib, id);
+    }
+    let changed_paths = changed_paths(lib, &receipt.report);
+    Ok(CatalogImported {
+        receipt,
+        changed_paths,
+    })
 }
 
 #[derive(serde::Serialize)]
@@ -466,5 +487,74 @@ mod tests {
             changed_paths(&lib, &report),
             [shown.clone(), format!("{shown}?vc=c0ffee")]
         );
+    }
+
+    /// Develop saves while an import writes: the save waits for it and is
+    /// refused, instead of checking the edit from before and writing that
+    /// photograph's edit and rating over what was imported.
+    #[test]
+    fn an_editor_save_waits_for_the_import_and_is_refused() {
+        use rawtonic_catalog::catalog_import::Choice;
+        use rawtonic_ingest::catalog_import::{NewPhotos, Options};
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonical().unwrap();
+        let catalog = |name: &str| {
+            let lib = Library::create(&root.join(name), name, Mode::Catalog).unwrap();
+            let photo = root.join(name).join("Photos/a.arw");
+            fs::create_dir_all(photo.parent().unwrap()).unwrap();
+            fs::write(&photo, b"raw").unwrap();
+            let id = lib.add_asset(&photo).unwrap().id;
+            (lib, photo, id)
+        };
+        let (main, photo, id) = catalog("Main");
+        let (other, _, theirs) = catalog("Other");
+        other
+            .save_editor_state(
+                &theirs,
+                &serde_json::json!({"version": 1, "rating": 4, "tags": [],
+                    "adjustments": {"exposure": 1.5}}),
+            )
+            .unwrap();
+        drop(other);
+        let options = Options {
+            new_photos: NewPhotos::Reference,
+            changed: Some(Choice::Replace),
+            overrides: Default::default(),
+            include_new: true,
+            before_snapshot: "Before import".into(),
+            kept_snapshot: "Not imported".into(),
+        };
+        // What the editor showed: a photograph never edited.
+        let shown = crate::file_management::recipe_revision(&serde_json::Value::Null);
+        let mut save = None;
+        import_catalog(&main, &root.join("Other"), &options, |progress| {
+            if progress.phase != "applying" {
+                return;
+            }
+            let (path, shown) = (photo.to_string_lossy().into_owned(), shown.clone());
+            let saving = std::thread::spawn(move || {
+                crate::file_management::write_editor_save_from(
+                    &path,
+                    serde_json::json!({"exposure": -2.5}),
+                    None,
+                    Some(&shown),
+                )
+                .map(|_| ())
+            });
+            // Time enough to save, were it allowed to meanwhile.
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            save = Some(saving);
+        })
+        .unwrap();
+        let refused = save.expect("the import wrote").join().unwrap();
+        assert!(
+            refused
+                .as_ref()
+                .is_err_and(|e| e.contains("saved edits changed on disk")),
+            "{refused:?}"
+        );
+        let state = main.editor_state(&id).unwrap().unwrap();
+        assert_eq!(state["adjustments"]["exposure"], 1.5);
+        assert_eq!(state["rating"], 4);
     }
 }
