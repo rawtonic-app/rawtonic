@@ -168,6 +168,13 @@ fn duplicate_file_blocking(
         name.push(".rrexif");
         image.with_file_name(name)
     };
+    let _running = crate::running_operations::begin(&format!(
+        "Duplicate {}",
+        source_path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+    ));
     let source_rrexif = rrexif_of(&source_path);
     let has_sidecar = source_sidecar_path.exists();
     let has_rrexif = source_rrexif.exists();
@@ -293,6 +300,12 @@ fn copy_files_blocking(
             images.push(image);
         }
     }
+    let folder = dest_path.file_name().unwrap_or_default().to_string_lossy();
+    let _running = crate::running_operations::begin(&if images.len() == 1 {
+        format!("Copy 1 photo to {folder}")
+    } else {
+        format!("Copy {} photos to {folder}", images.len())
+    });
     let plan = plan_copies(&images, dest_path)?;
     let sidecars = rawtonic_metadata::sidecars::Sidecars::new();
     for (source, target) in &plan {
@@ -811,6 +824,7 @@ fn clear_all_sidecars_blocking(
         return Err(format!("Root path does not exist: {}", root_path));
     }
 
+    let _running = crate::running_operations::begin("Clear all sidecar files");
     let mut trashed = 0;
     let mut failed = Vec::new();
     let walker = WalkDir::new(root_path).into_iter();
@@ -1478,6 +1492,12 @@ mod tests {
             if self.refuse.as_deref() == Some(path) {
                 anyhow::bail!("Trash full");
             }
+            // Quitting asks while files go to the Trash (QUITOPS1).
+            let listed = crate::running_operations::listed();
+            assert!(
+                listed.iter().any(|l| l == "Clear all sidecar files"),
+                "{listed:?}"
+            );
             let mut got = self.got.lock().unwrap();
             let item = self.dir.join(got.len().to_string());
             fs::rename(path, &item)?;

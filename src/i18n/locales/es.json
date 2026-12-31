@@ -1298,10 +1298,12 @@
     "quit": {
       "exportRunning": "{{label}} (exportando)",
       "exportWaiting": "{{label}} (en espera)",
+      "fileOperationNote": "Si se detiene una operación con archivos, algunas fotos pueden quedar después en ambos lugares.",
+      "fileOperationsWaiting": "Operaciones con archivos en espera: {{number}}",
       "keepWorking": "Seguir trabajando",
       "quitAnyway": "Salir de todos modos",
       "runningMessage": "Todavía en curso: {{work}}. Salir lo detiene; una exportación se puede reanudar desde Actividad en el próximo inicio.",
-      "runningTitle": "Hay exportaciones o importaciones en curso",
+      "runningTitle": "Todavía hay tareas en curso",
       "unsavedMessage": "Estos cambios no se han podido guardar: {{changes}}. Si sales ahora, se perderán; cancela para mantener Rawtonic abierto y volver a intentarlo.",
       "unsavedTitle": "Cambios sin guardar"
     },
@@ -6687,7 +6689,7 @@
     "releasePage": "Página de la versión",
     "restartAnyway": "Reiniciar de todos modos",
     "restartNow": "Reiniciar ahora",
-    "restartRunningMessage": "Todavía en curso: {{work}}. Reiniciar para actualizar lo detiene; una exportación puede reanudarse desde Actividad tras el reinicio.",
+    "restartRunningMessage": "Todavía en curso: {{work}}. Reiniciar lo detiene; una exportación se puede reanudar desde Actividad tras el reinicio.",
     "showWhatsNew": "Mostrar las novedades tras una actualización",
     "startup": "Buscar actualizaciones al iniciar",
     "tryAgain": "Reintentar",

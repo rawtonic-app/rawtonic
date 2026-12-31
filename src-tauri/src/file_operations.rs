@@ -643,6 +643,7 @@ pub fn run_with_context(
     steps: Vec<Step>,
     context: Option<serde_json::Value>,
 ) -> Result<Operation, String> {
+    let _running = crate::running_operations::begin(label);
     // Album memberships of what goes to the system Trash, for undo.
     let trashed: Vec<String> = steps
         .iter()
@@ -690,6 +691,7 @@ pub fn undo_last(app: &AppHandle) -> Result<Option<Operation>, String> {
     let Some(last) = with_journal(app, |journal| journal.last_undoable())? else {
         return Ok(None);
     };
+    let _running = crate::running_operations::begin(&format!("Undo {}", last.label));
     let _resume = crate::session_move::before_reversal(
         &app.state::<crate::state::export::ExportState>(),
         &last,
@@ -715,6 +717,7 @@ pub fn redo_last(app: &AppHandle) -> Result<Option<Operation>, String> {
     let Some(next) = with_journal(app, |journal| journal.last_redoable())? else {
         return Ok(None);
     };
+    let _running = crate::running_operations::begin(&format!("Redo {}", next.label));
     let _resume = crate::session_move::before_reversal(
         &app.state::<crate::state::export::ExportState>(),
         &next,
@@ -796,6 +799,7 @@ pub async fn trash_kept_copy(
     path: String,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let _running = crate::running_operations::begin("Move a kept copy to the Trash");
         with_journal(&app, |journal| {
             journal.trash_kept_copy(&operation_id, Path::new(&path), &PlatformTrash)
         })
@@ -1376,6 +1380,7 @@ pub fn empty_trash(
     } else {
         format!("Empty Trash ({} photos)", contents.photos)
     };
+    let _running = crate::running_operations::begin(&label);
     if permanently {
         // Only the separate, explicit permanent-deletion confirmation reaches here.
         let op = with_journal(app, |journal| journal.purge("emptyTrash", &label, &plan))?;

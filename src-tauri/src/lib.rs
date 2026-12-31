@@ -118,6 +118,7 @@ mod qa_crash;
 mod recipe_frame;
 mod red_eye;
 mod restart_reopen;
+mod running_operations;
 mod scope_analytics;
 mod scope_images;
 mod scope_view;
@@ -1339,6 +1340,7 @@ fn start(args: Vec<String>) {
             file_management::delete_folder,
             file_operations::undo_file_operation,
             file_operations::redo_file_operation,
+            running_operations::running_file_operations,
             file_operations::session_trash_contents,
             file_operations::empty_session_trash,
             file_operations::stop_file_operation,

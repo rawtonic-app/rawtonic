@@ -1247,10 +1247,12 @@
     "quit": {
       "exportRunning": "{{label}} (wird exportiert)",
       "exportWaiting": "{{label}} (wartet)",
+      "fileOperationNote": "Wird eine Dateiaktion abgebrochen, können manche Fotos danach an beiden Orten liegen.",
+      "fileOperationsWaiting": "Wartende Dateiaktionen: {{number}}",
       "keepWorking": "Weiterarbeiten",
       "quitAnyway": "Trotzdem beenden",
       "runningMessage": "Läuft noch: {{work}}. Beenden stoppt es; ein Export lässt sich nach dem nächsten Start unter Aktivität fortsetzen.",
-      "runningTitle": "Exporte oder Importe laufen",
+      "runningTitle": "Es läuft noch etwas",
       "unsavedMessage": "Diese Änderungen konnten nicht gespeichert werden: {{changes}}. Beim Beenden gehen sie verloren. Abbrechen hält Rawtonic offen, damit du es erneut versuchen kannst.",
       "unsavedTitle": "Änderungen nicht gespeichert"
     },
@@ -6453,7 +6455,7 @@
     "releasePage": "Release-Seite",
     "restartAnyway": "Trotzdem neu starten",
     "restartNow": "Jetzt neu starten",
-    "restartRunningMessage": "Läuft noch: {{work}}. Der Neustart für das Update stoppt es; ein Export lässt sich nach dem Neustart unter Aktivität fortsetzen.",
+    "restartRunningMessage": "Noch in Arbeit: {{work}}. Ein Neustart bricht das ab; ein Export lässt sich nach dem Neustart unter Aktivität fortsetzen.",
     "showWhatsNew": "Nach einem Update zeigen, was neu ist",
     "startup": "Beim Start nach Updates suchen",
     "tryAgain": "Erneut versuchen",

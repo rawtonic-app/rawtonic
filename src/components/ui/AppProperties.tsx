@@ -347,6 +347,7 @@ export enum Invokes {
   RenameFolder = 'rename_folder',
   UndoFileOperation = 'undo_file_operation',
   RedoFileOperation = 'redo_file_operation',
+  RunningFileOperations = 'running_file_operations',
   StopFileOperation = 'stop_file_operation',
   TrashKeptCopy = 'trash_kept_copy',
   SessionTrashContents = 'session_trash_contents',

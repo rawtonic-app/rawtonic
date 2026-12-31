@@ -12,7 +12,7 @@ export function COMMANDS(): string[] {
   return vi
     .mocked(invoke)
     .mock.calls.map(([name]) => name)
-    .filter((name) => name !== Invokes.ExportQueueJobs);
+    .filter((name) => name !== Invokes.ExportQueueJobs && name !== Invokes.RunningFileOperations);
 }
 
 export async function mountAppListeners(): Promise<() => void> {

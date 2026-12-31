@@ -60,6 +60,7 @@ import { useOsPlatform } from '../../hooks/useOsPlatform';
 import { RotateCcw } from 'lucide-react';
 import { useUIStore } from '../../store/useUIStore';
 import { useSettingsStore, relaunchAfterSettingsSaves } from '../../store/useSettingsStore';
+import { confirmRestartIfRunning } from '../../utils/quit';
 import {
   DEFAULT_PROOF_MARGIN_PERCENT,
   PROOF_MARGIN_PERCENTS,
@@ -574,6 +575,7 @@ export default function SettingsPanel({
   };
 
   const handleSaveAndRelaunch = async () => {
+    if (!(await confirmRestartIfRunning())) return;
     // Queued, not awaited: the relaunch drain below waits for this save within
     // its own bound, so a write that hangs shows the failure message instead
     // of leaving the button spinning for ever.

@@ -8,12 +8,15 @@ import { invoke } from '@tauri-apps/api/core';
 import {
   relaunchAfterPhotoSaves,
   cancelQuitRequest,
+  confirmRestartIfRunning,
+  FILE_OPERATION_WAIT_MS,
   confirmQuitWhileRunning,
   confirmQuitWithUnsaved,
   flushBeforeQuit,
   handleQuitRequest,
   registerQuitFlush
 } from './quit';
+import { fileAction } from './appUndo';
 import { AppSettings, Invokes } from '../components/ui/AppProperties';
 import { saveSettings } from '../store/useSettingsStore';
 import { registerAppWrites } from './appWrites';
@@ -25,12 +28,13 @@ const unregister: Array<() => void> = [];
 const register = (flush: () => Promise<string[]>) => unregister.push(registerQuitFlush(flush));
 /** The quit's own commands (`quit_saving`, its outcome); the app's write
  * queues also hear `library_flush` on every quit, which a test's own save
- * answer would otherwise stand in for. */
+ * answer would otherwise stand in for, and every quit asks which file
+ * operations run. */
 const commands = () =>
   vi
     .mocked(invoke)
     .mock.calls.map(([command]) => command)
-    .filter((command) => command !== Invokes.LibraryFlush);
+    .filter((command) => command !== Invokes.LibraryFlush && command !== Invokes.RunningFileOperations);
 
 /** What the app's own write queues hear from the backend while these tests
  * drive quits: every change is written (nothing fails), and each quit's
@@ -119,7 +123,12 @@ it('keeps the app open and lets the user decide when a save failed', async () =>
   const ask = vi.fn();
   await handleQuitRequest(ask, 1);
   expect(commands()).toEqual([Invokes.QuitSaving, Invokes.CancelQuit]);
-  expect(ask).toHaveBeenCalledWith(['Edits of a.dng', 'Error: disk full'], expect.any(Function), expect.any(Function));
+  expect(ask).toHaveBeenCalledWith(
+    ['Edits of a.dng', 'Error: disk full'],
+    expect.any(Function),
+    expect.any(Function),
+    null
+  );
   ask.mock.calls[0][1]();
   expect(commands()).toEqual([Invokes.QuitSaving, Invokes.CancelQuit, Invokes.FinishQuit]);
 });
@@ -255,7 +264,7 @@ it('captures a synchronous flush throw as an unsaved change', async () => {
   });
   const ask = vi.fn();
   await handleQuitRequest(ask, 40);
-  expect(ask).toHaveBeenCalledWith(['Error: disk unavailable'], expect.any(Function), expect.any(Function));
+  expect(ask).toHaveBeenCalledWith(['Error: disk unavailable'], expect.any(Function), expect.any(Function), null);
   expect(vi.mocked(invoke).mock.calls.at(-1)).toEqual([Invokes.CancelQuit, { requestId: 40, allowQuitAnyway: true }]);
   ask.mock.calls[0][1]();
   expect(vi.mocked(invoke).mock.calls.at(-1)).toEqual([Invokes.FinishQuit, { requestId: 40, force: true }]);
@@ -335,7 +344,8 @@ it('asks before quitting while an export runs or waits, Keep Working keeps the a
     expect(askRunning).toHaveBeenCalledWith(
       ['12 photos as JPG (exporting)', '12 photos as JPG (waiting)'],
       expect.any(Function),
-      expect.any(Function)
+      expect.any(Function),
+      null
     );
     expect(commands()).toEqual([Invokes.QuitSaving, Invokes.CancelQuit]);
     expect(vi.mocked(invoke)).toHaveBeenLastCalledWith(Invokes.CancelQuit, { requestId: 1, allowQuitAnyway: true });
@@ -352,7 +362,7 @@ it('asks before quitting while an export runs or waits, Keep Working keeps the a
     // The app's own prompt: Keep Working is the safe default.
     confirmQuitWhileRunning(['12 photos as JPG (waiting)'], vi.fn(), vi.fn());
     const prompt = useUIStore.getState().confirmModalState;
-    expect(prompt.title).toBe('Exports or Imports Are Running');
+    expect(prompt.title).toBe('Work Is Still Running');
     expect(prompt.cancelText).toBe('Keep Working');
     expect(prompt.confirmVariant).toBe('destructive');
     expect(prompt.message).toContain('12 photos as JPG (waiting)');
@@ -373,4 +383,112 @@ it('a finished or held-done export does not hold the quit', async () => {
   } finally {
     useProcessStore.setState({ exportQueue: [] });
   }
+});
+
+/** The native list: `running` stays listed for `lastsMs` (Infinity: beyond
+ * any wait). */
+const fileOperation = (running: string, lastsMs: number) => {
+  const waits: number[] = [];
+  let left = lastsMs;
+  vi.mocked(invoke).mockImplementation(((command: Invokes, args?: { waitMs: number }) => {
+    if (command !== Invokes.RunningFileOperations) return backend(command);
+    waits.push(args!.waitMs);
+    left -= args!.waitMs;
+    return Promise.resolve(left > 0 ? [running] : []);
+  }) as typeof invoke);
+  return waits;
+};
+
+// QUITOPS1: quitting broke off a running move without a word.
+it('asks before quitting while a file operation runs, and says what stopping it risks', async () => {
+  fileOperation('Move 500 photos to Selects', Infinity);
+  const askRunning = vi.fn();
+  await handleQuitRequest(vi.fn(), 1, askRunning);
+  expect(askRunning).toHaveBeenCalledWith(
+    ['Move 500 photos to Selects'],
+    expect.any(Function),
+    expect.any(Function),
+    'If a file operation is stopped, some photos can be in both places afterwards.'
+  );
+  expect(commands()).not.toContain(Invokes.FinishQuit);
+  askRunning.mock.calls[0][1]();
+  await vi.waitFor(() =>
+    expect(vi.mocked(invoke)).toHaveBeenLastCalledWith(Invokes.FinishQuit, { requestId: 1, force: true })
+  );
+});
+
+it('waits for a short file operation before saving, and quits without a question', async () => {
+  const waits = fileOperation('Rename 2 photos', 200);
+  const order: string[] = [];
+  register(async () => {
+    order.push(`flush after ${waits.length} wait`);
+    return [];
+  });
+  const ask = vi.fn();
+  const askRunning = vi.fn();
+  await handleQuitRequest(ask, 1, askRunning);
+  expect(waits[0]).toBe(FILE_OPERATION_WAIT_MS);
+  expect(order).toEqual(['flush after 1 wait']);
+  expect(ask).not.toHaveBeenCalled();
+  expect(askRunning).not.toHaveBeenCalled();
+  expect(commands()).toContain(Invokes.FinishQuit);
+});
+
+it('the unsaved question says it too while a file operation runs', async () => {
+  fileOperation('Delete 3 photos', Infinity);
+  register(async () => ['unsaved']);
+  const ask = vi.fn();
+  await handleQuitRequest(ask, 1);
+  expect(ask.mock.calls[0][3]).toContain('both places');
+});
+
+it('a restart asks while a file operation runs; Keep Working stops the restart', async () => {
+  fileOperation('Move 500 photos to Selects', Infinity);
+  const keep = vi.fn((_work: string[], _go: () => void, cancel: () => void) => cancel());
+  expect(await confirmRestartIfRunning(keep)).toBe(false);
+  const anyway = vi.fn((_work: string[], go: () => void) => go());
+  expect(await confirmRestartIfRunning(anyway)).toBe(true);
+  expect(keep).toHaveBeenCalledOnce();
+  expect(anyway).toHaveBeenCalledOnce();
+});
+
+it('a restart goes on without a question when a short file operation ends', async () => {
+  fileOperation('Rename 2 photos', 200);
+  const ask = vi.fn();
+  expect(await confirmRestartIfRunning(ask)).toBe(true);
+  expect(ask).not.toHaveBeenCalled();
+});
+
+it('names a file operation still waiting for the running one', async () => {
+  fileOperation('Move 500 photos to Selects', Infinity);
+  let finish!: () => void;
+  const first = fileAction(() => new Promise<void>((resolve) => (finish = resolve)));
+  const second = fileAction(() => Promise.resolve());
+  const askRunning = vi.fn();
+  await handleQuitRequest(vi.fn(), 1, askRunning);
+  expect(askRunning.mock.calls[0][0]).toEqual(['Move 500 photos to Selects', 'File operations waiting: 1']);
+  finish();
+  await Promise.all([first, second]);
+  askRunning.mockClear();
+  await handleQuitRequest(vi.fn(), 2, askRunning);
+  expect(askRunning.mock.calls[0][0]).toEqual(['Move 500 photos to Selects']);
+});
+
+it('asks again when another file operation runs by the time the answer comes', async () => {
+  let running = ['Move folder Big to Dest'];
+  vi.mocked(invoke).mockImplementation(async (name) => (name === Invokes.RunningFileOperations ? running : undefined));
+  const answers: Array<() => void> = [];
+  const ask = vi.fn((_work: string[], anyway: () => void) => void answers.push(anyway));
+  let restarts: boolean | null = null;
+  void confirmRestartIfRunning(ask).then((go) => {
+    restarts = go;
+  });
+  await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(1));
+  running = ['Move folder Second to Dest'];
+  answers[0]();
+  await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(2));
+  expect(ask.mock.calls[1][0]).toEqual(['Move folder Second to Dest']);
+  expect(restarts).toBe(null);
+  answers[1]();
+  await vi.waitFor(() => expect(restarts).toBe(true));
 });
