@@ -1131,6 +1131,56 @@
     "useAutomatic": "Revenir au choix automatique",
     "useAutomaticFailed": "La modification n'a pas pu être enregistrée."
   },
+  "interrupted": {
+    "title_one": "{{count}} opération sur les fichiers a été interrompue.",
+    "title_many": "{{count}} opérations sur les fichiers ont été interrompues.",
+    "title_other": "{{count}} opérations sur les fichiers ont été interrompues.",
+    "what": {
+      "copy_one": "La copie de {{count}} photo vers {{name}} a été interrompue.",
+      "copy_many": "La copie de {{count}} photos vers {{name}} a été interrompue.",
+      "copy_other": "La copie de {{count}} photos vers {{name}} a été interrompue.",
+      "emptyTrash": "Le vidage de la corbeille a été interrompu.",
+      "move_one": "Le déplacement de {{count}} photo vers {{name}} a été interrompu.",
+      "move_many": "Le déplacement de {{count}} photos vers {{name}} a été interrompu.",
+      "move_other": "Le déplacement de {{count}} photos vers {{name}} a été interrompu.",
+      "moveFiles": "Le déplacement de fichiers vers {{name}} a été interrompu.",
+      "moveFolder": "Le déplacement du dossier {{name}} a été interrompu.",
+      "redo": "Le rétablissement a été interrompu.",
+      "rename": "Le renommage a été interrompu.",
+      "trash": "La mise à la corbeille a été interrompue.",
+      "undo": "L’annulation a été interrompue."
+    },
+    "where": {
+      "copied_one": "{{done}} photo sur {{count}} a été copiée dans {{folder}}. Les originaux sont inchangés.",
+      "copied_many": "{{done}} photos sur {{count}} ont été copiées dans {{folder}}. Les originaux sont inchangés.",
+      "copied_other": "{{done}} photos sur {{count}} ont été copiées dans {{folder}}. Les originaux sont inchangés.",
+      "copiedIncomplete": "La dernière photo est là, mais pas tous ses fichiers de retouche et fichiers associés.",
+      "deleted": "La suppression est maintenant terminée.",
+      "files": "Les fichiers se trouvent dans {{folder}}.",
+      "folder": "Le dossier se trouve dans {{folder}}.",
+      "leftCopies_one": "{{count}} copie est aussi restée dans {{folder}}.",
+      "leftCopies_many": "{{count}} copies sont aussi restées dans {{folder}}.",
+      "leftCopies_other": "{{count}} copies sont aussi restées dans {{folder}}.",
+      "leftFiles_one": "{{count}} autre fichier est aussi resté dans {{folder}}.",
+      "leftFiles_many": "{{count}} autres fichiers sont aussi restés dans {{folder}}.",
+      "leftFiles_other": "{{count}} autres fichiers sont aussi restés dans {{folder}}.",
+      "leftFolder": "Le dossier d’origine est aussi resté dans {{folder}}.",
+      "leftOriginals_one": "{{count}} original est aussi resté dans {{folder}}.",
+      "leftOriginals_many": "{{count}} originaux sont aussi restés dans {{folder}}.",
+      "leftOriginals_other": "{{count}} originaux sont aussi restés dans {{folder}}.",
+      "missing": "Introuvables dans {{folder}} : {{number}}.",
+      "nothingDeleted": "Rien n’a été supprimé.",
+      "partRestored": "Ce qui était en cours de déplacement se trouve encore dans {{folder}}. Les parties déplacées auparavant restent au nouvel emplacement.",
+      "photos_one": "{{count}} photo se trouve dans {{folder}}.",
+      "photos_many": "{{count}} photos se trouvent dans {{folder}}.",
+      "photos_other": "{{count}} photos se trouvent dans {{folder}}.",
+      "problems": "Tout n’a pas pu être remis en place. Vérifiez {{folder}}.",
+      "problemsNoFolder": "Tout n’a pas pu être remis en place.",
+      "restored": "Tout est resté à sa place d’origine.",
+      "stillInTrash": "{{name}} est encore dans la corbeille de la bibliothèque. Ce qui était déjà dans la corbeille du système y reste.",
+      "undone": "L’annulation est maintenant terminée. Tout est revenu à sa place."
+    }
+  },
   "library": {
     "filters": {
       "rating": {

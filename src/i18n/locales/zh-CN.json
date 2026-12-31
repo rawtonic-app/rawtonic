@@ -1066,6 +1066,40 @@
     "useAutomatic": "重新自动选择",
     "useAutomaticFailed": "无法保存更改。"
   },
+  "interrupted": {
+    "title_other": "{{count}} 项文件操作被中断。",
+    "what": {
+      "copy_other": "将 {{count}} 张照片复制到 {{name}} 的操作被中断。",
+      "emptyTrash": "清空废纸篓被中断。",
+      "move_other": "将 {{count}} 张照片移到 {{name}} 的操作被中断。",
+      "moveFiles": "将文件移到 {{name}} 的操作被中断。",
+      "moveFolder": "移动文件夹 {{name}} 的操作被中断。",
+      "redo": "重做被中断。",
+      "rename": "重命名被中断。",
+      "trash": "移到废纸篓的操作被中断。",
+      "undo": "撤销被中断。"
+    },
+    "where": {
+      "copied_other": "{{count}} 张照片中已有 {{done}} 张复制到 {{folder}}。原件未被改动。",
+      "copiedIncomplete": "最后一张照片已复制，但其编辑文件和附属文件不全。",
+      "deleted": "删除现已完成。",
+      "files": "文件位于 {{folder}}。",
+      "folder": "文件夹位于 {{folder}}。",
+      "leftCopies_other": "另有 {{count}} 个副本仍在 {{folder}}。",
+      "leftFiles_other": "另有 {{count}} 个其他文件仍在 {{folder}}。",
+      "leftFolder": "原文件夹也仍在 {{folder}}。",
+      "leftOriginals_other": "另有 {{count}} 个原件仍在 {{folder}}。",
+      "missing": "在 {{folder}} 中已找不到：{{number}}。",
+      "nothingDeleted": "没有删除任何内容。",
+      "partRestored": "当时正在移动的内容仍在 {{folder}}。此前移动的部分留在新位置。",
+      "photos_other": "{{count}} 张照片位于 {{folder}}。",
+      "problems": "未能将所有内容放回原处。请检查 {{folder}}。",
+      "problemsNoFolder": "未能将所有内容放回原处。",
+      "restored": "所有内容都在原来的位置。",
+      "stillInTrash": "{{name}} 仍在资料库的废纸篓中。已进入系统废纸篓的内容留在那里。",
+      "undone": "撤销现已完成。所有内容都已回到原处。"
+    }
+  },
   "library": {
     "filters": {
       "rating": {
