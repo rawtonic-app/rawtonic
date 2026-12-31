@@ -3203,14 +3203,19 @@ impl WarpPoints {
 
     /// The source point output pixel (`x`, `y`) samples.
     pub fn to_source(&self, x: f32, y: f32) -> Option<(f32, f32)> {
-        let (cx, cy) = (self.cx, self.cy);
         let v = self.inverse * NaVector3::new(x, y, 1.0);
         if v.z.abs() <= 1e-6 {
             return None;
         }
         let inv_z = 1.0 / v.z;
-        let mut src_x = v.x * inv_z;
-        let mut src_y = v.y * inv_z;
+        Some(self.lens_to_source(v.x * inv_z, v.y * inv_z))
+    }
+
+    /// [`Self::to_source`] without the perspective: from the corrected lens
+    /// picture to the source.
+    pub(crate) fn lens_to_source(&self, x: f32, y: f32) -> (f32, f32) {
+        let (cx, cy) = (self.cx, self.cy);
+        let (mut src_x, mut src_y) = (x, y);
         let (lcx, lcy) = (self.lcx, self.lcy);
         if self.auto_crop_scale != 1.0 {
             src_x = lcx + (src_x - lcx) / self.auto_crop_scale;
@@ -3250,11 +3255,19 @@ impl WarpPoints {
             src_x = cx + (dx * f) as f32;
             src_y = cy + (dy * f) as f32;
         }
-        Some((src_x, src_y))
+        (src_x, src_y)
     }
 
     /// The output point source point (`x`, `y`) lands on.
     pub fn to_output(&self, x: f32, y: f32) -> Option<(f32, f32)> {
+        let (x, y) = self.lens_to_output(x, y);
+        let v = self.forward * NaVector3::new(x, y, 1.0);
+        (v.z.abs() > 1e-6).then(|| (v.x / v.z, v.y / v.z))
+    }
+
+    /// [`Self::to_output`] without the perspective: from the source to the
+    /// corrected lens picture.
+    pub(crate) fn lens_to_output(&self, x: f32, y: f32) -> (f32, f32) {
         let (cx, cy) = (self.cx, self.cy);
         let (mut current_x, mut current_y) = (x, y);
         if self.k_distortion.abs() > 1e-5 {
@@ -3325,8 +3338,20 @@ impl WarpPoints {
             current_x = lcx + (current_x - lcx) * self.auto_crop_scale;
             current_y = lcy + (current_y - lcy) * self.auto_crop_scale;
         }
-        let v = self.forward * NaVector3::new(current_x, current_y, 1.0);
-        (v.z.abs() > 1e-6).then(|| (v.x / v.z, v.y / v.z))
+        (current_x, current_y)
+    }
+
+    /// The perspective alone, from the corrected lens picture to the output,
+    /// 1 at the centre of the frame in its last coordinate.
+    pub(crate) fn perspective(&self) -> NaMatrix3<f64> {
+        let forward = self.forward.cast::<f64>();
+        let centre = NaVector3::new(self.cx as f64, self.cy as f64, 1.0);
+        forward / (forward * centre).z
+    }
+
+    /// [`Self::perspective`] backwards, 1 where the frame's centre lands.
+    pub(crate) fn without_perspective(&self) -> Option<NaMatrix3<f64>> {
+        self.perspective().try_inverse()
     }
 }
 
