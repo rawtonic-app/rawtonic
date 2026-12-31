@@ -15,11 +15,14 @@ const notice = (values: Partial<InterruptedNotice>): InterruptedNotice => ({
   outcome: 'restored',
   count: 60,
   done: 0,
+  incomplete: false,
   name: 'X',
   folder: '/photos/A',
   leftPhotos: 0,
   leftFiles: 0,
   leftFolder: null,
+  show: null,
+  leftShow: null,
   detail: null,
   ...values
 });
@@ -49,7 +52,9 @@ describe('interrupted file operations', () => {
         count: 500,
         folder: '/disk/X',
         leftPhotos: 181,
-        leftFolder: '/photos/Y'
+        leftFolder: '/photos/Y',
+        show: '/disk/X/a.jpg',
+        leftShow: '/photos/Y/b.jpg'
       })
     ]);
     await reportInterrupted();
@@ -58,6 +63,14 @@ describe('interrupted file operations', () => {
     expect(screen.getByText('500 photos are in /disk/X.')).toBeTruthy();
     expect(screen.getByText('181 originals also stayed in /photos/Y.')).toBeTruthy();
     expect(screen.getAllByRole('button').map((button) => button.title)).toEqual(['/disk/X', '/photos/Y']);
+  });
+
+  it('does not claim the whole action was undone where it is one of several steps', async () => {
+    answer([notice({ what: 'emptyTrash', outcome: 'stillInTrash', name: 'a.jpg', folder: '/s/Trash' })]);
+    await reportInterrupted();
+    expect(entries()[0].title).toBe(
+      'Emptying the Trash was interrupted. a.jpg is still in the library’s Trash. What had already gone to the system Trash stays there.'
+    );
   });
 
   it('names several operations in one notice', async () => {

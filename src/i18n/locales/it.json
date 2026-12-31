@@ -1154,6 +1154,7 @@
       "copied_one": "{{done}} foto su {{count}} è stata copiata in {{folder}}. Gli originali sono invariati.",
       "copied_many": "{{done}} foto su {{count}} sono state copiate in {{folder}}. Gli originali sono invariati.",
       "copied_other": "{{done}} foto su {{count}} sono state copiate in {{folder}}. Gli originali sono invariati.",
+      "copiedIncomplete": "L’ultima foto c’è, ma non tutti i suoi file di modifica e associati.",
       "deleted": "L’eliminazione ora è stata completata.",
       "files": "I file sono in {{folder}}.",
       "folder": "La cartella è in {{folder}}.",
@@ -1168,12 +1169,14 @@
       "leftOriginals_many": "Anche {{count}} originali sono rimasti in {{folder}}.",
       "leftOriginals_other": "Anche {{count}} originali sono rimasti in {{folder}}.",
       "nothingDeleted": "Non è stato eliminato nulla.",
+      "partRestored": "Ciò che si stava spostando in quel momento è ancora in {{folder}}. Le parti spostate prima restano nella nuova posizione.",
       "photos_one": "{{count}} foto è in {{folder}}.",
       "photos_many": "{{count}} foto sono in {{folder}}.",
       "photos_other": "{{count}} foto sono in {{folder}}.",
       "problems": "Non è stato possibile rimettere tutto al suo posto. Controlla {{folder}}.",
       "problemsNoFolder": "Non è stato possibile rimettere tutto al suo posto.",
       "restored": "Tutto è dove era prima.",
+      "stillInTrash": "{{name}} è ancora nel cestino della libreria. Ciò che era già nel cestino di sistema resta lì.",
       "undone": "L’annullamento ora è stato completato. Tutto è tornato al suo posto."
     }
   },

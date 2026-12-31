@@ -1100,6 +1100,7 @@
     "where": {
       "copied_one": "{{done}} of {{count}} photo was copied to {{folder}}. The originals are unchanged.",
       "copied_other": "{{done}} of {{count}} photos were copied to {{folder}}. The originals are unchanged.",
+      "copiedIncomplete": "The last one is there, but not all of its edit and companion files.",
       "deleted": "The deletion has now been finished.",
       "files": "The files are in {{folder}}.",
       "folder": "The folder is in {{folder}}.",
@@ -1111,11 +1112,13 @@
       "leftOriginals_one": "{{count}} original also stayed in {{folder}}.",
       "leftOriginals_other": "{{count}} originals also stayed in {{folder}}.",
       "nothingDeleted": "Nothing was deleted.",
+      "partRestored": "What was being moved at that moment is still in {{folder}}. Parts moved earlier stay at the new place.",
       "photos_one": "{{count}} photo is in {{folder}}.",
       "photos_other": "{{count}} photos are in {{folder}}.",
       "problems": "Not everything could be put back. Please check {{folder}}.",
       "problemsNoFolder": "Not everything could be put back.",
       "restored": "Everything is where it was before.",
+      "stillInTrash": "{{name}} is still in the library’s Trash. What had already gone to the system Trash stays there.",
       "undone": "The undo has now been completed. Everything is back where it was."
     }
   },

@@ -1154,6 +1154,7 @@
       "copied_one": "{{done}} de {{count}} foto foi copiada para {{folder}}. Os originais não foram alterados.",
       "copied_many": "{{done}} de {{count}} fotos foram copiadas para {{folder}}. Os originais não foram alterados.",
       "copied_other": "{{done}} de {{count}} fotos foram copiadas para {{folder}}. Os originais não foram alterados.",
+      "copiedIncomplete": "A última foto está lá, mas não todos os seus arquivos de edição e associados.",
       "deleted": "A exclusão foi concluída agora.",
       "files": "Os arquivos estão em {{folder}}.",
       "folder": "A pasta está em {{folder}}.",
@@ -1168,12 +1169,14 @@
       "leftOriginals_many": "{{count}} originais também ficaram em {{folder}}.",
       "leftOriginals_other": "{{count}} originais também ficaram em {{folder}}.",
       "nothingDeleted": "Nada foi excluído.",
+      "partRestored": "O que estava sendo movido naquele momento ainda está em {{folder}}. As partes movidas antes ficam no novo local.",
       "photos_one": "{{count}} foto está em {{folder}}.",
       "photos_many": "{{count}} fotos estão em {{folder}}.",
       "photos_other": "{{count}} fotos estão em {{folder}}.",
       "problems": "Não foi possível devolver tudo ao lugar. Verifique {{folder}}.",
       "problemsNoFolder": "Não foi possível devolver tudo ao lugar.",
       "restored": "Tudo está onde estava antes.",
+      "stillInTrash": "{{name}} ainda está no lixo da biblioteca. O que já estava no lixo do sistema permanece lá.",
       "undone": "A ação de desfazer foi concluída agora. Tudo voltou ao lugar."
     }
   },

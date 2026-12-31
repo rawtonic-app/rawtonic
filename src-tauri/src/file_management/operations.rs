@@ -328,13 +328,14 @@ fn copy_files_blocking(
     let mut files = plan.iter().peekable();
     while let Some((source, dest)) = files.next() {
         // Each photo is followed by the files that go with it.
+        let photo = images.contains(source);
         let last = files.peek().is_none_or(|(next, _)| images.contains(next));
         rawtonic_ingest::verified_copy_noting(
             source,
             dest,
             &AtomicBool::new(false),
             |_| {},
-            |temp| record.copying(dest, temp, last),
+            |temp| record.copying(dest, temp, photo, last),
         )
         .map_err(|e| format!("Copy failed for {}: {e:#}", source.display()))?;
         record.copied();

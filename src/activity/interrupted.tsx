@@ -14,14 +14,26 @@ import { notify } from './notify';
 
 export interface InterruptedNotice {
   what: 'move' | 'moveFolder' | 'moveFiles' | 'rename' | 'trash' | 'emptyTrash' | 'undo' | 'redo' | 'copy';
-  outcome: 'restored' | 'undone' | 'moved' | 'copied' | 'deleted' | 'nothingDeleted' | 'problems';
+  outcome:
+    | 'restored'
+    | 'stillInTrash'
+    | 'partRestored'
+    | 'undone'
+    | 'moved'
+    | 'copied'
+    | 'deleted'
+    | 'nothingDeleted'
+    | 'problems';
   count: number;
   done: number;
+  incomplete: boolean;
   name: string | null;
   folder: string | null;
   leftPhotos: number;
   leftFiles: number;
   leftFolder: string | null;
+  show: string | null;
+  leftShow: string | null;
   detail: string | null;
 }
 
@@ -51,21 +63,39 @@ export function whatSentence(notice: InterruptedNotice): string {
   }
 }
 
+interface Where {
+  text: string;
+  /** The folder it names, and what to reveal to show that folder. */
+  folder: string | null;
+  show: string | null;
+}
+
 /** Where things are now: sentences, each with the folder it is about. */
-export function whereSentences(notice: InterruptedNotice): { text: string; folder: string | null }[] {
+export function whereSentences(notice: InterruptedNotice): Where[] {
   const folder = notice.folder ?? '';
-  const said = (text: string, about: string | null = notice.folder) => ({ text, folder: about });
+  const said = (text: string, about: string | null = notice.folder, show: string | null = notice.show): Where => ({
+    text,
+    folder: about,
+    show: about === null ? null : show
+  });
   switch (notice.outcome) {
     case 'restored':
       return [said(i18n.t('interrupted.where.restored'), null)];
+    case 'stillInTrash':
+      return [said(i18n.t('interrupted.where.stillInTrash', { name: notice.name ?? '' }), null)];
+    case 'partRestored':
+      return [said(i18n.t('interrupted.where.partRestored', { folder }))];
     case 'undone':
       return [said(i18n.t('interrupted.where.undone'), null)];
     case 'deleted':
       return [said(i18n.t('interrupted.where.deleted'), null)];
     case 'nothingDeleted':
       return [said(i18n.t('interrupted.where.nothingDeleted'), null)];
-    case 'copied':
-      return [said(i18n.t('interrupted.where.copied', { done: notice.done, count: notice.count, folder }))];
+    case 'copied': {
+      const copied = [said(i18n.t('interrupted.where.copied', { done: notice.done, count: notice.count, folder }))];
+      if (notice.incomplete) copied.push(said(i18n.t('interrupted.where.copiedIncomplete'), null));
+      return copied;
+    }
     case 'problems':
       return [
         said(
@@ -81,7 +111,7 @@ export function whereSentences(notice: InterruptedNotice): { text: string; folde
         sentences.push(said(i18n.t('interrupted.where.photos', { count: notice.count, folder })));
       else sentences.push(said(i18n.t('interrupted.where.files', { folder })));
       const left = { folder: notice.leftFolder ?? '' };
-      const also = (text: string) => sentences.push(said(text, notice.leftFolder));
+      const also = (text: string) => sentences.push(said(text, notice.leftFolder, notice.leftShow));
       if (notice.what === 'moveFolder') {
         if (notice.leftFiles + notice.leftPhotos > 0) also(i18n.t('interrupted.where.leftFolder', left));
       } else if (notice.leftPhotos > 0) {
@@ -113,11 +143,11 @@ function Body({ notices }: { notices: InterruptedNotice[] }) {
         {notices.map((notice, index) => (
           <li key={index} className={index > 0 ? 'mt-2' : undefined}>
             <p>{whatSentence(notice)}</p>
-            {whereSentences(notice).map(({ text, folder }) => (
+            {whereSentences(notice).map(({ text, folder, show: reveal }) => (
               <p key={text} className="break-words">
                 {text}
-                {folder && (
-                  <button type="button" className="ml-2 underline" title={folder} onClick={() => show(folder)}>
+                {folder && reveal && (
+                  <button type="button" className="ml-2 underline" title={folder} onClick={() => show(reveal)}>
                     {t(fileManagerLabelKey(platform))}
                   </button>
                 )}

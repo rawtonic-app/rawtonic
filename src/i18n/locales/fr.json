@@ -1154,6 +1154,7 @@
       "copied_one": "{{done}} photo sur {{count}} a été copiée dans {{folder}}. Les originaux sont inchangés.",
       "copied_many": "{{done}} photos sur {{count}} ont été copiées dans {{folder}}. Les originaux sont inchangés.",
       "copied_other": "{{done}} photos sur {{count}} ont été copiées dans {{folder}}. Les originaux sont inchangés.",
+      "copiedIncomplete": "La dernière photo est là, mais pas tous ses fichiers de retouche et fichiers associés.",
       "deleted": "La suppression est maintenant terminée.",
       "files": "Les fichiers se trouvent dans {{folder}}.",
       "folder": "Le dossier se trouve dans {{folder}}.",
@@ -1168,12 +1169,14 @@
       "leftOriginals_many": "{{count}} originaux sont aussi restés dans {{folder}}.",
       "leftOriginals_other": "{{count}} originaux sont aussi restés dans {{folder}}.",
       "nothingDeleted": "Rien n’a été supprimé.",
+      "partRestored": "Ce qui était en cours de déplacement se trouve encore dans {{folder}}. Les parties déplacées auparavant restent au nouvel emplacement.",
       "photos_one": "{{count}} photo se trouve dans {{folder}}.",
       "photos_many": "{{count}} photos se trouvent dans {{folder}}.",
       "photos_other": "{{count}} photos se trouvent dans {{folder}}.",
       "problems": "Tout n’a pas pu être remis en place. Vérifiez {{folder}}.",
       "problemsNoFolder": "Tout n’a pas pu être remis en place.",
       "restored": "Tout est resté à sa place d’origine.",
+      "stillInTrash": "{{name}} est encore dans la corbeille de la bibliothèque. Ce qui était déjà dans la corbeille du système y reste.",
       "undone": "L’annulation est maintenant terminée. Tout est revenu à sa place."
     }
   },

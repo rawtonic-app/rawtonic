@@ -1208,6 +1208,7 @@
       "copied_few": "Skopiowano {{done}} z {{count}} zdjęć do {{folder}}. Oryginały są bez zmian.",
       "copied_many": "Skopiowano {{done}} z {{count}} zdjęć do {{folder}}. Oryginały są bez zmian.",
       "copied_other": "Skopiowano {{done}} z {{count}} zdjęcia do {{folder}}. Oryginały są bez zmian.",
+      "copiedIncomplete": "Ostatnie zdjęcie jest, ale nie wszystkie jego pliki edycji i powiązane.",
       "deleted": "Usuwanie zostało teraz dokończone.",
       "files": "Pliki są w {{folder}}.",
       "folder": "Folder jest w {{folder}}.",
@@ -1225,6 +1226,7 @@
       "leftOriginals_many": "{{count}} oryginałów zostało też w {{folder}}.",
       "leftOriginals_other": "{{count}} oryginału zostało też w {{folder}}.",
       "nothingDeleted": "Niczego nie usunięto.",
+      "partRestored": "To, co było właśnie przenoszone, jest nadal w {{folder}}. Części przeniesione wcześniej zostają w nowym miejscu.",
       "photos_one": "{{count}} zdjęcie jest w {{folder}}.",
       "photos_few": "{{count}} zdjęcia są w {{folder}}.",
       "photos_many": "{{count}} zdjęć jest w {{folder}}.",
@@ -1232,6 +1234,7 @@
       "problems": "Nie wszystko udało się przywrócić. Sprawdź {{folder}}.",
       "problemsNoFolder": "Nie wszystko udało się przywrócić.",
       "restored": "Wszystko jest tam, gdzie było.",
+      "stillInTrash": "{{name}} jest nadal w koszu biblioteki. To, co trafiło już do kosza systemowego, zostaje tam.",
       "undone": "Cofanie zostało teraz dokończone. Wszystko wróciło na miejsce."
     }
   },

@@ -1081,6 +1081,7 @@
     },
     "where": {
       "copied_other": "사진 {{count}}장 중 {{done}}장을 {{folder}}에 복사했습니다. 원본은 변경되지 않았습니다.",
+      "copiedIncomplete": "마지막 사진은 있지만 편집 파일과 부속 파일이 모두 복사되지는 않았습니다.",
       "deleted": "삭제를 마저 완료했습니다.",
       "files": "파일은 {{folder}}에 있습니다.",
       "folder": "폴더는 {{folder}}에 있습니다.",
@@ -1089,10 +1090,12 @@
       "leftFolder": "원래 폴더는 {{folder}}에도 남아 있습니다.",
       "leftOriginals_other": "원본 {{count}}개는 {{folder}}에도 남아 있습니다.",
       "nothingDeleted": "삭제된 것은 없습니다.",
+      "partRestored": "그때 이동 중이던 항목은 아직 {{folder}}에 있습니다. 먼저 이동한 부분은 새 위치에 있습니다.",
       "photos_other": "사진 {{count}}장은 {{folder}}에 있습니다.",
       "problems": "모두 되돌리지는 못했습니다. {{folder}}을(를) 확인해 주세요.",
       "problemsNoFolder": "모두 되돌리지는 못했습니다.",
       "restored": "모든 항목이 원래 위치에 있습니다.",
+      "stillInTrash": "{{name}}은(는) 아직 라이브러리 휴지통에 있습니다. 이미 시스템 휴지통으로 간 항목은 그대로 있습니다.",
       "undone": "실행 취소를 마저 완료했습니다. 모든 항목이 원래 위치로 돌아갔습니다."
     }
   },

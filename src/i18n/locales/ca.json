@@ -1154,6 +1154,7 @@
       "copied_one": "S’ha copiat {{done}} de {{count}} foto a {{folder}}. Els originals no han canviat.",
       "copied_many": "S’han copiat {{done}} de {{count}} fotos a {{folder}}. Els originals no han canviat.",
       "copied_other": "S’han copiat {{done}} de {{count}} fotos a {{folder}}. Els originals no han canviat.",
+      "copiedIncomplete": "L’última foto hi és, però no tots els seus fitxers d’edició i associats.",
       "deleted": "La supressió ara s’ha acabat.",
       "files": "Els fitxers són a {{folder}}.",
       "folder": "La carpeta és a {{folder}}.",
@@ -1168,12 +1169,14 @@
       "leftOriginals_many": "{{count}} originals també s’han quedat a {{folder}}.",
       "leftOriginals_other": "{{count}} originals també s’han quedat a {{folder}}.",
       "nothingDeleted": "No s’ha suprimit res.",
+      "partRestored": "El que s’estava movent en aquell moment encara és a {{folder}}. Les parts mogudes abans es queden al lloc nou.",
       "photos_one": "{{count}} foto és a {{folder}}.",
       "photos_many": "{{count}} fotos són a {{folder}}.",
       "photos_other": "{{count}} fotos són a {{folder}}.",
       "problems": "No s’ha pogut tornar tot al seu lloc. Comproveu {{folder}}.",
       "problemsNoFolder": "No s’ha pogut tornar tot al seu lloc.",
       "restored": "Tot és on era abans.",
+      "stillInTrash": "{{name}} encara és a la paperera de la biblioteca. El que ja era a la paperera del sistema s’hi queda.",
       "undone": "L’acció de desfer ara s’ha completat. Tot ha tornat al seu lloc."
     }
   },

@@ -100,13 +100,18 @@ fn broken_paste(root: &Path) -> (PathBuf, PathBuf) {
     let (records, dest) = (root.join("records"), root.join("dest"));
     fs::create_dir_all(&dest).unwrap();
     let mut record = CopyRecord::new(Some(&records), &dest, 2);
-    for (name, last) in [("a.jpg", false), ("a.jpg.rrdata", true)] {
-        record.copying(&dest.join(name), &dest.join(".rawtonic-tmp-x-1"), last);
+    for (name, photo, last) in [("a.jpg", true, false), ("a.jpg.rrdata", false, true)] {
+        record.copying(
+            &dest.join(name),
+            &dest.join(".rawtonic-tmp-x-1"),
+            photo,
+            last,
+        );
         fs::write(dest.join(name), b"a").unwrap();
         record.copied();
     }
     let temp = dest.join(".rawtonic-tmp-b.jpg-Ab12");
-    record.copying(&dest.join("b.jpg"), &temp, true);
+    record.copying(&dest.join("b.jpg"), &temp, true, true);
     fs::write(&temp, b"half").unwrap();
     std::mem::forget(record);
     (records, temp)
@@ -149,8 +154,79 @@ fn a_paste_that_ends_leaves_no_record() {
     let dir = tempfile::tempdir().unwrap();
     let records = dir.path().join("records");
     let mut record = CopyRecord::new(Some(&records), dir.path(), 1);
-    record.copying(&dir.path().join("a.jpg"), &dir.path().join("t"), true);
+    record.copying(&dir.path().join("a.jpg"), &dir.path().join("t"), true, true);
     assert_eq!(records_in(&records).len(), 1);
     drop(record);
     assert!(records_in(&records).is_empty());
+}
+
+#[test]
+fn a_file_someone_else_put_under_the_name_is_not_counted() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (records, temp) = broken_paste(root);
+    fs::write(root.join("dest/b.jpg"), b"theirs").unwrap();
+    let notice = broken_copy(&records_in(&records)[0]).unwrap();
+    assert_eq!(notice.done, 1);
+    assert!(!temp.exists() && root.join("dest/b.jpg").exists());
+}
+
+#[test]
+fn a_photo_copied_without_all_its_files_counts_and_is_said() {
+    let dir = tempfile::tempdir().unwrap();
+    let (records, dest) = (dir.path().join("records"), dir.path());
+    let mut record = CopyRecord::new(Some(&records), dest, 1);
+    let temp = dest.join(".rawtonic-tmp-a.jpg.rrdata-1");
+    record.copying(&dest.join("a.jpg"), &dest.join("gone"), true, false);
+    fs::write(dest.join("a.jpg"), b"a").unwrap();
+    record.copied();
+    record.copying(&dest.join("a.jpg.rrdata"), &temp, false, true);
+    fs::write(&temp, b"half").unwrap();
+    std::mem::forget(record);
+    let notice = broken_copy(&records_in(&records)[0]).unwrap();
+    assert_eq!((notice.done, notice.incomplete), (1, true));
+    assert_eq!(notice.show, Some(text(&dest.join("a.jpg"))));
+}
+
+#[test]
+fn one_step_of_several_claims_only_that_step() {
+    let rolled_back = |kind: &str, label: &str, step: Step| {
+        let mut operation = operation(kind, State::RolledBack, vec![step], None);
+        operation.label = label.into();
+        notice(&Recovered {
+            before: State::Applying,
+            operation,
+        })
+    };
+    let entry = rolled_back(
+        "trash",
+        "Empty Trash: a.jpg",
+        Step::system_trash("/s/Trash/a.jpg"),
+    );
+    assert_eq!(
+        (entry.what, entry.outcome, entry.name.as_deref()),
+        (What::EmptyTrash, Outcome::StillInTrash, Some("a.jpg"))
+    );
+    let part = rolled_back(
+        "move",
+        "Move contents to B",
+        Step::rename("/p/A/a.jpg", "/p/B/a.jpg"),
+    );
+    assert_eq!(
+        (part.what, part.outcome),
+        (What::MoveFiles, Outcome::PartRestored)
+    );
+}
+
+#[test]
+fn the_folder_is_shown_by_something_in_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let steps = broken_move(root, 2, 1);
+    let notice = notice(&Recovered {
+        before: State::Finishing,
+        operation: operation("move", State::Done, steps, None),
+    });
+    assert_eq!(notice.show, Some(text(&root.join("B/0.jpg"))));
+    assert_eq!(notice.left_show, Some(text(&root.join("A/1.jpg"))));
 }

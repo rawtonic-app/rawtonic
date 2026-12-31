@@ -36,6 +36,12 @@ pub(crate) enum What {
 pub(crate) enum Outcome {
     /// Everything is where it was before the operation (or its undo, redo).
     Restored,
+    /// Empty Trash, one entry per operation: this one (`name`) is still in
+    /// the library's Trash, earlier ones are gone.
+    StillInTrash,
+    /// Move contents, one part per operation: this part is where it was,
+    /// earlier parts stay moved.
+    PartRestored,
     /// The undo was completed.
     Undone,
     /// The photos are at the new place; some originals may have stayed.
@@ -58,6 +64,8 @@ pub(crate) struct Notice {
     count: usize,
     /// Photos a paste copied.
     done: usize,
+    /// Not all the files that go with the last of them were copied.
+    incomplete: bool,
     /// The moved folder, or the folder moved or copied into.
     name: Option<String>,
     /// Where the photos are now (with `Problems`: where to look).
@@ -67,6 +75,10 @@ pub(crate) struct Notice {
     left_photos: usize,
     left_files: usize,
     left_folder: Option<String>,
+    /// Something in `folder` and in `left_folder` to reveal in the file
+    /// manager (which opens the folder holding it).
+    show: Option<String>,
+    left_show: Option<String>,
     detail: Option<String>,
 }
 
@@ -77,11 +89,14 @@ impl Notice {
             outcome,
             count: 0,
             done: 0,
+            incomplete: false,
             name: None,
             folder: None,
             left_photos: 0,
             left_files: 0,
             left_folder: None,
+            show: None,
+            left_show: None,
             detail: None,
         }
     }
@@ -124,6 +139,22 @@ fn common_folder<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Option<PathBu
     common.filter(|folder| !folder.as_os_str().is_empty())
 }
 
+/// One of `paths` that is there, directly in `folder` if there is one: what
+/// the file manager reveals to show that folder.
+fn inside<'a>(
+    folder: Option<&str>,
+    paths: impl Iterator<Item = &'a Path> + Clone,
+) -> Option<String> {
+    let folder = Path::new(folder?);
+    let there = |path: &&Path| fs::symlink_metadata(path).is_ok();
+    paths
+        .clone()
+        .filter(|path| path.parent() == Some(folder))
+        .find(there)
+        .or_else(|| paths.filter(|path| path.starts_with(folder)).find(there))
+        .map(text)
+}
+
 /// Whether a step moves a folder (at whichever end it is now).
 fn moves_folder(step: &Step) -> bool {
     matches!(&step.to, Target::OtherVolume { copy, .. } if copy.folder)
@@ -135,6 +166,9 @@ fn notice(recovered: &Recovered) -> Notice {
     let op = &recovered.operation;
     let steps = &op.steps;
     let folders = steps.iter().any(moves_folder);
+    // Operations that are one of several of one user action.
+    let trash_entry = op.label.strip_prefix("Empty Trash: ");
+    let contents_part = op.kind == "move" && op.label.starts_with("Move contents to ");
     let photos = steps
         .iter()
         .filter(|s| is_supported_image_file(&s.from) && !moves_folder(s))
@@ -145,10 +179,11 @@ fn notice(recovered: &Recovered) -> Notice {
         State::Redoing => What::Redo,
         _ => match op.kind.as_str() {
             "moveFolder" | "moveSession" => What::MoveFolder,
-            "move" if folders || photos == 0 => What::MoveFiles,
+            "move" if folders || photos == 0 || contents_part => What::MoveFiles,
             "move" => What::Move,
             "rename" | "renameFolder" => What::Rename,
             "emptyTrash" => What::EmptyTrash,
+            "trash" if trash_entry.is_some() => What::EmptyTrash,
             _ => What::Trash,
         },
     };
@@ -162,6 +197,8 @@ fn notice(recovered: &Recovered) -> Notice {
         (State::Undoing, State::Undone) => Outcome::Undone,
         (State::PurgeCommitted, _) => Outcome::Deleted,
         (State::Purging, _) => Outcome::NothingDeleted,
+        _ if trash_entry.is_some() => Outcome::StillInTrash,
+        _ if contents_part => Outcome::PartRestored,
         _ => Outcome::Restored,
     };
     let mut notice = Notice::new(what, outcome);
@@ -179,6 +216,16 @@ fn notice(recovered: &Recovered) -> Notice {
             notice.folder = common_folder(steps.iter().map(|s| s.from.as_path())).map(|f| text(&f))
         }
     }
+    notice.show = inside(
+        notice.folder.as_deref(),
+        steps
+            .iter()
+            .flat_map(|s| [Some(s.from.as_path()), s.target()])
+            .flatten(),
+    );
+    if outcome == Outcome::StillInTrash {
+        notice.name = trash_entry.map(str::to_string);
+    }
     match outcome {
         Outcome::Problems => notice.detail = problem.map(str::to_string),
         Outcome::Moved => {
@@ -192,6 +239,7 @@ fn notice(recovered: &Recovered) -> Notice {
             };
             let there: Vec<PathBuf> = steps.iter().filter_map(now).collect();
             notice.folder = common_folder(there.iter().map(PathBuf::as_path)).map(|f| text(&f));
+            notice.show = inside(notice.folder.as_deref(), there.iter().map(PathBuf::as_path));
             let mut left = Vec::new();
             for step in steps {
                 let Target::OtherVolume { path, copy } = &step.to else {
@@ -209,7 +257,8 @@ fn notice(recovered: &Recovered) -> Notice {
                 }
                 left.push(old.as_path());
             }
-            notice.left_folder = common_folder(left).map(|f| text(&f));
+            notice.left_folder = common_folder(left.iter().copied()).map(|f| text(&f));
+            notice.left_show = inside(notice.left_folder.as_deref(), left.iter().copied());
         }
         _ => {}
     }
@@ -220,13 +269,18 @@ fn notice(recovered: &Recovered) -> Notice {
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Pasting {
     folder: PathBuf,
-    /// Photos to copy, and those copied with everything that goes with them.
+    /// Photos to copy, and those whose own file is copied.
     count: usize,
     done: usize,
-    /// The file being copied: its target, its temporary file, and whether
-    /// it is the last one of its photo.
+    /// The files that go with the last of them are not all copied yet.
+    incomplete: bool,
+    /// The first file copied.
+    first: Option<PathBuf>,
+    /// The file being copied: its target, its temporary file, whether it is
+    /// a photo's own file, and whether it is the last one of its photo.
     target: Option<PathBuf>,
     temp: Option<PathBuf>,
+    photo: bool,
     last: bool,
 }
 
@@ -251,9 +305,10 @@ impl CopyRecord {
     }
 
     /// `temp` was created to become `target`.
-    pub(crate) fn copying(&mut self, target: &Path, temp: &Path, last: bool) {
+    pub(crate) fn copying(&mut self, target: &Path, temp: &Path, photo: bool, last: bool) {
         self.pasting.target = Some(target.to_path_buf());
         self.pasting.temp = Some(temp.to_path_buf());
+        self.pasting.photo = photo;
         self.pasting.last = last;
         let Some(file) = &self.file else {
             return;
@@ -270,8 +325,10 @@ impl CopyRecord {
 
     /// The file [`Self::copying`] named is in place.
     pub(crate) fn copied(&mut self) {
-        self.pasting.done += usize::from(self.pasting.last);
-        self.pasting.target = None;
+        self.pasting.done += usize::from(self.pasting.photo);
+        self.pasting.incomplete = !self.pasting.last;
+        let target = self.pasting.target.take();
+        self.pasting.first = self.pasting.first.take().or(target);
     }
 }
 
@@ -304,12 +361,14 @@ fn broken_copy(record: &Path) -> Option<Notice> {
         log::warn!("Cannot remove {}: {e}", record.display());
     }
     let pasting = pasting?;
-    // The last file got its name, then the app ended.
-    let published = pasting.last
-        && pasting
-            .target
-            .as_deref()
-            .is_some_and(|t| fs::symlink_metadata(t).is_ok());
+    // The file got its name, then the app ended. While its temporary file is
+    // still there it did not: a file under that name is someone else's.
+    let published = pasting.target.as_deref().is_some_and(|target| {
+        fs::symlink_metadata(target).is_ok()
+            && pasting.temp.as_deref().is_none_or(|temp| {
+                fs::symlink_metadata(temp).is_err() || rawtonic_fs::same_file(temp, target)
+            })
+    });
     if let Some(temp) = &pasting.temp
         && temp
             .file_name()
@@ -321,7 +380,18 @@ fn broken_copy(record: &Path) -> Option<Notice> {
     }
     let mut notice = Notice::new(What::Copy, Outcome::Copied);
     notice.count = pasting.count;
-    notice.done = (pasting.done + usize::from(published)).min(pasting.count);
+    notice.done = (pasting.done + usize::from(published && pasting.photo)).min(pasting.count);
+    notice.incomplete = if published {
+        !pasting.last
+    } else {
+        pasting.incomplete
+    };
+    notice.show = pasting
+        .first
+        .iter()
+        .chain(pasting.target.iter().filter(|_| published))
+        .find(|path| fs::symlink_metadata(path).is_ok())
+        .map(|path| text(path));
     notice.name = Some(name_of(&pasting.folder));
     notice.folder = Some(text(&pasting.folder));
     Some(notice)

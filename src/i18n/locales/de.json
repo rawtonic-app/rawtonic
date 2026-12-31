@@ -1100,6 +1100,7 @@
     "where": {
       "copied_one": "{{done}} von {{count}} Foto wurde nach {{folder}} kopiert. Die Originale sind unverändert.",
       "copied_other": "{{done}} von {{count}} Fotos wurden nach {{folder}} kopiert. Die Originale sind unverändert.",
+      "copiedIncomplete": "Das letzte Foto ist da, aber nicht alle seine Bearbeitungs- und Begleitdateien.",
       "deleted": "Das Löschen wurde jetzt abgeschlossen.",
       "files": "Die Dateien liegen in {{folder}}.",
       "folder": "Der Ordner liegt in {{folder}}.",
@@ -1111,11 +1112,13 @@
       "leftOriginals_one": "{{count}} Original ist außerdem in {{folder}} geblieben.",
       "leftOriginals_other": "{{count}} Originale sind außerdem in {{folder}} geblieben.",
       "nothingDeleted": "Es wurde nichts gelöscht.",
+      "partRestored": "Was gerade verschoben wurde, liegt noch in {{folder}}. Früher verschobene Teile bleiben am neuen Ort.",
       "photos_one": "{{count}} Foto liegt in {{folder}}.",
       "photos_other": "{{count}} Fotos liegen in {{folder}}.",
       "problems": "Nicht alles konnte zurückgelegt werden. Bitte prüfe {{folder}}.",
       "problemsNoFolder": "Nicht alles konnte zurückgelegt werden.",
       "restored": "Alles liegt wieder wie vorher.",
+      "stillInTrash": "{{name}} liegt noch im Papierkorb der Bibliothek. Was schon im Papierkorb des Systems war, bleibt dort.",
       "undone": "Das Rückgängigmachen wurde jetzt abgeschlossen. Alles liegt wieder am alten Ort."
     }
   },

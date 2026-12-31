@@ -1081,6 +1081,7 @@
     },
     "where": {
       "copied_other": "写真 {{count}} 枚中 {{done}} 枚を {{folder}} にコピーしました。元のファイルは変更されていません。",
+      "copiedIncomplete": "最後の写真はありますが、その編集ファイルと付随ファイルはそろっていません。",
       "deleted": "削除が完了しました。",
       "files": "ファイルは {{folder}} にあります。",
       "folder": "フォルダーは {{folder}} にあります。",
@@ -1089,10 +1090,12 @@
       "leftFolder": "元のフォルダーは {{folder}} にも残っています。",
       "leftOriginals_other": "元のファイル {{count}} 件は {{folder}} にも残っています。",
       "nothingDeleted": "何も削除されていません。",
+      "partRestored": "移動中だったものは {{folder}} に残っています。先に移動した分は新しい場所にあります。",
       "photos_other": "写真 {{count}} 枚は {{folder}} にあります。",
       "problems": "すべては元に戻せませんでした。{{folder}} を確認してください。",
       "problemsNoFolder": "すべては元に戻せませんでした。",
       "restored": "すべて元の場所にあります。",
+      "stillInTrash": "{{name}} はライブラリのゴミ箱に残っています。すでにシステムのゴミ箱に移ったものはそのままです。",
       "undone": "取り消しが完了しました。すべて元の場所に戻っています。"
     }
   },
