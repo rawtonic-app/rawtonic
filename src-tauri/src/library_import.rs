@@ -809,6 +809,10 @@ struct LightroomLosses {
     profile: bool,
     /// The settings left out, each with its group's parameter.
     settings: std::collections::BTreeSet<(LeftOutCode, Option<String>)>,
+    /// The old process's controls and the masks left out: listed together
+    /// per group, however they differ from photograph to photograph.
+    legacy: std::collections::BTreeSet<&'static str>,
+    masks: std::collections::BTreeSet<String>,
 }
 
 impl LightroomLosses {
@@ -848,7 +852,40 @@ impl LightroomLosses {
         self.upright.insert(mode);
     }
 
+    /// Notes what one edit of the photograph (its own, or a snapshot taken
+    /// over) loses or only approximates.
+    fn note(&mut self, develop: &Develop) {
+        let Develop::LightroomXmp(xmp) = develop else {
+            return;
+        };
+        self.legacy
+            .extend(crate::preset_converter::legacy_process_settings(xmp));
+        match crate::preset_converter::tone_curve_gap(xmp) {
+            Some(ToneCurveGap::Approximate) => {
+                self.settings
+                    .insert((LeftOutCode::ToneCurveApproximate, None));
+            }
+            Some(ToneCurveGap::NoPoints(name)) => {
+                self.settings
+                    .insert((LeftOutCode::ToneCurveNoPoints, Some(name)));
+            }
+            None => {}
+        }
+        if crate::preset_converter::point_color_overflow(xmp) > 0 {
+            self.settings.insert((
+                LeftOutCode::PointColor,
+                Some(rawtonic_recipe::color::MAX_COLOR_RANGES.to_string()),
+            ));
+        }
+        if crate::preset_converter::lightroom_subtract_warning(xmp).is_some() {
+            self.settings.insert((LeftOutCode::Subtract, None));
+        }
+        self.masks
+            .extend(crate::preset_converter::lightroom_masks(xmp).1);
+    }
+
     fn recipe(&mut self, photo: &Photo) -> Option<(Value, bool)> {
+        self.note(&photo.develop);
         recipe_reporting(
             &photo.develop,
             &photo.capture_one_layers,
@@ -908,51 +945,17 @@ impl WarningGroups {
             };
             found.entry((code, lens)).or_default();
         }
-        // The edit and its snapshots; each setting counts the photo once.
-        for develop in std::iter::once(&photo.develop)
-            .chain(photo.snapshots.iter().map(|(_, develop)| develop))
-        {
-            let Develop::LightroomXmp(xmp) = develop else {
-                continue;
-            };
-            let controls = crate::preset_converter::legacy_process_settings(xmp);
-            if !controls.is_empty() {
-                found
-                    .entry((LeftOutCode::LegacyProcess, None))
-                    .or_default()
-                    .extend(controls.into_iter().map(String::from));
-            }
-            match crate::preset_converter::tone_curve_gap(xmp) {
-                Some(ToneCurveGap::Approximate) => {
-                    found
-                        .entry((LeftOutCode::ToneCurveApproximate, None))
-                        .or_default();
-                }
-                Some(ToneCurveGap::NoPoints(name)) => {
-                    found
-                        .entry((LeftOutCode::ToneCurveNoPoints, Some(name)))
-                        .or_default();
-                }
-                None => {}
-            }
-            if crate::preset_converter::point_color_overflow(xmp) > 0 {
-                found
-                    .entry((
-                        LeftOutCode::PointColor,
-                        Some(rawtonic_recipe::color::MAX_COLOR_RANGES.to_string()),
-                    ))
-                    .or_default();
-            }
-            if crate::preset_converter::lightroom_subtract_warning(xmp).is_some() {
-                found.entry((LeftOutCode::Subtract, None)).or_default();
-            }
-            let (_, masks) = crate::preset_converter::lightroom_masks(xmp);
-            if !masks.is_empty() {
-                found
-                    .entry((LeftOutCode::MasksSkipped, None))
-                    .or_default()
-                    .extend(masks);
-            }
+        if !losses.legacy.is_empty() {
+            found.insert(
+                (LeftOutCode::LegacyProcess, None),
+                losses.legacy.iter().map(|c| (*c).to_string()).collect(),
+            );
+        }
+        if !losses.masks.is_empty() {
+            found.insert(
+                (LeftOutCode::MasksSkipped, None),
+                losses.masks.iter().cloned().collect(),
+            );
         }
         let any = !found.is_empty();
         for (key, names) in found {
@@ -3246,6 +3249,7 @@ fn import_snapshots(
     }
     let mut clipped = 0;
     for (name, develop) in &photo.snapshots {
+        losses.note(develop);
         // A snapshot at Lightroom's defaults is the photo as it develops
         // without an edit.
         let (adjustments, was_clipped) = recipe_reporting(
@@ -5837,6 +5841,34 @@ mod tests {
     }
 
     #[test]
+    fn a_snapshot_a_repeated_import_skips_is_not_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = Library::create(&dir.path().join("Library"), "Main", Mode::Catalog).unwrap();
+        let path = dir.path().join("A.png");
+        image::RgbImage::new(4, 4).save(&path).unwrap();
+        let mut photo = lua_photo("1", &path, "Exposure2012 = 1");
+        let snapshot = |lua| lua_photo("1", &path, lua).develop;
+        photo.snapshots = vec![("Clean".into(), snapshot("Exposure2012 = 0.5"))];
+        let first = import_into(&catalog, &lightroom_source(vec![photo])).unwrap();
+        assert!(first.left_out.is_empty(), "{first:?}");
+
+        // A second snapshot with a loss, added in Lightroom since: the photo
+        // here keeps its snapshots, so nothing of it came over.
+        let mut photo = lua_photo("1", &path, "Exposure2012 = 1");
+        photo.snapshots = vec![
+            ("Clean".into(), snapshot("Exposure2012 = 0.5")),
+            (
+                "Old".into(),
+                snapshot(r#"ProcessVersion = "5.7", FillLight = 10, RedHue = 40"#),
+            ),
+        ];
+        let again = import_into(&catalog, &lightroom_source(vec![photo])).unwrap();
+        assert!(again.errors.is_empty(), "{again:?}");
+        assert!(again.left_out.is_empty(), "{again:?}");
+        assert_eq!(again.left_out_edits, 0);
+    }
+
+    #[test]
     fn left_out_groups_order_by_photos_and_count_each_edit_once() {
         let dir = tempfile::tempdir().unwrap();
         let catalog = Library::create(&dir.path().join("Library"), "Main", Mode::Catalog).unwrap();
@@ -8050,7 +8082,9 @@ ProcessVersion = "15.4" }}"#,
         let path = PathBuf::from("/photos/A.dng");
         let left_out = |photo: &Photo| {
             let mut groups = WarningGroups::default();
-            groups.record(photo, &LightroomLosses::default());
+            let mut losses = LightroomLosses::default();
+            losses.recipe(photo);
+            groups.record(photo, &losses);
             groups.groups()
         };
         assert!(left_out(&photo("1", path.clone(), develop, None)).is_empty());

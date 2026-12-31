@@ -305,17 +305,6 @@ pub fn point_color_overflow(xmp: &str) -> usize {
         .sum()
 }
 
-/// The import report's line for [`point_color_overflow`], if any.
-pub fn point_color_overflow_warning(xmp: &str) -> Option<String> {
-    let extra = point_color_overflow(xmp);
-    (extra > 0).then(|| {
-        format!(
-            "Point Color: could not convert {extra} swatch(es) beyond the {} the Color Editor holds per photo and per mask.",
-            recipe_color::MAX_COLOR_RANGES
-        )
-    })
-}
-
 /// Colour editor ranges for Point Color swatches (19 numbers each), at most
 /// [`recipe_color::MAX_COLOR_RANGES`] (the photo's and each mask layer's
 /// limit; [`point_color_overflow`] reports the rest).
@@ -677,19 +666,9 @@ fn changed_legacy_controls(attrs: &HashMap<String, String>) -> Vec<&'static str>
         .collect()
 }
 
-/// Legacy controls have no measured mapping; exposure alone keeps its stop value.
-/// Shared by catalog imports and XMP/preset import reports.
-pub fn legacy_process_warning(xmp: &str) -> Option<String> {
-    let settings = legacy_process_settings(xmp);
-    (!settings.is_empty()).then(|| {
-        format!(
-            "Lightroom process before 2012: could not convert {} (no measured mapping).",
-            settings.join(", ")
-        )
-    })
-}
-
-/// The old process's controls an edit changes and no recipe holds.
+/// Legacy controls have no measured mapping; exposure alone keeps its stop
+/// value. The old process's controls an edit changes and no recipe holds,
+/// for the catalog import's report.
 pub fn legacy_process_settings(xmp: &str) -> Vec<&'static str> {
     legacy_untranslated(&crs_attributes(xmp))
 }
@@ -2573,8 +2552,8 @@ mod tests {
                     (rendered(a["curves"]["luma"].as_array().unwrap(), 128.0) - 100.0).abs() < 0.01
                 );
                 assert_eq!(
-                    super::legacy_process_warning(&xmp).unwrap(),
-                    "Lightroom process before 2012: could not convert Brightness, Contrast, FillLight, HighlightRecovery, Shadows, Clarity (no measured mapping)."
+                    super::legacy_process_settings(&xmp),
+                    super::LEGACY_CONTROLS.map(|(key, _)| key)
                 );
                 let (untranslated, _) = super::untranslated_settings(&xmp);
                 assert_eq!(
@@ -2604,7 +2583,7 @@ mod tests {
                 let a = super::convert_xmp_to_preset(&xmp).unwrap().adjustments;
                 assert_eq!(a["exposure"], exposure);
                 assert_eq!(a["contrast"], 10);
-                assert!(super::legacy_process_warning(&xmp).is_none());
+                assert!(super::legacy_process_settings(&xmp).is_empty());
             }
         }
         let modern = r#"crs:Exposure="2" crs:Exposure2012="0.75" crs:Brightness="50""#;
@@ -2612,12 +2591,12 @@ mod tests {
             super::convert_xmp_to_preset(modern).unwrap().adjustments["exposure"],
             0.75
         );
-        assert!(super::legacy_process_warning(modern).is_none());
+        assert!(super::legacy_process_settings(modern).is_empty());
         assert!(
-            super::legacy_process_warning(
+            super::legacy_process_settings(
                 r#"crs:ProcessVersion="5.7" crs:Exposure="1" crs:Brightness="50""#
             )
-            .is_none()
+            .is_empty()
         );
     }
 
@@ -2626,16 +2605,12 @@ mod tests {
         // Real Lightroom Classic 15.6 records (2026-11-16): the old-process
         // defaults are written into every record, also unedited ones.
         let defaults = r#"crs:ProcessVersion="5.7" crs:Exposure="0.00" crs:Brightness="+50" crs:Contrast="+25" crs:Shadows="5" crs:FillLight="0" crs:HighlightRecovery="0" crs:Clarity="0""#;
-        assert!(super::legacy_process_warning(defaults).is_none());
+        assert!(super::legacy_process_settings(defaults).is_empty());
         let changed = defaults.replace(r#"crs:Shadows="5""#, r#"crs:Shadows="9""#);
-        assert!(
-            super::legacy_process_warning(&changed)
-                .unwrap()
-                .contains("could not convert Shadows (")
-        );
+        assert_eq!(super::legacy_process_settings(&changed), ["Shadows"]);
         // Without a version, defaults alone do not make a record old-process.
         let unversioned = r#"crs:Exposure2012="0" crs:Brightness="+50" crs:Contrast="+25" crs:Shadows="5" crs:Temperature="5000""#;
-        assert!(super::legacy_process_warning(unversioned).is_none());
+        assert!(super::legacy_process_settings(unversioned).is_empty());
         assert!(!super::legacy_process(&super::crs_attributes(unversioned)));
     }
 
@@ -2785,10 +2760,7 @@ mod tests {
         );
     }
 
-    use super::{
-        convert_xmp_to_preset, point_color_overflow, point_color_overflow_warning,
-        untranslated_settings,
-    };
+    use super::{convert_xmp_to_preset, point_color_overflow, untranslated_settings};
     use serde_json::json;
 
     #[test]
@@ -4330,7 +4302,6 @@ mod tests {
             assert_eq!(without_id(range), without_id(photo));
         }
         assert_eq!(point_color_overflow(&xmp), 0);
-        assert_eq!(point_color_overflow_warning(&xmp), None);
         assert!(!untranslated_settings(&xmp).0.contains(&"colorEditor"));
     }
 
@@ -4352,11 +4323,6 @@ mod tests {
             8
         );
         assert_eq!(point_color_overflow(&xmp), 3);
-        assert!(
-            point_color_overflow_warning(&xmp)
-                .unwrap()
-                .contains("could not convert 3 swatch(es)")
-        );
         assert!(untranslated_settings(&xmp).0.contains(&"colorEditor"));
     }
 
