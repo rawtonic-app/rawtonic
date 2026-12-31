@@ -313,7 +313,8 @@ fn a_moved_frame_takes_the_colour_outside_from_the_frame_it_moves() {
     // Moving already: a late frame without it does not take the picture back.
     following.bind(bare(&scale(100.0), false));
     assert_eq!(following.moved().map(|m| m.outside), Some(Fill::Unknown));
-    // The next drag starts anew.
+    // Released while an older frame is shown. The next drag starts anew.
+    following.bind(bare(&scale(95.0), false));
     following.ask("a", Some(2), false, || FrameGeometry::of(&scale(100.0)));
     following.bind(bare(&scale(100.0), true));
     ask(&mut following, 3, 90.0);
