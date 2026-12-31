@@ -52,23 +52,23 @@ Rawtonic is vibe-coded: almost all of its code is written by AI coding agents (C
 
 ## Download
 
-Download [**Rawtonic 0.1.0-beta.7**](https://github.com/rawtonic-app/rawtonic/releases/tag/v0.1.0-beta.7) or browse [all releases](https://github.com/rawtonic-app/rawtonic/releases).
+Download [**Rawtonic 0.1.0-beta.8**](https://github.com/rawtonic-app/rawtonic/releases/tag/v0.1.0-beta.8) or browse [all releases](https://github.com/rawtonic-app/rawtonic/releases).
 
 Rawtonic runs on **macOS** (Apple Silicon; Intel experimental), **Linux** (x86-64) and **Windows** (x64, unsigned).
 
 ### macOS
 
-Download `Rawtonic_0.1.0-beta.7_aarch64.dmg` for Apple Silicon (M1 and later), macOS 14 Sonoma or later. Open it and drag **Rawtonic** to **Applications**. The app is signed with an Apple Developer ID and notarized by Apple, so it opens with a double-click.
+Download `Rawtonic_0.1.0-beta.8_aarch64.dmg` for Apple Silicon (M1 and later), macOS 14 Sonoma or later. Open it and drag **Rawtonic** to **Applications**. The app is signed with an Apple Developer ID and notarized by Apple, so it opens with a double-click.
 
-For Intel Macs there is an experimental `Rawtonic_0.1.0-beta.7_x86_64.dmg`. So far it has run only under Rosetta 2 on Apple Silicon, not on an Intel Mac; please [report](https://github.com/rawtonic-app/rawtonic/issues) how it runs on yours.
+For Intel Macs there is an experimental `Rawtonic_0.1.0-beta.8_x86_64.dmg`. So far it has run only under Rosetta 2 on Apple Silicon, not on an Intel Mac; please [report](https://github.com/rawtonic-app/rawtonic/issues) how it runs on yours.
 
 ### Linux
 
-Download `Rawtonic_0.1.0-beta.7_amd64.AppImage` for x86-64, make it executable and start it:
+Download `Rawtonic_0.1.0-beta.8_amd64.AppImage` for x86-64, make it executable and start it:
 
 ```sh
-chmod +x Rawtonic_0.1.0-beta.7_amd64.AppImage
-./Rawtonic_0.1.0-beta.7_amd64.AppImage
+chmod +x Rawtonic_0.1.0-beta.8_amd64.AppImage
+./Rawtonic_0.1.0-beta.8_amd64.AppImage
 ```
 
 It runs on current distributions (Ubuntu 22.04 or later, Debian 12, Fedora and others with glibc 2.35 or later). If it does not start, install FUSE 2 (`sudo apt install libfuse2t64` on Ubuntu 24.04, `libfuse2` on older Ubuntu and Debian) or start it with `--appimage-extract-and-run`. The very first start can take a minute or two before the first photo appears while the graphics driver prepares Rawtonic's shaders; later starts are quick.
@@ -79,11 +79,11 @@ To update, use [AppImageUpdate](https://github.com/AppImageCommunity/AppImageUpd
 
 Choose one of these downloads for Windows 10 or 11 (x64, tested on Windows 11).
 
-- `Rawtonic_0.1.0-beta.7_x64.msi` — **the recommended download.** It installs for all users into Program Files, so Windows asks for administrator permission. If you installed Rawtonic earlier with the `-setup.exe`, uninstall that copy first in Settings → Apps and leave **Delete the application data** unticked, so your libraries, edits and settings stay; the MSI says so and stops otherwise.
-- `Rawtonic_0.1.0-beta.7_x64-setup.exe` — installs for your user only, without administrator rights.
-- `Rawtonic_0.1.0-beta.7_x64-portable.zip` — portable, no installation: unpack it anywhere (a USB drive works) and start `Rawtonic\rawtonic-app.exe`. It needs the Microsoft Edge WebView2 Runtime, which Windows 11 includes and Edge installs on Windows 10. Settings and libraries are kept in your user profile, not beside the app.
+- `Rawtonic_0.1.0-beta.8_x64.msi` — **the recommended download.** It installs for all users into Program Files, so Windows asks for administrator permission. If you installed Rawtonic earlier with the `-setup.exe`, uninstall that copy first in Settings → Apps and leave **Delete the application data** unticked, so your libraries, edits and settings stay; the MSI says so and stops otherwise.
+- `Rawtonic_0.1.0-beta.8_x64-setup.exe` — installs for your user only, without administrator rights.
+- `Rawtonic_0.1.0-beta.8_x64-portable.zip` — portable, no installation: unpack it anywhere (a USB drive works) and start `Rawtonic\rawtonic-app.exe`. It needs the Microsoft Edge WebView2 Runtime, which Windows 11 includes and Edge installs on Windows 10. Settings and libraries are kept in your user profile, not beside the app.
 
-The downloads are **unsigned**. To check a download before running it: in PowerShell, `Get-FileHash .\Rawtonic_0.1.0-beta.7_x64.msi` (or the file you chose) must print the same SHA-256 as `SHA256SUMS-windows.txt` (upper- or lower-case does not matter). This catches download corruption; it does not verify the publisher. Uninstall an installed Rawtonic in Settings → Apps.
+The downloads are **unsigned**. To check a download before running it: in PowerShell, `Get-FileHash .\Rawtonic_0.1.0-beta.8_x64.msi` (or the file you chose) must print the same SHA-256 as `SHA256SUMS-windows.txt` (upper- or lower-case does not matter). This catches download corruption; it does not verify the publisher. Uninstall an installed Rawtonic in Settings → Apps.
 
 Rawtonic needs a GPU with a Vulkan or DirectX 12 driver; PCs with only Microsoft's software renderer are not supported yet. On a laptop with a Radeon 680M integrated GPU, the first use of some slider combinations took a little over a minute to compile graphics pipelines with AMD’s Windows driver, and exporting two photos at a time used more memory than exporting one at a time.
 
@@ -106,13 +106,13 @@ On macOS, Linux and Windows with the per-user installer, choose **Install update
 
 Other systems are not supported yet; you can try to [build from source](docs/DEVELOPMENT.md).
 
-## New in beta.7
+## New in beta.8
 
-Settings pasted onto many photos show in the Library within about a second; the first paste after a start takes a few seconds. In a large window the photo follows the sliders more closely.
+**Before you update:** photos you started editing in beta.4 or earlier can look visibly different, even if you kept working on them later. If you need the old look of a finished photo, export it with your current version first, best as a 16-bit TIFF. More under [Changes to existing edits](CHANGELOG.md#changes-to-existing-edits).
 
-On a Mac you can export to a network drive (NAS) and keep the backup copy of an import there. If the drive with your originals is disconnected during an export, no wrong picture counts as exported any more: the photos affected are reported as failed, and Try again exports them once the drive is back.
+Your edits are safer. If the edit file of a photo outside a library is damaged, or a sync service changes it while you work, Rawtonic tells you and your next edit no longer writes over it. Edits you have just made get time to be saved when the computer shuts down or you sign out. Paste, Auto and Reset reach every selected photo, even while one of them is still loading.
 
-New RAW photos start with a lighter Luminance noise reduction (5 instead of 15) and keep a little more grain and fine detail. In the Library grid, a two-finger pinch on the trackpad changes the size of the thumbnails.
+Upright, Vertical and Horizontal corrections from a Lightroom catalog arrive with their direction and strength, and the import lists the settings it left out. Masks, Heal, Clone and Remove stay on their subject when you change perspective or lens correction. Dragging a slider at 100 % in a large window follows your hand more closely, and a click on the photo goes to 100 % or to the zoom level you chose last.
 
 ## From card to client
 
@@ -262,13 +262,13 @@ Rawtonic's goal: culling a large shoot, developing a series and exporting it sho
 
 - **macOS on Apple Silicon and Linux (x86-64 AppImage); Windows x64 (unsigned).** The Intel Mac build is experimental (not yet run on Intel hardware). Windows GUI testing has covered one NVIDIA graphics card and one AMD Radeon 680M laptop; on that laptop (display scaling 200 %) the second window of the multi view stayed black, while the multi view in the main window worked. On Linux, Develop shows its preview through the web view rather than directly on the GPU, so it is not quite as immediate as on a Mac, and it has been tested on fewer systems (NVIDIA on KDE Wayland; exports also on Ubuntu, Debian and Fedora); some Intel graphics users report startup failures on Linux and Windows. Editing on older Intel graphics on Linux has had limited testing.
 - **Cameras.** The focus is on professional and popular cameras and phones of the last ten years (Canon, Nikon, Sony, Fujifilm, Panasonic, OM System/Olympus, Leica, DJI, iPhone ProRAW and other DNGs). Older or rarer cameras may open with less accurate colour, or not at all. Nikon _High Efficiency_ and _High Efficiency★_ NEFs use the patent-protected TicoRAW codec. Rawtonic’s built-in decoder shows the embedded camera preview for these files. To develop or export the photo, convert it to DNG with Adobe DNG Converter. On macOS 27 or later, you can also try enabling **Apple RAW 9 Engine** in Preferences to use Apple’s decoder. For new photos, set the camera to Lossless compressed RAW. The built-in decoder also cannot read Sigma X3F, GoPro GPR and Sony pixel-shift ARQ files, the lossy DNG files of some Blackmagic cinema cameras, or the RAW files of some small action and hobby cameras (for example SJCAM and GITUP): they show an error or only the camera's own preview, and cannot be exported.
-- **Importing from Lightroom or Capture One** brings over metadata, albums, smart collections, virtual copies, snapshots, stacks (Lightroom) and most edits, but not everything: Remove spots, Lightroom's history steps, virtual copies' names and album membership, the strokes and colour ranges behind Capture One's brush, colour range and AI layers (their masks come over as fixed images) and some smart-collection rules (edited status, GPS, flash, aspect ratio, virtual-copy status, last modified and video) don't transfer, Lightroom's curves from before process version 2012 are approximated, Upright is not yet imported for some RAWs set to another aspect ratio in the camera, and photos can look different. Lightroom HDR settings are kept on import, and the photos are shown and exported in SDR.
+- **Importing from Lightroom or Capture One** brings over metadata, albums, smart collections, virtual copies, snapshots, stacks (Lightroom) and most edits, but not everything: Remove spots, Lightroom's history steps, virtual copies' names and album membership, the strokes and colour ranges behind Capture One's brush, colour range and AI layers (their masks come over as fixed images) and some smart-collection rules (edited status, GPS, flash, aspect ratio, virtual-copy status, last modified and video) don't transfer, Lightroom's curves from before process version 2012 are approximated, Upright is not yet imported for some RAWs set to another aspect ratio in the camera, and photos can look different. Lightroom HDR settings are kept on import, and the photos are shown and exported in SDR. The import lists the settings it left out, but it does not yet tell you when a photo used Lightroom's AI Denoise.
 - **Batch export.** In a test exporting 20 full-size edited RAWs as JPEGs on an M5 Pro, Rawtonic took 9.3–10 s. The fastest editor in the same test took 5.7 s.[^batch-export] Exports with raised Shadows have become slower since, by about a fifth against beta.1 in our tests on a Mac mini M4 Pro.
 - **Landscape mask.** There is no Snow part yet. Snow on a mountain top in cloud can be picked up as sky. Lightroom Landscape masks that use Snow are skipped on import.
 - **Eyes and Teeth.** Eye adjustments can leave a glow around the lids. The masks can miss narrowed or hair-covered eyes and deeply shadowed teeth.
 - **Colour targets.** Some colours far outside sRGB can only move part of the way to the target. The readout shows how close the edit got.
 - **Saturated blues.** Strongly saturated blue light, such as LED walls or stage lights, can come out greener and darker than it should be. There is no general fix in the Color Mixer yet; pushing Vibrance or Exposure to the maximum on such light can also leave blue fringes around the bright areas.
-- **Existing edits.** Until 1.0, saved edits can look slightly different after an update. Edits saved in beta.6 keep their look in beta.7. RAW photos you have never edited now start with Luminance noise reduction 5 instead of 15. The Highlights, Shadows, Whites and Blacks behaviour introduced in beta.5 applies to RAW edits started in beta.5 or later. See [Changes to existing edits](CHANGELOG.md#changes-to-existing-edits).
+- **Existing edits.** Until 1.0, saved edits can look different after an update. In beta.8, edits started in beta.4 or earlier can look visibly different, most of all where Highlights, Shadows, Whites or Blacks were moved. Edits started in beta.5, beta.6 or beta.7 keep their look, except that a Sharpening Radius above 1 now looks sharper. There is no switch back to the old look. See [Changes to existing edits](CHANGELOG.md#changes-to-existing-edits).
 - **Highlights.** At −100, some photos can show a milky veil. Ease the slider back if bright areas lose detail.
 - **Older batch edits.** Edits from alpha.12 or earlier can retain the older colour noise treatment in saturated blue light. Reset noise reduction to use the current treatment.
 - **Raised Shadows.** At Shadows +100, a light halo can appear next to blown-out highlights. Use less Shadows (around +50) or a mask. On new RAW edits since beta.5, raised Shadows lift the midtones less, closer to Camera Raw.
@@ -279,9 +279,13 @@ Rawtonic's goal: culling a large shoot, developing a series and exporting it sho
 - **AI masks on computers with 16 GB of memory or less.** Subject and Sky selections wait for memory or use a slower low-memory mode, and Rawtonic stayed above its memory floor in 11 runs of a 50 MP RAW workflow on one 14 GB Windows laptop. The memory guard does not cover model loading or Apple’s Core ML. The first Subject selection on a Mac after installing or updating can take about 40 seconds while macOS prepares the model. On a Windows laptop that computes the AI on the processor, the first Select Subject click on a photo whose mask is not computed yet can take 15 to 20 seconds (a mask made before answers at once), and an AI object click beside an export took about 9 to 17 seconds instead of about 6, while that export took about 5 to 10 seconds longer.
 - **Monitor profiles on Windows.** Develop and the Library thumbnails follow the selected monitor profile, but saturated primaries were off in a test on one Windows laptop.
 - **Raised Dehaze** adds less local contrast than Camera Raw at the same value, and on warm-lit surfaces its hue still turns a little more towards yellow.
-- **First use of the tone sliders on Linux with an NVIDIA card.** After an update, the picture can stand still for minutes while the graphics driver prepares the sliders. On one RTX 3080 it stood still for about two and a half minutes after the first Shadows change, and a first export took about eight. Other slider combinations can need this once more; after that they respond normally.
-- **Geometry and lens sliders, and 100 %.** In a large window these sliders redraw the photo only a few times per second. Dragging at 100 % is not smooth yet in a large window. With 8 GB of memory or a separate graphics card, the sharp picture at 100 % can still follow about a second after you let go of a slider.
-- **Pasting right after selecting.** If you select photos and paste settings at once, while Rawtonic is still loading the photo that is open in the background, the paste can be ignored without a message. Wait a second or two after selecting, check the thumbnails, and paste again if they did not change.
+- **First use of the tone sliders on Linux with an NVIDIA card.** After an update, it can take a minute or more until the finished picture is there, while the graphics driver prepares the sliders. On one RTX 3080, with development builds before beta.8, that took about one minute after the first use of Shadows, and a first export a little over two minutes. Other slider combinations can need this once more; after that they respond normally.
+- **First use of the tone sliders on Windows with AMD graphics.** On one Radeon 680M laptop, with a 24-megapixel photo and raised Shadows, the first picture after an update took 34 to 40 seconds and about 6 GB of memory, the first export 48 seconds and about 4.5 GB. Other slider combinations can take longer. After that it is quick.
+- **Geometry and lens sliders, and 100 %.** In a large window these sliders redraw the photo only several times per second, about seven for Vertical on a Mac mini M4 Pro, and slower on photos with many repairs. Dragging at 100 % is not yet as smooth as with the whole photo in view. With 8 GB of memory or a separate graphics card, the sharp picture at 100 % can still follow about a second after you let go of a slider.
+- **First paste after a start.** The first time you paste settings onto many photos after starting Rawtonic, it usually takes just under 4 seconds until every photo shows the new look (31 photos on a Mac mini M4 Pro). Later pastes take about one to two seconds.
+- **Masks under perspective.** Under a strong Vertical or Horizontal correction, the inner edge of a soft, long radial mask can sit a little off; its outline stays on the subject. The handles of a round radial mask can jump around its outline when you change the perspective.
+- **Bright skies.** In some photos the brightest part of a colourful sky, such as a sunset, can turn almost white with a visible edge.
+- **Damaged edit files in a library.** For photos in a library, the library itself keeps the edits. If the edit file beside such a photo is damaged, Rawtonic replaces it from the library, and anything that was only in the damaged file is lost.
 - **Drives disconnected while in use.** If the drive with your originals goes away at the moment Rawtonic is reading a photo from it, the app can quit. If an exFAT or network drive goes away just as an export or an import gives a file its final name, an empty file can stay behind.
 - **Integrated graphics.** Glow, Halation and film grain together exceeded the drag-time goal in a render test on a Radeon 680M. Their cost while dragging in the app has yet to be measured.
 - **Relight is experimental.** The original light's own cast shadows stay in the photo, and the subject's shadow on the background does not touch the ground. A new light from the side opposite the light already in the photo can leave a flat grey patch with a hard edge on the cheek that is already lit; setting Original light to 100 % instead makes the new light act more gently. Lower Strength if you see a peach rim along hair or the jaw.
