@@ -81,7 +81,45 @@ Saved edits are better protected: Rawtonic no longer writes over edit files it c
 
 ### Changes to existing edits
 
-- Older edits may look slightly different. Rawtonic now translates Whites, Blacks and Shadows when opening them and uses the same tone response for all edits. The new values are saved with your next edit.
+- **Edits started in beta.4 or earlier can look visibly different.** All edits now use the tone response that new edits have had since beta.5. The difference shows most where Highlights, Shadows, Whites or Blacks were moved, and tends to be larger the older the edit is. It does not matter whether you continued the edit in a later version. Photos that got their first settings by pasting from such an edit, or from a style saved back then, can be affected too.
+- **Slider numbers can change.** In edits from before alpha.19, Whites, Blacks and Shadows can show other numbers. Rawtonic converts them when it opens the photo so that the result stays closer to the old one.
+- **Edits started in beta.5, beta.6 or beta.7 keep their look,** except for the Radius change below. Single pixels can differ by rounding too small to see.
+- **Sharpening Radius above 1 looks sharper,** in edits from every version. Fine detail gets clearer, bright and dark edges can stand out more, and grain can be more visible. Radius 1, the default, and below stay as they were.
+- **To keep an old look, export the photo before you update,** best as a 16-bit TIFF. In beta.8 there is no switch back to the old response. Rawtonic does not rewrite your saved edits by itself: the new values are saved the next time you change the photo.
+- Rawtonic makes the thumbnails of the photos with older tone edits once more.
+- **Fujifilm GFX100RF:** automatic lens correction now finds a profile for this camera's fixed lens where the photo states no lens. Photos change only when the correction is worked out for the first time or again.
+
+### Known gaps
+
+- On Linux with an NVIDIA card, the first use of the tone sliders after an update can take a minute or more until the finished picture is there, while the graphics driver prepares them. On one RTX 3080 (driver 620.85.02), with development builds before beta.8, that took about one minute after the first use of Shadows, down from two and a half. A first export with Highlights, Shadows, Whites and Blacks took a little over two minutes, down from almost five and a half. Other slider combinations can need this once more. After that they respond normally.
+- On Windows with AMD graphics, the first slider change or export after an update can take over a minute and needs about 8 GB of memory for an export and up to about 10 GB with a photo open in Develop (measured with beta.7 on one Radeon 680M laptop, not again for beta.8). After that it is quick.
+- The first time you paste settings onto many photos after starting Rawtonic, it usually takes just under 4 seconds until every photo shows the new look (31 photos on a Mac mini M4 Pro; one of our tries took 6.5 seconds). Later pastes take about one to two seconds. The final thumbnails follow a few seconds later.
+- Exports with raised Shadows are still slower than in earlier betas, by about a fifth against beta.1 in our tests on a Mac mini M4 Pro. We have not repeated this comparison for beta.8.
+- In a large window, the geometry and lens sliders still redraw the photo only several times per second, about seven for Vertical on a Mac mini M4 Pro, and the sharp picture follows about half a second after you let go. On photos with many repairs, Vertical and Horizontal are slower still.
+- Dragging a slider at 100 % in a large window is smoother than before but not yet as smooth as with the whole photo in view. Computers with little graphics memory may gain less. With 8 GB of memory or a separate graphics card, the sharp picture at 100 % can still follow about a second after you let go. If you move the photo right after letting go, a strip at the edge can briefly show the old brightness.
+- The Lightroom import does not yet tell you when a photo used AI Denoise. Check high-ISO photos after the import.
+- After an import from Capture One, the lines that name what was left out are in English in every language.
+- Under a strong Vertical or Horizontal correction, the inner edge of a soft, long radial mask can sit a little off, up to about 3 % of the photo's long side in our test at Vertical 40. The mask's outline stays on the subject.
+- The handles of a round radial mask can jump around its outline when you change the perspective. The mask itself stays where it is.
+- On Linux, after you let go of a geometry or lens slider, the photo takes about half a second to appear (measured on one RTX 3080).
+- Right after you let go of a slider, the next photo can take a moment to appear, most of all with files around 60 megapixels.
+- If the drive with your originals is disconnected at the moment Rawtonic is reading a photo from it, the app can quit. With mask export on, the finished photo can stay in the folder while its masks are reported as failed.
+- If an exFAT or network drive is disconnected, or the app quits, just as an export or an import gives a file its final name, an empty file can stay behind. In the export queue the photo is listed as failed with the file's path: delete the empty file, then click Try again. An import that goes on afterwards can put the photo beside the empty file, with a number added to its name.
+- On an M1 Mac, changing Exposure on dark photos could turn the preview into black blocks. We have yet to confirm the fix on an M1.
+- After raising Exposure by two stops, lowering Highlights may still leave bright areas too light. Check for small shifts in brightness across a series.
+- Check bright edges and small spots where masks overlap. With strong Highlights and Shadows adjustments, the preview can be slower when the whole photo fits on screen.
+- Highlights at −100 can leave a milky veil. Ease the slider back if you see it.
+- Deep blue stage lights can look greenish. Strong adjustments can leave blue fringes around lights.
+- Raising Shadows all the way can leave a halo around bright lights.
+- Relight can leave a grey patch on a cheek. Turn Original light all the way up.
+- On one Windows laptop at 200% scaling, the second window could stay black. Compare photos in the main window.
+- On slower Windows laptops, selecting a subject can take time. Select objects before starting an export.
+- Batch edits from alpha.12 or earlier can keep older noise settings in deep blues. Reset noise reduction to update them.
+- Convert HE and HE\*, X3F, GPR, pixel-shift ARQ, some lossy DNGs and some action camera RAWs first.
+- Imported HDR settings are kept. You see and export photos in standard dynamic range.
+- For prints that need a printer or paper profile, export to your print software.
+- Some PCs with Intel graphics have trouble starting on Windows or Linux. Editing on older Intel graphics on Linux has had limited testing.
+- The Intel Mac version is experimental. It has only been tested under Rosetta.
 
 ## 0.1.0-beta.7 — 2026-12-27
 

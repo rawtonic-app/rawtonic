@@ -46,7 +46,7 @@ Rawtonic is a one-person project that I work on in my spare time. Some weeks a l
 Rawtonic is vibe-coded: almost all of its code is written by AI coding agents (Claude and Codex) working under my direction. I decide what gets built and how it should behave, and I test it on my own photographs and hardware. What keeps that honest:
 
 - **A second model reviews code changes** before it is merged into `main` (`scripts/review.sh`), on top of the automated checks (`scripts/check.sh`).
-- **Saved edits keep their look across changes to editing tools.** The [changelog](CHANGELOG.md) lists fixes that can change existing exports under “Changes to existing edits.”
+- **Changes to saved edits are stated.** Until 1.0, an update can change how saved edits look. The [changelog](CHANGELOG.md) names what changes under “Changes to existing edits.”
 - **Quality claims are measured.** Tools are compared with leading RAW editors on real photographs; where Rawtonic falls short, the gap is recorded and the tool is not called finished.
 - **Your files are protected by design.** RAW files are never modified or deleted, and every file write goes through no-overwrite, atomic helpers.
 
