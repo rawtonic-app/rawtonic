@@ -22,7 +22,7 @@
 //! includes the work queued before it and the wait for the poll, never
 //! shorter than its own GPU time and often much longer.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::sync::mpsc::Receiver;
@@ -87,25 +87,51 @@ pub fn stop_timing() {
 /// between them and the region came 10 to 35 ms later.
 const QUEUED_WHILE_MOVING: usize = 8;
 
+/// The same for a perspective drag's exact frames while the display moves the
+/// last one to the slider's newest value ([`display_followed`]). With eight
+/// the display's draws waited up to 0.1 s behind them; with two the screen
+/// changes 57 instead of 30 times a second, for a tenth of the exact frames.
+const QUEUED_WHILE_FOLLOWING: usize = 2;
+
 /// The photograph counts as moving this long after it was last placed: over
 /// two frames of a 60 Hz screen.
 const MOVING_FOR: Duration = Duration::from_millis(40);
 
 static LAST_MOVED: Mutex<Option<Instant>> = Mutex::new(None);
+static LAST_FOLLOWED: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// The display has just placed the photograph elsewhere (a zoom, a pan).
 pub fn display_moved() {
     *LAST_MOVED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
 }
 
-fn display_moving() -> bool {
-    LAST_MOVED
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .is_some_and(|at| at.elapsed() < MOVING_FOR)
+/// The display has just moved the last frame along with a perspective drag.
+/// Only that drag's own frames ([`develops_perspective_drag`]) give way to it.
+pub fn display_followed() {
+    *LAST_FOLLOWED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+}
+
+/// Whether this thread develops a frame of a perspective drag from now on.
+pub fn develops_perspective_drag(dragging: bool) {
+    PERSPECTIVE_DRAG.set(dragging);
+}
+
+/// How many submissions this thread may keep queued now (None: any number).
+fn queue_limit() -> Option<usize> {
+    let lately = |last: &Mutex<Option<Instant>>| {
+        last.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some_and(|at| at.elapsed() < MOVING_FOR)
+    };
+    if PERSPECTIVE_DRAG.get() && lately(&LAST_FOLLOWED) {
+        Some(QUEUED_WHILE_FOLLOWING)
+    } else {
+        lately(&LAST_MOVED).then_some(QUEUED_WHILE_MOVING)
+    }
 }
 
 thread_local! {
+    static PERSPECTIVE_DRAG: Cell<bool> = const { Cell::new(false) };
     /// This thread's submissions made while the photograph moved, oldest
     /// first; each receives once it is done.
     static QUEUED: RefCell<VecDeque<Receiver<()>>> = const { RefCell::new(VecDeque::new()) };
@@ -146,7 +172,7 @@ pub fn wait_without_blocking<T>(device: &wgpu::Device, done: &Receiver<T>) -> Re
 /// and logs the submission as "`label`, `pixels` px" when it took longer
 /// than [`SLOW_SUBMISSION`] (see the module docs). While the photograph on
 /// screen moves it first waits until few of this thread's submissions are
-/// queued ([`QUEUED_WHILE_MOVING`]), so that the display's draws come
+/// queued (`queue_limit`), so that the display's draws come
 /// through between them. Work the display is locked for goes through
 /// [`submit_at_once`].
 pub fn submit<I>(
@@ -159,11 +185,11 @@ pub fn submit<I>(
 where
     I: IntoIterator<Item = wgpu::CommandBuffer>,
 {
-    if !display_moving() {
+    let Some(limit) = queue_limit() else {
         return submit_at_once(device, queue, label, pixels, buffers);
-    }
+    };
     QUEUED.with_borrow_mut(|queued| {
-        make_room(queued, QUEUED_WHILE_MOVING, |oldest| {
+        make_room(queued, limit, |oldest| {
             // A lost device never finishes; its errors surface elsewhere.
             let _ = wait_without_blocking(device, &oldest);
         });
@@ -358,12 +384,28 @@ mod tests {
         assert_eq!(waited, [0, 1]);
     }
 
+    /// One test: the times are the process's.
     #[test]
-    fn a_photograph_at_rest_holds_nothing_back() {
-        display_moved();
-        assert!(display_moving());
+    fn only_a_perspective_drags_frames_keep_the_shortest_queue() {
+        develops_perspective_drag(true);
+        assert_eq!(queue_limit(), None);
+        display_followed();
+        assert_eq!(queue_limit(), Some(2));
+        // Exports and thumbnails meanwhile, on threads of their own.
+        assert_eq!(std::thread::spawn(queue_limit).join().unwrap(), None);
+        // The settled frame after the release.
+        develops_perspective_drag(false);
+        assert_eq!(queue_limit(), None);
+        // The hand rests before the release.
+        develops_perspective_drag(true);
         std::thread::sleep(MOVING_FOR);
-        assert!(!display_moving());
+        assert_eq!(queue_limit(), None);
+        // A zoom or a pan, then the photograph at rest.
+        develops_perspective_drag(false);
+        display_moved();
+        assert_eq!(queue_limit(), Some(8));
+        std::thread::sleep(MOVING_FOR);
+        assert_eq!(queue_limit(), None);
     }
 
     #[test]

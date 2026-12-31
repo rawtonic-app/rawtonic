@@ -4001,10 +4001,11 @@ impl WgpuDisplay {
     }
 
     /// Draws the frame shown at the perspective asked for by now, unless it
-    /// stands there. Leaves the render threads their longer GPU queue (no
-    /// `display_moved`): a short one costs exact frames.
+    /// stands there. The drag's exact frames then keep their GPU queue short
+    /// (`display_followed`), or this draw would wait behind them.
     pub fn follow(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
         if self.frame_uncropped && self.drawn != Some((self.frame_serial, following().moved())) {
+            gpu_submit::display_followed();
             self.render(device, queue);
         }
     }

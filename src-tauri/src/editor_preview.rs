@@ -5730,6 +5730,9 @@ pub(crate) fn start_preview_worker(app_handle: tauri::AppHandle) {
                 continue;
             }
             newest.started(&job);
+            rawtonic_rawdecode::gpu_submit::develops_perspective_drag(
+                job.is_interactive && job.crop_edit,
+            );
             // Of the frame before: never drawn beside another one.
             *app_handle
                 .state::<DevelopSession>()
