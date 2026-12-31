@@ -310,14 +310,30 @@ fn a_moved_frame_takes_the_colour_outside_from_the_frame_it_moves() {
     };
     let edge = |v: f32| v.min(1.0 - v);
     assert!(edge(x) < 0.02 && edge(y) < 0.02, "outside at 95 %: {x} {y}");
-    // Moving already: a late frame without it does not take the picture back.
-    following.bind(bare(&scale(100.0), false));
-    assert_eq!(following.moved().map(|m| m.outside), Some(Fill::Unknown));
+    // Back over 100 %: a frame without it waits at the last place that shows
+    // nothing outside, and a late one is moved there too.
+    ask(&mut following, 2, 115.0);
+    following.bind(bare(&scale(115.0), false));
+    assert_eq!(following.moved(), None);
+    ask(&mut following, 3, 104.0);
+    ask(&mut following, 4, 92.0);
+    let stands = |f: &Following| f.stands.as_ref().map(|g| g.params.scale);
+    assert_eq!(stands(&following), Some(104.0));
+    assert_eq!(following.moved().map(|m| m.outside), Some(Fill::Edge));
+    following.bind(bare(&scale(110.0), false));
+    assert_eq!(stands(&following), Some(104.0));
+    assert_eq!(following.moved().map(|m| m.outside), Some(Fill::Edge));
+    following.bind(bare(&scale(96.0), false));
+    assert_eq!(stands(&following), Some(92.0));
+    assert!(matches!(
+        following.moved().unwrap().outside,
+        Fill::Developed(_)
+    ));
     // Released while an older frame is shown. The next drag starts anew.
     following.bind(bare(&scale(95.0), false));
-    following.ask("a", Some(2), false, || FrameGeometry::of(&scale(100.0)));
+    following.ask("a", Some(5), false, || FrameGeometry::of(&scale(100.0)));
     following.bind(bare(&scale(100.0), true));
-    ask(&mut following, 3, 90.0);
+    ask(&mut following, 6, 90.0);
     assert_eq!(following.moved(), None);
 }
 

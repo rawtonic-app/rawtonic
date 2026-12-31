@@ -226,9 +226,9 @@ pub struct Following {
     /// From a drag's first request until the settled frame is there.
     asked: Option<(String, FrameGeometry)>,
     newest: u64,
-    /// The frame before was moved: this one must not fall back to its own
-    /// value, even where it does not know the colour outside.
-    moving: bool,
+    /// Where the photograph was moved to last in this drag.
+    stands: Option<FrameGeometry>,
+    moved: Option<Moved>,
 }
 
 impl Following {
@@ -237,7 +237,8 @@ impl Following {
             frame: None,
             asked: None,
             newest: 0,
-            moving: false,
+            stands: None,
+            moved: None,
         }
     }
 
@@ -260,36 +261,52 @@ impl Following {
         if !(dragging || self.asked.is_some()) {
             return false;
         }
-        // A drag starts with a frame that stands where it was developed.
-        self.moving &= self.asked.is_some();
         self.asked = geometry().map(|geometry| (path.to_string(), geometry));
+        self.place();
         self.asked.is_some()
     }
 
     /// `frame` is on the display from now on (None: another kind of frame).
     pub fn bind(&mut self, frame: Option<DevelopedFrame>) {
-        self.moving = self.moved().is_some();
         self.frame = frame;
         if let (Some(frame), Some((path, asked))) = (&self.frame, &self.asked)
             && (*path != frame.path || frame.settled && frame.geometry.as_ref() == Some(asked))
         {
             self.asked = None;
         }
+        self.place();
     }
 
     /// The photograph is left.
     pub fn stop(&mut self) {
         self.asked = None;
+        self.place();
+    }
+
+    /// Moves the frame to the value asked for. While it cannot tell the
+    /// colour outside the photograph, the photograph waits where it stands:
+    /// at its own value it would jump back.
+    fn place(&mut self) {
+        let stood = self.stands.take();
+        self.moved = None;
+        let (Some(frame), Some((path, asked))) = (&self.frame, &self.asked) else {
+            return;
+        };
+        let Some(geometry) = frame.geometry.as_ref().filter(|_| *path == frame.path) else {
+            return;
+        };
+        let to = |place: &FrameGeometry| geometry.moved_to(place, frame.size, frame.outside);
+        self.moved = to(asked);
+        self.stands = self.moved.is_some().then(|| asked.clone());
+        if self.moved.is_some_and(|m| m.outside == Fill::Unknown) {
+            self.moved = stood.as_ref().and_then(to);
+            self.stands = stood;
+        }
     }
 
     /// Where the frame shown is drawn (None: as it was developed).
     pub fn moved(&self) -> Option<Moved> {
-        let frame = self.frame.as_ref()?;
-        let (path, asked) = self.asked.as_ref()?;
-        let geometry = frame.geometry.as_ref().filter(|_| *path == frame.path)?;
-        geometry
-            .moved_to(asked, frame.size, frame.outside)
-            .filter(|moved| self.moving || moved.outside != Fill::Unknown)
+        self.moved
     }
 
     /// Vertical, Horizontal and Rotate of the frame, for the profiling log.
@@ -299,8 +316,8 @@ impl Following {
 
     /// The same as shown on screen.
     pub fn shown_sliders(&self) -> Option<[f32; 3]> {
-        match (&self.asked, self.moved()) {
-            (Some((_, asked)), Some(_)) => Some(asked.sliders()),
+        match (&self.stands, self.moved) {
+            (Some(stands), Some(_)) => Some(stands.sliders()),
             _ => self.frame_sliders(),
         }
     }
