@@ -8,6 +8,8 @@ The main-window close asks the webview to flush pending recipes and wait for que
 
 On Windows, send the session query and its result to both the main window and tao's hidden `Tao Thread Event Target` window of the QA process. In tao 0.37.1 the hidden window ends the process. Sending only to the main window can leave the baseline running and let its ordinary debounce save later. The Windows VM without GPU can edit and save a JPEG recipe through QA even though it cannot show a rendered preview.
 
+A restart on Windows starts the new instance while the old one is still ending, which releases its file locks before it unmaps its views. SQLite opening a WAL database in that gap takes itself for the first user, fails to truncate the mapped `-shm` file and reports "disk I/O error" (extended code 1546; JOURNALIO1). The new instance therefore waits for the old process (`restart_reopen::wait_for_old_instance`) before it opens any database; open nothing earlier in `setup`.
+
 On Unix the idle GPU compiler helper watches the parent's end of its stdin pipe, which closes when the app exits. To exercise it outside the default Windows compile limit, start the app with `RAWTONIC_GPU_COMPILE_CONCURRENCY=1` and quit while the helper is active.
 
 ## Builds and tests
