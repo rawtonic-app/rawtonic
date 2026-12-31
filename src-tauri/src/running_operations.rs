@@ -152,12 +152,12 @@ mod tests {
 
     #[test]
     fn a_failed_operation_leaves_the_list() {
-        let registry = Registry::new();
-        let failed: Result<(), ()> = (|| {
+        fn fail(registry: &Registry) -> Result<(), ()> {
             let _running = registry.begin("Move");
             Err(())
-        })();
-        assert!(failed.is_err());
+        }
+        let registry = Registry::new();
+        assert!(fail(&registry).is_err());
         assert!(registry.wait(Duration::ZERO).is_empty());
     }
 }
