@@ -1081,6 +1081,44 @@
     "useAutomatic": "Wieder automatisch wählen",
     "useAutomaticFailed": "Die Änderung konnte nicht gespeichert werden."
   },
+  "interrupted": {
+    "title_one": "{{count}} Dateiaktion wurde unterbrochen.",
+    "title_other": "{{count}} Dateiaktionen wurden unterbrochen.",
+    "what": {
+      "copy_one": "Das Kopieren von {{count}} Foto nach {{name}} wurde unterbrochen.",
+      "copy_other": "Das Kopieren von {{count}} Fotos nach {{name}} wurde unterbrochen.",
+      "emptyTrash": "Das Leeren des Papierkorbs wurde unterbrochen.",
+      "move_one": "Das Verschieben von {{count}} Foto nach {{name}} wurde unterbrochen.",
+      "move_other": "Das Verschieben von {{count}} Fotos nach {{name}} wurde unterbrochen.",
+      "moveFiles": "Das Verschieben von Dateien nach {{name}} wurde unterbrochen.",
+      "moveFolder": "Das Verschieben des Ordners {{name}} wurde unterbrochen.",
+      "redo": "Das Wiederholen wurde unterbrochen.",
+      "rename": "Das Umbenennen wurde unterbrochen.",
+      "trash": "Das Verschieben in den Papierkorb wurde unterbrochen.",
+      "undo": "Das Rückgängigmachen wurde unterbrochen."
+    },
+    "where": {
+      "copied_one": "{{done}} von {{count}} Foto wurde nach {{folder}} kopiert. Die Originale sind unverändert.",
+      "copied_other": "{{done}} von {{count}} Fotos wurden nach {{folder}} kopiert. Die Originale sind unverändert.",
+      "deleted": "Das Löschen wurde jetzt abgeschlossen.",
+      "files": "Die Dateien liegen in {{folder}}.",
+      "folder": "Der Ordner liegt in {{folder}}.",
+      "leftCopies_one": "{{count}} Kopie ist außerdem in {{folder}} geblieben.",
+      "leftCopies_other": "{{count}} Kopien sind außerdem in {{folder}} geblieben.",
+      "leftFiles_one": "{{count}} weitere Datei ist außerdem in {{folder}} geblieben.",
+      "leftFiles_other": "{{count}} weitere Dateien sind außerdem in {{folder}} geblieben.",
+      "leftFolder": "Der ursprüngliche Ordner ist außerdem in {{folder}} geblieben.",
+      "leftOriginals_one": "{{count}} Original ist außerdem in {{folder}} geblieben.",
+      "leftOriginals_other": "{{count}} Originale sind außerdem in {{folder}} geblieben.",
+      "nothingDeleted": "Es wurde nichts gelöscht.",
+      "photos_one": "{{count}} Foto liegt in {{folder}}.",
+      "photos_other": "{{count}} Fotos liegen in {{folder}}.",
+      "problems": "Nicht alles konnte zurückgelegt werden. Bitte prüfe {{folder}}.",
+      "problemsNoFolder": "Nicht alles konnte zurückgelegt werden.",
+      "restored": "Alles liegt wieder wie vorher.",
+      "undone": "Das Rückgängigmachen wurde jetzt abgeschlossen. Alles liegt wieder am alten Ort."
+    }
+  },
   "library": {
     "filters": {
       "rating": {

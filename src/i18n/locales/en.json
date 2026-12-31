@@ -1081,6 +1081,44 @@
     "useAutomatic": "Use automatic again",
     "useAutomaticFailed": "Could not save the change."
   },
+  "interrupted": {
+    "title_one": "{{count}} file operation was interrupted.",
+    "title_other": "{{count}} file operations were interrupted.",
+    "what": {
+      "copy_one": "Copying {{count}} photo to {{name}} was interrupted.",
+      "copy_other": "Copying {{count}} photos to {{name}} was interrupted.",
+      "emptyTrash": "Emptying the Trash was interrupted.",
+      "move_one": "Moving {{count}} photo to {{name}} was interrupted.",
+      "move_other": "Moving {{count}} photos to {{name}} was interrupted.",
+      "moveFiles": "Moving files to {{name}} was interrupted.",
+      "moveFolder": "Moving the folder {{name}} was interrupted.",
+      "redo": "Redo was interrupted.",
+      "rename": "Renaming was interrupted.",
+      "trash": "Moving to the Trash was interrupted.",
+      "undo": "Undo was interrupted."
+    },
+    "where": {
+      "copied_one": "{{done}} of {{count}} photo was copied to {{folder}}. The originals are unchanged.",
+      "copied_other": "{{done}} of {{count}} photos were copied to {{folder}}. The originals are unchanged.",
+      "deleted": "The deletion has now been finished.",
+      "files": "The files are in {{folder}}.",
+      "folder": "The folder is in {{folder}}.",
+      "leftCopies_one": "{{count}} copy also stayed in {{folder}}.",
+      "leftCopies_other": "{{count}} copies also stayed in {{folder}}.",
+      "leftFiles_one": "{{count}} other file also stayed in {{folder}}.",
+      "leftFiles_other": "{{count}} other files also stayed in {{folder}}.",
+      "leftFolder": "The original folder also stayed in {{folder}}.",
+      "leftOriginals_one": "{{count}} original also stayed in {{folder}}.",
+      "leftOriginals_other": "{{count}} originals also stayed in {{folder}}.",
+      "nothingDeleted": "Nothing was deleted.",
+      "photos_one": "{{count}} photo is in {{folder}}.",
+      "photos_other": "{{count}} photos are in {{folder}}.",
+      "problems": "Not everything could be put back. Please check {{folder}}.",
+      "problemsNoFolder": "Not everything could be put back.",
+      "restored": "Everything is where it was before.",
+      "undone": "The undo has now been completed. Everything is back where it was."
+    }
+  },
   "library": {
     "filters": {
       "rating": {

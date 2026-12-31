@@ -3,6 +3,7 @@
 use super::add_to_album_blocking;
 use super::parse_virtual_path;
 use crate::image_processing::ImageMetadata;
+use crate::interrupted_operations::CopyRecord;
 use rawtonic_fs::Canonical;
 use rawtonic_metadata::photo_ref::{self, PhotoRef};
 use serde::Serialize;
@@ -275,14 +276,19 @@ pub(crate) fn find_all_associated_files(source_image_path: &Path) -> Result<Vec<
 pub async fn copy_files(
     source_paths: Vec<String>,
     destination_folder: String,
+    app_handle: AppHandle,
 ) -> Result<(), String> {
-    crate::file_management::blocking(move || copy_files_blocking(source_paths, destination_folder))
-        .await?
+    let records = crate::interrupted_operations::records_dir(&app_handle);
+    crate::file_management::blocking(move || {
+        copy_files_blocking(source_paths, destination_folder, records.as_deref())
+    })
+    .await?
 }
 
 fn copy_files_blocking(
     source_paths: Vec<String>,
     destination_folder: String,
+    records: Option<&Path>,
 ) -> Result<(), String> {
     let dest_path = Path::new(&destination_folder);
     if !dest_path.is_dir() {
@@ -318,8 +324,20 @@ fn copy_files_blocking(
             ));
         }
     }
-    for (source, dest) in plan {
-        copy_to_new(&source, &dest)?;
+    let mut record = CopyRecord::new(records, dest_path, images.len());
+    let mut files = plan.iter().peekable();
+    while let Some((source, dest)) = files.next() {
+        // Each photo is followed by the files that go with it.
+        let last = files.peek().is_none_or(|(next, _)| images.contains(next));
+        rawtonic_ingest::verified_copy_noting(
+            source,
+            dest,
+            &AtomicBool::new(false),
+            |_| {},
+            |temp| record.copying(dest, temp, last),
+        )
+        .map_err(|e| format!("Copy failed for {}: {e:#}", source.display()))?;
+        record.copied();
     }
     Ok(())
 }
@@ -1621,6 +1639,7 @@ mod tests {
                 b.to_string_lossy().into_owned(),
             ],
             dest.to_string_lossy().into_owned(),
+            None,
         )
         .unwrap();
         // In the order given: the second one gets a numbered name, with its
@@ -1644,6 +1663,7 @@ mod tests {
         let error = copy_files_blocking(
             vec![a.to_string_lossy().into_owned()],
             dest.to_string_lossy().into_owned(),
+            None,
         )
         .unwrap_err();
         assert!(error.contains("already exists"), "{error}");

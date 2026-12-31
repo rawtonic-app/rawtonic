@@ -418,18 +418,20 @@ pub(crate) fn copy_verified(
         progress,
         read,
         IN_MEMORY_LIMIT,
+        &mut |_| {},
     )
 }
 
 /// `copy_verified` with `source` as `read` ahead, if it was, reading files
 /// of up to `in_memory` bytes into memory.
-fn copy_verified_from(
+pub(crate) fn copy_verified_from(
     source: &Path,
     destinations: &[&Path],
     cancel: &AtomicBool,
     mut progress: impl FnMut(u64),
     read: Option<ReadFile>,
     in_memory: u64,
+    on_temp: &mut dyn FnMut(&Path),
 ) -> Result<Verified> {
     for destination in destinations {
         ensure!(
@@ -450,10 +452,9 @@ fn copy_verified_from(
     let mut temps = Vec::with_capacity(destinations.len());
     for destination in destinations {
         ensure!(destination.parent().is_some(), "Destination has no parent");
-        temps.push((
-            rawtonic_fs::temp::file_for(destination)?,
-            destination.to_path_buf(),
-        ));
+        let temp = rawtonic_fs::temp::file_for(destination)?;
+        on_temp(temp.path());
+        temps.push((temp, destination.to_path_buf()));
     }
     ensure!(
         !cancel.load(Ordering::Acquire),
@@ -755,6 +756,7 @@ mod tests {
                         |_| {},
                         None,
                         in_memory,
+                        &mut |_| {},
                     )
                     .err()
                     .expect("a bad copy fails")
@@ -783,6 +785,7 @@ mod tests {
                 |_| {},
                 None,
                 in_memory,
+                &mut |_| {},
             )
             .unwrap();
             let mut barrier = Barrier::default();
@@ -814,6 +817,7 @@ mod tests {
             |_| {},
             Some(read),
             IN_MEMORY_LIMIT,
+            &mut |_| {},
         )
         .err()
         .expect("changed source");

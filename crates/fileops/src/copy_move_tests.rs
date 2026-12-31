@@ -16,6 +16,7 @@ mod attributes;
 mod contents;
 mod folders;
 mod in_place;
+mod reporting;
 
 /// The system Trash for tests: a `.trash` folder beside the file's folder
 /// (so on its volume). `refuse` plays a volume without a Trash; `on_trash`

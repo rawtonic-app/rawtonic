@@ -73,6 +73,7 @@ mod image_loader;
 mod image_processing;
 mod ingest_zoom;
 mod inpainting;
+mod interrupted_operations;
 mod ipc;
 mod keyboard_layout;
 mod launch_request;
@@ -738,6 +739,7 @@ fn start(args: Vec<String>) {
                 #[cfg(windows)]
                 restart_reopen::wait_for_old_instance(|name| std::env::var_os(name));
                 // Roll back file operations a crash interrupted.
+                interrupted_operations::start_up(&app_handle);
                 file_operations::recover(&app_handle);
                 export_queue::open(&app_handle);
             }
@@ -1341,6 +1343,7 @@ fn start(args: Vec<String>) {
             file_operations::undo_file_operation,
             file_operations::redo_file_operation,
             running_operations::running_file_operations,
+            interrupted_operations::take_interrupted_operations,
             file_operations::session_trash_contents,
             file_operations::empty_session_trash,
             file_operations::stop_file_operation,

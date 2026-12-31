@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { reportInterrupted } from '../activity/interrupted';
 import { invoke } from '@tauri-apps/api/core';
 import { useShallow } from 'zustand/react/shallow';
 import { interfaceLanguage } from '../i18n/systemLanguage';
@@ -171,7 +172,10 @@ export const useAppInitialization = ({
         setAppSettings(settings);
         // No language chosen in Preferences: the system's (UXR4L-03). It is
         // not saved, so the interface follows a later change of the system's.
-        void interfaceLanguage(settings.language).then((language) => i18n.changeLanguage(language));
+        // Then what the last run broke off, in that language.
+        void interfaceLanguage(settings.language)
+          .then((language) => i18n.changeLanguage(language))
+          .then(reportInterrupted);
 
         if (settings?.sortCriteria) setSortCriteria(settings.sortCriteria);
 

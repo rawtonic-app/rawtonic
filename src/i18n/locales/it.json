@@ -1131,6 +1131,52 @@
     "useAutomatic": "Torna alla scelta automatica",
     "useAutomaticFailed": "Impossibile salvare la modifica."
   },
+  "interrupted": {
+    "title_one": "{{count}} operazione sui file è stata interrotta.",
+    "title_many": "{{count}} operazioni sui file sono state interrotte.",
+    "title_other": "{{count}} operazioni sui file sono state interrotte.",
+    "what": {
+      "copy_one": "La copia di {{count}} foto in {{name}} è stata interrotta.",
+      "copy_many": "La copia di {{count}} foto in {{name}} è stata interrotta.",
+      "copy_other": "La copia di {{count}} foto in {{name}} è stata interrotta.",
+      "emptyTrash": "Lo svuotamento del cestino è stato interrotto.",
+      "move_one": "Lo spostamento di {{count}} foto in {{name}} è stato interrotto.",
+      "move_many": "Lo spostamento di {{count}} foto in {{name}} è stato interrotto.",
+      "move_other": "Lo spostamento di {{count}} foto in {{name}} è stato interrotto.",
+      "moveFiles": "Lo spostamento di file in {{name}} è stato interrotto.",
+      "moveFolder": "Lo spostamento della cartella {{name}} è stato interrotto.",
+      "redo": "La ripetizione è stata interrotta.",
+      "rename": "La rinomina è stata interrotta.",
+      "trash": "Lo spostamento nel cestino è stato interrotto.",
+      "undo": "L’annullamento è stato interrotto."
+    },
+    "where": {
+      "copied_one": "{{done}} foto su {{count}} è stata copiata in {{folder}}. Gli originali sono invariati.",
+      "copied_many": "{{done}} foto su {{count}} sono state copiate in {{folder}}. Gli originali sono invariati.",
+      "copied_other": "{{done}} foto su {{count}} sono state copiate in {{folder}}. Gli originali sono invariati.",
+      "deleted": "L’eliminazione ora è stata completata.",
+      "files": "I file sono in {{folder}}.",
+      "folder": "La cartella è in {{folder}}.",
+      "leftCopies_one": "Anche {{count}} copia è rimasta in {{folder}}.",
+      "leftCopies_many": "Anche {{count}} copie sono rimaste in {{folder}}.",
+      "leftCopies_other": "Anche {{count}} copie sono rimaste in {{folder}}.",
+      "leftFiles_one": "Anche {{count}} altro file è rimasto in {{folder}}.",
+      "leftFiles_many": "Anche altri {{count}} file sono rimasti in {{folder}}.",
+      "leftFiles_other": "Anche altri {{count}} file sono rimasti in {{folder}}.",
+      "leftFolder": "Anche la cartella originale è rimasta in {{folder}}.",
+      "leftOriginals_one": "Anche {{count}} originale è rimasto in {{folder}}.",
+      "leftOriginals_many": "Anche {{count}} originali sono rimasti in {{folder}}.",
+      "leftOriginals_other": "Anche {{count}} originali sono rimasti in {{folder}}.",
+      "nothingDeleted": "Non è stato eliminato nulla.",
+      "photos_one": "{{count}} foto è in {{folder}}.",
+      "photos_many": "{{count}} foto sono in {{folder}}.",
+      "photos_other": "{{count}} foto sono in {{folder}}.",
+      "problems": "Non è stato possibile rimettere tutto al suo posto. Controlla {{folder}}.",
+      "problemsNoFolder": "Non è stato possibile rimettere tutto al suo posto.",
+      "restored": "Tutto è dove era prima.",
+      "undone": "L’annullamento ora è stato completato. Tutto è tornato al suo posto."
+    }
+  },
   "library": {
     "filters": {
       "rating": {

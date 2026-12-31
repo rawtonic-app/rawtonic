@@ -1066,6 +1066,36 @@
     "useAutomatic": "重新自動選擇",
     "useAutomaticFailed": "無法儲存變更。"
   },
+  "interrupted": {
+    "title_other": "{{count}} 項檔案操作被中斷。",
+    "what": {
+      "copy_other": "將 {{count}} 張照片複製到 {{name}} 的操作被中斷。",
+      "emptyTrash": "清空垃圾桶被中斷。",
+      "move_other": "將 {{count}} 張照片移到 {{name}} 的操作被中斷。",
+      "moveFiles": "將檔案移到 {{name}} 的操作被中斷。",
+      "moveFolder": "移動資料夾 {{name}} 的操作被中斷。",
+      "redo": "重做被中斷。",
+      "rename": "重新命名被中斷。",
+      "trash": "移到垃圾桶的操作被中斷。",
+      "undo": "復原被中斷。"
+    },
+    "where": {
+      "copied_other": "{{count}} 張照片中已有 {{done}} 張複製到 {{folder}}。原始檔未被更動。",
+      "deleted": "刪除現已完成。",
+      "files": "檔案位於 {{folder}}。",
+      "folder": "資料夾位於 {{folder}}。",
+      "leftCopies_other": "另有 {{count}} 個副本仍在 {{folder}}。",
+      "leftFiles_other": "另有 {{count}} 個其他檔案仍在 {{folder}}。",
+      "leftFolder": "原資料夾也仍在 {{folder}}。",
+      "leftOriginals_other": "另有 {{count}} 個原始檔仍在 {{folder}}。",
+      "nothingDeleted": "沒有刪除任何內容。",
+      "photos_other": "{{count}} 張照片位於 {{folder}}。",
+      "problems": "無法將所有內容放回原處。請檢查 {{folder}}。",
+      "problemsNoFolder": "無法將所有內容放回原處。",
+      "restored": "所有內容都在原來的位置。",
+      "undone": "復原現已完成。所有內容都已回到原處。"
+    }
+  },
   "library": {
     "filters": {
       "rating": {

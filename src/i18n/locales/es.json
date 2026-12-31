@@ -1131,6 +1131,52 @@
     "useAutomatic": "Volver a la elección automática",
     "useAutomaticFailed": "No se pudo guardar el cambio."
   },
+  "interrupted": {
+    "title_one": "Se interrumpió {{count}} operación con archivos.",
+    "title_many": "Se interrumpieron {{count}} operaciones con archivos.",
+    "title_other": "Se interrumpieron {{count}} operaciones con archivos.",
+    "what": {
+      "copy_one": "Se interrumpió la copia de {{count}} foto a {{name}}.",
+      "copy_many": "Se interrumpió la copia de {{count}} fotos a {{name}}.",
+      "copy_other": "Se interrumpió la copia de {{count}} fotos a {{name}}.",
+      "emptyTrash": "Se interrumpió el vaciado de la papelera.",
+      "move_one": "Se interrumpió el traslado de {{count}} foto a {{name}}.",
+      "move_many": "Se interrumpió el traslado de {{count}} fotos a {{name}}.",
+      "move_other": "Se interrumpió el traslado de {{count}} fotos a {{name}}.",
+      "moveFiles": "Se interrumpió el traslado de archivos a {{name}}.",
+      "moveFolder": "Se interrumpió el traslado de la carpeta {{name}}.",
+      "redo": "Se interrumpió la acción de rehacer.",
+      "rename": "Se interrumpió el cambio de nombre.",
+      "trash": "Se interrumpió el traslado a la papelera.",
+      "undo": "Se interrumpió la acción de deshacer."
+    },
+    "where": {
+      "copied_one": "Se copió {{done}} de {{count}} foto a {{folder}}. Los originales no han cambiado.",
+      "copied_many": "Se copiaron {{done}} de {{count}} fotos a {{folder}}. Los originales no han cambiado.",
+      "copied_other": "Se copiaron {{done}} de {{count}} fotos a {{folder}}. Los originales no han cambiado.",
+      "deleted": "El borrado ya ha terminado.",
+      "files": "Los archivos están en {{folder}}.",
+      "folder": "La carpeta está en {{folder}}.",
+      "leftCopies_one": "{{count}} copia también se quedó en {{folder}}.",
+      "leftCopies_many": "{{count}} copias también se quedaron en {{folder}}.",
+      "leftCopies_other": "{{count}} copias también se quedaron en {{folder}}.",
+      "leftFiles_one": "{{count}} archivo más también se quedó en {{folder}}.",
+      "leftFiles_many": "{{count}} archivos más también se quedaron en {{folder}}.",
+      "leftFiles_other": "{{count}} archivos más también se quedaron en {{folder}}.",
+      "leftFolder": "La carpeta original también se quedó en {{folder}}.",
+      "leftOriginals_one": "{{count}} original también se quedó en {{folder}}.",
+      "leftOriginals_many": "{{count}} originales también se quedaron en {{folder}}.",
+      "leftOriginals_other": "{{count}} originales también se quedaron en {{folder}}.",
+      "nothingDeleted": "No se borró nada.",
+      "photos_one": "{{count}} foto está en {{folder}}.",
+      "photos_many": "{{count}} fotos están en {{folder}}.",
+      "photos_other": "{{count}} fotos están en {{folder}}.",
+      "problems": "No se pudo devolver todo a su sitio. Revisa {{folder}}.",
+      "problemsNoFolder": "No se pudo devolver todo a su sitio.",
+      "restored": "Todo está donde estaba antes.",
+      "undone": "La acción de deshacer ya se ha completado. Todo ha vuelto a su sitio."
+    }
+  },
   "library": {
     "filters": {
       "rating": {

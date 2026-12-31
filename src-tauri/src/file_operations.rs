@@ -291,9 +291,10 @@ fn with_journal<T>(
 /// refused saying why, and never runs beside an interrupted one.
 fn open_journal(path: &Path, trash: &dyn SystemTrash) -> Result<Journal, String> {
     let journal = Journal::open(path).map_err(|e| format!("{e:#}"))?;
-    journal
-        .recover(trash)
-        .map_err(|e| format!("The file operation journal cannot be recovered: {e:#}"))?;
+    let mut report = Vec::new();
+    let result = journal.recover_reporting(trash, &mut report);
+    crate::interrupted_operations::recovered(&report);
+    result.map_err(|e| format!("The file operation journal cannot be recovered: {e:#}"))?;
     Ok(journal)
 }
 
