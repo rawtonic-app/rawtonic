@@ -439,6 +439,8 @@ export function registerWaitingFileActions(count: () => number): void {
 export interface RunningWork {
   /** What the question names. */
   work: string[];
+  /** The file operations among them. */
+  files: string[];
   /** What else it has to say: stopping a file operation can leave photos in
    * both places. */
   note: string | null;
@@ -468,8 +470,18 @@ export async function runningWork(waitMs = 0): Promise<RunningWork> {
   const waiting = queued > 0 ? [i18n.t('modals.quit.fileOperationsWaiting', { number: queued })] : [];
   return {
     work: [...exports, ...imports, ...files, ...waiting],
+    files,
     note: files.length + waiting.length > 0 ? i18n.t('modals.quit.fileOperationNote') : null
   };
+}
+
+/** The question stays open while the queue goes on: the work to ask about
+ * again when a file operation runs now that `answered` did not name. */
+async function unnamedFileWork(answered: RunningWork): Promise<RunningWork | null> {
+  // No file operation ran or waited, and the question lets none be given.
+  if (!answered.note) return null;
+  const now = await runningWork();
+  return now.files.some((file) => !answered.files.includes(file)) ? now : null;
 }
 
 const withNote = (message: string, note?: string | null) => (note ? `${message} ${note}` : message);
@@ -521,14 +533,19 @@ export async function confirmRestartIfRunning(
     checkingForRestart = false;
   }
   if (running.work.length === 0) return true;
-  return new Promise((resolve) =>
-    ask(
-      running.work,
-      () => resolve(true),
-      () => resolve(false),
-      running.note
-    )
-  );
+  for (let asked: RunningWork | null = running; asked; asked = await unnamedFileWork(asked)) {
+    const { work, note } = asked;
+    const anyway = await new Promise<boolean>((resolve) =>
+      ask(
+        work,
+        () => resolve(true),
+        () => resolve(false),
+        note
+      )
+    );
+    if (!anyway) return false;
+  }
+  return true;
 }
 
 /** The same question for another way out of the app (a restart to update):
@@ -597,9 +614,9 @@ export async function handleQuitRequest(
     if (handlingQuit !== requestId) return;
     // Edits are saved first either way; running work then asks too, since
     // quitting stops it.
-    const { work, note } = await runningWork();
+    const running = await runningWork();
     if (handlingQuit !== requestId) return;
-    if (!failures && work.length === 0) {
+    if (!failures && running.work.length === 0) {
       sessionPrepared = (await invoke(Invokes.FinishQuit, { ...request, force: false })) === 'sessionPrepared';
       return;
     }
@@ -612,10 +629,20 @@ export async function handleQuitRequest(
       latestQuitRequest = null;
       void invoke(command, { ...request, ...args }).catch((error) => console.error('Quit decision failed:', error));
     };
-    const quit = () => decide(Invokes.FinishQuit, { force: true });
+    const finish = () => decide(Invokes.FinishQuit, { force: true });
+    const quit = (answered: RunningWork) => {
+      if (!answered.note) return finish();
+      void unnamedFileWork(answered).then((now) => {
+        if (!now) finish();
+        else if (!decided && latestQuitRequest === requestId) ask(now);
+      });
+    };
     const cancel = () => decide(Invokes.CancelQuit, { allowQuitAnyway: false });
-    if (failures) askToQuitAnyway(failures, quit, cancel, note);
-    else askWhileRunning(work, quit, cancel, note);
+    const ask = (asked: RunningWork) => {
+      if (failures) askToQuitAnyway(failures, () => quit(asked), cancel, asked.note);
+      else askWhileRunning(asked.work, () => quit(asked), cancel, asked.note);
+    };
+    ask(running);
   } catch (error) {
     // Logging alone leaves the native timeout armed. Cancel it explicitly;
     // the backend rejects this command if a newer request already owns it.

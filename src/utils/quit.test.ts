@@ -412,7 +412,9 @@ it('asks before quitting while a file operation runs, and says what stopping it 
   );
   expect(commands()).not.toContain(Invokes.FinishQuit);
   askRunning.mock.calls[0][1]();
-  expect(vi.mocked(invoke)).toHaveBeenLastCalledWith(Invokes.FinishQuit, { requestId: 1, force: true });
+  await vi.waitFor(() =>
+    expect(vi.mocked(invoke)).toHaveBeenLastCalledWith(Invokes.FinishQuit, { requestId: 1, force: true })
+  );
 });
 
 it('waits for a short file operation before saving, and quits without a question', async () => {
@@ -470,4 +472,23 @@ it('names a file operation still waiting for the running one', async () => {
   askRunning.mockClear();
   await handleQuitRequest(vi.fn(), 2, askRunning);
   expect(askRunning.mock.calls[0][0]).toEqual(['Move 500 photos to Selects']);
+});
+
+it('asks again when another file operation runs by the time the answer comes', async () => {
+  let running = ['Move folder Big to Dest'];
+  vi.mocked(invoke).mockImplementation(async (name) => (name === Invokes.RunningFileOperations ? running : undefined));
+  const answers: Array<() => void> = [];
+  const ask = vi.fn((_work: string[], anyway: () => void) => void answers.push(anyway));
+  let restarts: boolean | null = null;
+  void confirmRestartIfRunning(ask).then((go) => {
+    restarts = go;
+  });
+  await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(1));
+  running = ['Move folder Second to Dest'];
+  answers[0]();
+  await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(2));
+  expect(ask.mock.calls[1][0]).toEqual(['Move folder Second to Dest']);
+  expect(restarts).toBe(null);
+  answers[1]();
+  await vi.waitFor(() => expect(restarts).toBe(true));
 });
