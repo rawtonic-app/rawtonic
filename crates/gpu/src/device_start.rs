@@ -275,8 +275,14 @@ pub fn start_device(
                     descriptor
                 },
                 |descriptor| {
-                    let instance = wgpu::Instance::new(descriptor);
+                    use rawtonic_runtime::gpu_instance::creating;
+                    let instance = {
+                        let _turn = creating();
+                        wgpu::Instance::new(descriptor)
+                    };
+                    // The window's code runs outside the turn.
                     let surface = surface_for(&instance);
+                    let _turn = creating();
                     let adapter = pollster::block_on(instance.request_adapter(
                         &wgpu::RequestAdapterOptions {
                             power_preference: wgpu::PowerPreference::HighPerformance,

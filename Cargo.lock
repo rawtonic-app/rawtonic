@@ -6184,6 +6184,7 @@ dependencies = [
  "ort",
  "pollster",
  "rawtonic-fs",
+ "rawtonic-runtime",
  "wgpu",
  "windows-sys 0.61.2",
 ]

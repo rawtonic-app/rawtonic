@@ -5527,10 +5527,12 @@ fn context_with_limits(
     descriptor: wgpu::InstanceDescriptor,
     limit: impl FnOnce(wgpu::Limits) -> wgpu::Limits,
 ) -> GpuContext {
+    let turn = rawtonic_runtime::gpu_instance::creating();
     let instance = wgpu::Instance::new(descriptor);
     let adapter =
         pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
             .unwrap();
+    drop(turn);
     let limits = limit(adapter.limits());
     let features = adapter.features() & wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
@@ -30133,10 +30135,12 @@ fn edge_fringe_gpu_tiles_do_not_change_the_result() {
 fn edge_fringe_gpu_bands_wider_than_a_binding_go_up_in_column_groups() {
     use rawtonic_engine::edge_fringe;
     let context = context();
+    let turn = rawtonic_runtime::gpu_instance::creating();
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter =
         pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
             .unwrap();
+    drop(turn);
     let max_binding = 512u64 << 10;
     let limits = wgpu::Limits {
         max_storage_buffer_binding_size: max_binding,

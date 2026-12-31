@@ -42,6 +42,8 @@ Above Radius 1, measure the fine response and the extra band separately. The fin
 
 On Linux, a GPU test can print `ok` and then crash in the NVIDIA driver while a pipeline is still compiling. Check the process status and all thread stacks. The GUI and CLI use `_exit` on Linux. Test binaries instead enable `rawtonic-gpu/test-support` through dev-dependencies and join shader workers when the last processor drops. Waiting in an exit handler can already be too late. Route detached shader compiles through `spawn_device_thread` or `spawn_compile_thread` in `gpu_processing.rs`.
 
+Every `wgpu::Instance::new` and the listing of its adapters, in product code and in tests, runs under `rawtonic_runtime::gpu_instance::creating()`: two at once in one process crash NVIDIA's Vulkan loader. Give the turn back before the device or a surface is made; it is the innermost lock, take no other under it.
+
 For GPU submission and tile-size benchmarks, start the device through the app or CLI, or use `GpuContext::headless()`. The preview equivalence tests’ `context()` creates its own device without timestamp queries and bypasses the adapter’s short-submission policy. Their render timings cannot measure the cost of those production settings.
 
 Metal compiles our shaders in relaxed math (macOS 15+, `vendor/wgpu-hal/RAWTONIC_PATCH.md` part 3): Apple documents that it preserves NaN and infinity (reassociation stays allowed); on an M4 Pro `0 / 0` stayed NaN and `clamp`/`max` returned the bound for it, but an `x != x` test can still be removed and `tanh` of a large argument is NaN, so clamp such arguments instead of testing for NaN.

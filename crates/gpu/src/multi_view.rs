@@ -1326,10 +1326,12 @@ mod tests {
     const BG: [f32; 4] = [35.0 / 255.0, 35.0 / 255.0, 35.0 / 255.0, 1.0];
 
     fn offscreen() -> Offscreen {
+        let turn = rawtonic_runtime::gpu_instance::creating();
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
                 .expect("a GPU adapter");
+        drop(turn);
         let (device, queue) =
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
                 .expect("a GPU device");
