@@ -200,7 +200,7 @@ pub async fn library_import_catalog(
                     crate::session_bridge::rederive(&lib, id);
                 }
                 let changed_paths = changed_paths(&lib, &receipt.report);
-                Ok(CatalogImported {
+                Ok::<_, CommandError>(CatalogImported {
                     receipt,
                     changed_paths,
                 })
@@ -453,5 +453,18 @@ mod tests {
         assert!(!untouched.with_file_name("b.arw.rrdata").exists());
         assert_eq!(fs::read(&photo).unwrap(), b"raw");
         assert_eq!(fs::read(&untouched).unwrap(), b"raw b");
+
+        // What the app is told is out of date: the changed photographs once
+        // each, with their copies, not the new ones.
+        let report = rawtonic_catalog::catalog_import::Report {
+            added: 1,
+            touched: vec![b.clone(), id.clone(), id.clone()],
+            ..Default::default()
+        };
+        let shown = lib.asset(&id).unwrap().path.display().to_string();
+        assert_eq!(
+            changed_paths(&lib, &report),
+            [shown.clone(), format!("{shown}?vc=c0ffee")]
+        );
     }
 }
