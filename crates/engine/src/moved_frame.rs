@@ -295,12 +295,16 @@ impl Following {
         let Some(geometry) = frame.geometry.as_ref().filter(|_| *path == frame.path) else {
             return;
         };
-        let to = |place: &FrameGeometry| geometry.moved_to(place, frame.size, frame.outside);
-        self.moved = to(asked);
-        self.stands = self.moved.is_some().then(|| asked.clone());
-        if self.moved.is_some_and(|m| m.outside == Fill::Unknown) {
-            self.moved = stood.as_ref().and_then(to);
+        let (size, outside) = (frame.size, frame.outside);
+        let moved = geometry.moved_to(asked, size, outside);
+        if moved.is_some_and(|m| m.outside == Fill::Unknown) {
+            self.moved = stood
+                .as_ref()
+                .and_then(|place| geometry.moved_to(place, size, outside));
             self.stands = stood;
+        } else {
+            self.moved = moved;
+            self.stands = moved.is_some().then(|| asked.clone());
         }
     }
 
