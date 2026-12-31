@@ -8,7 +8,8 @@ import KeywordInput from '../ui/KeywordInput';
 import { libraryKeywords } from '../../utils/keywordOps';
 import LibraryTransferDialog, { type TransferPurpose } from './LibraryTransferDialog';
 import CatalogExportDialog from './CatalogExportDialog';
-import CatalogImportDialog from './CatalogImportDialog';
+import { useTextMetadataCache } from '../studio/StudioMetadata';
+import CatalogImportDialog, { type CatalogImportReceipt } from './CatalogImportDialog';
 import { leftOutLines, smartNoteLines, type LeftOut, type SmartNote } from './importReport';
 import FolderSyncDialog from './FolderSyncDialog';
 import SessionXmpStatus, { XMP_RESOLVED_EVENT } from './SessionXmpStatus';
@@ -116,7 +117,7 @@ import { Status } from '../ui/ExportImportProperties';
 import { Trans, useTranslation } from 'react-i18next';
 import i18n from 'i18next';
 import { invokeInOrder } from '../../utils/catalogWrites';
-import { closeOpenPhotoForLibraryWrite, recipesChangedOutside } from '../../hooks/useEditorActions';
+import { closeOpenPhotoForLibraryWrite, holdsUnsavedRecipe, recipesChangedOutside } from '../../hooks/useEditorActions';
 import { useLibraryActions } from '../../hooks/useLibraryActions';
 import { applySourceGeometry, rememberGeometryOffers, type GeometryOffer } from '../../utils/sourceGeometry';
 import {
@@ -138,7 +139,7 @@ import {
   registerAppCommands,
   runAppCommand
 } from '../../utils/appCommands';
-import { switchLibraryAfterSaves } from '../../utils/quit';
+import { flushBeforeQuit, switchLibraryAfterSaves } from '../../utils/quit';
 import AddFolderDialog from './AddFolderDialog';
 import SessionFoldersDialog from './SessionFoldersDialog';
 import {
@@ -505,6 +506,8 @@ interface Props {
   onNavigate: (path: string | null, newRoot?: boolean) => Promise<void>;
   /** Shows a collection or Previous Import (`useAppNavigation`). */
   onSelectAlbum?: (id: string, name: string, paths: string[], preserveEditor?: boolean) => void | Promise<void>;
+  /** Lists the shown view again, keeping the selection and an open photograph. */
+  onRefresh?: () => Promise<void>;
   nativeTitlebar?: boolean;
   windowControls?: ReactNode;
 }
@@ -626,7 +629,13 @@ function localDateStamp(): string {
   );
 }
 
-export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitlebar = false, windowControls }: Props) {
+export default function SessionWorkspace({
+  onNavigate,
+  onSelectAlbum,
+  onRefresh,
+  nativeTitlebar = false,
+  windowControls
+}: Props) {
   const { refreshAllFolderTrees } = useLibraryActions();
   const { t } = useTranslation();
   const [session, setSession] = useState<SessionSummary | null>(null);
@@ -1538,6 +1547,29 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
     window.addEventListener(SHOW_PREVIOUS_IMPORT, open);
     return () => window.removeEventListener(SHOW_PREVIOUS_IMPORT, open);
   }, [onSelectAlbum]);
+  /** An import from another catalog ended: what is shown follows it in
+   * place, as after the other imports. The view, the selection and the open
+   * photograph stay. */
+  const showImportedCatalog = async (receipt: CatalogImportReceipt) => {
+    if (!session) return;
+    const { directory } = session;
+    // Another library was opened meanwhile: this one is read when it opens.
+    if (useLibraryStore.getState().sessionDirectory !== directory) return;
+    const { added, replaced, virtualCopies, stacks, albumsCreated, snapshotsKept, changedPaths } = receipt;
+    if (!(added || replaced || virtualCopies || stacks || albumsCreated || snapshotsKept || changedPaths.length))
+      return;
+    // Everything typed so far is saved first; what cannot be saved (the
+    // import changed it meanwhile) stays in its editor, which says so.
+    await flushBeforeQuit();
+    await recipesChangedOutside(changedPaths.filter((path) => !holdsUnsavedRecipe(path))).catch(() => {});
+    window.dispatchEvent(new Event(SESSION_ALBUMS_CHANGED));
+    window.dispatchEvent(new Event(IMPORTS_CHANGED));
+    if (receipt.offline) window.dispatchEvent(new Event(OFFLINE_CHANGED));
+    const text = useTextMetadataCache.getState();
+    if (text.session === directory) void text.load(directory);
+    void refreshAllFolderTrees();
+    await Promise.all([refresh(), onRefresh?.()]).catch((e) => notify.error(String(e)));
+  };
   // A folder changed in Session Folders: the summary, the folders listed
   // beside the session and the fixed folders follow.
   const refreshFolders = useCallback(async (directory: string) => {
@@ -2732,15 +2764,7 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
         <CatalogImportDialog
           directory={session.directory}
           onClose={() => setCatalogImport(false)}
-          onDone={async () => {
-            const directory = session.directory;
-            await switchLibraryAfterSaves(async () =>
-              navigate(await invoke<SessionSummary>(Invokes.SessionOpen, { directory }))
-            );
-            // New photos form an import batch: Previous Import counts them, and
-            // the dialog's run opens it (`runCatalogImport`).
-            window.dispatchEvent(new Event(IMPORTS_CHANGED));
-          }}
+          onDone={showImportedCatalog}
         />
       )}
       {transfer && (

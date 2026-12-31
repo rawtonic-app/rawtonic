@@ -276,7 +276,7 @@ function importing(receipt: { added: number } | Promise<{ added: number }>, batc
     if (command === 'session_previous_import') return { batch: { id: batch() }, paths: ['/card/d.arw'] };
     if (command !== 'library_import_catalog') return undefined;
     const counts = { replaced: 0, virtualCopies: 0, kept: 0, unchanged: 0, originalsCopied: 0, undo: [] };
-    return { ...counts, ...(await receipt) };
+    return { ...counts, batch: 7, changedPaths: [], ...(await receipt) };
   });
   const order: string[] = [];
   const shown = () => order.push('show');
@@ -288,7 +288,7 @@ function importing(receipt: { added: number } | Promise<{ added: number }>, batc
     includeNew: true,
     beforeSnapshot: 'Before'
   };
-  const onDone = vi.fn(async () => void order.push('reopened'));
+  const onDone = vi.fn(async () => void order.push('refreshed'));
   return {
     order,
     run: () => runCatalogImport('/Main', '/laptop/Job', 'Laptop', options, onDone),
@@ -296,17 +296,17 @@ function importing(receipt: { added: number } | Promise<{ added: number }>, batc
   };
 }
 
-it('shows Previous Import after the reopen when the import brought new photos', async () => {
+it('shows Previous Import after the refresh when the import brought new photos', async () => {
   const { order, run, stop } = importing({ added: 2 });
   await run();
-  expect(order).toEqual(['reopened', 'show']);
+  expect(order).toEqual(['refreshed', 'show']);
   stop();
 });
 
 it('keeps the view when nothing new came in', async () => {
   const { order, run, stop } = importing({ added: 0 });
   await run();
-  expect(order).toEqual(['reopened']);
+  expect(order).toEqual(['refreshed']);
   stop();
 });
 
@@ -327,17 +327,17 @@ it('offers Show instead when the user worked meanwhile, for this import only', a
   window.dispatchEvent(new KeyboardEvent('keydown', { key: '3' }));
   finish({ added: 2 });
   await running;
-  expect(order).toEqual(['reopened']);
+  expect(order).toEqual(['refreshed']);
   const entry = () => useActivityStore.getState().entries.find((item) => item.status === 'done')!;
   render(<>{typeof entry().body === 'function' ? null : (entry().body as ReactNode)}</>);
   const show = screen.getByRole('button', { name: 'Show' });
   fireEvent.click(show);
-  await waitFor(() => expect(order).toEqual(['reopened', 'show']));
+  await waitFor(() => expect(order).toEqual(['refreshed', 'show']));
   // A newer import's batch holds other photographs: Show does nothing then.
   batch = 8;
   fireEvent.click(show);
   await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(order).toEqual(['reopened', 'show']);
+  expect(order).toEqual(['refreshed', 'show']);
   // Show leaves the report where it is.
   expect(entry().detail).toMatch(/2 new photos added/);
   stop();

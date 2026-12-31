@@ -170,8 +170,9 @@ pub async fn library_import_catalog(
     other: String,
     options: rawtonic_ingest::catalog_import::Options,
     app: tauri::AppHandle,
-) -> Result<rawtonic_ingest::catalog_import::Receipt, CommandError> {
-    tauri::async_runtime::spawn_blocking(move || {
+) -> Result<CatalogImported, CommandError> {
+    let thumbnails = app.clone();
+    let imported = tauri::async_runtime::spawn_blocking(move || {
         crate::session_bridge::holding_import_gate(
             "Wait for the current import or library copy to finish",
             || {
@@ -198,12 +199,51 @@ pub async fn library_import_catalog(
                 for id in &receipt.report.touched {
                     crate::session_bridge::rederive(&lib, id);
                 }
-                Ok(receipt)
+                let changed_paths = changed_paths(&lib, &receipt.report);
+                Ok(CatalogImported {
+                    receipt,
+                    changed_paths,
+                })
             },
         )
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    // Their tiles show what came in, as after a Lightroom import.
+    crate::file_management::refresh_thumbnails(thumbnails, imported.changed_paths.clone());
+    Ok(imported)
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogImported {
+    #[serde(flatten)]
+    receipt: rawtonic_ingest::catalog_import::Receipt,
+    /// The photographs already here whose edits or virtual copies the import
+    /// changed, each with its copies: what is shown of them is out of date.
+    changed_paths: Vec<String>,
+}
+
+fn changed_paths(
+    lib: &rawtonic_catalog::Library,
+    report: &rawtonic_catalog::catalog_import::Report,
+) -> Vec<String> {
+    // `touched` begins with the new photographs, which nothing shows yet.
+    let mut ids: Vec<&String> = report.touched.iter().skip(report.added).collect();
+    ids.sort();
+    ids.dedup();
+    ids.into_iter()
+        .filter_map(|id| Some((id, lib.asset(id).ok()?.path)))
+        .flat_map(|(id, path)| {
+            let path = path.to_string_lossy().into_owned();
+            let copies = lib.copies(id).unwrap_or_default();
+            std::iter::once(path.clone()).chain(
+                copies
+                    .into_iter()
+                    .map(move |copy| format!("{path}?vc={copy}")),
+            )
+        })
+        .collect()
 }
 
 #[tauri::command]

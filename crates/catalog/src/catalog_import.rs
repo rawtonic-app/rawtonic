@@ -266,6 +266,8 @@ pub struct SetAside {
 #[serde(rename_all = "camelCase")]
 pub struct Report {
     pub added: usize,
+    /// The import batch the new photographs form (Previous Import).
+    pub batch: Option<i64>,
     pub replaced: usize,
     pub virtual_copies: usize,
     pub kept: usize,
@@ -1224,7 +1226,7 @@ impl Library {
         // Asset ids of the other catalog → photographs here.
         let mut here: Vec<(String, String)> = Vec::new();
         if !plan.new.is_empty() {
-            add_new(&tx, self, plan)?;
+            report.batch = Some(add_new(&tx, self, plan)?);
             report.added = plan.new.len();
             report
                 .touched
@@ -1357,7 +1359,7 @@ fn copy_rows(tx: &Connection, table: &str, join: &str, set: &[(&str, &str)]) -> 
 /// New photographs with all their records: versions and history, virtual
 /// copies, snapshots, masks, metadata and keywords, capture-time
 /// corrections, eye reads and calls; their asset ids stay.
-fn add_new(tx: &Connection, lib: &Library, plan: &Plan) -> Result<()> {
+fn add_new(tx: &Connection, lib: &Library, plan: &Plan) -> Result<i64> {
     tx.execute_batch(
         "CREATE TEMP TABLE IF NOT EXISTS import_new(id TEXT PRIMARY KEY, root TEXT NOT NULL, rel TEXT NOT NULL, missing INTEGER NOT NULL);
          DELETE FROM temp.import_new;",
@@ -1468,7 +1470,7 @@ fn add_new(tx: &Connection, lib: &Library, plan: &Plan) -> Result<()> {
         [batch],
     )?;
     tx.execute_batch("DELETE FROM temp.import_new")?;
-    Ok(())
+    Ok(batch)
 }
 
 /// The edit an unedited photograph stores when an import replaces an edit
