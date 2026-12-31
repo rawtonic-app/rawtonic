@@ -374,25 +374,35 @@ impl CarriedEllipse {
         }
     }
 
-    /// The ellipse the lens `map` makes of this one: that of the perspective
-    /// through the carried ends of both axes.
+    /// The ellipse for what the lens `map` makes of this one, from the
+    /// carried centre and ends of both axes. Where the centre comes to lie
+    /// between the ends of an axis gives the perspective along it. A lens
+    /// also bends an axis: that is left out, or a narrow mask would widen.
     fn through(&self, map: impl Fn(Vector2<f64>) -> Vector2<f64>) -> Self {
-        let end = |i: usize, side: f64| map(self.centre + self.axes.column(i) * side);
-        let (right, left) = (end(0, 1.0), end(0, -1.0));
-        let (down, up) = (end(1, 1.0), end(1, -1.0));
-        let tilt = Matrix2::from_columns(&[right - left, up - down])
-            .try_inverse()
-            .map_or_else(Vector2::zeros, |m| m * (down + up - right - left));
-        let (r, l) = (right * (1.0 + tilt.x), left * (1.0 - tilt.x));
-        let (d, u) = (down * (1.0 + tilt.y), up * (1.0 - tilt.y));
-        let (x, y, c) = ((r - l) * 0.5, (d - u) * 0.5, (r + l) * 0.5);
+        /// More comes only from a lens model that folds. It keeps both axes
+        /// together well before a horizon, which a lens does not have.
+        const MOST: f64 = 0.5;
+        let middle = map(self.centre);
+        let axis = |i: usize| {
+            let end = map(self.centre + self.axes.column(i));
+            let start = map(self.centre - self.axes.column(i));
+            let along = end - start;
+            let tilt = (middle * 2.0 - end - start).dot(&along) / along.norm_squared();
+            let tilt = if tilt.is_finite() {
+                tilt.clamp(-MOST, MOST)
+            } else {
+                0.0
+            };
+            let (end, start) = (end * (1.0 + tilt), start * (1.0 - tilt));
+            (tilt, (end - start) * 0.5, (end + start) * 0.5)
+        };
+        let ((g, x, c), (h, y, d)) = (axis(0), axis(1));
+        let c = (c + d) * 0.5;
         Self {
             centre: Vector2::zeros(),
             axes: Matrix2::identity(),
         }
-        .under(&Matrix3::new(
-            x.x, y.x, c.x, x.y, y.y, c.y, tilt.x, tilt.y, 1.0,
-        ))
+        .under(&Matrix3::new(x.x, y.x, c.x, x.y, y.y, c.y, g, h, 1.0))
     }
 }
 
@@ -11348,6 +11358,19 @@ mod drawn_mask_frame_tests {
                     ));
                 }
             }
+        }
+    }
+
+    /// A lens bends a narrow mask into an arc. The ellipse stays as narrow.
+    #[test]
+    fn a_narrow_radial_stays_narrow_under_a_lens() {
+        let p = json!({"frame": {"width": 1200, "height": 800, "warp": {}}, "centerX": 600.0,
+            "centerY": 650.0, "radiusX": 500.0, "radiusY": 20.0, "rotation": 0.0});
+        for distortion in -100..=100 {
+            let edit = json!({"transformDistortion": distortion});
+            let (moved, _) = radial_and_content(&p, &edit, (1200, 800));
+            let radius = moved["radiusY"].as_f64().unwrap();
+            assert!((10.0..40.0).contains(&radius), "{edit}: {radius}");
         }
     }
 
