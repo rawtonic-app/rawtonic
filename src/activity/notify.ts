@@ -14,6 +14,7 @@
  *   toasts. An entry has at most one failure toast, which the same failure
  *   again renews instead of stacking and which goes with the entry
  *   (dismissed, resolved, evicted).
+ *   One that would otherwise sit unseen says `announce: true` and toasts.
  * - `success` and `info` confirm the user's own action: a short toast
  *   (about 3 s), also logged under Done.
  *
@@ -44,6 +45,8 @@ export interface NotifyOptions extends Pick<ToastOptions, 'toastId' | 'autoClose
   detail?: string;
   actions?: ActivityAction[];
   paths?: string[];
+  /** A warning that also shows as a toast (what a start has to say). */
+  announce?: boolean;
 }
 
 /** The words of a notice: its text, without the labels of its buttons. */
@@ -105,6 +108,8 @@ function attention(status: 'failure' | 'warning', content: ActivityBody, options
       failureClose.set(id, options?.autoClose ?? FAILURE_MS);
       toastFailure(id, title);
     }
+  } else if (options?.announce) {
+    toast.warn(title, { toastId: `${id}#announce`, autoClose: FAILURE_MS });
   }
   return id;
 }

@@ -309,6 +309,21 @@ impl Payload {
     }
 }
 
+/// The states only an interrupted operation is found in ([`Journal::recover`]).
+const INTERRUPTED_SQL: &str = "SELECT id FROM operations
+     WHERE state IN ('applying','undoing','redoing','purging','purgeCommitted',
+                     'finishing','undoFinishing')
+     ORDER BY seq";
+
+/// What [`Journal::recover_reporting`] did with one interrupted operation.
+#[derive(Debug, Clone)]
+pub struct Recovered {
+    /// The state it was found in.
+    pub before: State,
+    /// The operation as recovery left it.
+    pub operation: Operation,
+}
+
 /// A journaled operation.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1361,23 +1376,50 @@ impl Journal {
         }
     }
 
+    fn interrupted(&self) -> Result<Vec<String>> {
+        let mut q = self.conn.prepare(INTERRUPTED_SQL)?;
+        Ok(q.query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// [`Journal::recover`] that also adds to `report` what it did with each
+    /// interrupted operation, also when it fails part way. An operation an
+    /// earlier recovery already reported and could not finish then is left
+    /// out.
+    pub fn recover_reporting(
+        &self,
+        trash: &dyn SystemTrash,
+        report: &mut Vec<Recovered>,
+    ) -> Result<Vec<Operation>, FileOpsError> {
+        let found = self
+            .interrupted()?
+            .iter()
+            .map(|id| self.operation(id))
+            .collect::<Result<Vec<_>, _>>()?;
+        let result = self.recover(trash);
+        for before in found {
+            let after = self.operation(&before.id)?;
+            let retried = before.note.as_deref().is_some_and(|note| {
+                note.starts_with("Recovery: ") || note.starts_with("Not everything could be")
+            });
+            if after.state == before.state && (retried || after.note == before.note) {
+                continue;
+            }
+            report.push(Recovered {
+                before: before.state,
+                operation: after,
+            });
+        }
+        result
+    }
+
     /// Rolls back operations a crash interrupted (an interrupted redo goes
     /// back to undone; an interrupted undo of a copy move back to done),
     /// finishes what was committed (the deletion of a purge, the trashing
     /// of the sources of copies in place) and returns every operation whose
     /// caller records still need to follow it (including those).
     pub fn recover(&self, trash: &dyn SystemTrash) -> Result<Vec<Operation>, FileOpsError> {
-        let ids: Vec<String> = {
-            let mut q = self.conn.prepare(
-                "SELECT id FROM operations
-                 WHERE state IN ('applying','undoing','redoing','purging','purgeCommitted',
-                                 'finishing','undoFinishing')
-                 ORDER BY seq",
-            )?;
-            q.query_map([], |r| r.get(0))?
-                .collect::<rusqlite::Result<_>>()?
-        };
-        for id in ids {
+        for id in self.interrupted()? {
             let state = self.operation(&id)?.state;
             let mut payload = self.payload(&id)?;
             match state {
@@ -3438,7 +3480,18 @@ mod tests {
                 &NoSystemTrash,
             )
             .unwrap();
-        let recovered = journal.recover(&RefuseRestore).unwrap();
+        let mut report = Vec::new();
+        let recovered = journal
+            .recover_reporting(&RefuseRestore, &mut report)
+            .unwrap();
+        // The receipt that could not be put back and the later operation.
+        assert_eq!(report.len(), 2);
+        // Tried again at the next start, but not reported again.
+        report.clear();
+        journal
+            .recover_reporting(&RefuseRestore, &mut report)
+            .unwrap();
+        assert!(report.is_empty(), "{report:?}");
         assert_eq!(recovered.len(), 1);
         assert_eq!(recovered[0].id, pending.id);
         assert_eq!(

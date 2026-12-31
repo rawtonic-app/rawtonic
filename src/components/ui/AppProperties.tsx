@@ -350,6 +350,7 @@ export enum Invokes {
   RunningFileOperations = 'running_file_operations',
   StopFileOperation = 'stop_file_operation',
   TrashKeptCopy = 'trash_kept_copy',
+  TakeInterruptedOperations = 'take_interrupted_operations',
   SessionTrashContents = 'session_trash_contents',
   EmptySessionTrash = 'empty_session_trash',
   ResetAdjustmentsForPaths = 'reset_adjustments_for_paths',
