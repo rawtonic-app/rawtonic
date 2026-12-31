@@ -220,7 +220,7 @@ pub struct DevelopedFrame {
 }
 
 /// Which frame is shown and which value of the sliders it has to stand at.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Following {
     frame: Option<DevelopedFrame>,
     /// From a drag's first request until the settled frame is there.
@@ -264,6 +264,15 @@ impl Following {
         self.asked = geometry().map(|geometry| (path.to_string(), geometry));
         self.place();
         self.asked.is_some()
+    }
+
+    /// Whether `frame` may replace the one shown. A late one that does not know
+    /// the colour outside the photograph, where the one shown does, may not:
+    /// the border would flash black until the next exact frame.
+    pub fn takes(&self, frame: &DevelopedFrame) -> bool {
+        let mut next = self.clone();
+        next.bind(Some(frame.clone()));
+        next.moved.is_none_or(|m| m.outside != Fill::Unknown)
     }
 
     /// `frame` is on the display from now on (None: another kind of frame).

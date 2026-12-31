@@ -329,6 +329,15 @@ fn a_moved_frame_takes_the_colour_outside_from_the_frame_it_moves() {
         following.moved().unwrap().outside,
         Fill::Developed(_)
     ));
+    // A late frame that would have to show that colour without knowing it is
+    // not taken; the exact one, and one without a place outside, are.
+    let mut shown = Following::new();
+    shown.bind(bare(&scale(95.0), true));
+    ask(&mut shown, 1, 110.0);
+    ask(&mut shown, 2, 90.0);
+    let takes = |v, settled| shown.takes(&bare(&scale(v), settled).unwrap());
+    assert!(!takes(110.0, false));
+    assert!(takes(96.0, false) && takes(90.0, false) && takes(90.0, true));
     // Released while an older frame is shown. The next drag starts anew.
     following.bind(bare(&scale(95.0), false));
     following.ask("a", Some(5), false, || FrameGeometry::of(&scale(100.0)));

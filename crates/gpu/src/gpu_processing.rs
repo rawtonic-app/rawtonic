@@ -3729,9 +3729,11 @@ impl WgpuDisplay {
     }
 
     /// Whether a developed frame of `frame` (its identity's photograph) may
-    /// replace what is shown (`frame_binds`).
+    /// replace what is shown (`frame_binds`, `Following::takes`).
     pub fn shows_frame_of(&self, frame: Option<&str>) -> bool {
-        let binds = frame_binds(self.asked_for.as_deref(), self.still_of.as_deref(), frame);
+        let next = self.next_frame.as_ref();
+        let binds = frame_binds(self.asked_for.as_deref(), self.still_of.as_deref(), frame)
+            && next.is_none_or(|next| following().takes(next));
         #[cfg(feature = "performance-profiling")]
         if !binds {
             log::info!(
