@@ -4,11 +4,11 @@
 
 ## 0.1.0-beta.8 — 2026-12-31
 
-Saved edits are better protected: Rawtonic no longer writes over edit files it cannot read or that a sync service changed, and gives pending edits time to save when the computer shuts down or you sign out. Lightroom catalogs keep their Upright, Vertical and Horizontal corrections, and the import lists settings it leaves out. Masks and repairs stay on their spot when you change perspective or lens correction. Dragging sliders at 100 % is smoother. Edits you started in beta.4 or earlier can look different, see Changes to existing edits.
+Saved edits are better protected: when you edit, Rawtonic no longer writes over edit files it cannot read or that a sync service changed, and it gives pending edits time to save when the computer shuts down or you sign out. Lightroom catalogs keep their Upright, Vertical and Horizontal corrections, and the import lists settings it leaves out. Masks and repairs stay on their spot when you change perspective or lens correction. Dragging sliders at 100 % is smoother. Edits you started in beta.4 or earlier can look different, see Changes to existing edits.
 
 ### Highlights
 
-- At 100 % in a large window, dragging Exposure, Clarity or Highlights follows the hand more closely, most of all with large files. On an M4 Pro with 24 GB, a 61 MP photo went from about 15 to 41 pictures a second. Systems with less graphics memory may gain less.
+- At 100 % in a large window, dragging Exposure, Clarity or Highlights follows the hand more closely, most of all with large files. In screen recordings on an M4 Pro with 24 GB, dragging Exposure went from about 16 to 32 pictures a second. Systems with less graphics memory may gain less.
 
 - Perspective and lens sliders update more often in large windows on the native display. At High live quality, slow drags use a smaller preview until you release the slider. The editor reuses the reduced photo when memory allows.
 
@@ -16,7 +16,7 @@ Saved edits are better protected: Rawtonic no longer writes over edit files it c
 
 ### Fixes
 
-- Saved edits that are there but cannot be read (a file cut off by a sync, no permission, a network drive that fails for a moment) are no longer taken for "no edits". For photos outside a library, the next edit, paste, rating or keyword replaced that file, and with it whatever could still be rescued. Rawtonic now says which file it is, shows the photo without its edits and writes nothing over it; the other photos of a batch are still changed.
+- Saved edits that are there but cannot be read (a file cut off by a sync, no permission, a network drive that fails for a moment) are no longer taken for "no edits". For photos outside a library, the next edit, paste, rating or keyword replaced that file, and with it whatever could still be rescued. Rawtonic now says which file it is, shows the photo without its edits, and none of these write over it any more; the other photos of a batch are still changed.
 
 - When a sync service brings back an edit file or changes it while you work, Rawtonic leaves those edits in place and offers Reload. If the file is damaged, you can keep it under a new name beside the photo and start over. A partial paste tells you how many photos received the settings and which ones failed.
 
@@ -81,9 +81,9 @@ Saved edits are better protected: Rawtonic no longer writes over edit files it c
 
 ### Changes to existing edits
 
-- **Edits started in beta.4 or earlier can look visibly different.** All edits now use the tone response that new edits have had since beta.5. The difference shows most where Highlights, Shadows, Whites or Blacks were moved, and tends to be larger the older the edit is. It does not matter whether you continued the edit in a later version. Photos that got their first settings by pasting from such an edit, or from a style saved back then, can be affected too.
+- **Edits started in beta.4 or earlier can look visibly different.** All edits now use the tone response that new edits have had since beta.5. The difference shows most where Highlights, Shadows, Whites or Blacks were moved, and tends to be larger the older the edit is. It does not matter whether you continued the edit in a later version. Photos edited later can be affected too if their settings came from such an edit by pasting, from a style or from Develop defaults saved back then.
 - **Slider numbers can change.** In edits from before alpha.19, Whites, Blacks and Shadows can show other numbers. Rawtonic converts them when it opens the photo so that the result stays closer to the old one.
-- **Edits started in beta.5, beta.6 or beta.7 keep their look,** except for the Radius change below. Single pixels can differ by rounding too small to see.
+- **All other edits started in beta.5, beta.6 or beta.7 keep their look,** except for the Radius change below. Single pixels can differ by rounding too small to see.
 - **Sharpening Radius above 1 looks sharper,** in edits from every version. Fine detail gets clearer, bright and dark edges can stand out more, and grain can be more visible. Radius 1, the default, and below stay as they were.
 - **To keep an old look, export the photo before you update,** best as a 16-bit TIFF. In beta.8 there is no switch back to the old response. Rawtonic does not rewrite your saved edits by itself: the new values are saved the next time you change the photo.
 - Rawtonic makes the thumbnails of the photos with older tone edits once more.
@@ -104,6 +104,7 @@ Saved edits are better protected: Rawtonic no longer writes over edit files it c
 - On Linux, after you let go of a geometry or lens slider, the photo takes about half a second to appear (measured on one RTX 3080).
 - Right after you let go of a slider, the next photo can take a moment to appear, most of all with files around 60 megapixels.
 - If the drive with your originals is disconnected at the moment Rawtonic is reading a photo from it, the app can quit. With mask export on, the finished photo can stay in the folder while its masks are reported as failed.
+- If the edit file beside a library photo is damaged, Rawtonic replaces that file with the edits kept in the library when the photo is found again (relinked, or its drive reconnected) or a catalog import changes it.
 - If an exFAT or network drive is disconnected, or the app quits, just as an export or an import gives a file its final name, an empty file can stay behind. In the export queue the photo is listed as failed with the file's path: delete the empty file, then click Try again. An import that goes on afterwards can put the photo beside the empty file, with a number added to its name.
 - On an M1 Mac, changing Exposure on dark photos could turn the preview into black blocks. We have yet to confirm the fix on an M1.
 - After raising Exposure by two stops, lowering Highlights may still leave bright areas too light. Check for small shifts in brightness across a series.
