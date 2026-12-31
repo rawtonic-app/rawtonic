@@ -260,6 +260,8 @@ impl Following {
         if !(dragging || self.asked.is_some()) {
             return false;
         }
+        // A drag starts with a frame that stands where it was developed.
+        self.moving &= self.asked.is_some();
         self.asked = geometry().map(|geometry| (path.to_string(), geometry));
         self.asked.is_some()
     }
