@@ -1089,6 +1089,7 @@
       "leftFiles_other": "另有 {{count}} 个其他文件仍在 {{folder}}。",
       "leftFolder": "原文件夹也仍在 {{folder}}。",
       "leftOriginals_other": "另有 {{count}} 个原件仍在 {{folder}}。",
+      "missing": "在 {{folder}} 中已找不到：{{number}}。",
       "nothingDeleted": "没有删除任何内容。",
       "partRestored": "当时正在移动的内容仍在 {{folder}}。此前移动的部分留在新位置。",
       "photos_other": "{{count}} 张照片位于 {{folder}}。",

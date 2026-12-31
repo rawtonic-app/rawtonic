@@ -66,6 +66,9 @@ pub(crate) struct Notice {
     done: usize,
     /// Not all the files that go with the last of them were copied.
     incomplete: bool,
+    /// Photos and folders of a finished move that are not found where it
+    /// put them.
+    missing: usize,
     /// The moved folder, or the folder moved or copied into.
     name: Option<String>,
     /// Where the photos are now (with `Problems`: where to look).
@@ -90,6 +93,7 @@ impl Notice {
             count: 0,
             done: 0,
             incomplete: false,
+            missing: 0,
             name: None,
             folder: None,
             left_photos: 0,
@@ -239,6 +243,12 @@ fn notice(recovered: &Recovered) -> Notice {
             };
             let there: Vec<PathBuf> = steps.iter().filter_map(now).collect();
             notice.folder = common_folder(there.iter().map(PathBuf::as_path)).map(|f| text(&f));
+            notice.missing = steps
+                .iter()
+                .filter(|s| moves_folder(s) || is_supported_image_file(&s.from))
+                .filter_map(now)
+                .filter(|path| fs::symlink_metadata(path).is_err())
+                .count();
             notice.show = inside(notice.folder.as_deref(), there.iter().map(PathBuf::as_path));
             let mut left = Vec::new();
             for step in steps {
@@ -276,8 +286,9 @@ struct Pasting {
     incomplete: bool,
     /// The first file copied.
     first: Option<PathBuf>,
-    /// The file being copied: its target, its temporary file, whether it is
+    /// The file being copied: its source, its target, its temporary file, whether it is
     /// a photo's own file, and whether it is the last one of its photo.
+    source: Option<PathBuf>,
     target: Option<PathBuf>,
     temp: Option<PathBuf>,
     photo: bool,
@@ -304,8 +315,16 @@ impl CopyRecord {
         }
     }
 
-    /// `temp` was created to become `target`.
-    pub(crate) fn copying(&mut self, target: &Path, temp: &Path, photo: bool, last: bool) {
+    /// `temp` was created to become `target`, a copy of `source`.
+    pub(crate) fn copying(
+        &mut self,
+        source: &Path,
+        target: &Path,
+        temp: &Path,
+        photo: bool,
+        last: bool,
+    ) {
+        self.pasting.source = Some(source.to_path_buf());
         self.pasting.target = Some(target.to_path_buf());
         self.pasting.temp = Some(temp.to_path_buf());
         self.pasting.photo = photo;
@@ -351,6 +370,15 @@ fn records_in(records: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Whether two plain files are there and hold the same bytes.
+fn same_bytes(a: &Path, b: &Path) -> bool {
+    let hash = |path: &Path| {
+        fs::symlink_metadata(path).ok().filter(|m| m.is_file())?;
+        rawtonic_fs::sha256_hex_read(&mut fs::File::open(path).ok()?).ok()
+    };
+    hash(a).is_some_and(|hashed| hash(b) == Some(hashed))
+}
+
 /// Reads and removes a broken-off paste's record, removes the temporary file
 /// it names (that very path, a plain file of ours) and describes the paste.
 fn broken_copy(record: &Path) -> Option<Notice> {
@@ -361,14 +389,13 @@ fn broken_copy(record: &Path) -> Option<Notice> {
         log::warn!("Cannot remove {}: {e}", record.display());
     }
     let pasting = pasting?;
-    // The file got its name, then the app ended. While its temporary file is
-    // still there it did not: a file under that name is someone else's.
-    let published = pasting.target.as_deref().is_some_and(|target| {
-        fs::symlink_metadata(target).is_ok()
-            && pasting.temp.as_deref().is_none_or(|temp| {
-                fs::symlink_metadata(temp).is_err() || rawtonic_fs::same_file(temp, target)
-            })
-    });
+    // The last file got its name and then the app ended: only what holds the
+    // source's very bytes counts, not whatever is under that name now.
+    let published = pasting
+        .source
+        .as_deref()
+        .zip(pasting.target.as_deref())
+        .is_some_and(|(source, target)| same_bytes(source, target));
     if let Some(temp) = &pasting.temp
         && temp
             .file_name()

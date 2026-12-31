@@ -1111,6 +1111,7 @@
       "leftFolder": "The original folder also stayed in {{folder}}.",
       "leftOriginals_one": "{{count}} original also stayed in {{folder}}.",
       "leftOriginals_other": "{{count}} originals also stayed in {{folder}}.",
+      "missing": "Not found in {{folder}} any more: {{number}}.",
       "nothingDeleted": "Nothing was deleted.",
       "partRestored": "What was being moved at that moment is still in {{folder}}. Parts moved earlier stay at the new place.",
       "photos_one": "{{count}} photo is in {{folder}}.",

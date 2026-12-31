@@ -335,7 +335,7 @@ fn copy_files_blocking(
             dest,
             &AtomicBool::new(false),
             |_| {},
-            |temp| record.copying(dest, temp, photo, last),
+            |temp| record.copying(source, dest, temp, photo, last),
         )
         .map_err(|e| format!("Copy failed for {}: {e:#}", source.display()))?;
         record.copied();

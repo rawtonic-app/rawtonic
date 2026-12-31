@@ -1225,6 +1225,7 @@
       "leftOriginals_few": "{{count}} oryginały zostały też w {{folder}}.",
       "leftOriginals_many": "{{count}} oryginałów zostało też w {{folder}}.",
       "leftOriginals_other": "{{count}} oryginału zostało też w {{folder}}.",
+      "missing": "Nie znaleziono już w {{folder}}: {{number}}.",
       "nothingDeleted": "Niczego nie usunięto.",
       "partRestored": "To, co było właśnie przenoszone, jest nadal w {{folder}}. Części przeniesione wcześniej zostają w nowym miejscu.",
       "photos_one": "{{count}} zdjęcie jest w {{folder}}.",

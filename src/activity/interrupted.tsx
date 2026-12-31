@@ -27,6 +27,7 @@ export interface InterruptedNotice {
   count: number;
   done: number;
   incomplete: boolean;
+  missing: number;
   name: string | null;
   folder: string | null;
   leftPhotos: number;
@@ -106,10 +107,18 @@ export function whereSentences(notice: InterruptedNotice): Where[] {
       ];
     case 'moved': {
       const sentences = [];
-      if (notice.what === 'moveFolder') sentences.push(said(i18n.t('interrupted.where.folder', { folder })));
-      else if (notice.count > 0 && notice.what !== 'moveFiles')
-        sentences.push(said(i18n.t('interrupted.where.photos', { count: notice.count, folder })));
-      else sentences.push(said(i18n.t('interrupted.where.files', { folder })));
+      const photos = notice.what === 'moveFolder' || notice.what === 'moveFiles' ? 0 : notice.count - notice.missing;
+      if (photos > 0) sentences.push(said(i18n.t('interrupted.where.photos', { count: photos, folder })));
+      else if (notice.missing === 0)
+        sentences.push(
+          said(
+            notice.what === 'moveFolder'
+              ? i18n.t('interrupted.where.folder', { folder })
+              : i18n.t('interrupted.where.files', { folder })
+          )
+        );
+      if (notice.missing > 0)
+        sentences.push(said(i18n.t('interrupted.where.missing', { number: notice.missing, folder })));
       const left = { folder: notice.leftFolder ?? '' };
       const also = (text: string) => sentences.push(said(text, notice.leftFolder, notice.leftShow));
       if (notice.what === 'moveFolder') {

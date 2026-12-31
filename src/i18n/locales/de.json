@@ -1111,6 +1111,7 @@
       "leftFolder": "Der ursprüngliche Ordner ist außerdem in {{folder}} geblieben.",
       "leftOriginals_one": "{{count}} Original ist außerdem in {{folder}} geblieben.",
       "leftOriginals_other": "{{count}} Originale sind außerdem in {{folder}} geblieben.",
+      "missing": "In {{folder}} nicht mehr gefunden: {{number}}.",
       "nothingDeleted": "Es wurde nichts gelöscht.",
       "partRestored": "Was gerade verschoben wurde, liegt noch in {{folder}}. Früher verschobene Teile bleiben am neuen Ort.",
       "photos_one": "{{count}} Foto liegt in {{folder}}.",

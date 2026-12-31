@@ -1168,6 +1168,7 @@
       "leftOriginals_one": "{{count}} original també s’ha quedat a {{folder}}.",
       "leftOriginals_many": "{{count}} originals també s’han quedat a {{folder}}.",
       "leftOriginals_other": "{{count}} originals també s’han quedat a {{folder}}.",
+      "missing": "Ja no es troben a {{folder}}: {{number}}.",
       "nothingDeleted": "No s’ha suprimit res.",
       "partRestored": "El que s’estava movent en aquell moment encara és a {{folder}}. Les parts mogudes abans es queden al lloc nou.",
       "photos_one": "{{count}} foto és a {{folder}}.",

@@ -99,9 +99,12 @@ fn what_could_not_be_put_back_is_said() {
 fn broken_paste(root: &Path) -> (PathBuf, PathBuf) {
     let (records, dest) = (root.join("records"), root.join("dest"));
     fs::create_dir_all(&dest).unwrap();
+    let source = root.join("source");
+    fs::write(&source, b"a").unwrap();
     let mut record = CopyRecord::new(Some(&records), &dest, 2);
     for (name, photo, last) in [("a.jpg", true, false), ("a.jpg.rrdata", false, true)] {
         record.copying(
+            &source,
             &dest.join(name),
             &dest.join(".rawtonic-tmp-x-1"),
             photo,
@@ -111,7 +114,7 @@ fn broken_paste(root: &Path) -> (PathBuf, PathBuf) {
         record.copied();
     }
     let temp = dest.join(".rawtonic-tmp-b.jpg-Ab12");
-    record.copying(&dest.join("b.jpg"), &temp, true, true);
+    record.copying(&source, &dest.join("b.jpg"), &temp, true, true);
     fs::write(&temp, b"half").unwrap();
     std::mem::forget(record);
     (records, temp)
@@ -143,6 +146,7 @@ fn a_paste_killed_after_the_last_file_got_its_name_counts_it() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let (records, temp) = broken_paste(root);
+    fs::write(&temp, b"a").unwrap();
     fs::rename(&temp, root.join("dest/b.jpg")).unwrap();
     let notice = broken_copy(&records_in(&records)[0]).unwrap();
     assert_eq!(notice.done, 2);
@@ -154,7 +158,13 @@ fn a_paste_that_ends_leaves_no_record() {
     let dir = tempfile::tempdir().unwrap();
     let records = dir.path().join("records");
     let mut record = CopyRecord::new(Some(&records), dir.path(), 1);
-    record.copying(&dir.path().join("a.jpg"), &dir.path().join("t"), true, true);
+    record.copying(
+        &dir.path().join("source"),
+        &dir.path().join("a.jpg"),
+        &dir.path().join("t"),
+        true,
+        true,
+    );
     assert_eq!(records_in(&records).len(), 1);
     drop(record);
     assert!(records_in(&records).is_empty());
@@ -166,6 +176,14 @@ fn a_file_someone_else_put_under_the_name_is_not_counted() {
     let root = dir.path();
     let (records, temp) = broken_paste(root);
     fs::write(root.join("dest/b.jpg"), b"theirs").unwrap();
+    for stale_gone in [false, true] {
+        if stale_gone {
+            let (records, temp) = broken_paste(&root.join("again"));
+            fs::remove_file(temp).unwrap();
+            fs::write(root.join("again/dest/b.jpg"), b"theirs").unwrap();
+            assert_eq!(broken_copy(&records_in(&records)[0]).unwrap().done, 1);
+        }
+    }
     let notice = broken_copy(&records_in(&records)[0]).unwrap();
     assert_eq!(notice.done, 1);
     assert!(!temp.exists() && root.join("dest/b.jpg").exists());
@@ -177,10 +195,17 @@ fn a_photo_copied_without_all_its_files_counts_and_is_said() {
     let (records, dest) = (dir.path().join("records"), dir.path());
     let mut record = CopyRecord::new(Some(&records), dest, 1);
     let temp = dest.join(".rawtonic-tmp-a.jpg.rrdata-1");
-    record.copying(&dest.join("a.jpg"), &dest.join("gone"), true, false);
+    let source = dest.join("source");
+    record.copying(
+        &source,
+        &dest.join("a.jpg"),
+        &dest.join("gone"),
+        true,
+        false,
+    );
     fs::write(dest.join("a.jpg"), b"a").unwrap();
     record.copied();
-    record.copying(&dest.join("a.jpg.rrdata"), &temp, false, true);
+    record.copying(&source, &dest.join("a.jpg.rrdata"), &temp, false, true);
     fs::write(&temp, b"half").unwrap();
     std::mem::forget(record);
     let notice = broken_copy(&records_in(&records)[0]).unwrap();
@@ -229,4 +254,17 @@ fn the_folder_is_shown_by_something_in_it() {
     });
     assert_eq!(notice.show, Some(text(&root.join("B/0.jpg"))));
     assert_eq!(notice.left_show, Some(text(&root.join("A/1.jpg"))));
+}
+
+#[test]
+fn photos_no_longer_where_the_move_put_them_are_not_claimed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let steps = broken_move(root, 3, 3);
+    fs::remove_file(root.join("B/1.jpg")).unwrap();
+    let notice = notice(&Recovered {
+        before: State::Finishing,
+        operation: operation("move", State::Done, steps, None),
+    });
+    assert_eq!((notice.count, notice.missing), (3, 1));
 }

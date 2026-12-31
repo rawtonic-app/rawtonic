@@ -1089,6 +1089,7 @@
       "leftFiles_other": "다른 파일 {{count}}개는 {{folder}}에도 남아 있습니다.",
       "leftFolder": "원래 폴더는 {{folder}}에도 남아 있습니다.",
       "leftOriginals_other": "원본 {{count}}개는 {{folder}}에도 남아 있습니다.",
+      "missing": "{{folder}}에서 더 이상 찾을 수 없는 항목: {{number}}.",
       "nothingDeleted": "삭제된 것은 없습니다.",
       "partRestored": "그때 이동 중이던 항목은 아직 {{folder}}에 있습니다. 먼저 이동한 부분은 새 위치에 있습니다.",
       "photos_other": "사진 {{count}}장은 {{folder}}에 있습니다.",

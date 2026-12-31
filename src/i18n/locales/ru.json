@@ -1225,6 +1225,7 @@
       "leftOriginals_few": "{{count}} оригинала также остались в {{folder}}.",
       "leftOriginals_many": "{{count}} оригиналов также остались в {{folder}}.",
       "leftOriginals_other": "{{count}} оригинала также остались в {{folder}}.",
+      "missing": "Больше не найдено в {{folder}}: {{number}}.",
       "nothingDeleted": "Ничего не удалено.",
       "partRestored": "То, что перемещалось в этот момент, всё ещё в {{folder}}. Части, перемещённые раньше, остаются на новом месте.",
       "photos_one": "{{count}} фото находится в {{folder}}.",

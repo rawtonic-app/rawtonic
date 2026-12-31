@@ -16,6 +16,7 @@ const notice = (values: Partial<InterruptedNotice>): InterruptedNotice => ({
   count: 60,
   done: 0,
   incomplete: false,
+  missing: 0,
   name: 'X',
   folder: '/photos/A',
   leftPhotos: 0,

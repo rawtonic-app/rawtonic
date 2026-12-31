@@ -1168,6 +1168,7 @@
       "leftOriginals_one": "{{count}} original est aussi resté dans {{folder}}.",
       "leftOriginals_many": "{{count}} originaux sont aussi restés dans {{folder}}.",
       "leftOriginals_other": "{{count}} originaux sont aussi restés dans {{folder}}.",
+      "missing": "Introuvables dans {{folder}} : {{number}}.",
       "nothingDeleted": "Rien n’a été supprimé.",
       "partRestored": "Ce qui était en cours de déplacement se trouve encore dans {{folder}}. Les parties déplacées auparavant restent au nouvel emplacement.",
       "photos_one": "{{count}} photo se trouve dans {{folder}}.",

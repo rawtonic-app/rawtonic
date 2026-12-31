@@ -1168,6 +1168,7 @@
       "leftOriginals_one": "Anche {{count}} originale è rimasto in {{folder}}.",
       "leftOriginals_many": "Anche {{count}} originali sono rimasti in {{folder}}.",
       "leftOriginals_other": "Anche {{count}} originali sono rimasti in {{folder}}.",
+      "missing": "Non più trovati in {{folder}}: {{number}}.",
       "nothingDeleted": "Non è stato eliminato nulla.",
       "partRestored": "Ciò che si stava spostando in quel momento è ancora in {{folder}}. Le parti spostate prima restano nella nuova posizione.",
       "photos_one": "{{count}} foto è in {{folder}}.",
