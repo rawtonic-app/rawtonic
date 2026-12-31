@@ -148,7 +148,7 @@ fn owns_adjustment(key: &str) -> bool {
 
 pub use rawtonic_recipe::geometry::Crop;
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct GeometryParams {
     pub distortion: f32,
     #[serde(default)]
@@ -1916,6 +1916,89 @@ fn compute_lens_auto_crop_scale(params: &GeometryParams, width: f32, height: f32
     max_scale
 }
 
+/// The red and blue scales of the warp's lateral CA: at the centre, their
+/// growth with the relative radius and with its square.
+struct TcaScales {
+    red: [f32; 3],
+    blue: [f32; 3],
+    /// The channels are read apart: outside the photograph the warp then
+    /// shows its nearest edge pixels, else black.
+    on: bool,
+}
+
+impl TcaScales {
+    fn of(params: &GeometryParams, estimate: Option<MeasuredCa>) -> Self {
+        let measured = match estimate.filter(|_| params.auto_ca) {
+            // Version 3 against the lens data's own TCA: the photo's own
+            // measurement only where it leaves clearly fewer fringes.
+            Some(MeasuredCa(estimate)) if params.auto_ca_versus_own => estimate,
+            // Measured on the photo itself; it covers the whole lateral CA, so
+            // it replaces the profile's.
+            Some(MeasuredCa(estimate)) => {
+                Some(estimate.unwrap_or(crate::lateral_ca::CaModel::NONE))
+            }
+            None if params.auto_ca && !params.auto_ca_versus_own => {
+                Some(crate::lateral_ca::CaModel::NONE)
+            }
+            None => None,
+        };
+        let (vr1, vb1) = if measured.is_some() {
+            (0.0, 0.0)
+        } else {
+            own_tca_linear(params)
+        };
+        let (vr, vb, vr2, vb2, tca_on) = match measured {
+            Some(m) => (1.0 + m.red.0, 1.0 + m.blue.0, m.red.1, m.blue.1, true),
+            None => {
+                let (vr, vb, vr2, vb2) = own_tca(params);
+                (vr, vb, vr2, vb2, params.lens_tca_enabled)
+            }
+        };
+        let on = tca_on
+            && ((vr - 1.0).abs() > 1e-5
+                || (vb - 1.0).abs() > 1e-5
+                || vr2.abs() > 1e-6
+                || vb2.abs() > 1e-6
+                || vr1.abs() > 1e-6
+                || vb1.abs() > 1e-6);
+        Self {
+            red: [vr, vr1, vr2],
+            blue: [vb, vb1, vb2],
+            on,
+        }
+    }
+}
+
+/// What the warp of `adjustments` shows outside the photograph `image`. Its
+/// lateral CA is not measured here: before its first warp the usual edge
+/// pixels stand in.
+pub fn outside_photo(
+    adjustments: &serde_json::Value,
+    image: Option<&Rgb32FImage>,
+) -> crate::moved_frame::Outside {
+    let params = get_geometry_params_from_json(adjustments);
+    let own = params.auto_ca_versus_own.then(|| own_tca_model(&params));
+    let measured =
+        image.and_then(|image| crate::lateral_ca::shared(image, params.auto_ca_version, own));
+    let unknown = params.auto_ca && measured.is_none();
+    if unknown || TcaScales::of(&params, measured.map(MeasuredCa)).on {
+        crate::moved_frame::Outside::Edge
+    } else {
+        crate::moved_frame::Outside::Black
+    }
+}
+
+/// Whether the warp of `params` corrects a lens distortion.
+pub(crate) fn corrects_lens_distortion(params: &GeometryParams) -> bool {
+    let k = [
+        params.lens_dist_k1,
+        params.lens_dist_k2,
+        params.lens_dist_k3,
+    ];
+    params.lens_distortion_enabled
+        && (k.iter().any(|k| k.abs() > 1e-6) || lens_table(params).is_some())
+}
+
 /// The per-pixel mapping of [`warp_image_geometry`]: where an output pixel
 /// samples the source and how it is shaded (lens vignetting), set up once
 /// per frame. The full warp and [`transformed_region`] share it, so a region
@@ -2026,39 +2109,11 @@ impl WarpKernel {
         };
         let (lcx, lcy) = lens_centre(params, has_lens_correction, cx, cy, hd);
 
-        let measured = match estimate.filter(|_| params.auto_ca) {
-            // Version 3 against the lens data's own TCA: the photo's own
-            // measurement only where it leaves clearly fewer fringes.
-            Some(MeasuredCa(estimate)) if params.auto_ca_versus_own => estimate,
-            // Measured on the photo itself; it covers the whole lateral CA, so
-            // it replaces the profile's.
-            Some(MeasuredCa(estimate)) => {
-                Some(estimate.unwrap_or(crate::lateral_ca::CaModel::NONE))
-            }
-            None if params.auto_ca && !params.auto_ca_versus_own => {
-                Some(crate::lateral_ca::CaModel::NONE)
-            }
-            None => None,
-        };
-        let (vr1, vb1) = if measured.is_some() {
-            (0.0, 0.0)
-        } else {
-            own_tca_linear(params)
-        };
-        let (vr, vb, vr2, vb2, tca_on) = match measured {
-            Some(m) => (1.0 + m.red.0, 1.0 + m.blue.0, m.red.1, m.blue.1, true),
-            None => {
-                let (vr, vb, vr2, vb2) = own_tca(params);
-                (vr, vb, vr2, vb2, params.lens_tca_enabled)
-            }
-        };
-        let has_tca = tca_on
-            && ((vr - 1.0).abs() > 1e-5
-                || (vb - 1.0).abs() > 1e-5
-                || vr2.abs() > 1e-6
-                || vb2.abs() > 1e-6
-                || vr1.abs() > 1e-6
-                || vb1.abs() > 1e-6);
+        let TcaScales {
+            red: [vr, vr1, vr2],
+            blue: [vb, vb1, vb2],
+            on: has_tca,
+        } = TcaScales::of(params, estimate);
 
         let vk1 = params.vig_k1 as f64;
         let vk2 = params.vig_k2 as f64;

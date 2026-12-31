@@ -23,6 +23,13 @@ struct Transform {
     // The part of the region's texture that is rendered (x, y, w, h in the
     // texture's pixels): its pan margin follows the visible part.
     region_shown: vec4<f32>,
+    // The frame moved to a newer perspective (moved_frame.rs): from a
+    // position on screen to the photograph before its perspective, and from
+    // there to the frame. moved.x: on; moved.y: outside the photograph 0
+    // what the frame shows, 1 its edge pixels, 2 black.
+    to_photo: mat3x3<f32>,
+    to_frame: mat3x3<f32>,
+    moved: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> transform: Transform;
@@ -204,6 +211,17 @@ fn shade(in: VertexOutput) -> vec4<f32> {
     }
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
         return transform.bg_secondary;
+    }
+    if (transform.moved.x > 0.5) {
+        let photo = transform.to_photo * vec3<f32>(uv, 1.0);
+        var at = photo.xy / photo.z;
+        let inside = clamp(at, vec2<f32>(0.0), vec2<f32>(1.0));
+        if (transform.moved.y > 1.5 && any(at != inside)) {
+            return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+        }
+        at = select(at, inside, transform.moved.y > 0.5);
+        let frame = transform.to_frame * vec3<f32>(at, 1.0);
+        uv = frame.xy / frame.z;
     }
     let split_axis = select(screen.x, screen.y, transform.split.z > 0.5);
     if (transform.split.x > 0.5 && transform.split.w <= 0.0 && split_axis < transform.split.y) {
