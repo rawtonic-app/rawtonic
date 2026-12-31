@@ -21,7 +21,7 @@ use crate::mask_generation::MaskBitmap;
 use crate::scopes::{ClippedSides, LayerClipMarks, LayerMasks};
 use crate::zoom_motion::ZoomMotion;
 use rawtonic_engine::color_noise::{self, ChromaPyramid};
-use rawtonic_engine::moved_frame::{DevelopedFrame, Following, Moved, Outside};
+use rawtonic_engine::moved_frame::{DevelopedFrame, Fill, Following, Moved};
 use rawtonic_engine::output_color_space::OutputColorSpace;
 use rawtonic_engine::recipe_versions::{
     ClarityVersion, DehazeVersion, GrainVersion, StructureVersion, VibranceVersion,
@@ -2610,7 +2610,8 @@ pub struct DisplayTransform {
     pub to_photo: [[f32; 4]; 3],
     pub to_frame: [[f32; 4]; 3],
     /// x: 0 as developed, 1 moved. y, outside the photograph: 0 what the
-    /// frame shows there, 1 the photograph's edge pixels, 2 black.
+    /// frame shows there, 1 the photograph's edge pixels, 2 the frame's
+    /// colour at zw, 3 black.
     pub moved: [f32; 4],
 }
 
@@ -2625,12 +2626,13 @@ impl DisplayTransform {
         };
         self.to_photo = columns(moved.to_photo);
         self.to_frame = columns(moved.to_frame);
-        let outside = match moved.outside {
-            None => 0.0,
-            Some(Outside::Edge) => 1.0,
-            Some(Outside::Black) => 2.0,
+        let (outside, [x, y]) = match moved.outside {
+            Fill::Frame => (0.0, [0.0; 2]),
+            Fill::Edge => (1.0, [0.0; 2]),
+            Fill::Developed(at) => (2.0, at),
+            Fill::Unknown => (3.0, [0.0; 2]),
         };
-        self.moved = [1.0, outside, 0.0, 0.0];
+        self.moved = [1.0, outside, x, y];
     }
 }
 

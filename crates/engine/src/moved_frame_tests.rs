@@ -194,7 +194,7 @@ fn a_moved_frame_shows_what_the_real_warp_would() {
             let bent = base
                 .get("transformDistortion")
                 .or(base.get("lensDistortionParams"));
-            assert_eq!(moved.outside.is_none(), bent.is_some());
+            assert_eq!(moved.outside == Fill::Frame, bent.is_some());
             let points = |g: &FrameGeometry| WarpPoints::new(&g.params, size.0, size.1);
             let (exact, frame) = (points(&b), points(&a));
             // A place on screen to the warp's pixel, by turning real pixels.
@@ -282,6 +282,62 @@ fn edits_that_stay_in_the_frame_are_not_moved() {
     for recipe in stays {
         assert!(FrameGeometry::of(&recipe).is_none(), "{recipe}");
     }
+}
+
+/// A curve can lift the black outside the photograph, so a frame that shows
+/// none of it cannot say its colour: it waits for the drag's next exact frame.
+#[test]
+fn a_moved_frame_takes_the_colour_outside_from_the_frame_it_moves() {
+    let scale = |v: f64| json!({"transformScale": v, "autoChromaticAberration": false});
+    let bare = |recipe: &Value, settled| {
+        frame("a", recipe, settled).map(|f| DevelopedFrame {
+            outside: Outside::Black,
+            ..f
+        })
+    };
+    let mut following = Following::new();
+    let ask = |f: &mut Following, n, v| f.ask("a", Some(n), true, || FrameGeometry::of(&scale(v)));
+    following.bind(bare(&scale(100.0), true));
+    ask(&mut following, 1, 120.0);
+    assert!(following.moved().is_some(), "nothing outside is on screen");
+    let mut following = Following::new();
+    following.bind(bare(&scale(100.0), true));
+    ask(&mut following, 1, 90.0);
+    assert_eq!(following.moved(), None);
+    following.bind(bare(&scale(95.0), false));
+    let Some(Fill::Developed([x, y])) = following.moved().map(|m| m.outside) else {
+        panic!("{:?}", following.moved());
+    };
+    let edge = |v: f32| v.min(1.0 - v);
+    assert!(edge(x) < 0.02 && edge(y) < 0.02, "outside at 95 %: {x} {y}");
+    // Moving already: a late frame without it does not take the picture back.
+    following.bind(bare(&scale(100.0), false));
+    assert_eq!(following.moved().map(|m| m.outside), Some(Fill::Unknown));
+}
+
+#[test]
+fn a_release_that_overtakes_its_drag_leaves_nothing_to_follow() {
+    let mut following = Following::new();
+    following.bind(frame("a", &vertical(0.0), true));
+    let ask = |f: &mut Following, n, dragging, v| {
+        f.ask("a", Some(n), dragging, || FrameGeometry::of(&vertical(v)))
+    };
+    assert!(!ask(&mut following, 7, false, 20.0));
+    assert!(!ask(&mut following, 6, true, 15.0), "late");
+    following.bind(frame("a", &vertical(20.0), true));
+    assert_eq!(following.moved(), None);
+}
+
+/// The first automatic lateral CA measures each preview by itself.
+#[test]
+fn the_first_automatic_ca_is_not_moved() {
+    let of = |version: u64| {
+        FrameGeometry::of(&json!({
+            "transformVertical": 5, "autoChromaticAberration": true, "autoCaVersion": version
+        }))
+    };
+    assert!(of(1).is_none());
+    assert!(of(2).is_some() && of(3).is_some());
 }
 
 #[test]

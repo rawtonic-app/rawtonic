@@ -26,7 +26,8 @@ struct Transform {
     // The frame moved to a newer perspective (moved_frame.rs): from a
     // position on screen to the photograph before its perspective, and from
     // there to the frame. moved.x: on; moved.y: outside the photograph 0
-    // what the frame shows, 1 its edge pixels, 2 black.
+    // what the frame shows, 1 its edge pixels, 2 its colour at moved.zw,
+    // 3 black.
     to_photo: mat3x3<f32>,
     to_frame: mat3x3<f32>,
     moved: vec4<f32>,
@@ -216,12 +217,13 @@ fn shade(in: VertexOutput) -> vec4<f32> {
         let photo = transform.to_photo * vec3<f32>(uv, 1.0);
         var at = photo.xy / photo.z;
         let inside = clamp(at, vec2<f32>(0.0), vec2<f32>(1.0));
-        if (transform.moved.y > 1.5 && any(at != inside)) {
+        let outside = transform.moved.y > 1.5 && any(at != inside);
+        if (outside && transform.moved.y > 2.5) {
             return vec4<f32>(0.0, 0.0, 0.0, 1.0);
         }
         at = select(at, inside, transform.moved.y > 0.5);
         let frame = transform.to_frame * vec3<f32>(at, 1.0);
-        uv = frame.xy / frame.z;
+        uv = select(frame.xy / frame.z, transform.moved.zw, outside);
     }
     let split_axis = select(screen.x, screen.y, transform.split.z > 0.5);
     if (transform.split.x > 0.5 && transform.split.w <= 0.0 && split_axis < transform.split.y) {

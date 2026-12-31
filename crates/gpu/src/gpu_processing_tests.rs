@@ -35625,6 +35625,13 @@ fn display_moves_a_frame_to_where_its_exact_frame_has_it() {
     let draw = |recipe: &serde_json::Value, moved: Option<Moved>| -> Vec<u8> {
         let frame =
             ip::warp_image_geometry(&photo, ip::get_geometry_params_from_json(recipe)).unwrap();
+        // Developed with a curve that lifts black.
+        let mut frame = frame.to_rgba8();
+        for pixel in frame.pixels_mut() {
+            for v in &mut pixel.0[..3] {
+                *v = 60 + (u16::from(*v) * 195 / 255) as u8;
+            }
+        }
         let frame = device
             .create_texture_with_data(
                 queue,
@@ -35634,7 +35641,7 @@ fn display_moves_a_frame_to_where_its_exact_frame_has_it() {
                     depth_or_array_layers: 1,
                 }),
                 TextureDataOrder::LayerMajor,
-                frame.to_rgba8().as_raw(),
+                frame.as_raw(),
             )
             .create_view(&Default::default());
         let full = [0.0, 0.0, w as f32, h as f32];
@@ -35728,12 +35735,16 @@ fn display_moves_a_frame_to_where_its_exact_frame_has_it() {
                 "lensDistortionParams": {"tca_vr": tca, "tca_vb": 1.0}
             })
         };
-        let [old, new] = [1.0, 12.0].map(recipe);
+        let [old, new] = [8.0, 24.0].map(recipe);
         assert_eq!(ip::outside_photo(&new, None), outside);
         let geometry = |r| FrameGeometry::of(r).unwrap();
         let moved = geometry(&old)
             .moved_to(&geometry(&new), (w, h), outside)
             .unwrap();
+        assert_eq!(
+            matches!(moved.outside, Fill::Developed(_)),
+            outside == Outside::Black
+        );
         let exact = draw(&new, None);
         let off = |pixels: &[u8]| {
             let sum: u64 = exact

@@ -3,6 +3,7 @@
 //! value is developed (GEOWARP1). What is shown always stands at the newest
 //! value asked for: an exact frame that comes late is moved on to it too.
 use crate::image_processing::{self as ip, GeometryParams};
+use crate::recipe_versions::AutoCaVersion;
 use nalgebra::Matrix3;
 use rawtonic_recipe::{StoredRef, detail, effects, geometry, masks};
 use serde_json::Value;
@@ -23,6 +24,20 @@ pub enum Outside {
     Black,
 }
 
+/// What a moved frame shows outside the photograph.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Fill {
+    /// What the drawn frame has at that place: a lens correction bends the
+    /// photograph's edges.
+    Frame,
+    Edge,
+    /// The colour the drawn frame has here, outside its photograph: the
+    /// warp's black as developed (a curve may lift it, a warning mark it).
+    Developed([f32; 2]),
+    /// The drawn frame shows no place outside its photograph.
+    Unknown,
+}
+
 /// A frame moved to another perspective, in the frame's own 0–1 positions.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Moved {
@@ -30,8 +45,7 @@ pub struct Moved {
     pub to_photo: [[f32; 3]; 3],
     /// From there to the frame that is drawn.
     pub to_frame: [[f32; 3]; 3],
-    /// None: a lens correction bends the photograph's edges.
-    pub outside: Option<Outside>,
+    pub outside: Fill,
 }
 
 /// Whether everything the recipe draws moves with the photograph. Effects
@@ -85,8 +99,12 @@ impl FrameGeometry {
     /// None: a frame of this recipe cannot stand for another perspective.
     pub fn of(adjustments: &Value) -> Option<Self> {
         let geometry = geometry::resolve(StoredRef::new(adjustments));
-        moves_with_photo(adjustments).then(|| Self {
-            params: ip::get_geometry_params_from_json(adjustments),
+        let params = ip::get_geometry_params_from_json(adjustments);
+        // The first automatic lateral CA measures each preview by itself:
+        // what its warp shows outside the photograph is not known here.
+        let known = !params.auto_ca || AutoCaVersion::from_raw(params.auto_ca_version).refined();
+        (known && moves_with_photo(adjustments)).then(|| Self {
+            params,
             orientation_steps: geometry.orientation_steps.get() as u8 % 4,
             flip: [geometry.flip_horizontal, geometry.flip_vertical],
         })
@@ -136,7 +154,22 @@ impl FrameGeometry {
         Some(Moved {
             to_photo: rows(to_photo),
             to_frame: rows(to_frame),
-            outside: (!bent).then_some(outside),
+            outside: match outside {
+                _ if bent => Fill::Frame,
+                Outside::Edge => Fill::Edge,
+                // Nothing outside the photograph is on screen.
+                Outside::Black if corners(0.0).all(|at| beyond(&to_photo, at) < 1e-6) => Fill::Edge,
+                Outside::Black => {
+                    let of_frame = to_frame.try_inverse()?;
+                    corners(0.001)
+                        .map(|at| (beyond(&of_frame, at), at))
+                        .max_by(|a, b| a.0.total_cmp(&b.0))
+                        .filter(|(out, _)| *out > 0.004)
+                        .map_or(Fill::Unknown, |(_, at)| {
+                            Fill::Developed(at.map(|v| v as f32))
+                        })
+                }
+            },
         })
     }
 
@@ -160,6 +193,19 @@ impl FrameGeometry {
     }
 }
 
+/// The frame's corners, `inset` from its edges.
+fn corners(inset: f64) -> impl Iterator<Item = [f64; 2]> {
+    let far = 1.0 - inset;
+    [[inset, inset], [far, inset], [inset, far], [far, far]].into_iter()
+}
+
+/// How far outside the photograph `to_photo` puts a place (0–1 positions).
+fn beyond(to_photo: &Matrix3<f64>, [x, y]: [f64; 2]) -> f64 {
+    let at = to_photo * nalgebra::Vector3::new(x, y, 1.0);
+    let off = |v: f64| (-v).max(v - 1.0);
+    off(at.x / at.z).max(off(at.y / at.z))
+}
+
 /// A developed frame of the Crop panel.
 #[derive(Clone, Debug)]
 pub struct DevelopedFrame {
@@ -180,6 +226,9 @@ pub struct Following {
     /// From a drag's first request until the settled frame is there.
     asked: Option<(String, FrameGeometry)>,
     newest: u64,
+    /// The frame before was moved: this one must not fall back to its own
+    /// value, even where it does not know the colour outside.
+    moving: bool,
 }
 
 impl Following {
@@ -188,6 +237,7 @@ impl Following {
             frame: None,
             asked: None,
             newest: 0,
+            moving: false,
         }
     }
 
@@ -202,16 +252,21 @@ impl Following {
         geometry: impl FnOnce() -> Option<FrameGeometry>,
     ) -> bool {
         let sequence = sequence.unwrap_or(self.newest);
-        if sequence < self.newest || !(dragging || self.asked.is_some()) {
+        if sequence < self.newest {
             return false;
         }
+        // Also without a drag: a release can overtake its drag's requests.
         self.newest = sequence;
+        if !(dragging || self.asked.is_some()) {
+            return false;
+        }
         self.asked = geometry().map(|geometry| (path.to_string(), geometry));
         self.asked.is_some()
     }
 
     /// `frame` is on the display from now on (None: another kind of frame).
     pub fn bind(&mut self, frame: Option<DevelopedFrame>) {
+        self.moving = self.moved().is_some();
         self.frame = frame;
         if let (Some(frame), Some((path, asked))) = (&self.frame, &self.asked)
             && (*path != frame.path || frame.settled && frame.geometry.as_ref() == Some(asked))
@@ -230,7 +285,9 @@ impl Following {
         let frame = self.frame.as_ref()?;
         let (path, asked) = self.asked.as_ref()?;
         let geometry = frame.geometry.as_ref().filter(|_| *path == frame.path)?;
-        geometry.moved_to(asked, frame.size, frame.outside)
+        geometry
+            .moved_to(asked, frame.size, frame.outside)
+            .filter(|moved| self.moving || moved.outside != Fill::Unknown)
     }
 
     /// Vertical, Horizontal and Rotate of the frame, for the profiling log.
