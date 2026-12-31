@@ -1,6 +1,7 @@
 import '../../i18n';
+import type { ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { invoke } from '@tauri-apps/api/core';
 import { openDialog } from '../../utils/fileDialog';
@@ -323,15 +324,18 @@ it('offers Show instead when the user worked meanwhile, for this import only', a
   finish({ added: 2 });
   await running;
   expect(order).toEqual(['reopened']);
-  const show = useActivityStore.getState().entries.find((entry) => entry.status === 'done')!.actions![0];
-  expect(show.label).toBe('Show');
-  show.run();
+  const entry = () => useActivityStore.getState().entries.find((item) => item.status === 'done')!;
+  render(<>{typeof entry().body === 'function' ? null : (entry().body as ReactNode)}</>);
+  const show = screen.getByRole('button', { name: 'Show' });
+  fireEvent.click(show);
   await waitFor(() => expect(order).toEqual(['reopened', 'show']));
   // A newer import's batch holds other photographs: Show does nothing then.
   batch = 8;
-  show.run();
+  fireEvent.click(show);
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(order).toEqual(['reopened', 'show']);
+  // Show leaves the report where it is.
+  expect(entry().detail).toMatch(/2 new photos added/);
   stop();
 });
 

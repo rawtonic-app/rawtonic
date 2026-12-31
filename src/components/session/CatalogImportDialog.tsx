@@ -217,22 +217,16 @@ export async function runCatalogImport(
           .catch(() => {});
       };
       const label = t('session.toasts.showImported');
+      // One button for the toast and the Activity Centre; it settles
+      // nothing, so the report stays.
       notify.success(
-        ({ closeToast }) => (
-          <div>
-            <span>{title}</span>{' '}
-            <button
-              type="button"
-              onClick={() => {
-                closeToast?.();
-                show();
-              }}
-            >
-              {label}
-            </button>
-          </div>
-        ),
-        { ...notice, title, closeOnClick: false, autoClose: 8000, actions: [{ label, run: show, settles: true }] }
+        <div>
+          <span>{title}</span>{' '}
+          <button type="button" onClick={show}>
+            {label}
+          </button>
+        </div>,
+        { ...notice, title, closeOnClick: false, autoClose: 8000 }
       );
     } else notify.success(title, notice);
     await onDone();

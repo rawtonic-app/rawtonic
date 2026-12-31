@@ -991,3 +991,24 @@ it('forgets a pending Add to library… when the library dialog is cancelled', a
   await user.click(screen.getByRole('button', { name: 'Create a session' }));
   expect(screen.queryByRole('note')).toBeNull();
 });
+
+// IMPVIEW1: the side panel (and with it the Albums tool) can be hidden.
+it('opens Previous Import when an import asks for it, without the side panel', async () => {
+  const user = userEvent.setup();
+  const paths = ['/jobs/Acme/Capture/a.nef'];
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (command, args) =>
+    command === 'session_previous_import'
+      ? { batch: { id: 4, kind: 'add', created_at: '2026-12-31 10:00:00', count: 1 }, paths }
+      : base(command, args)
+  );
+  const select = vi.fn();
+  render(<SessionWorkspace onNavigate={vi.fn(async () => {})} onSelectAlbum={select} />);
+  await user.click(screen.getByRole('button', { name: 'Create a session' }));
+  await user.type(screen.getByLabelText('Session name'), 'Acme');
+  await user.click(screen.getByRole('button', { name: 'Location' }));
+  await user.click(screen.getByRole('button', { name: 'Create session' }));
+  await waitFor(() => expect(useLibraryStore.getState().sessionDirectory).toBe('/jobs/Acme'));
+  act(() => void window.dispatchEvent(new Event(SHOW_PREVIOUS_IMPORT)));
+  await waitFor(() => expect(select).toHaveBeenCalledWith('session-previous-import', 'Previous Import', paths, false));
+});
