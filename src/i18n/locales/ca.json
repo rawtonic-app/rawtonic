@@ -1299,6 +1299,7 @@
       "exportRunning": "{{label}} (s’està exportant)",
       "exportWaiting": "{{label}} (en espera)",
       "fileOperationNote": "Si s'atura una operació amb fitxers, algunes fotos poden quedar després a tots dos llocs.",
+      "fileOperationsWaiting": "Operacions amb fitxers en espera: {{number}}",
       "keepWorking": "Continua treballant",
       "quitAnyway": "Surt igualment",
       "runningMessage": "Encara en curs: {{work}}. Sortir ho atura; una exportació es pot reprendre des d’Activitat en el proper inici.",

@@ -1232,6 +1232,7 @@
       "exportRunning": "{{label}}（正在导出）",
       "exportWaiting": "{{label}}（等待中）",
       "fileOperationNote": "如果中止文件操作，部分照片之后可能同时存在于两个位置。",
+      "fileOperationsWaiting": "等待中的文件操作：{{number}}",
       "keepWorking": "继续工作",
       "quitAnyway": "仍要退出",
       "runningMessage": "仍在运行：{{work}}。退出会停止它；导出可在下次启动后从“活动”中继续。",

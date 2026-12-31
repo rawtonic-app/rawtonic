@@ -1299,6 +1299,7 @@
       "exportRunning": "{{label}} (exportando)",
       "exportWaiting": "{{label}} (en espera)",
       "fileOperationNote": "Si se detiene una operación con archivos, algunas fotos pueden quedar después en ambos lugares.",
+      "fileOperationsWaiting": "Operaciones con archivos en espera: {{number}}",
       "keepWorking": "Seguir trabajando",
       "quitAnyway": "Salir de todos modos",
       "runningMessage": "Todavía en curso: {{work}}. Salir lo detiene; una exportación se puede reanudar desde Actividad en el próximo inicio.",

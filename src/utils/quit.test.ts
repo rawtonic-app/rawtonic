@@ -16,6 +16,7 @@ import {
   handleQuitRequest,
   registerQuitFlush
 } from './quit';
+import { fileAction } from './appUndo';
 import { AppSettings, Invokes } from '../components/ui/AppProperties';
 import { saveSettings } from '../store/useSettingsStore';
 import { registerAppWrites } from './appWrites';
@@ -454,4 +455,19 @@ it('a restart goes on without a question when a short file operation ends', asyn
   const ask = vi.fn();
   expect(await confirmRestartIfRunning(ask)).toBe(true);
   expect(ask).not.toHaveBeenCalled();
+});
+
+it('names a file operation still waiting for the running one', async () => {
+  fileOperation('Move 500 photos to Selects', Infinity);
+  let finish!: () => void;
+  const first = fileAction(() => new Promise<void>((resolve) => (finish = resolve)));
+  const second = fileAction(() => Promise.resolve());
+  const askRunning = vi.fn();
+  await handleQuitRequest(vi.fn(), 1, askRunning);
+  expect(askRunning.mock.calls[0][0]).toEqual(['Move 500 photos to Selects', 'File operations waiting: 1']);
+  finish();
+  await Promise.all([first, second]);
+  askRunning.mockClear();
+  await handleQuitRequest(vi.fn(), 2, askRunning);
+  expect(askRunning.mock.calls[0][0]).toEqual(['Move 500 photos to Selects']);
 });

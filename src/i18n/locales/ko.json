@@ -1232,6 +1232,7 @@
       "exportRunning": "{{label}} (내보내는 중)",
       "exportWaiting": "{{label}} (대기 중)",
       "fileOperationNote": "파일 작업이 중단되면 일부 사진이 양쪽 위치에 모두 남을 수 있습니다.",
+      "fileOperationsWaiting": "대기 중인 파일 작업: {{number}}",
       "keepWorking": "계속 작업",
       "quitAnyway": "그래도 종료",
       "runningMessage": "아직 실행 중: {{work}}. 종료하면 중지됩니다. 내보내기는 다음 시작 후 활동에서 재개할 수 있습니다.",

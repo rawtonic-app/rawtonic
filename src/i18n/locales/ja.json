@@ -1232,6 +1232,7 @@
       "exportRunning": "{{label}}（書き出し中）",
       "exportWaiting": "{{label}}（待機中）",
       "fileOperationNote": "ファイル操作を中止すると、一部の写真が両方の場所に残ることがあります。",
+      "fileOperationsWaiting": "待機中のファイル操作: {{number}}",
       "keepWorking": "作業を続ける",
       "quitAnyway": "終了する",
       "runningMessage": "実行中: {{work}}。終了すると停止します。書き出しは次回起動後にアクティビティから再開できます。",

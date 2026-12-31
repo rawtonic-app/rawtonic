@@ -428,6 +428,14 @@ async function runningFileOperations(waitMs: number): Promise<string[]> {
   }
 }
 
+let waitingFileActions: () => number = () => 0;
+
+/** File operations given but not yet started: the frontend runs them one after
+ * another (`utils/appUndo.ts`), so the native list does not know them yet. */
+export function registerWaitingFileActions(count: () => number): void {
+  waitingFileActions = count;
+}
+
 export interface RunningWork {
   /** What the question names. */
   work: string[];
@@ -456,9 +464,11 @@ export async function runningWork(waitMs = 0): Promise<RunningWork> {
     .getState()
     .entries.filter((entry) => entry.source === 'import' && entry.status === 'running')
     .map((entry) => entry.title);
+  const queued = waitingFileActions();
+  const waiting = queued > 0 ? [i18n.t('modals.quit.fileOperationsWaiting', { number: queued })] : [];
   return {
-    work: [...exports, ...imports, ...files],
-    note: files.length > 0 ? i18n.t('modals.quit.fileOperationNote') : null
+    work: [...exports, ...imports, ...files, ...waiting],
+    note: files.length + waiting.length > 0 ? i18n.t('modals.quit.fileOperationNote') : null
   };
 }
 

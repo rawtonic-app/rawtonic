@@ -1299,6 +1299,7 @@
       "exportRunning": "{{label}} (export en cours)",
       "exportWaiting": "{{label}} (en attente)",
       "fileOperationNote": "Si une opération sur des fichiers est interrompue, certaines photos peuvent ensuite se trouver aux deux emplacements.",
+      "fileOperationsWaiting": "Opérations sur des fichiers en attente : {{number}}",
       "keepWorking": "Continuer à travailler",
       "quitAnyway": "Quitter quand même",
       "runningMessage": "En cours : {{work}}. Quitter l’arrête ; un export peut reprendre depuis Activité au prochain démarrage.",

@@ -1350,6 +1350,7 @@
       "exportRunning": "{{label}} (trwa eksport)",
       "exportWaiting": "{{label}} (oczekuje)",
       "fileOperationNote": "Jeśli operacja na plikach zostanie przerwana, niektóre zdjęcia mogą potem znajdować się w obu miejscach.",
+      "fileOperationsWaiting": "Oczekujące operacje na plikach: {{number}}",
       "keepWorking": "Pracuj dalej",
       "quitAnyway": "Mimo to zakończ",
       "runningMessage": "Nadal trwa: {{work}}. Zamknięcie to przerwie; eksport można wznowić w Aktywności po następnym uruchomieniu.",

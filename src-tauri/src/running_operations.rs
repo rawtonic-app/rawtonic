@@ -92,6 +92,12 @@ pub(crate) fn begin(label: &str) -> Running<'static> {
     REGISTRY.begin(label)
 }
 
+/// What is listed now.
+#[cfg(test)]
+pub(crate) fn listed() -> Vec<String> {
+    REGISTRY.wait(Duration::ZERO)
+}
+
 /// The file operations still running after waiting at most `wait_ms` for
 /// them to end (none running: at once).
 #[tauri::command]

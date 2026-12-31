@@ -21,7 +21,11 @@ vi.mock('react-toastify', () => ({
     update: vi.fn()
   })
 }));
-vi.mock('../../utils/quit', () => ({ flushBeforeQuit: vi.fn(), registerQuitFlush: vi.fn(() => vi.fn()) }));
+vi.mock('../../utils/quit', () => ({
+  flushBeforeQuit: vi.fn(),
+  registerQuitFlush: vi.fn(() => vi.fn()),
+  registerWaitingFileActions: vi.fn()
+}));
 afterEach(cleanup);
 beforeEach(() => {
   vi.clearAllMocks();

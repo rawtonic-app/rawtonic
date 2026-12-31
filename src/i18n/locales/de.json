@@ -1248,6 +1248,7 @@
       "exportRunning": "{{label}} (wird exportiert)",
       "exportWaiting": "{{label}} (wartet)",
       "fileOperationNote": "Wird eine Dateiaktion abgebrochen, können manche Fotos danach an beiden Orten liegen.",
+      "fileOperationsWaiting": "Wartende Dateiaktionen: {{number}}",
       "keepWorking": "Weiterarbeiten",
       "quitAnyway": "Trotzdem beenden",
       "runningMessage": "Läuft noch: {{work}}. Beenden stoppt es; ein Export lässt sich nach dem nächsten Start unter Aktivität fortsetzen.",

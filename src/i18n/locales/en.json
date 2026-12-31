@@ -1248,6 +1248,7 @@
       "exportRunning": "{{label}} (exporting)",
       "exportWaiting": "{{label}} (waiting)",
       "fileOperationNote": "If a file operation is stopped, some photos can be in both places afterwards.",
+      "fileOperationsWaiting": "File operations waiting: {{number}}",
       "keepWorking": "Keep Working",
       "quitAnyway": "Quit Anyway",
       "runningMessage": "Still running: {{work}}. Quitting stops it; an export can be resumed from Activity after the next start.",

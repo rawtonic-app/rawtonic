@@ -824,6 +824,7 @@ fn clear_all_sidecars_blocking(
         return Err(format!("Root path does not exist: {}", root_path));
     }
 
+    let _running = crate::running_operations::begin("Clear all sidecar files");
     let mut trashed = 0;
     let mut failed = Vec::new();
     let walker = WalkDir::new(root_path).into_iter();
@@ -1491,6 +1492,12 @@ mod tests {
             if self.refuse.as_deref() == Some(path) {
                 anyhow::bail!("Trash full");
             }
+            // Quitting asks while files go to the Trash (QUITOPS1).
+            let listed = crate::running_operations::listed();
+            assert!(
+                listed.iter().any(|l| l == "Clear all sidecar files"),
+                "{listed:?}"
+            );
             let mut got = self.got.lock().unwrap();
             let item = self.dir.join(got.len().to_string());
             fs::rename(path, &item)?;
