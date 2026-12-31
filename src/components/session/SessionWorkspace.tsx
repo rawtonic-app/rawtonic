@@ -1496,6 +1496,10 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
       void refreshAllFolderTrees();
       setForm(null);
       await refresh();
+      // Show the new photographs: the catalog's own folder can be empty, they
+      // stay where the other program had them. The dialog was modal while it
+      // ran, so there is no other work to take the user away from.
+      if (added > 0) window.dispatchEvent(new Event(SHOW_PREVIOUS_IMPORT));
       void refreshStacks(session.directory);
     } catch (e) {
       if (e === 'catalog_changed_since_check') {
@@ -2717,7 +2721,8 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
             await switchLibraryAfterSaves(async () =>
               navigate(await invoke<SessionSummary>(Invokes.SessionOpen, { directory }))
             );
-            // New photos form an import batch: Previous Import shows them.
+            // New photos form an import batch: Previous Import counts them, and
+            // the dialog's run opens it (`runCatalogImport`).
             window.dispatchEvent(new Event(IMPORTS_CHANGED));
           }}
         />

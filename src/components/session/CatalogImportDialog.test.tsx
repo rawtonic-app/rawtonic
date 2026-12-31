@@ -8,6 +8,9 @@ import { flushBeforeQuit } from '../../utils/quit';
 import { useActivityStore } from '../../store/useActivityStore';
 import CatalogImportDialog, { type CatalogReview, runCatalogImport } from './CatalogImportDialog';
 import { getUndoLabel, undo, useCatalogUndoStore } from '../../utils/appUndo';
+import { useLibraryStore } from '../../store/useLibraryStore';
+import { useUIStore } from '../../store/useUIStore';
+import { SHOW_PREVIOUS_IMPORT } from '../../utils/folderSync';
 
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => false, invoke: vi.fn() }));
 vi.mock('../../utils/fileDialog', () => ({ openDialog: vi.fn() }));
@@ -258,6 +261,78 @@ it('reports the result and refreshes the catalog; a failure says nothing was cha
   const failed = useActivityStore.getState().entries.find((entry) => entry.status === 'failure')!;
   expect(failed.title).toMatch(/nothing was changed/);
   expect(failed.detail).toBe('disk full');
+});
+
+// IMPVIEW1: after the import the new photographs are in view (Previous Import).
+function importing(receipt: { added: number } | Promise<{ added: number }>, batch = () => 7) {
+  useLibraryStore.setState({ currentFolderPath: '/Main/Photos', sessionDirectory: '/Main' });
+  useUIStore.setState({ activeView: 'library' });
+  vi.mocked(invoke).mockImplementation(async (command: string) => {
+    if (command === 'session_previous_import') return { batch: { id: batch() }, paths: ['/card/d.arw'] };
+    if (command !== 'library_import_catalog') return undefined;
+    const counts = { replaced: 0, virtualCopies: 0, kept: 0, unchanged: 0, originalsCopied: 0, undo: [] };
+    return { ...counts, ...(await receipt) };
+  });
+  const order: string[] = [];
+  const shown = () => order.push('show');
+  window.addEventListener(SHOW_PREVIOUS_IMPORT, shown);
+  const options = {
+    newPhotos: { mode: 'reference' as const },
+    changed: null,
+    overrides: {},
+    includeNew: true,
+    beforeSnapshot: 'Before'
+  };
+  const onDone = vi.fn(async () => void order.push('reopened'));
+  return {
+    order,
+    run: () => runCatalogImport('/Main', '/laptop/Job', 'Laptop', options, onDone),
+    stop: () => window.removeEventListener(SHOW_PREVIOUS_IMPORT, shown)
+  };
+}
+
+it('shows Previous Import after the reopen when the import brought new photos', async () => {
+  const { order, run, stop } = importing({ added: 2 });
+  await run();
+  expect(order).toEqual(['reopened', 'show']);
+  stop();
+});
+
+it('keeps the view when nothing new came in', async () => {
+  const { order, run, stop } = importing({ added: 0 });
+  await run();
+  expect(order).toEqual(['reopened']);
+  stop();
+});
+
+it('keeps the view when the import was cancelled', async () => {
+  const cancelled = Promise.reject({ code: 'cancelled', message: 'Ingest cancelled' });
+  cancelled.catch(() => {});
+  const { order, run, stop } = importing(cancelled);
+  await run();
+  expect(order).toEqual([]);
+  stop();
+});
+
+it('offers Show instead when the user worked meanwhile, for this import only', async () => {
+  let finish!: (receipt: { added: number }) => void;
+  let batch = 7;
+  const { order, run, stop } = importing(new Promise((resolve) => (finish = resolve)), () => batch);
+  const running = run();
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: '3' }));
+  finish({ added: 2 });
+  await running;
+  expect(order).toEqual(['reopened']);
+  const show = useActivityStore.getState().entries.find((entry) => entry.status === 'done')!.actions![0];
+  expect(show.label).toBe('Show');
+  show.run();
+  await waitFor(() => expect(order).toEqual(['reopened', 'show']));
+  // A newer import's batch holds other photographs: Show does nothing then.
+  batch = 8;
+  show.run();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(order).toEqual(['reopened', 'show']);
+  stop();
 });
 
 it('says an import was cancelled by its code, not by the words of its error', async () => {
