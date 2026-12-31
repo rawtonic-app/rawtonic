@@ -1,3 +1,4 @@
 # Values over a limit that Niels approved, one by one: never a higher limit. They hold only against this reference and
 # only up to the approved change (plus the scatter of the run); a run that needs one prints it and ends ACCEPTED.
 # reference	cell	measure	approved change in ms	reason
+v0.1.0-beta.4	small Fit z6 Rotation	first	48	GEOWARP1: the gate takes the first exact frame, whose GPU work now lets the moved frames through; the first visible movement comes after 25 ms instead of 194 ms on main (M4 Pro, on screen); approved by the user 2026-12-31
