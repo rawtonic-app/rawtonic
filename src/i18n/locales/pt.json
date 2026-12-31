@@ -1131,6 +1131,56 @@
     "useAutomatic": "Voltar à escolha automática",
     "useAutomaticFailed": "Não foi possível guardar a alteração."
   },
+  "interrupted": {
+    "title_one": "{{count}} operação de arquivos foi interrompida.",
+    "title_many": "{{count}} operações de arquivos foram interrompidas.",
+    "title_other": "{{count}} operações de arquivos foram interrompidas.",
+    "what": {
+      "copy_one": "A cópia de {{count}} foto para {{name}} foi interrompida.",
+      "copy_many": "A cópia de {{count}} fotos para {{name}} foi interrompida.",
+      "copy_other": "A cópia de {{count}} fotos para {{name}} foi interrompida.",
+      "emptyTrash": "O esvaziamento do lixo foi interrompido.",
+      "move_one": "A movimentação de {{count}} foto para {{name}} foi interrompida.",
+      "move_many": "A movimentação de {{count}} fotos para {{name}} foi interrompida.",
+      "move_other": "A movimentação de {{count}} fotos para {{name}} foi interrompida.",
+      "moveFiles": "A movimentação de arquivos para {{name}} foi interrompida.",
+      "moveFolder": "A movimentação da pasta {{name}} foi interrompida.",
+      "redo": "A ação de refazer foi interrompida.",
+      "rename": "A renomeação foi interrompida.",
+      "trash": "O envio para o lixo foi interrompido.",
+      "undo": "A ação de desfazer foi interrompida."
+    },
+    "where": {
+      "copied_one": "{{done}} de {{count}} foto foi copiada para {{folder}}. Os originais não foram alterados.",
+      "copied_many": "{{done}} de {{count}} fotos foram copiadas para {{folder}}. Os originais não foram alterados.",
+      "copied_other": "{{done}} de {{count}} fotos foram copiadas para {{folder}}. Os originais não foram alterados.",
+      "copiedIncomplete": "A última foto está lá, mas não todos os seus arquivos de edição e associados.",
+      "deleted": "A exclusão foi concluída agora.",
+      "files": "Os arquivos estão em {{folder}}.",
+      "folder": "A pasta está em {{folder}}.",
+      "leftCopies_one": "{{count}} cópia também ficou em {{folder}}.",
+      "leftCopies_many": "{{count}} cópias também ficaram em {{folder}}.",
+      "leftCopies_other": "{{count}} cópias também ficaram em {{folder}}.",
+      "leftFiles_one": "{{count}} outro arquivo também ficou em {{folder}}.",
+      "leftFiles_many": "{{count}} outros arquivos também ficaram em {{folder}}.",
+      "leftFiles_other": "{{count}} outros arquivos também ficaram em {{folder}}.",
+      "leftFolder": "A pasta original também ficou em {{folder}}.",
+      "leftOriginals_one": "{{count}} original também ficou em {{folder}}.",
+      "leftOriginals_many": "{{count}} originais também ficaram em {{folder}}.",
+      "leftOriginals_other": "{{count}} originais também ficaram em {{folder}}.",
+      "missing": "Não encontrados mais em {{folder}}: {{number}}.",
+      "nothingDeleted": "Nada foi excluído.",
+      "partRestored": "O que estava sendo movido naquele momento ainda está em {{folder}}. As partes movidas antes ficam no novo local.",
+      "photos_one": "{{count}} foto está em {{folder}}.",
+      "photos_many": "{{count}} fotos estão em {{folder}}.",
+      "photos_other": "{{count}} fotos estão em {{folder}}.",
+      "problems": "Não foi possível devolver tudo ao lugar. Verifique {{folder}}.",
+      "problemsNoFolder": "Não foi possível devolver tudo ao lugar.",
+      "restored": "Tudo está onde estava antes.",
+      "stillInTrash": "{{name}} ainda está no lixo da biblioteca. O que já estava no lixo do sistema permanece lá.",
+      "undone": "A ação de desfazer foi concluída agora. Tudo voltou ao lugar."
+    }
+  },
   "library": {
     "filters": {
       "rating": {

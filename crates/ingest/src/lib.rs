@@ -386,8 +386,28 @@ pub fn verified_copy(
     cancel: &AtomicBool,
     progress: impl FnMut(u64),
 ) -> Result<CopyReceipt, IngestError> {
+    verified_copy_noting(source, destination, cancel, progress, |_| {})
+}
+
+/// [`verified_copy`] that names its temporary file through `on_temp` before
+/// anything is written to it, so a caller can record what a killed run
+/// leaves.
+pub fn verified_copy_noting(
+    source: &Path,
+    destination: &Path,
+    cancel: &AtomicBool,
+    progress: impl FnMut(u64),
+    mut on_temp: impl FnMut(&Path),
+) -> Result<CopyReceipt, IngestError> {
     let mut barrier = Barrier::default();
-    let receipt = verified_copy_with(source, destination, cancel, progress, &mut barrier)?;
+    let receipt = verified_copy_with(
+        source,
+        destination,
+        cancel,
+        progress,
+        &mut barrier,
+        &mut on_temp,
+    )?;
     barrier.flush()?;
     Ok(receipt)
 }
@@ -399,8 +419,21 @@ fn verified_copy_with(
     cancel: &AtomicBool,
     progress: impl FnMut(u64),
     barrier: &mut Barrier,
+    on_temp: &mut dyn FnMut(&Path),
 ) -> Result<CopyReceipt> {
-    let mut copy = copy::copy_verified(source, &[destination], cancel, progress, None)?;
+    ensure!(
+        !cancel.load(std::sync::atomic::Ordering::Acquire),
+        error::ingest_cancelled()
+    );
+    let mut copy = copy::copy_verified_from(
+        source,
+        &[destination],
+        cancel,
+        progress,
+        None,
+        copy::IN_MEMORY_LIMIT,
+        on_temp,
+    )?;
     let destination = copy.publish(0, barrier)?;
     Ok(CopyReceipt {
         destination,

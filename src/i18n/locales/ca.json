@@ -1131,6 +1131,56 @@
     "useAutomatic": "Tornar a l'elecció automàtica",
     "useAutomaticFailed": "No s'ha pogut desar el canvi."
   },
+  "interrupted": {
+    "title_one": "S’ha interromput {{count}} operació amb fitxers.",
+    "title_many": "S’han interromput {{count}} operacions amb fitxers.",
+    "title_other": "S’han interromput {{count}} operacions amb fitxers.",
+    "what": {
+      "copy_one": "S’ha interromput la còpia de {{count}} foto a {{name}}.",
+      "copy_many": "S’ha interromput la còpia de {{count}} fotos a {{name}}.",
+      "copy_other": "S’ha interromput la còpia de {{count}} fotos a {{name}}.",
+      "emptyTrash": "S’ha interromput el buidatge de la paperera.",
+      "move_one": "S’ha interromput el moviment de {{count}} foto a {{name}}.",
+      "move_many": "S’ha interromput el moviment de {{count}} fotos a {{name}}.",
+      "move_other": "S’ha interromput el moviment de {{count}} fotos a {{name}}.",
+      "moveFiles": "S’ha interromput el moviment de fitxers a {{name}}.",
+      "moveFolder": "S’ha interromput el moviment de la carpeta {{name}}.",
+      "redo": "S’ha interromput l’acció de refer.",
+      "rename": "S’ha interromput el canvi de nom.",
+      "trash": "S’ha interromput el moviment a la paperera.",
+      "undo": "S’ha interromput l’acció de desfer."
+    },
+    "where": {
+      "copied_one": "S’ha copiat {{done}} de {{count}} foto a {{folder}}. Els originals no han canviat.",
+      "copied_many": "S’han copiat {{done}} de {{count}} fotos a {{folder}}. Els originals no han canviat.",
+      "copied_other": "S’han copiat {{done}} de {{count}} fotos a {{folder}}. Els originals no han canviat.",
+      "copiedIncomplete": "L’última foto hi és, però no tots els seus fitxers d’edició i associats.",
+      "deleted": "La supressió ara s’ha acabat.",
+      "files": "Els fitxers són a {{folder}}.",
+      "folder": "La carpeta és a {{folder}}.",
+      "leftCopies_one": "{{count}} còpia també s’ha quedat a {{folder}}.",
+      "leftCopies_many": "{{count}} còpies també s’han quedat a {{folder}}.",
+      "leftCopies_other": "{{count}} còpies també s’han quedat a {{folder}}.",
+      "leftFiles_one": "{{count}} altre fitxer també s’ha quedat a {{folder}}.",
+      "leftFiles_many": "{{count}} altres fitxers també s’han quedat a {{folder}}.",
+      "leftFiles_other": "{{count}} altres fitxers també s’han quedat a {{folder}}.",
+      "leftFolder": "La carpeta original també s’ha quedat a {{folder}}.",
+      "leftOriginals_one": "{{count}} original també s’ha quedat a {{folder}}.",
+      "leftOriginals_many": "{{count}} originals també s’han quedat a {{folder}}.",
+      "leftOriginals_other": "{{count}} originals també s’han quedat a {{folder}}.",
+      "missing": "Ja no es troben a {{folder}}: {{number}}.",
+      "nothingDeleted": "No s’ha suprimit res.",
+      "partRestored": "El que s’estava movent en aquell moment encara és a {{folder}}. Les parts mogudes abans es queden al lloc nou.",
+      "photos_one": "{{count}} foto és a {{folder}}.",
+      "photos_many": "{{count}} fotos són a {{folder}}.",
+      "photos_other": "{{count}} fotos són a {{folder}}.",
+      "problems": "No s’ha pogut tornar tot al seu lloc. Comproveu {{folder}}.",
+      "problemsNoFolder": "No s’ha pogut tornar tot al seu lloc.",
+      "restored": "Tot és on era abans.",
+      "stillInTrash": "{{name}} encara és a la paperera de la biblioteca. El que ja era a la paperera del sistema s’hi queda.",
+      "undone": "L’acció de desfer ara s’ha completat. Tot ha tornat al seu lloc."
+    }
+  },
   "library": {
     "filters": {
       "rating": {
