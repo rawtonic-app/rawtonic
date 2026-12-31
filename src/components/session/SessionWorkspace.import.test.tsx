@@ -15,6 +15,7 @@ import { notify as toast } from '../../activity/notify';
 import { ContextMenuProvider } from '../../context/ContextMenuContext';
 import { IMPORTS_CHANGED } from '../../utils/folderSync';
 import { setupSessionWorkspaceTest, summary } from './SessionWorkspace.testSupport';
+import rustReport from './importReport.fixture.json';
 
 // Every test here mounts a big part of the app (jsdom + React): 1-6 s at host load 100 on a fast
 // laptop, several times that on a slow loaded host, where the default 5 s limit failed ship runs
@@ -264,7 +265,6 @@ it('reads next-capture keywords from a comma-separated list', () => {
 });
 
 it('previews and imports a Lightroom catalog into the open catalog', async () => {
-  const warnings = Array.from({ length: 1000 }, (_, index) => `Photo ${index}: FillLight could not be converted`);
   const user = userEvent.setup();
   const catalog = { ...summary, manifest: { ...summary.manifest, mode: 'catalog' } };
   const base = vi.mocked(invoke).getMockImplementation()!;
@@ -285,17 +285,8 @@ it('previews and imports a Lightroom catalog into the open catalog', async () =>
             notRead: { smartAlbums: 3, localAdjustments: 0, unlocated: 0, keywordSynonyms: 0 }
           }
         : command === 'library_import'
-          ? {
-              imported: 12,
-              withSettings: 5,
-              missing: 0,
-              copiesSkipped: 1,
-              albums: 2,
-              smartAlbumsSkipped: ['Camera: no counterpart for “camera” (words)'],
-              smartAlbumsByFacts: ['Tamron: filled as the files’ capture data is read'],
-              errors: [],
-              warnings
-            }
+          ? // The report as Rust serialises it (the fixture it writes).
+            { ...rustReport, imported: 12, withSettings: 5, copiesSkipped: 1, albums: 2 }
           : base(command, args)
   );
   render(
@@ -331,17 +322,30 @@ it('previews and imports a Lightroom catalog into the open catalog', async () =>
       relinks: [{ from: '/Volumes/Old/2026', to: '/Volumes/New/2026' }]
     })
   );
-  expect(toast.warning).toHaveBeenCalledWith('Imported edits with settings that could not be converted: 1000.', {
-    detail: warnings.join('\n'),
-    autoClose: false
-  });
-  expect(toast.warning).toHaveBeenCalledWith('Smart collections left out because a rule has no counterpart: 1.', {
-    detail: 'Camera: no counterpart for “camera” (words)',
+  // The headline counts edits, not lines.
+  const [, unconverted] = vi
+    .mocked(toast.warning)
+    .mock.calls.find(([title]) => title === 'Imported edits with settings that could not be converted: 22.')!;
+  const lines = unconverted!.detail!.split('\n');
+  expect(lines).toHaveLength(rustReport.leftOut.length + 1);
+  expect(lines[0]).toBe(
+    'The Lightroom profile “Camera Vivid” was not imported; Rawtonic’s own rendering is used · 17 photos: 2024-05 Wedding/IMG_0001.CR2, 2024-05 Wedding/IMG_0002.CR2 (B&W), 2024-05 Wedding/IMG_0003.CR2, …'
+  );
+  // Capture One's lines follow the groups, as they came.
+  expect(lines.at(-1)).toBe('/photos/A.NEF: Capture One line');
+  expect(toast.warning).toHaveBeenCalledWith('Smart collections left out because a rule has no counterpart: 3.', {
+    detail: [
+      'Album RulesUnreadable: its rules could not be read',
+      'Album NoCounterpart: no counterpart for “touchTime” (inLast)',
+      'Album Combination: no counterpart for the combination “sideways”'
+    ].join('\n'),
     autoClose: false
   });
   expect(toast.warning).toHaveBeenCalledWith(
     expect.stringContaining('Smart albums by camera, lens, ISO or capture date fill as the files'),
-    { detail: 'Tamron: filled as the files’ capture data is read', autoClose: false }
+    expect.objectContaining({
+      detail: expect.stringContaining('Album FilledFromFiles: filled as the files’ capture data is read')
+    })
   );
   expect(toast.success).toHaveBeenCalledWith(
     expect.stringContaining('12 photos imported (5 with edits, 2 albums)'),
@@ -379,7 +383,7 @@ it('says after a repeated import what was there already and names the files not 
               alreadyThere: 38,
               withSettings: 0,
               missing: 4,
-              missingExamples: ['/a.nef', '/b.nef', '/c.nef'],
+              missingExamples: ['Shoot/a.nef', 'Shoot/b.nef', 'Other/a.nef'],
               copies: 73,
               copiesAlreadyThere: 73,
               copiesSkipped: 0,
@@ -405,7 +409,7 @@ it('says after a repeated import what was there already and names the files not 
   await user.click(await screen.findByRole('button', { name: /Import into Acme/ }));
   await waitFor(() =>
     expect(toast.success).toHaveBeenCalledWith(
-      '38 photos were already in the library · 4 not found: /a.nef, /b.nef, /c.nef, … · 73 virtual copies were already there',
+      '38 photos were already in the library · 4 not found: Shoot/a.nef, Shoot/b.nef, Other/a.nef, … · 73 virtual copies were already there',
       { autoClose: 8000 }
     )
   );
@@ -645,6 +649,7 @@ it('offers "Apply Capture One straightening and crop" for photos an earlier impo
               albums: 0,
               errors: [],
               warnings,
+              leftOutEdits: 2,
               geometryOffers: offers
             }
           : command === 'library_apply_source_geometry'

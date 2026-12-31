@@ -630,6 +630,23 @@ fn legacy_default_curve(xmp: &str, attrs: &HashMap<String, String>) -> bool {
 
 /// Warns about missing explicit points or an imported legacy curve's approximation.
 pub fn tone_curve_warning(xmp: &str) -> Option<String> {
+    tone_curve_gap(xmp).map(|gap| match gap {
+        ToneCurveGap::Approximate => "Tone curve imported from an old Lightroom process; it may look different (approximation).".to_string(),
+        ToneCurveGap::NoPoints(name) => {
+            format!("Lightroom tone curve '{name}' has no explicit points; could not convert it.")
+        }
+    })
+}
+
+/// How an edit's tone curve falls short of Lightroom's.
+pub enum ToneCurveGap {
+    /// An old process's curve, imported as an approximation.
+    Approximate,
+    /// A named curve without its points.
+    NoPoints(String),
+}
+
+pub fn tone_curve_gap(xmp: &str) -> Option<ToneCurveGap> {
     let attrs = crs_attributes(xmp);
     if legacy_default_curve(xmp, &attrs) {
         return None;
@@ -640,7 +657,7 @@ pub fn tone_curve_warning(xmp: &str) -> Option<String> {
         .iter()
         .any(|(key, _)| extract_tone_curve_points(xmp, key).is_some());
     if has_points {
-        return old.then(|| "Tone curve imported from an old Lightroom process; it may look different (approximation).".to_string());
+        return old.then_some(ToneCurveGap::Approximate);
     }
     let name = attrs
         .get(if old {
@@ -649,9 +666,7 @@ pub fn tone_curve_warning(xmp: &str) -> Option<String> {
             "ToneCurveName2012"
         })
         .or_else(|| attrs.get("ToneCurveName"))?;
-    (!name.is_empty()).then(|| {
-        format!("Lightroom tone curve '{name}' has no explicit points; could not convert it.")
-    })
+    (!name.is_empty()).then(|| ToneCurveGap::NoPoints(name.clone()))
 }
 
 fn changed_legacy_controls(attrs: &HashMap<String, String>) -> Vec<&'static str> {
@@ -665,14 +680,18 @@ fn changed_legacy_controls(attrs: &HashMap<String, String>) -> Vec<&'static str>
 /// Legacy controls have no measured mapping; exposure alone keeps its stop value.
 /// Shared by catalog imports and XMP/preset import reports.
 pub fn legacy_process_warning(xmp: &str) -> Option<String> {
-    let attrs = crs_attributes(xmp);
-    let settings = legacy_untranslated(&attrs);
+    let settings = legacy_process_settings(xmp);
     (!settings.is_empty()).then(|| {
         format!(
             "Lightroom process before 2012: could not convert {} (no measured mapping).",
             settings.join(", ")
         )
     })
+}
+
+/// The old process's controls an edit changes and no recipe holds.
+pub fn legacy_process_settings(xmp: &str) -> Vec<&'static str> {
+    legacy_untranslated(&crs_attributes(xmp))
 }
 
 fn legacy_untranslated(attrs: &HashMap<String, String>) -> Vec<&'static str> {
@@ -1736,19 +1755,6 @@ fn seq_items<'a, 'i>(parent: roxmltree::Node<'a, 'i>, name: &str) -> Vec<roxmltr
 /// local tone curves and Point Color come along. Corrections with other
 /// masks (people parts, colour and depth ranges) are left out and named in
 /// the second result.
-/// The Lightroom masks an import leaves out (a component it cannot read,
-/// such as Lightroom's Snow part, leaves out its whole mask), for the
-/// import report.
-pub fn skipped_masks_warning(xmp: &str) -> Option<String> {
-    let (_, skipped) = lightroom_masks(xmp);
-    (!skipped.is_empty()).then(|| {
-        format!(
-            "Lightroom masks not imported (a part or tool Rawtonic cannot read): {}",
-            skipped.join(", ")
-        )
-    })
-}
-
 /// The Landscape part (`masks::LANDSCAPE_PARTS` key) of a Lightroom
 /// Landscape component's `MaskSubCategoryID`.
 fn lightroom_landscape_part(id: &str) -> Option<&'static str> {

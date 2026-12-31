@@ -134,6 +134,8 @@
       "done": "Done",
       "running": "Running"
     },
+    "showAll": "Show all",
+    "showLess": "Show less",
     "showPhotos": "Show photos",
     "slot": {
       "attention_one": "{{count}} item needs attention",
@@ -1907,6 +1909,33 @@
       "subtitle": "Ratings, labels, keywords, edits and albums. The other library is only read.",
       "title": "Import from Lightroom or Capture One"
     },
+    "importLeftOut": {
+      "calibration": "Calibration settings were not imported",
+      "curveSaturation": "The tone curve’s Refine Saturation was not imported",
+      "legacyProcess": "Lightroom process before 2012: {{detail}} could not be converted (no measured mapping)",
+      "lensBlur": "Lens Blur was not imported",
+      "lensProfile": "Lens corrections were enabled in Lightroom, but no matching profile was found for {{detail}}",
+      "lensProfileUnnamed": "Lens corrections were enabled in Lightroom, but no matching profile was found for an unknown lens",
+      "line_one": "{{setting}} · {{count}} photo: {{examples}}",
+      "line_other": "{{setting}} · {{count}} photos: {{examples}}",
+      "localCorrections": "Local adjustments from before Lightroom 11 (gradients, radial filters, brushes) were not imported",
+      "masksSkipped": "Lightroom masks were not imported (a part or tool Rawtonic cannot read): {{detail}}",
+      "perspectiveStrength": "Perspective strength may differ",
+      "pointColor": "Point Color swatches beyond the {{detail}} the Color Editor holds per photo and per mask were not converted",
+      "profile": "The Lightroom profile “{{detail}}” was not imported; Rawtonic’s own rendering is used",
+      "removeAreas": "Remove areas were not imported: what they removed is still in the photo",
+      "subtract": "A Subtract of a brush stroke or a computed mask below full strength is imported as max(a − b, 0) and can differ from Lightroom where soft mask edges overlap",
+      "toneCurveApproximate": "Tone curve imported from an old Lightroom process; it may look different (approximation)",
+      "toneCurveNoPoints": "The Lightroom tone curve “{{detail}}” has no explicit points and could not be converted",
+      "upright": "Lightroom Upright ({{detail}}) was not imported; a crop made with it shows a different part of the photo"
+    },
+    "importSmartNote": {
+      "combination": "no counterpart for the combination “{{detail}}”",
+      "filledFromFiles": "filled as the files’ capture data is read",
+      "filledFromFilesCamera": "filled as the files’ capture data is read; Lightroom may name a camera differently from the file, so the members can differ",
+      "noCounterpart": "no counterpart for {{detail}}",
+      "rulesUnreadable": "its rules could not be read"
+    },
     "ingest": {
       "addFiles": "Add photos…",
       "addFolder": "Add folder…",
@@ -2241,7 +2270,6 @@
       "ingestResumeFailed": "The interrupted import could not be finished: {{error}}",
       "ingestRetry": "Import now",
       "ingestWaiting": "{{n}} photos of an interrupted import wait for their card or drive; the import continues when the library is opened with it connected.",
-      "perspectiveStrength": "Perspective strength may differ.",
       "showImported": "Show",
       "sidecarsCopied_one": "{{count}} XMP sidecar copied",
       "sidecarsCopied_other": "{{count}} XMP sidecars copied",

@@ -123,6 +123,8 @@
       "done": "完了",
       "running": "実行中"
     },
+    "showAll": "すべて表示",
+    "showLess": "折りたたむ",
     "showPhotos": "写真を表示",
     "slot": {
       "attention_other": "要対応 {{count}} 件",
@@ -1845,6 +1847,32 @@
       "subtitle": "レーティング、ラベル、キーワード、補正、アルバム。もう一方のライブラリは読み取るだけです。",
       "title": "Lightroom または Capture One から読み込む"
     },
+    "importLeftOut": {
+      "calibration": "キャリブレーションの設定は読み込まれていません",
+      "curveSaturation": "トーンカーブの彩度の調整は読み込まれていません",
+      "legacyProcess": "2012 年より前の Lightroom の処理: {{detail}} は変換できません（実測した対応がありません）",
+      "lensBlur": "レンズぼかしは読み込まれていません",
+      "lensProfile": "Lightroom でレンズ補正が有効でしたが、{{detail}} に合うプロファイルが見つかりません",
+      "lensProfileUnnamed": "Lightroom でレンズ補正が有効でしたが、不明なレンズに合うプロファイルが見つかりません",
+      "line_other": "{{setting}} · 写真 {{count}} 枚: {{examples}}",
+      "localCorrections": "Lightroom 11 より前の部分補正（段階フィルター、円形フィルター、ブラシ）は読み込まれていません",
+      "masksSkipped": "Lightroom のマスクは読み込まれていません（Rawtonic が読めない要素またはツール）: {{detail}}",
+      "perspectiveStrength": "遠近補正の強さが異なる場合があります",
+      "pointColor": "カラーエディターが写真ごと・マスクごとに扱える {{detail}} 個を超えるポイントカラーは変換されていません",
+      "profile": "Lightroom のプロファイル「{{detail}}」は読み込まれていません。Rawtonic 独自の描画を使います",
+      "removeAreas": "削除領域は読み込まれていません。削除したものは写真に残っています",
+      "subtract": "強さが最大未満のブラシや計算マスクの「削除」は max(a − b, 0) として読み込まれ、柔らかい境界が重なる部分で Lightroom と異なる場合があります",
+      "toneCurveApproximate": "古い Lightroom の処理から読み込んだトーンカーブは、見え方が異なる場合があります（近似）",
+      "toneCurveNoPoints": "Lightroom のトーンカーブ「{{detail}}」には保存されたポイントがないため、変換できません",
+      "upright": "Lightroom の Upright（{{detail}}）は読み込まれていません。これを使った切り抜きは写真の別の部分を示します"
+    },
+    "importSmartNote": {
+      "combination": "組み合わせ方「{{detail}}」に相当するものがありません",
+      "filledFromFiles": "ファイルの撮影データが読み込まれるにつれて写真が追加されます",
+      "filledFromFilesCamera": "ファイルの撮影データが読み込まれるにつれて写真が追加されます。Lightroom とファイルではカメラ名が異なることがあるため、該当する写真が変わる場合があります",
+      "noCounterpart": "{{detail}} に相当する条件がありません",
+      "rulesUnreadable": "ルールを読み取れませんでした"
+    },
     "ingest": {
       "addFiles": "写真を追加…",
       "addFolder": "フォルダを追加…",
@@ -2154,7 +2182,6 @@
       "ingestResumeFailed": "中断された読み込みを完了できませんでした: {{error}}",
       "ingestRetry": "今すぐ読み込む",
       "ingestWaiting": "中断された読み込みの {{n}} 枚がカードまたはドライブを待っています。接続した状態でライブラリを開くと読み込みが再開されます。",
-      "perspectiveStrength": "遠近補正の強度が異なる場合があります。",
       "showImported": "表示",
       "sidecarsCopied_other": "XMP サイドカー {{count}} 件をコピー",
       "sourceGeometryAll": "Capture One の水平補正を適用し、各画像の縦横比でクロップを置き換える（{{n}} 枚）",

@@ -148,6 +148,8 @@
       "done": "Completato",
       "running": "In corso"
     },
+    "showAll": "Mostra tutto",
+    "showLess": "Mostra meno",
     "showPhotos": "Mostra foto",
     "slot": {
       "attention_one": "{{count}} elemento richiede attenzione",
@@ -2009,6 +2011,34 @@
       "subtitle": "Valutazioni, etichette, parole chiave, modifiche e album. L’altra libreria viene solo letta.",
       "title": "Importa da Lightroom o Capture One"
     },
+    "importLeftOut": {
+      "calibration": "Le impostazioni di calibrazione non sono state importate",
+      "curveSaturation": "La regolazione della saturazione della curva dei toni non è stata importata",
+      "legacyProcess": "Processo Lightroom precedente al 2012: impossibile convertire {{detail}} (nessuna corrispondenza misurata)",
+      "lensBlur": "La sfocatura obiettivo non è stata importata",
+      "lensProfile": "Le correzioni obiettivo erano attive in Lightroom, ma non è stato trovato un profilo per {{detail}}",
+      "lensProfileUnnamed": "Le correzioni obiettivo erano attive in Lightroom, ma non è stato trovato un profilo per un obiettivo sconosciuto",
+      "line_one": "{{setting}} · {{count}} foto: {{examples}}",
+      "line_many": "{{setting}} · {{count}} foto: {{examples}}",
+      "line_other": "{{setting}} · {{count}} foto: {{examples}}",
+      "localCorrections": "Le regolazioni locali precedenti a Lightroom 11 (gradienti, filtri radiali, pennelli) non sono state importate",
+      "masksSkipped": "Alcune maschere di Lightroom non sono state importate (una parte o uno strumento che Rawtonic non può leggere): {{detail}}",
+      "perspectiveStrength": "L’intensità della correzione prospettica può differire",
+      "pointColor": "I campioni di Colore puntiforme oltre i {{detail}} che l’editor colore accetta per foto e per maschera non sono stati convertiti",
+      "profile": "Il profilo Lightroom “{{detail}}” non è stato importato; viene usata la resa propria di Rawtonic",
+      "removeAreas": "Le aree di rimozione non sono state importate: ciò che rimuovevano è ancora nella foto",
+      "subtract": "Una sottrazione di una pennellata o di una maschera calcolata a intensità ridotta viene importata come max(a − b, 0) e può differire da Lightroom dove si sovrappongono bordi sfumati",
+      "toneCurveApproximate": "Curva dei toni importata da un vecchio processo Lightroom; può apparire diversa (approssimazione)",
+      "toneCurveNoPoints": "La curva dei toni Lightroom “{{detail}}” non ha punti salvati e non è stata convertita",
+      "upright": "La correzione Upright di Lightroom ({{detail}}) non è stata importata; un ritaglio fatto con essa mostra un’altra parte della foto"
+    },
+    "importSmartNote": {
+      "combination": "nessun equivalente per la combinazione “{{detail}}”",
+      "filledFromFiles": "si riempie man mano che vengono letti i dati di scatto dei file",
+      "filledFromFilesCamera": "si riempie man mano che vengono letti i dati di scatto dei file; Lightroom può chiamare una fotocamera diversamente dal file, quindi le foto possono differire",
+      "noCounterpart": "nessun equivalente per {{detail}}",
+      "rulesUnreadable": "non è stato possibile leggere le regole"
+    },
     "ingest": {
       "addFiles": "Aggiungi foto…",
       "addFolder": "Aggiungi cartella…",
@@ -2368,7 +2398,6 @@
       "ingestResumeFailed": "Impossibile completare l'importazione interrotta: {{error}}",
       "ingestRetry": "Importa ora",
       "ingestWaiting": "{{n}} foto di un'importazione interrotta attendono la loro scheda o unità; l'importazione riprende quando la libreria viene aperta con essa collegata.",
-      "perspectiveStrength": "L’intensità della correzione prospettica può variare.",
       "showImported": "Mostra",
       "sidecarsCopied_one": "{{count}} file XMP associato copiato",
       "sidecarsCopied_many": "{{count}} file XMP associati copiati",

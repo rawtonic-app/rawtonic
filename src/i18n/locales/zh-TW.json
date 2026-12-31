@@ -123,6 +123,8 @@
       "done": "已完成",
       "running": "進行中"
     },
+    "showAll": "全部顯示",
+    "showLess": "收合",
     "showPhotos": "顯示照片",
     "slot": {
       "attention_other": "{{count}} 項需要處理",
@@ -1845,6 +1847,32 @@
       "subtitle": "星級、標籤、關鍵字、調整與相簿。另一個圖庫只會被讀取。",
       "title": "從 Lightroom 或 Capture One 匯入"
     },
+    "importLeftOut": {
+      "calibration": "未匯入校正（Calibration）設定",
+      "curveSaturation": "未匯入色調曲線的飽和度微調",
+      "legacyProcess": "2012 年之前的 Lightroom 處理版本：無法轉換 {{detail}}（沒有實測對應關係）",
+      "lensBlur": "未匯入鏡頭模糊",
+      "lensProfile": "Lightroom 中啟用了鏡頭校正，但找不到適用於 {{detail}} 的描述檔",
+      "lensProfileUnnamed": "Lightroom 中啟用了鏡頭校正，但找不到適用於未知鏡頭的描述檔",
+      "line_other": "{{setting}} · {{count}} 張照片：{{examples}}",
+      "localCorrections": "未匯入 Lightroom 11 之前的局部調整（漸層、放射狀濾鏡、筆刷）",
+      "masksSkipped": "未匯入部分 Lightroom 遮色片（Rawtonic 無法讀取的元件或工具）：{{detail}}",
+      "perspectiveStrength": "透視校正的強度可能不同",
+      "pointColor": "超出色彩編輯器每張照片和每個遮色片可容納的 {{detail}} 個點顏色樣本未轉換",
+      "profile": "未匯入 Lightroom 描述檔「{{detail}}」；使用 Rawtonic 自己的算圖",
+      "removeAreas": "未匯入移除區域：被移除的內容仍在照片中",
+      "subtract": "強度未達 100% 的筆刷筆畫或運算遮色片的「減去」以 max(a − b, 0) 匯入，在柔和邊緣重疊處可能與 Lightroom 不同",
+      "toneCurveApproximate": "色調曲線來自舊版 Lightroom 處理版本，顯示效果可能不同（近似）",
+      "toneCurveNoPoints": "Lightroom 色調曲線「{{detail}}」沒有儲存的控制點，無法轉換",
+      "upright": "未匯入 Lightroom Upright（{{detail}}）；依此所做的裁切會顯示照片的另一部分"
+    },
+    "importSmartNote": {
+      "combination": "組合方式「{{detail}}」沒有對應項目",
+      "filledFromFiles": "隨著檔案拍攝資料的讀取逐步填入",
+      "filledFromFilesCamera": "隨著檔案拍攝資料的讀取逐步填入；Lightroom 對相機的稱呼可能與檔案不同，因此成員可能有差異",
+      "noCounterpart": "{{detail}} 沒有對應條件",
+      "rulesUnreadable": "無法讀取其規則"
+    },
     "ingest": {
       "addFiles": "加入照片…",
       "addFolder": "加入檔案夾…",
@@ -2154,7 +2182,6 @@
       "ingestResumeFailed": "無法完成中斷的匯入：{{error}}",
       "ingestRetry": "立即匯入",
       "ingestWaiting": "中斷的匯入中有 {{n}} 張照片正在等待其記憶卡或磁碟機；連接後開啟圖庫即可繼續匯入。",
-      "perspectiveStrength": "透視校正強度可能有所不同。",
       "showImported": "顯示",
       "sidecarsCopied_other": "已複製 {{count}} 個 XMP 附屬檔案",
       "sourceGeometryAll": "套用 Capture One 的拉直，並依各影像的長寬比取代裁切（{{n}} 張相片）",

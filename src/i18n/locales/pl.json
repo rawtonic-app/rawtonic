@@ -162,6 +162,8 @@
       "done": "Gotowe",
       "running": "W toku"
     },
+    "showAll": "Pokaż wszystko",
+    "showLess": "Pokaż mniej",
     "showPhotos": "Pokaż zdjęcia",
     "slot": {
       "attention_one": "{{count}} element wymaga uwagi",
@@ -2110,6 +2112,35 @@
       "subtitle": "Oceny, etykiety, słowa kluczowe, edycje i albumy. Druga biblioteka jest tylko odczytywana.",
       "title": "Importuj z Lightroom lub Capture One"
     },
+    "importLeftOut": {
+      "calibration": "Ustawienia kalibracji nie zostały zaimportowane",
+      "curveSaturation": "Dopracowanie nasycenia krzywej tonalnej nie zostało zaimportowane",
+      "legacyProcess": "Proces Lightroom sprzed 2012 roku: nie można przekonwertować {{detail}} (brak zmierzonego odpowiednika)",
+      "lensBlur": "Rozmycie obiektywu nie zostało zaimportowane",
+      "lensProfile": "W Lightroom włączone były korekcje obiektywu, ale nie znaleziono profilu dla {{detail}}",
+      "lensProfileUnnamed": "W Lightroom włączone były korekcje obiektywu, ale nie znaleziono profilu dla nieznanego obiektywu",
+      "line_one": "{{setting}} · {{count}} zdjęcie: {{examples}}",
+      "line_few": "{{setting}} · {{count}} zdjęcia: {{examples}}",
+      "line_many": "{{setting}} · {{count}} zdjęć: {{examples}}",
+      "line_other": "{{setting}} · {{count}} zdjęcia: {{examples}}",
+      "localCorrections": "Korekty lokalne sprzed Lightroom 11 (gradienty, filtry radialne, pędzle) nie zostały zaimportowane",
+      "masksSkipped": "Maski Lightroom nie zostały zaimportowane (część lub narzędzie, którego Rawtonic nie odczytuje): {{detail}}",
+      "perspectiveStrength": "Siła korekcji perspektywy może się różnić",
+      "pointColor": "Próbki koloru punktowego ponad {{detail}}, które edytor koloru mieści na zdjęcie i na maskę, nie zostały przekonwertowane",
+      "profile": "Profil Lightroom „{{detail}}” nie został zaimportowany; używane jest własne odwzorowanie Rawtonic",
+      "removeAreas": "Obszary usuwania nie zostały zaimportowane: to, co usuwały, nadal jest na zdjęciu",
+      "subtract": "Odejmowanie pociągnięcia pędzla lub obliczonej maski o niepełnej sile jest importowane jako max(a − b, 0) i może różnić się od Lightroom tam, gdzie nakładają się miękkie krawędzie",
+      "toneCurveApproximate": "Krzywa tonalna zaimportowana ze starego procesu Lightroom; może wyglądać inaczej (przybliżenie)",
+      "toneCurveNoPoints": "Krzywa tonalna Lightroom „{{detail}}” nie ma zapisanych punktów i nie można jej przekonwertować",
+      "upright": "Korekcja Upright z Lightroom ({{detail}}) nie została zaimportowana; wykonane z nią kadrowanie pokazuje inny fragment zdjęcia"
+    },
+    "importSmartNote": {
+      "combination": "brak odpowiednika dla sposobu łączenia „{{detail}}”",
+      "filledFromFiles": "zapełnia się w miarę odczytywania danych o ujęciu z plików",
+      "filledFromFilesCamera": "zapełnia się w miarę odczytywania danych o ujęciu z plików; Lightroom może nazywać aparat inaczej niż plik, więc zdjęcia mogą się różnić",
+      "noCounterpart": "brak odpowiednika dla {{detail}}",
+      "rulesUnreadable": "nie można odczytać reguł"
+    },
     "ingest": {
       "addFiles": "Dodaj zdjęcia…",
       "addFolder": "Dodaj folder…",
@@ -2494,7 +2525,6 @@
       "ingestResumeFailed": "Nie udało się dokończyć przerwanego importu: {{error}}",
       "ingestRetry": "Importuj teraz",
       "ingestWaiting": "Zdjęcia przerwanego importu czekające na kartę lub dysk: {{n}}; import będzie kontynuowany po otwarciu biblioteki z podłączonym nośnikiem.",
-      "perspectiveStrength": "Siła korekcji perspektywy może się różnić.",
       "showImported": "Pokaż",
       "sidecarsCopied_one": "skopiowano {{count}} plik XMP",
       "sidecarsCopied_few": "skopiowano {{count}} pliki XMP",

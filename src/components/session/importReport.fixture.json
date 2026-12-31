@@ -1,0 +1,137 @@
+{
+  "aiMasksOnOpen": 0,
+  "albums": 0,
+  "alreadyThere": 0,
+  "copies": 0,
+  "copiesAlreadyThere": 0,
+  "copiesSkipped": 0,
+  "cropsClipped": 0,
+  "editsKept": [],
+  "errors": [],
+  "geometryOffers": [],
+  "imported": 22,
+  "keywords": 0,
+  "leftOut": [
+    {
+      "code": "profile",
+      "count": 17,
+      "detail": "Camera Vivid",
+      "examples": ["2024-05 Wedding/IMG_0001.CR2", "2024-05 Wedding/IMG_0002.CR2 (B&W)", "2024-05 Wedding/IMG_0003.CR2"]
+    },
+    {
+      "code": "calibration",
+      "count": 16,
+      "examples": ["2024-05 Wedding/IMG_0001.CR2", "2024-05 Wedding/IMG_0002.CR2 (B&W)", "2024-05 Wedding/IMG_0003.CR2"]
+    },
+    {
+      "code": "removeAreas",
+      "count": 15,
+      "examples": ["2024-05 Wedding/IMG_0001.CR2", "2024-05 Wedding/IMG_0002.CR2 (B&W)", "2024-05 Wedding/IMG_0003.CR2"]
+    },
+    {
+      "code": "lensBlur",
+      "count": 14,
+      "examples": ["2024-05 Wedding/IMG_0001.CR2", "2024-05 Wedding/IMG_0002.CR2 (B&W)", "2024-05 Wedding/IMG_0003.CR2"]
+    },
+    {
+      "code": "curveSaturation",
+      "count": 13,
+      "examples": ["2024-05 Wedding/IMG_0001.CR2", "2024-05 Wedding/IMG_0002.CR2 (B&W)", "2024-05 Wedding/IMG_0003.CR2"]
+    },
+    {
+      "code": "localCorrections",
+      "count": 12,
+      "examples": ["2024-05 Wedding/IMG_0001.CR2", "2024-05 Wedding/IMG_0002.CR2 (B&W)", "2024-05 Wedding/IMG_0003.CR2"]
+    },
+    {
+      "code": "upright",
+      "count": 11,
+      "detail": "level",
+      "examples": ["2024-05 Wedding/IMG_0001.CR2", "2024-05 Wedding/IMG_0002.CR2 (B&W)", "2024-05 Wedding/IMG_0003.CR2"]
+    },
+    {
+      "code": "lensProfile",
+      "count": 10,
+      "detail": "Test 50mm F2",
+      "examples": ["2024-05 Wedding/IMG_0001.CR2", "2024-05 Wedding/IMG_0002.CR2 (B&W)", "2024-05 Wedding/IMG_0003.CR2"]
+    },
+    {
+      "code": "lensProfileUnnamed",
+      "count": 9,
+      "examples": ["2024-05 Wedding/IMG_0001.CR2", "2024-05 Wedding/IMG_0002.CR2 (B&W)", "2024-05 Wedding/IMG_0003.CR2"]
+    },
+    {
+      "code": "perspectiveStrength",
+      "count": 8,
+      "examples": ["2024-05 Wedding/IMG_0001.CR2", "2024-05 Wedding/IMG_0002.CR2 (B&W)", "2024-05 Wedding/IMG_0003.CR2"]
+    },
+    {
+      "code": "legacyProcess",
+      "count": 7,
+      "detail": "Brightness, FillLight",
+      "examples": ["2024-05 Wedding/IMG_0001.CR2", "2024-05 Wedding/IMG_0002.CR2 (B&W)", "2024-05 Wedding/IMG_0003.CR2"]
+    },
+    {
+      "code": "toneCurveApproximate",
+      "count": 6,
+      "examples": ["2024-05 Wedding/IMG_0001.CR2", "2024-05 Wedding/IMG_0002.CR2 (B&W)", "2024-05 Wedding/IMG_0003.CR2"]
+    },
+    {
+      "code": "toneCurveNoPoints",
+      "count": 5,
+      "detail": "Custom",
+      "examples": ["2024-05 Wedding/IMG_0001.CR2", "2024-05 Wedding/IMG_0002.CR2 (B&W)", "2024-05 Wedding/IMG_0003.CR2"]
+    },
+    {
+      "code": "pointColor",
+      "count": 4,
+      "detail": "8",
+      "examples": ["2024-05 Wedding/IMG_0001.CR2", "2024-05 Wedding/IMG_0002.CR2 (B&W)", "2024-05 Wedding/IMG_0003.CR2"]
+    },
+    {
+      "code": "subtract",
+      "count": 3,
+      "examples": ["2024-05 Wedding/IMG_0001.CR2", "2024-05 Wedding/IMG_0002.CR2 (B&W)", "2024-05 Wedding/IMG_0003.CR2"]
+    },
+    {
+      "code": "masksSkipped",
+      "count": 2,
+      "detail": "Mask 1, Peaks",
+      "examples": ["2024-05 Wedding/IMG_0001.CR2", "2024-05 Wedding/IMG_0002.CR2 (B&W)"]
+    }
+  ],
+  "leftOutEdits": 22,
+  "missing": 0,
+  "missingExamples": [],
+  "recipeChanges": [],
+  "smartAlbumsByFacts": [
+    {
+      "code": "filledFromFiles",
+      "name": "Album FilledFromFiles"
+    },
+    {
+      "code": "filledFromFilesCamera",
+      "name": "Album FilledFromFilesCamera"
+    }
+  ],
+  "smartAlbumsSkipped": [
+    {
+      "code": "rulesUnreadable",
+      "name": "Album RulesUnreadable"
+    },
+    {
+      "code": "noCounterpart",
+      "detail": "“touchTime” (inLast)",
+      "name": "Album NoCounterpart"
+    },
+    {
+      "code": "combination",
+      "detail": "sideways",
+      "name": "Album Combination"
+    }
+  ],
+  "stacks": 0,
+  "stillRemoved": 0,
+  "warnings": ["/photos/A.NEF: Capture One line"],
+  "withSettings": 0
+}

@@ -148,6 +148,8 @@
       "done": "Fet",
       "running": "En curs"
     },
+    "showAll": "Mostra-ho tot",
+    "showLess": "Mostra’n menys",
     "showPhotos": "Mostra les fotos",
     "slot": {
       "attention_one": "{{count}} element requereix atenció",
@@ -2009,6 +2011,34 @@
       "subtitle": "Valoracions, etiquetes, paraules clau, ajustaments i àlbums. L’altra biblioteca només es llegeix.",
       "title": "Importa del Lightroom o del Capture One"
     },
+    "importLeftOut": {
+      "calibration": "Els ajustos de calibratge no s’han importat",
+      "curveSaturation": "El refinament de saturació de la corba de tons no s’ha importat",
+      "legacyProcess": "Procés del Lightroom anterior al 2012: no s’ha pogut convertir {{detail}} (sense correspondència mesurada)",
+      "lensBlur": "El desenfocament d’objectiu no s’ha importat",
+      "lensProfile": "Les correccions d’objectiu estaven activades al Lightroom, però no s’ha trobat cap perfil per a {{detail}}",
+      "lensProfileUnnamed": "Les correccions d’objectiu estaven activades al Lightroom, però no s’ha trobat cap perfil per a un objectiu desconegut",
+      "line_one": "{{setting}} · {{count}} foto: {{examples}}",
+      "line_many": "{{setting}} · {{count}} fotos: {{examples}}",
+      "line_other": "{{setting}} · {{count}} fotos: {{examples}}",
+      "localCorrections": "Els ajustos locals anteriors al Lightroom 11 (degradats, filtres radials, pinzells) no s’han importat",
+      "masksSkipped": "No s’han importat màscares del Lightroom (una part o eina que el Rawtonic no pot llegir): {{detail}}",
+      "perspectiveStrength": "La intensitat de la correcció de perspectiva pot variar",
+      "pointColor": "Les mostres de Color de punt més enllà de les {{detail}} que admet l’editor de color per foto i per màscara no s’han convertit",
+      "profile": "El perfil del Lightroom «{{detail}}» no s’ha importat; s’utilitza el revelatge propi del Rawtonic",
+      "removeAreas": "Les zones d’eliminació no s’han importat: el que treien encara és a la foto",
+      "subtract": "Una resta d’una pinzellada o d’una màscara calculada amb intensitat reduïda s’importa com a max(a − b, 0) i pot diferir del Lightroom on se superposen vores suaus",
+      "toneCurveApproximate": "Corba de tons importada d’un procés antic del Lightroom; pot veure’s diferent (aproximació)",
+      "toneCurveNoPoints": "La corba de tons del Lightroom «{{detail}}» no té punts desats i no s’ha pogut convertir",
+      "upright": "La correcció Upright del Lightroom ({{detail}}) no s’ha importat; un retall fet amb ella mostra una altra part de la foto"
+    },
+    "importSmartNote": {
+      "combination": "no hi ha equivalent per a la combinació «{{detail}}»",
+      "filledFromFiles": "s’omple a mesura que es llegeixen les dades de captura dels fitxers",
+      "filledFromFilesCamera": "s’omple a mesura que es llegeixen les dades de captura dels fitxers; el Lightroom pot anomenar una càmera d’una altra manera que el fitxer, de manera que les fotos poden variar",
+      "noCounterpart": "no hi ha equivalent per a {{detail}}",
+      "rulesUnreadable": "no se n’han pogut llegir les regles"
+    },
     "ingest": {
       "addFiles": "Afegeix fotografies…",
       "addFolder": "Afegeix una carpeta…",
@@ -2368,7 +2398,6 @@
       "ingestResumeFailed": "No s'ha pogut acabar la importació interrompuda: {{error}}",
       "ingestRetry": "Importa ara",
       "ingestWaiting": "{{n}} fotos d'una importació interrompuda esperen la seva targeta o unitat; la importació continua quan s'obre la biblioteca amb la unitat connectada.",
-      "perspectiveStrength": "La intensitat de la perspectiva pot variar.",
       "showImported": "Mostra",
       "sidecarsCopied_one": "{{count}} fitxer XMP complementari copiat",
       "sidecarsCopied_many": "{{count}} fitxers XMP complementaris copiats",

@@ -9,6 +9,7 @@ import { libraryKeywords } from '../../utils/keywordOps';
 import LibraryTransferDialog, { type TransferPurpose } from './LibraryTransferDialog';
 import CatalogExportDialog from './CatalogExportDialog';
 import CatalogImportDialog from './CatalogImportDialog';
+import { leftOutLines, smartNoteLines, type LeftOut, type SmartNote } from './importReport';
 import FolderSyncDialog from './FolderSyncDialog';
 import SessionXmpStatus, { XMP_RESOLVED_EVENT } from './SessionXmpStatus';
 import { sourceFileName } from '../../entities/photo/photoRef';
@@ -468,12 +469,16 @@ interface ImportReport {
   /** Newly added photos that brought an edit. */
   withSettings: number;
   missing: number;
-  /** Up to three of the files not found. */
+  /** Up to three of the files not found, each as last folder and file name. */
   missingExamples?: string[];
   copiesAlreadyThere?: number;
   copiesSkipped: number;
-  smartAlbumsSkipped?: string[];
-  smartAlbumsByFacts?: string[];
+  smartAlbumsSkipped?: SmartNote[];
+  smartAlbumsByFacts?: SmartNote[];
+  /** Settings the imported edits do not hold, one group each. */
+  leftOut?: LeftOut[];
+  /** Imported edits named in `leftOut` or `warnings`, each once. */
+  leftOutEdits?: number;
   /** Virtual copies imported as virtual copies of their photograph. */
   copies?: number;
   /** Crops trimmed to the camera's frame (they reached beyond it). */
@@ -1445,15 +1450,10 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
         relinks: relinkList(),
         photos: offers
       });
-      if (report.warnings?.length)
-        notify.warning(t('session.toasts.importUnconvertedSettings', { n: report.warnings.length }), {
-          detail: report.warnings
-            .map((line) =>
-              line.endsWith(': [perspectiveStrength]')
-                ? line.slice(0, -'[perspectiveStrength]'.length) + t('session.toasts.perspectiveStrength')
-                : line
-            )
-            .join('\n'),
+      const unconverted = [...leftOutLines(report.leftOut ?? [], t), ...(report.warnings ?? [])];
+      if (unconverted.length)
+        notify.warning(t('session.toasts.importUnconvertedSettings', { n: report.leftOutEdits }), {
+          detail: unconverted.join('\n'),
           autoClose: false,
           ...(offers.length
             ? {
@@ -1478,12 +1478,12 @@ export default function SessionWorkspace({ onNavigate, onSelectAlbum, nativeTitl
         });
       if (report.smartAlbumsSkipped?.length)
         notify.warning(t('session.toasts.importSmartAlbumsSkipped', { n: report.smartAlbumsSkipped.length }), {
-          detail: report.smartAlbumsSkipped.join('\n'),
+          detail: smartNoteLines(report.smartAlbumsSkipped, t).join('\n'),
           autoClose: false
         });
       if (report.smartAlbumsByFacts?.length)
         notify.warning(t('session.toasts.importSmartAlbumsByFacts', { n: report.smartAlbumsByFacts.length }), {
-          detail: report.smartAlbumsByFacts.join('\n'),
+          detail: smartNoteLines(report.smartAlbumsByFacts, t).join('\n'),
           autoClose: false
         });
       if (report.errors.length) notify.error(report.errors[0], { autoClose: false });
