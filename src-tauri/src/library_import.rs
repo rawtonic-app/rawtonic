@@ -813,9 +813,49 @@ struct LightroomLosses {
     /// per group, however they differ from photograph to photograph.
     legacy: std::collections::BTreeSet<&'static str>,
     masks: std::collections::BTreeSet<String>,
+    /// What only a snapshot loses, with the first such snapshot's name.
+    only_in: BTreeMap<(LeftOutCode, Option<String>), String>,
 }
 
 impl LightroomLosses {
+    /// The settings lost, the lens and the lists of controls and masks left
+    /// out of the key: what a snapshot can be the only one to lose.
+    fn kinds(&self) -> std::collections::BTreeSet<(LeftOutCode, Option<String>)> {
+        let mut kinds = self.settings.clone();
+        kinds.extend(
+            self.upright
+                .iter()
+                .map(|mode| (LeftOutCode::Upright, Some((*mode).to_string()))),
+        );
+        for (lost, code) in [
+            (self.physical_only, LeftOutCode::PerspectiveStrength),
+            (self.profile, LeftOutCode::LensProfile),
+            (!self.legacy.is_empty(), LeftOutCode::LegacyProcess),
+            (!self.masks.is_empty(), LeftOutCode::MasksSkipped),
+        ] {
+            if lost {
+                kinds.insert((code, None));
+            }
+        }
+        kinds
+    }
+
+    /// Adds the losses of the snapshot `name`.
+    fn add_snapshot(&mut self, name: &str, snapshot: Self) {
+        let known = self.kinds();
+        for kind in snapshot.kinds() {
+            if !known.contains(&kind) {
+                self.only_in.insert(kind, name.to_string());
+            }
+        }
+        self.physical_only |= snapshot.physical_only;
+        self.profile |= snapshot.profile;
+        self.upright.extend(snapshot.upright);
+        self.settings.extend(snapshot.settings);
+        self.legacy.extend(snapshot.legacy);
+        self.masks.extend(snapshot.masks);
+    }
+
     /// Notes the edit's settings that no recipe holds
     /// (`preset_converter::untranslated_settings`, as a preset import).
     fn untranslated(&mut self, xmp: &str) {
@@ -959,12 +999,20 @@ impl WarningGroups {
         }
         let any = !found.is_empty();
         for (key, names) in found {
+            let kind = match key.0 {
+                LeftOutCode::LensProfile | LeftOutCode::LensProfileUnnamed => {
+                    (LeftOutCode::LensProfile, None)
+                }
+                _ => key.clone(),
+            };
             let group = self.0.entry(key).or_default();
             group.count += 1;
             if group.examples.len() < 3 {
-                group
-                    .examples
-                    .push(short_name(&photo.path, photo.copy_name.as_deref()));
+                let mut name = short_name(&photo.path, photo.copy_name.as_deref());
+                if let Some(snapshot) = losses.only_in.get(&kind) {
+                    name.push_str(&format!(" ({snapshot})"));
+                }
+                group.examples.push(name);
             }
             group.names.extend(names);
         }
@@ -3249,7 +3297,8 @@ fn import_snapshots(
     }
     let mut clipped = 0;
     for (name, develop) in &photo.snapshots {
-        losses.note(develop);
+        let mut lost = LightroomLosses::default();
+        lost.note(develop);
         // A snapshot at Lightroom's defaults is the photo as it develops
         // without an edit.
         let (adjustments, was_clipped) = recipe_reporting(
@@ -3259,9 +3308,10 @@ fn import_snapshots(
             photo.lens.as_deref(),
             &rawtonic_engine::lightroom_upright::lens_for_file,
             rawtonic_engine::embedded_lens::lensfun_for_lightroom,
-            losses,
+            &mut lost,
         )
         .unwrap_or((json!({}), false));
+        losses.add_snapshot(name, lost);
         clipped += usize::from(was_clipped);
         catalog.add_snapshot(version, name, adjustments)?;
     }
@@ -5866,6 +5916,33 @@ mod tests {
         assert!(again.errors.is_empty(), "{again:?}");
         assert!(again.left_out.is_empty(), "{again:?}");
         assert_eq!(again.left_out_edits, 0);
+    }
+
+    #[test]
+    fn a_loss_of_a_snapshot_alone_names_the_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = Library::create(&dir.path().join("Library"), "Main", Mode::Catalog).unwrap();
+        let path = dir.path().join("A.png");
+        image::RgbImage::new(4, 4).save(&path).unwrap();
+        let mut photo = lua_photo("1", &path, "RedHue = 40");
+        let snapshot = |lua| lua_photo("1", &path, lua).develop;
+        photo.snapshots = vec![
+            ("Clean".into(), snapshot("Exposure2012 = 0.5")),
+            (
+                "Old".into(),
+                snapshot(r#"ProcessVersion = "5.7", FillLight = 10, RedHue = 40"#),
+            ),
+        ];
+        let report = import_into(&catalog, &lightroom_source(vec![photo])).unwrap();
+        let example = |code| {
+            let group = report.left_out.iter().find(|g| g.code == code).unwrap();
+            assert_eq!(group.count, 1, "{report:?}");
+            group.examples[0].rsplit('/').next().unwrap().to_string()
+        };
+        // The edit itself loses Calibration; the old process is the snapshot's.
+        assert_eq!(example(LeftOutCode::Calibration), "A.png");
+        assert_eq!(example(LeftOutCode::LegacyProcess), "A.png (Old)");
+        assert_eq!(report.left_out_edits, 1);
     }
 
     #[test]
