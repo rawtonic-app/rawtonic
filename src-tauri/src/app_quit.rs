@@ -652,7 +652,11 @@ pub fn start_new_instance<R: Runtime>(app: &AppHandle<R>) {
         let mut command = std::process::Command::new(binary);
         command
             .args(env.args_os.iter().skip(1))
-            .env(crate::restart_reopen::RESTARTED_ENV, "1");
+            .env(crate::restart_reopen::RESTARTED_ENV, "1")
+            .env(
+                crate::restart_reopen::RESTART_PARENT_ENV,
+                std::process::id().to_string(),
+            );
         // An AppImage runs in its own mount (`$APPDIR/usr`); started from
         // there, the new copy would take that folder as the one it was
         // launched in (`OWD`), and relative arguments resolved inside the

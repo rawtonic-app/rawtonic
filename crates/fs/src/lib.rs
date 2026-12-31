@@ -233,6 +233,31 @@ impl<P: AsRef<Path> + ?Sized> Canonical for P {
     }
 }
 
+/// Waits, at most `limit`, until process `pid` has ended and with it
+/// everything it had open. Windows releases an ending process's file locks
+/// before it unmaps its views; SQLite opening a WAL database in between
+/// takes itself for the first user and fails to truncate the mapped `-shm`
+/// file ("disk I/O error", 1546). False only when it still runs after
+/// `limit`; a process already gone (or not ours to wait for) is true.
+#[cfg(windows)]
+pub fn wait_for_process_exit(pid: u32, limit: std::time::Duration) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    };
+    let millis = u32::try_from(limit.as_millis()).unwrap_or(u32::MAX - 1);
+    // SAFETY: the handle is checked, used only for waiting and closed once.
+    unsafe {
+        let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if process.is_null() {
+            return true;
+        }
+        let ended = WaitForSingleObject(process, millis) != WAIT_TIMEOUT;
+        CloseHandle(process);
+        ended
+    }
+}
+
 /// `path` as a NUL-terminated string for a system call.
 #[cfg(unix)]
 pub fn c_path(path: &Path) -> io::Result<std::ffi::CString> {
@@ -803,6 +828,28 @@ fn in_use(error: &io::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A restart waits for the old instance: true only once it has ended.
+    #[cfg(windows)]
+    #[test]
+    fn waiting_for_a_process_returns_once_it_has_ended() {
+        use std::process::{Command, Stdio};
+        use std::time::Duration;
+        let ping = |count: &str| {
+            Command::new("ping")
+                .args(["-n", count, "127.0.0.1"])
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap()
+        };
+        let mut short = ping("2");
+        assert!(wait_for_process_exit(short.id(), Duration::from_secs(60)));
+        assert!(short.try_wait().unwrap().is_some(), "it has ended");
+        let mut long = ping("60");
+        assert!(!wait_for_process_exit(long.id(), Duration::from_millis(50)));
+        long.kill().unwrap();
+        long.wait().unwrap();
+    }
 
     #[test]
     fn write_if_unchanged_checks_bytes_and_absence() {
