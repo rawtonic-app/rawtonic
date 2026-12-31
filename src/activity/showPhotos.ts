@@ -8,17 +8,27 @@ export type ShowActivityPhotos = { name: string; paths: string[] };
 
 /** The view last asked for: listed again when the library refreshes, its
  * paths following renames and moves (`followActivityPhotoMoves`). */
-let shown: ShowActivityPhotos | null = null;
+let shown: (ShowActivityPhotos & { listing?: string }) | null = null;
+/** How often a listing was held (`holdPhotos`). */
+let holds = 0;
+
+/** Which listing the grid shows for this view (StudioBrowser starts a new one
+ * at the top): a held view is still the listing it was held from, and that
+ * view, shown again, is a new one. */
+export function viewListing(viewId: string | null): string | null {
+  if (viewId === ACTIVITY_PHOTOS_VIEW_ID && shown?.listing) return shown.listing;
+  return viewId && `${viewId}#${holds}`;
+}
 
 export function showPhotos(name: string, paths: string[]): void {
   shown = { name, paths: [...paths] };
   window.dispatchEvent(new CustomEvent<ShowActivityPhotos>(SHOW_ACTIVITY_PHOTOS_EVENT, { detail: shown }));
 }
 
-/** Makes the grid's current listing this fixed view without listing it again:
- * the caller sets the view's id (`ACTIVITY_PHOTOS_VIEW_ID`). */
-export function holdPhotos(name: string, paths: string[]): void {
-  shown = { name, paths: [...paths] };
+/** Makes the grid's current listing, of the view `viewId`, this fixed view
+ * without listing it again: the caller sets `ACTIVITY_PHOTOS_VIEW_ID`. */
+export function holdPhotos(viewId: string, name: string, paths: string[]): void {
+  shown = { name, paths: [...paths], listing: `${viewId}#${holds++}` };
 }
 
 /** The photographs of the activity view, at their current places. */

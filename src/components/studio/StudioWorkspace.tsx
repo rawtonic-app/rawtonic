@@ -85,6 +85,7 @@ import ErrorBoundary from '../ui/ErrorBoundary';
 import StudioDevelop from './StudioDevelop';
 import StudioNavigation, { type FolderActions } from './StudioNavigation';
 import StudioBrowser from './StudioBrowser';
+import { viewListing } from '../../activity/showPhotos';
 import StudioFilmstripDock from './StudioFilmstripDock';
 import { readFilmstripDock } from '../../utils/filmstripDock';
 import { sidePanelWidths, steppedWidth, TOOLS_MIN_WIDTH } from '../../utils/sidePanelWidths';
@@ -1884,7 +1885,7 @@ export default function StudioWorkspace(props: Props) {
                 onImport={() => runAppCommand('import_photos')}
                 listing={JSON.stringify([
                   currentFolderPath,
-                  activeAlbumId,
+                  viewListing(activeAlbumId),
                   searchCriteria,
                   filterCriteria,
                   sortCriteria

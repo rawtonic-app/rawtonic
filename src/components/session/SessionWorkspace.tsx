@@ -1570,6 +1570,7 @@ export default function SessionWorkspace({
     const library = useLibraryStore.getState();
     if (endView === 'offer' && added && library.activeAlbumId === PREVIOUS_IMPORT_VIEW_ID) {
       holdPhotos(
+        PREVIOUS_IMPORT_VIEW_ID,
         t('studio.library.albums.previousImport'),
         library.imageList.map((image) => image.path)
       );

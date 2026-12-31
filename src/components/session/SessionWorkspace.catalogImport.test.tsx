@@ -12,7 +12,7 @@ import { useLibraryStore } from '../../store/useLibraryStore';
 import { clearSavedEdits, refusedRecipe } from '../../utils/unreadableEdits';
 import { registerRecipeFlush } from '../../hooks/useEditorActions';
 import { useSnapshotStore } from '../../store/useSnapshotStore';
-import { ACTIVITY_PHOTOS_VIEW_ID, shownActivityPhotos } from '../../activity/showPhotos';
+import { ACTIVITY_PHOTOS_VIEW_ID, shownActivityPhotos, viewListing } from '../../activity/showPhotos';
 import { PREVIOUS_IMPORT_VIEW_ID } from '../../utils/folderSync';
 import { openDialog } from '../../utils/fileDialog';
 import { lastPhotoWrite } from '../../utils/photoWrites';
@@ -199,9 +199,14 @@ it('keeps the batch a photographer culls in Previous Import', async () => {
     activeAlbumId: PREVIOUS_IMPORT_VIEW_ID,
     imageList: SELECTED.map((path) => ({ path }) as never)
   });
+  const listing = viewListing(PREVIOUS_IMPORT_VIEW_ID);
   await act(async () => finish({ ...counts, added: 2 }));
   await done();
   await waitFor(() => expect(useLibraryStore.getState().activeAlbumId).toBe(ACTIVITY_PHOTOS_VIEW_ID));
+  // Still the same listing for the grid, so it does not jump to the top; the
+  // new batch shown afterwards is another one.
+  expect(viewListing(ACTIVITY_PHOTOS_VIEW_ID)).toBe(listing);
+  expect(viewListing(PREVIOUS_IMPORT_VIEW_ID)).not.toBe(listing);
   // What a refresh lists from now on: the batch that was shown, not the new one.
   expect(shownActivityPhotos()?.paths).toEqual(SELECTED);
   expect(useLibraryStore.getState().multiSelectedPaths).toEqual(SELECTED);
