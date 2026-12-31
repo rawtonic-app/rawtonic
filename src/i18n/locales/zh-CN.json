@@ -1231,10 +1231,11 @@
     "quit": {
       "exportRunning": "{{label}}（正在导出）",
       "exportWaiting": "{{label}}（等待中）",
+      "fileOperationNote": "如果中止文件操作，部分照片之后可能同时存在于两个位置。",
       "keepWorking": "继续工作",
       "quitAnyway": "仍要退出",
       "runningMessage": "仍在运行：{{work}}。退出会停止它；导出可在下次启动后从“活动”中继续。",
-      "runningTitle": "导出或导入正在运行",
+      "runningTitle": "仍有任务正在运行",
       "unsavedMessage": "以下更改无法保存：{{changes}}。现在退出将丢失这些更改；取消可让 Rawtonic 保持打开并重试。",
       "unsavedTitle": "更改未保存"
     },
@@ -6291,7 +6292,7 @@
     "releasePage": "发布页面",
     "restartAnyway": "仍然重启",
     "restartNow": "立即重启",
-    "restartRunningMessage": "仍在运行：{{work}}。为更新而重启会将其停止；重启后可在“活动”中继续导出。",
+    "restartRunningMessage": "仍在运行：{{work}}。重新启动会中止它；重启后可在“活动”中继续导出。",
     "showWhatsNew": "更新后显示新功能",
     "startup": "启动时检查更新",
     "tryAgain": "重试",

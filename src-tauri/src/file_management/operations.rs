@@ -168,6 +168,13 @@ fn duplicate_file_blocking(
         name.push(".rrexif");
         image.with_file_name(name)
     };
+    let _running = crate::running_operations::begin(&format!(
+        "Duplicate {}",
+        source_path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+    ));
     let source_rrexif = rrexif_of(&source_path);
     let has_sidecar = source_sidecar_path.exists();
     let has_rrexif = source_rrexif.exists();
@@ -293,6 +300,12 @@ fn copy_files_blocking(
             images.push(image);
         }
     }
+    let folder = dest_path.file_name().unwrap_or_default().to_string_lossy();
+    let _running = crate::running_operations::begin(&if images.len() == 1 {
+        format!("Copy 1 photo to {folder}")
+    } else {
+        format!("Copy {} photos to {folder}", images.len())
+    });
     let plan = plan_copies(&images, dest_path)?;
     let sidecars = rawtonic_metadata::sidecars::Sidecars::new();
     for (source, target) in &plan {

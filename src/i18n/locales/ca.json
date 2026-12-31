@@ -1298,10 +1298,11 @@
     "quit": {
       "exportRunning": "{{label}} (s’està exportant)",
       "exportWaiting": "{{label}} (en espera)",
+      "fileOperationNote": "Si s'atura una operació amb fitxers, algunes fotos poden quedar després a tots dos llocs.",
       "keepWorking": "Continua treballant",
       "quitAnyway": "Surt igualment",
       "runningMessage": "Encara en curs: {{work}}. Sortir ho atura; una exportació es pot reprendre des d’Activitat en el proper inici.",
-      "runningTitle": "Hi ha exportacions o importacions en curs",
+      "runningTitle": "Encara hi ha tasques en curs",
       "unsavedMessage": "Aquests canvis no s’han pogut desar: {{changes}}. Si surts ara, els perdràs; cancel·la per mantenir el Rawtonic obert i torna-ho a provar.",
       "unsavedTitle": "Canvis sense desar"
     },
@@ -6687,7 +6688,7 @@
     "releasePage": "Pàgina de la versió",
     "restartAnyway": "Reinicia igualment",
     "restartNow": "Reinicia ara",
-    "restartRunningMessage": "Encara en curs: {{work}}. Reiniciar per actualitzar ho atura; una exportació es pot reprendre des d’Activitat després del reinici.",
+    "restartRunningMessage": "Encara en curs: {{work}}. El reinici ho atura; una exportació es pot reprendre des d'Activitat després del reinici.",
     "showWhatsNew": "Mostra les novetats després d'una actualització",
     "startup": "Cerca actualitzacions en iniciar",
     "tryAgain": "Torna-ho a provar",

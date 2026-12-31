@@ -11,7 +11,6 @@ import { type UpdateInfo, useUpdateStore } from '../store/useUpdateStore';
 import { relaunchAfterSettingsSaves, useSettingsStore } from '../store/useSettingsStore';
 import { useEditorStore } from '../store/useEditorStore';
 import { useLibraryStore } from '../store/useLibraryStore';
-import { runningWork } from '../utils/quit';
 import { type AppSettings, Invokes } from './ui/AppProperties';
 
 type Progress = { payload: { version: string; downloaded: number; total: number | null } };
@@ -32,10 +31,6 @@ vi.mock('@tauri-apps/plugin-os', () => ({ platform: () => 'macos' }));
 vi.mock('../store/useSettingsStore', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../store/useSettingsStore')>()),
   relaunchAfterSettingsSaves: vi.fn()
-}));
-vi.mock('../utils/quit', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../utils/quit')>()),
-  runningWork: vi.fn(() => [])
 }));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -81,7 +76,6 @@ beforeEach(() => {
     [Invokes.UpdateInstall]: async () => undefined
   };
   vi.mocked(invoke).mockImplementation(async (cmd) => answers[cmd as Invokes]?.());
-  vi.mocked(runningWork).mockReturnValue([]);
   vi.mocked(relaunchAfterSettingsSaves).mockImplementation(async (restart) => {
     await restart();
     return [];
@@ -189,13 +183,13 @@ it('Cancel stops the download and offers the update again', async () => {
 });
 
 it('asks before a restart would stop running exports, and Keep Working installs nothing', async () => {
-  vi.mocked(runningWork).mockReturnValue(['Web JPEGs (exporting)']);
+  answers[Invokes.RunningFileOperations] = async () => ['Move 3 photos to Selects'];
   useUpdateStore.setState({ update: release, install: { phase: 'ready' }, installVersion: '0.2.0', started: true });
   const asked: { go?: () => void; cancel?: () => void; work?: string[] } = {};
   const ask = (work: string[], go: () => void, cancel: () => void) => Object.assign(asked, { work, go, cancel });
   const first = useUpdateStore.getState().restart(ask);
   await act(async () => {});
-  expect(asked.work).toEqual(['Web JPEGs (exporting)']);
+  expect(asked.work).toEqual(['Move 3 photos to Selects']);
   asked.cancel?.();
   await act(async () => first);
   expect(relaunchAfterSettingsSaves).not.toHaveBeenCalled();

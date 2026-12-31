@@ -114,6 +114,8 @@ Browser Develop previews (Linux and when WGPU renderer is off) read back the pic
 
 ## Library and metadata
 
+A command that moves, copies, renames or trashes the user's files holds `running_operations::begin(label)` while it works (journaled ones get it through `file_operations::run_with_context`, undo and redo). Quit and restart ask only about what is listed there; a new file command without it is broken off without a word.
+
 Lightroom catalog imports orient manual Transform in `library_import::recipe_reporting`, after preset conversion, for photos, virtual copies and snapshots. The perspective row uses image axes, while positive Y offset points up. Use `lightroom_retouch::orient_direction` for both, negating Y offset before and after. Preset conversion alone has no photo orientation.
 
 Lensfun mount lookup tries the existing model spellings before joining the model family and its number (`GFX 100S` → `GFX100S`). Keep that fallback local to mount lookup. Removing spaces everywhere also changes unrelated names and would assign the Phase One P25 back to Mamiya 645 from the back name alone.

@@ -243,6 +243,9 @@ async function drainBeforeQuit(requestId: number): Promise<string[] | null> {
       cancelQuitRequest(requestId);
       return null;
     }
+    // A short file operation ends first, so that its follow-up saves are
+    // among those written below; a longer one is asked about afterwards.
+    await runningFileOperations(FILE_OPERATION_WAIT_MS);
     kept.recordOther(await flushBeforeQuit());
     // A write that settled after its flush answered (one in flight, or a
     // step's) is in the final state: read it, without writing again.
@@ -378,10 +381,10 @@ export async function switchLibraryAfterSaves<T>(
 
 /** Asks the user whether to quit although `failures` were not saved;
  * `quit` quits. */
-export type AskToQuitAnyway = (failures: string[], quit: () => void, cancel: () => void) => void;
+export type AskToQuitAnyway = (failures: string[], quit: () => void, cancel: () => void, note?: string | null) => void;
 
 /** The app's confirmation dialog for a quit with unsaved edits. */
-export const confirmQuitWithUnsaved: AskToQuitAnyway = (failures, quit, cancel) => {
+export const confirmQuitWithUnsaved: AskToQuitAnyway = (failures, quit, cancel, note) => {
   let decided = false;
   const decide = (action: () => void) => {
     if (decided) return;
@@ -400,7 +403,7 @@ export const confirmQuitWithUnsaved: AskToQuitAnyway = (failures, quit, cancel) 
       confirmText: i18n.t('modals.quit.quitAnyway'),
       confirmVariant: 'destructive',
       isOpen: true,
-      message: i18n.t('modals.quit.unsavedMessage', { changes: listed(failures) }),
+      message: withNote(i18n.t('modals.quit.unsavedMessage', { changes: listed(failures) }), note),
       onConfirm: () => decide(quit),
       onCancel: () => decide(cancel),
       title: i18n.t('modals.quit.unsavedTitle')
@@ -408,13 +411,40 @@ export const confirmQuitWithUnsaved: AskToQuitAnyway = (failures, quit, cancel) 
   });
 };
 
+/** How long a quit or a restart waits for a file operation to end before it
+ * asks: a short one just finishes. */
+export const FILE_OPERATION_WAIT_MS = 1000;
+
+/** The file operations running or waiting for their turn, as the native side
+ * lists them (`running_operations.rs`), after waiting at most `waitMs`. */
+async function runningFileOperations(waitMs: number): Promise<string[]> {
+  try {
+    const labels = await invoke<string[]>(Invokes.RunningFileOperations, { waitMs });
+    return Array.isArray(labels) ? labels : [];
+  } catch (error) {
+    // Not knowing must not keep the app from quitting.
+    console.error('Listing running file operations failed:', error);
+    return [];
+  }
+}
+
+export interface RunningWork {
+  /** What the question names. */
+  work: string[];
+  /** What else it has to say: stopping a file operation can leave photos in
+   * both places. */
+  note: string | null;
+}
+
 /** Work that quitting would stop, as the quit prompt names it (UXR4M-03):
- * every export running or waiting in the queue, and every running import
- * the activity centre shows (ingest, catalog import, Add Folder). Lightroom
+ * every export running or waiting in the queue, every running import the
+ * activity centre shows (ingest, catalog import, Add Folder), and every
+ * file operation, after waiting at most `waitMs` for those to end. Lightroom
  * and Capture One ask before quitting while such tasks run. A hot folder is
  * not asked about: it is kept with the library and resumes at the next
  * start, taking the files not copied yet (its watched files never move). */
-export function runningWork(): string[] {
+export async function runningWork(waitMs = 0): Promise<RunningWork> {
+  const files = await runningFileOperations(waitMs);
   const exports = useProcessStore
     .getState()
     .exportQueue.filter((job) => job.state === 'running' || job.state === 'queued')
@@ -426,22 +456,70 @@ export function runningWork(): string[] {
     .getState()
     .entries.filter((entry) => entry.source === 'import' && entry.status === 'running')
     .map((entry) => entry.title);
-  return [...exports, ...imports];
+  return {
+    work: [...exports, ...imports, ...files],
+    note: files.length > 0 ? i18n.t('modals.quit.fileOperationNote') : null
+  };
 }
 
-/** Asks whether to quit although `work` is still running; `quit` quits. */
-export type AskToQuitWhileRunning = (work: string[], quit: () => void, cancel: () => void) => void;
+const withNote = (message: string, note?: string | null) => (note ? `${message} ${note}` : message);
 
-/** The app's confirmation for a quit while exports or imports run: Keep
- * Working is the default (focused) button. */
-export const confirmQuitWhileRunning: AskToQuitWhileRunning = (work, quit, cancel) =>
+/** Asks whether to quit although `work` is still running; `quit` quits. */
+export type AskToQuitWhileRunning = (
+  work: string[],
+  quit: () => void,
+  cancel: () => void,
+  note?: string | null
+) => void;
+
+/** The app's confirmation for a quit while work runs: Keep Working is the
+ * default (focused) button. */
+export const confirmQuitWhileRunning: AskToQuitWhileRunning = (work, quit, cancel, note) =>
   confirmWhileRunning(
-    (running) => i18n.t('modals.quit.runningMessage', { work: running }),
+    (running) => withNote(i18n.t('modals.quit.runningMessage', { work: running }), note),
     i18n.t('modals.quit.quitAnyway'),
     work,
     quit,
     cancel
   );
+
+/** The same question before a restart (to update, "Save & Relaunch", after
+ * "Reset graphics settings"). */
+export const confirmRestartWhileRunning: AskToQuitWhileRunning = (work, restart, cancel, note) =>
+  confirmWhileRunning(
+    (running) => withNote(i18n.t('updates.restartRunningMessage', { work: running }), note),
+    i18n.t('updates.restartAnyway'),
+    work,
+    restart,
+    cancel
+  );
+
+let checkingForRestart = false;
+
+/** Whether a restart may go on: nothing runs that it would stop, or the user
+ * said to restart anyway. A second request while the first one waits for a
+ * file operation is dropped. */
+export async function confirmRestartIfRunning(
+  ask: AskToQuitWhileRunning = confirmRestartWhileRunning
+): Promise<boolean> {
+  if (checkingForRestart) return false;
+  checkingForRestart = true;
+  let running: RunningWork;
+  try {
+    running = await runningWork(FILE_OPERATION_WAIT_MS);
+  } finally {
+    checkingForRestart = false;
+  }
+  if (running.work.length === 0) return true;
+  return new Promise((resolve) =>
+    ask(
+      running.work,
+      () => resolve(true),
+      () => resolve(false),
+      running.note
+    )
+  );
+}
 
 /** The same question for another way out of the app (a restart to update):
  * `message` names the work, `confirmText` is the button that stops it. */
@@ -507,10 +585,11 @@ export async function handleQuitRequest(
   try {
     const failures = await drainBeforeQuit(requestId);
     if (handlingQuit !== requestId) return;
-    // Edits are saved first either way; running exports and imports then
-    // ask too, since quitting stops them.
-    const running = failures ? [] : runningWork();
-    if (!failures && running.length === 0) {
+    // Edits are saved first either way; running work then asks too, since
+    // quitting stops it.
+    const { work, note } = await runningWork();
+    if (handlingQuit !== requestId) return;
+    if (!failures && work.length === 0) {
       sessionPrepared = (await invoke(Invokes.FinishQuit, { ...request, force: false })) === 'sessionPrepared';
       return;
     }
@@ -525,8 +604,8 @@ export async function handleQuitRequest(
     };
     const quit = () => decide(Invokes.FinishQuit, { force: true });
     const cancel = () => decide(Invokes.CancelQuit, { allowQuitAnyway: false });
-    if (failures) askToQuitAnyway(failures, quit, cancel);
-    else askWhileRunning(running, quit, cancel);
+    if (failures) askToQuitAnyway(failures, quit, cancel, note);
+    else askWhileRunning(work, quit, cancel, note);
   } catch (error) {
     // Logging alone leaves the native timeout armed. Cancel it explicitly;
     // the backend rejects this command if a newer request already owns it.
