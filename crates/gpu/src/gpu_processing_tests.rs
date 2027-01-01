@@ -34917,6 +34917,17 @@ fn neutral_look_lab(
     colours: &[[f32; 3]],
     recipe: serde_json::Value,
 ) -> Vec<[f32; 3]> {
+    neutral_look_lab_in(context, colours, recipe, false)
+}
+
+/// `neutral_look_lab` of a 16-bit export or of a `display` frame (8-bit,
+/// through the passes its variant runs).
+fn neutral_look_lab_in(
+    context: &GpuContext,
+    colours: &[[f32; 3]],
+    recipe: serde_json::Value,
+    display: bool,
+) -> Vec<[f32; 3]> {
     let (width, height) = (colours.len() as u32, 4u32);
     // The shader's `prophoto_to_srgb`; the look goes back with its inverse.
     let to_srgb = [
@@ -34966,7 +34977,10 @@ fn neutral_look_lab(
     adjustments.global.tonemapper_mode = 3;
     adjustments.global.profile_curve[15][3] = 2.0;
     let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
-    let (pixels, ..) = processor
+    if display {
+        prepare_preview_pipeline(&processor, preview_features(&adjustments));
+    }
+    let (pixels, _, _, x, y) = processor
         .run(
             &view,
             width,
@@ -34977,12 +34991,32 @@ fn neutral_look_lab(
                 lut: None,
                 roi: None,
             },
-            false,
-            RenderOutputPrecision::SixteenBit,
+            display,
+            if display {
+                RenderOutputPrecision::EightBit
+            } else {
+                RenderOutputPrecision::SixteenBit
+            },
         )
         .unwrap();
-    let RenderedPixels::U16(pixels) = pixels else {
-        unreachable!()
+    let pixels: Vec<u16> = match pixels {
+        RenderedPixels::U16(pixels) => pixels,
+        _ => read_texture_data_roi(
+            &context.device,
+            &context.queue,
+            &processor.test_working_texture(),
+            wgpu::Origin3d { x, y, z: 0 },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            4,
+        )
+        .unwrap()
+        .into_iter()
+        .map(|v| u16::from(v) * 257)
+        .collect(),
     };
     let row = (height / 2 * width * 4) as usize;
     pixels[row..row + (width * 4) as usize]
@@ -35228,11 +35262,13 @@ fn recoloured_bright_light_runs_to_white_without_an_edge() {
             json!({ "colorCalibration": { "redSaturation": 100 } }),
         ),
     ] {
-        let lab = neutral_look_lab(&context, &rise, recipe);
-        let colour = lab.iter().map(|l| l[1].hypot(l[2])).fold(0.0, f32::max);
-        eprintln!("{name}: most colour {colour:.1}, first {:?}", lab[0]);
-        // At most 7; 23 to 34 when the tone map reads only the recoloured light.
-        assert!(colour < 10.0, "{name} holds colour next to white: {colour}");
+        for display in [false, true] {
+            let lab = neutral_look_lab_in(&context, &rise, recipe.clone(), display);
+            let colour = lab.iter().map(|l| l[1].hypot(l[2])).fold(0.0, f32::max);
+            eprintln!("{name}, display {display}: most colour {colour:.1}");
+            // At most 7; 23 to 34 when the tone map reads only the recoloured light.
+            assert!(colour < 10.0, "{name} holds colour next to white: {colour}");
+        }
     }
 }
 
