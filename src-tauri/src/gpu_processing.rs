@@ -599,7 +599,7 @@ fn create_context(
         rawtonic_engine::output_color_space::OutputColorSpace::Srgb
     };
     let new_context = GpuContext {
-        device: Arc::new(device),
+        device,
         queue: Arc::new(queue),
         limits,
         display: Arc::new(std::sync::Mutex::new(display_opt)),

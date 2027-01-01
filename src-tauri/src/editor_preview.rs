@@ -9076,7 +9076,7 @@ mod preview_memory_tests {
             rawtonic_gpu::device_start::start_device(|_| None, wgpu::Backends::empty(), |_| {})
                 .unwrap();
         let context = gpu_processing::GpuContext {
-            device: Arc::new(started.device),
+            device: started.device,
             queue: Arc::new(started.queue),
             limits: started.adapter.limits(),
             display: Default::default(),

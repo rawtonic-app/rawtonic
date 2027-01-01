@@ -248,7 +248,7 @@ impl GpuContext {
             log::error!("[wgpu-error] {}", err);
         }));
         let context = GpuContext {
-            device: Arc::new(device),
+            device,
             queue: Arc::new(queue),
             limits,
             display: Arc::new(Mutex::new(None)),

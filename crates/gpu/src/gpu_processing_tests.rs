@@ -14045,6 +14045,7 @@ fn display_tone_stage_matches_exports_for_every_tone_slider() {
 #[test]
 fn a_latest_job_worker_goes_on_after_a_lost_device() {
     let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let device = Arc::new(device);
     rawtonic_rawdecode::gpu_poll::test_support::lose(&device);
     let (answer, answers) = std::sync::mpsc::channel();
     let worker = start_latest_job_worker(move |_: u32| {

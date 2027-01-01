@@ -52,7 +52,7 @@ struct Shape {
 }
 
 struct Gpu {
-    device: wgpu::Device,
+    device: std::sync::Arc<wgpu::Device>,
     queue: wgpu::Queue,
 }
 
