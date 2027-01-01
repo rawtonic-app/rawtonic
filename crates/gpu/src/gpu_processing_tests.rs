@@ -35265,9 +35265,29 @@ fn recoloured_bright_light_runs_to_white_without_an_edge() {
         for display in [false, true] {
             let lab = neutral_look_lab_in(&context, &rise, recipe.clone(), display);
             let colour = lab.iter().map(|l| l[1].hypot(l[2])).fold(0.0, f32::max);
-            eprintln!("{name}, display {display}: most colour {colour:.1}");
+            let darkest = lab.iter().map(|l| l[0]).fold(100.0, f32::min);
+            let step = lab
+                .windows(2)
+                .map(|w| {
+                    (0..3)
+                        .map(|i| (w[1][i] - w[0][i]).powi(2))
+                        .sum::<f32>()
+                        .sqrt()
+                })
+                .fold(0.0, f32::max);
+            let end = lab[lab.len() - 1];
+            eprintln!(
+                "{name}, display {display}: most colour {colour:.1}, darkest {darkest:.1}, step {step:.2}, end {end:.1?}"
+            );
             // At most 7; 23 to 34 when the tone map reads only the recoloured light.
             assert!(colour < 10.0, "{name} holds colour next to white: {colour}");
+            // No grey or dark band on the way, and white at its end.
+            assert!(darkest > 97.0, "{name} darkens next to white: {darkest}");
+            assert!(step < 2.0, "{name} has an edge next to white: {step}");
+            assert!(
+                end[0] > 99.5 && end[1].hypot(end[2]) < 0.5,
+                "{name} does not reach white: {end:?}"
+            );
         }
     }
 }

@@ -14481,10 +14481,13 @@ fn main(
     );
     // Whether a control recolours light between Dehaze and the RAW look's tone
     // map, which then reads `near_white_share` from before them.
-    // `recoloured_early`: before the tone stage.
-    let recoloured_early = is_raw == 1u && adjustments.global.tonemapper_mode >= 2u
+    // Only the roll-off reads it (`camera_raw_tonemap_keyed`): looks without it
+    // keep their colour's bits. `recoloured_early`: before the tone stage.
+    let reads_near_white = is_raw == 1u && adjustments.global.tonemapper_mode >= 2u
+        && adjustments.global.profile_curve[15].w > 1.5;
+    let recoloured_early = reads_near_white
         && (t_dehaze != 0.0 || t_temperature != 0.0 || t_tint != 0.0 || adjustments.global.centre != 0.0);
-    let recoloured = recoloured_early || (is_raw == 1u && adjustments.global.tonemapper_mode >= 2u
+    let recoloured = recoloured_early || (reads_near_white
         && (t_hue != 0.0 || adjustments.global.calibration_active.x != 0u || hsl_moved(final_hsl)));
 
     let tonal_blurred = textureLoad(tonal_blur_texture, id.xy, 0).rgb;
