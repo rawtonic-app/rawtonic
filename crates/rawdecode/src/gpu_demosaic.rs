@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use crate::gpu_util::create_buffer_init;
 use rayon::prelude::*;
 
-use crate::demosaic::{BORDER, Cancel, Cancelled, CfaPattern, DirectionalTables};
+use crate::demosaic::{BORDER, Cancel, Cancelled, CfaPattern, DirectionalTables, GivenUp};
 
 /// Output rows per band (plus `BORDER` rows of context above and below).
 const BAND_ROWS: usize = 256;
@@ -210,8 +210,7 @@ fn device_after(
 /// `cancelled` is asked before each band. A device lost meanwhile is no
 /// reason for the CPU, whose kernel rounds a few pixels differently: the
 /// decode is kept and exported from, so it is made again on the next device.
-/// Only when none comes does the CPU take over; then nothing renders or
-/// exports until a restart either.
+/// When none comes that is an error ([`GivenUp::DeviceLost`]).
 pub fn xtrans(
     mosaic: &[f32],
     width: usize,
@@ -219,7 +218,20 @@ pub fn xtrans(
     cfa: &CfaPattern,
     tables: &DirectionalTables,
     cancelled: Cancel,
-) -> Option<Result<Vec<[f32; 3]>, Cancelled>> {
+) -> Option<Result<Vec<[f32; 3]>, GivenUp>> {
+    xtrans_within(NEXT_DEVICE, mosaic, width, height, cfa, tables, cancelled)
+}
+
+/// [`xtrans`], waiting for the next device up to `limit`.
+fn xtrans_within(
+    limit: Duration,
+    mosaic: &[f32],
+    width: usize,
+    height: usize,
+    cfa: &CfaPattern,
+    tables: &DirectionalTables,
+    cancelled: Cancel,
+) -> Option<Result<Vec<[f32; 3]>, GivenUp>> {
     if std::env::var_os("RAWTONIC_CPU_DEMOSAIC").is_some() || width < 64 || height < 64 {
         return None;
     }
@@ -240,20 +252,20 @@ pub fn xtrans(
         };
         let error = match result {
             Ok(Some(rgb)) => return Some(Ok(rgb)),
-            Ok(None) => return Some(Err(Cancelled)),
+            Ok(None) => return Some(Err(GivenUp::Cancelled)),
             Err(error) => error,
         };
         let lost = error == rawtonic_runtime::gpu_memory::GPU_DEVICE_LOST
             || crate::gpu_poll::is_lost(&device);
         if lost {
             log::warn!("GPU demosaic: the device was lost, waiting for the next one");
-            match device_after(&device, NEXT_DEVICE, cancelled) {
+            match device_after(&device, limit, cancelled) {
                 Ok(Some(next)) => {
                     (device, queue) = next;
                     continue;
                 }
-                Ok(None) => {}
-                Err(Cancelled) => return Some(Err(Cancelled)),
+                Ok(None) => return Some(Err(GivenUp::DeviceLost)),
+                Err(given_up) => return Some(Err(given_up.into())),
             }
         }
         log::warn!("GPU demosaic unavailable, using the CPU: {error}");
@@ -545,7 +557,7 @@ mod tests {
     use std::sync::{Arc, PoisonError};
     use std::time::Duration;
 
-    use crate::demosaic::{CfaPattern, DirectionalTables};
+    use crate::demosaic::{CfaPattern, DirectionalTables, GivenUp};
 
     /// The registered device is the process's: one test at a time sets it.
     static REGISTERED: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -592,13 +604,11 @@ mod tests {
         // Cancelled while it waits for a device that does not come.
         let asked = std::sync::atomic::AtomicU32::new(0);
         let later = || asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed) > 3;
+        assert!(matches!(demosaic(&later), Some(Err(GivenUp::Cancelled))));
+        // None comes: an error, never the CPU's picture.
         assert!(matches!(
-            demosaic(&later),
-            Some(Err(crate::demosaic::Cancelled))
-        ));
-        assert!(matches!(
-            super::device_after(&lost, Duration::ZERO, &|| false),
-            Ok(None)
+            super::xtrans_within(Duration::ZERO, &mosaic, 96, 96, &cfa, &tables, &|| false),
+            Some(Err(GivenUp::DeviceLost))
         ));
         std::thread::scope(|scope| {
             scope.spawn(|| {
@@ -664,7 +674,7 @@ mod tests {
         // A cancel stops it before the next band.
         assert!(matches!(
             super::xtrans(&mosaic, width, height, &cfa, &tables, &|| true),
-            Some(Err(crate::demosaic::Cancelled))
+            Some(Err(GivenUp::Cancelled))
         ));
         let (mut max, mut sum) = (0.0f32, 0.0f64);
         for (a, b) in cpu.iter().flatten().zip(gpu.iter().flatten()) {

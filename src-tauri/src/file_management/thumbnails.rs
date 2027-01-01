@@ -2417,11 +2417,15 @@ fn develop_thumbnail_with_options(
                 )
                 .map_err(anyhow::Error::msg);
         }
-        if let Ok(processed_image) = render(gpu_adjustments, None) {
-            return Ok(processed_image);
-        } else {
-            return Ok(cropped_preview.into_owned());
-        }
+        return match render(gpu_adjustments, None) {
+            Ok(processed_image) => Ok(processed_image),
+            // Without its tone and colour the tile would be kept as the
+            // edit's; it is made again on the next device.
+            Err(error) if error.contains(rawtonic_runtime::gpu_memory::GPU_DEVICE_LOST) => {
+                Err(anyhow::Error::msg(error))
+            }
+            Err(_) => Ok(cropped_preview.into_owned()),
+        };
     }
 
     // Nothing of this decode would be kept for the exact tile, which needs no
