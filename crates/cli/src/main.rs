@@ -407,8 +407,8 @@ struct ExportArgs {
     /// free memory.
     #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
     jobs: Option<u16>,
-    /// Total Rayon render threads across concurrent exports (for example,
-    /// --threads 8). Split evenly across jobs, rounding down. Limits jobs
+    /// Limit Rayon rendering across concurrent jobs (for example,
+    /// --threads 8). Split available threads evenly, rounding down. Limits jobs
     /// when needed. Other threads, such as GPU driver threads, are separate.
     #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
     threads: Option<u16>,
@@ -1363,6 +1363,7 @@ fn decode(path: &std::path::Path, repeats: u32, fast: bool) -> Result<()> {
         "measures": "rawdecode only: file bytes in memory to oriented linear RGB (CPU demosaic); excludes file read, GPU develop and encoding",
     }))
 }
+
 fn export_parallelism(workers: usize, cores: usize, threads: Option<u16>) -> (usize, usize) {
     let Some(limit) = threads else {
         return (workers, cores);
@@ -1404,6 +1405,9 @@ fn export(args: ExportArgs) -> Result<()> {
         jobs: max_jobs,
         threads,
     } = args;
+    if let Some(limit) = threads {
+        rawtonic_export::workers::limit_cli_threads(limit)?;
+    }
     if let Some(path) = &render_inputs {
         anyhow::ensure!(
             source.is_file(),
