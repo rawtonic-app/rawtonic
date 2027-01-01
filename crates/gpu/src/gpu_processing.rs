@@ -21,6 +21,7 @@ use crate::mask_generation::MaskBitmap;
 use crate::scopes::{ClippedSides, LayerClipMarks, LayerMasks};
 use crate::zoom_motion::ZoomMotion;
 use rawtonic_engine::color_noise::{self, ChromaPyramid};
+use rawtonic_engine::moved_frame::{DevelopedFrame, Fill, Following, Moved};
 use rawtonic_engine::output_color_space::OutputColorSpace;
 use rawtonic_engine::recipe_versions::{
     ClarityVersion, DehazeVersion, GrainVersion, StructureVersion, VibranceVersion,
@@ -2604,6 +2605,45 @@ pub struct DisplayTransform {
     pub split: [f32; 4],
     /// Native region: the part of its texture that is rendered (x, y, w, h).
     pub region_shown: [f32; 4],
+    /// The frame moved to the perspective asked for (`moved_frame::Moved`;
+    /// columns, each padded). Set by `render`.
+    pub to_photo: [[f32; 4]; 3],
+    pub to_frame: [[f32; 4]; 3],
+    /// x: 0 as developed, 1 moved. y, outside the photograph: 0 what the
+    /// frame shows there, 1 the photograph's edge pixels, 2 the frame's
+    /// colour at zw, 3 black.
+    pub moved: [f32; 4],
+}
+
+impl DisplayTransform {
+    fn set_moved(&mut self, moved: Option<Moved>) {
+        let Some(moved) = moved else {
+            self.moved = [0.0; 4];
+            return;
+        };
+        let columns = |rows: [[f32; 3]; 3]| {
+            std::array::from_fn(|c| [rows[0][c], rows[1][c], rows[2][c], 0.0])
+        };
+        self.to_photo = columns(moved.to_photo);
+        self.to_frame = columns(moved.to_frame);
+        let (outside, [x, y]) = match moved.outside {
+            Fill::Frame => (0.0, [0.0; 2]),
+            Fill::Edge => (1.0, [0.0; 2]),
+            Fill::Developed(at) => (2.0, at),
+            Fill::Unknown => (3.0, [0.0; 2]),
+        };
+        self.moved = [1.0, outside, x, y];
+    }
+}
+
+/// The Crop panel's frame and the perspective asked for last. Apart from the
+/// display's own lock, so that a frame waiting for its turn on screen takes
+/// the newest value, not the one from before it waited.
+static FOLLOWING: std::sync::Mutex<Following> = std::sync::Mutex::new(Following::new());
+
+/// See [`Following`].
+pub fn following() -> std::sync::MutexGuard<'static, Following> {
+    FOLLOWING.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Where the webview places the image: `rect` for normal frames (crop and
@@ -2908,6 +2948,10 @@ pub struct WgpuDisplay {
     /// uncropped crop-editing frame. Applied when that frame is presented.
     pub next_frame_uncropped: bool,
     frame_uncropped: bool,
+    /// The same for the frame's perspective (None: not the Crop panel's).
+    pub next_frame: Option<DevelopedFrame>,
+    /// The frame and where the last draw moved it.
+    drawn: Option<(u64, Option<Moved>)>,
     /// Counts frames bound for presentation (profiling joins a preview job's
     /// frame to the present that shows it).
     frame_serial: u64,
@@ -3259,6 +3303,9 @@ impl WgpuDisplay {
                 box_rect: [0.0; 4],
                 split: [0.0; 4],
                 region_shown: [0.0; 4],
+                to_photo: [[0.0; 4]; 3],
+                to_frame: [[0.0; 4]; 3],
+                moved: [0.0; 4],
             },
             geometry: DisplayGeometry {
                 rect: [0.0, 0.0, 100.0, 100.0],
@@ -3273,6 +3320,8 @@ impl WgpuDisplay {
             viewport: None,
             next_frame_uncropped: false,
             frame_uncropped: false,
+            next_frame: None,
+            drawn: None,
             frame_serial: 0,
             missed_present: false,
             split_x: None,
@@ -3435,6 +3484,7 @@ impl WgpuDisplay {
             self.pending_for = None;
         }
         self.frame_uncropped = self.next_frame_uncropped;
+        following().bind(self.next_frame.take());
         self.frame_split_key = self.next_frame_split_key;
         self.apply_geometry();
     }
@@ -3565,6 +3615,7 @@ impl WgpuDisplay {
             crop_selection: None,
         };
         self.frame_uncropped = false;
+        following().bind(None);
         self.frame_split_key = 0;
         self.apply_geometry();
         queue.write_buffer(
@@ -3612,6 +3663,9 @@ impl WgpuDisplay {
     /// now on (`frame_binds`).
     pub fn release_still_for(&mut self, path: &str) {
         self.still_of = still_after_asking(self.still_of.take(), path);
+        if self.asked_for.as_deref() != Some(path) {
+            following().stop();
+        }
         self.asked_for = Some(path.to_string());
         // The camera preview shows one photograph only.
         if self.camera_cover_of().is_some_and(|shown| shown != path) {
@@ -3675,9 +3729,11 @@ impl WgpuDisplay {
     }
 
     /// Whether a developed frame of `frame` (its identity's photograph) may
-    /// replace what is shown (`frame_binds`).
+    /// replace what is shown (`frame_binds`, `Following::takes`).
     pub fn shows_frame_of(&self, frame: Option<&str>) -> bool {
-        let binds = frame_binds(self.asked_for.as_deref(), self.still_of.as_deref(), frame);
+        let next = self.next_frame.as_ref();
+        let binds = frame_binds(self.asked_for.as_deref(), self.still_of.as_deref(), frame)
+            && next.is_none_or(|next| following().takes(next));
         #[cfg(feature = "performance-profiling")]
         if !binds {
             log::info!(
@@ -3946,6 +4002,16 @@ impl WgpuDisplay {
         !self.missed_present
     }
 
+    /// Draws the frame shown at the perspective asked for by now, unless it
+    /// stands there. The drag's exact frames then keep their GPU queue short
+    /// (`display_followed`), or this draw would wait behind them.
+    pub fn follow(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        if self.frame_uncropped && self.drawn != Some((self.frame_serial, following().moved())) {
+            gpu_submit::display_followed();
+            self.render(device, queue);
+        }
+    }
+
     pub fn render(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
         let multi = self.multi.is_active();
         if self.current_bind_group.is_none() && self.camera_cover.is_none() && !multi {
@@ -4039,6 +4105,12 @@ impl WgpuDisplay {
             self.split_offset,
         );
         self.latest_transform.split = transform.split;
+        let following = following();
+        let moved = following.moved().filter(|_| self.frame_uncropped);
+        #[cfg(feature = "performance-profiling")]
+        let sliders = [following.frame_sliders(), following.shown_sliders()];
+        drop(following);
+        transform.set_moved(moved);
         queue.write_buffer(&self.transform_buffer, 0, bytemuck::bytes_of(&transform));
         let before = match (&self.split_before, split_active) {
             (Some(before), true) => &before.bind_group,
@@ -4086,6 +4158,7 @@ impl WgpuDisplay {
         gpu_submit::submit_at_once(device, queue, "display draw", 0, Some(encoder.finish()));
         queue.present(output);
         self.missed_present = false;
+        self.drawn = Some((self.frame_serial, moved));
         // Handed to the window server, not yet on screen. Pointer
         // sessions in the webview log join these by wall-clock time.
         #[cfg(feature = "performance-profiling")]
@@ -4093,7 +4166,9 @@ impl WgpuDisplay {
             "[PERF] {}",
             serde_json::json!({
                 "stage": "display_present", "epoch_ms": crate::performance::epoch_ms(),
-                "frame": self.frame_serial, "multi_view_cells": self.multi.cells().len()
+                "frame": self.frame_serial, "multi_view_cells": self.multi.cells().len(),
+                // Vertical, Horizontal, Rotate of the frame, and as shown.
+                "frame_sliders": sliders[0], "shown_sliders": sliders[1]
             })
         );
     }
