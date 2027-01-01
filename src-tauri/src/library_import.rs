@@ -1099,6 +1099,7 @@ pub fn import_into(catalog: &Library, source: &Source) -> Result<ImportReport, S
             }
             continue;
         }
+        let _turn = photo_turn();
         match import_photo(catalog, photo) {
             Ok((asset, imported)) => {
                 report.imported += 1;
@@ -1138,6 +1139,7 @@ pub fn import_into(catalog: &Library, source: &Source) -> Result<ImportReport, S
             report.copies_skipped += 1;
             continue;
         };
+        let _turn = photo_turn();
         match import_copy(catalog, asset, &source.name, photo) {
             Ok((imported, copy)) => {
                 members.insert(
@@ -3160,6 +3162,33 @@ fn lightroom_crop(attrs: &HashMap<String, String>, path: &Path, adjustments: &mu
     placed.clipped
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Run once by the next import or "Apply source geometry" on this thread,
+    /// between reading a photograph's edit and writing it.
+    static BEFORE_IMPORT_WRITE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The turns of every other writer of a photograph's edits, for one
+/// photograph: held from reading its edit until it and its sidecar are
+/// written, so a save in Develop comes before (and is read here) or after
+/// (and is refused). Not over the whole import, which can take minutes.
+fn photo_turn() -> (
+    std::sync::MutexGuard<'static, ()>,
+    std::sync::MutexGuard<'static, ()>,
+) {
+    crate::session_bridge::let_waiting_turns_go();
+    crate::library_search::metadata_turn()
+}
+
+fn before_import_write() {
+    #[cfg(test)]
+    if let Some(hook) = BEFORE_IMPORT_WRITE.take() {
+        hook();
+    }
+}
+
 /// Registers one photograph with its translated edit and snapshots.
 fn import_photo(catalog: &Library, photo: &Photo) -> anyhow::Result<(String, Imported)> {
     let mut losses = LightroomLosses::default();
@@ -3213,6 +3242,7 @@ fn import_photo(catalog: &Library, photo: &Photo) -> anyhow::Result<(String, Imp
                 photo,
                 adjustments.as_ref(),
             );
+            before_import_write();
             if let (Some(version), Some(upgrade)) = (&version, &settled.upgrade) {
                 catalog.record_imported_recipe(version, upgrade)?;
             }
@@ -3645,6 +3675,7 @@ pub fn apply_source_geometry(
         let Ok(Some(asset)) = catalog.asset_at(&parent.path) else {
             continue;
         };
+        let _turn = photo_turn();
         let copy = if photo.copy_of.is_some() {
             let origin = copy_origin(&source.name, photo);
             let known = catalog.copies(&asset.id).unwrap_or_default();
@@ -3823,6 +3854,7 @@ fn apply_geometry_to(
     }
     // Drawn masks without a frame stay on the photo's content.
     crate::mask_generation::keep_drawn_masks_on_photo(&before, &mut after, Some((width, height)));
+    before_import_write();
     state["adjustments"] = after.clone();
     match copy {
         Some(id) => catalog.save_copy_state(asset, id, &state)?,
@@ -9107,5 +9139,307 @@ ProcessVersion = "15.4" }}"#,
             );
             assert!(report.recipe_changes.is_empty(), "{mask:?} {report:?}");
         }
+    }
+
+    /// An editor save of `path`, showing `shown`, on its own thread.
+    fn editor_save(
+        path: &Path,
+        shown: &str,
+        after_check: impl FnOnce() + Send + 'static,
+    ) -> std::thread::JoinHandle<Result<(), String>> {
+        let (path, shown) = (path.to_string_lossy().into_owned(), shown.to_string());
+        std::thread::spawn(move || {
+            crate::file_management::AFTER_RECIPE_CHECK.set(Some(Box::new(after_check)));
+            crate::file_management::write_editor_save_from(
+                &path,
+                json!({"exposure": -2.5}),
+                None,
+                Some(&shown),
+            )
+            .map(|_| ())
+        })
+    }
+
+    /// Runs `write` with an editor save made while it runs: either started
+    /// after `write` read the edit (`save_first` false), or checked before
+    /// `write` started and written while it runs (`save_first` true).
+    fn write_beside_a_save<T>(
+        path: &Path,
+        shown: &str,
+        save_first: bool,
+        write: impl FnOnce() -> T,
+    ) -> (T, Result<(), String>) {
+        // Each side gives the other this long to finish, which only a write
+        // that does not wait for its turn does.
+        let until = |done: &dyn Fn() -> bool| {
+            let started = std::time::Instant::now();
+            while !done() && started.elapsed() < std::time::Duration::from_secs(2) {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        if save_first {
+            let (checked, wait) = std::sync::mpsc::channel();
+            let (ended, write_ended) = std::sync::mpsc::channel::<()>();
+            let save = editor_save(path, shown, move || {
+                checked.send(()).unwrap();
+                let _ = write_ended.recv_timeout(std::time::Duration::from_secs(2));
+            });
+            wait.recv().expect("the save read the edit");
+            let written = write();
+            let _ = ended.send(());
+            return (written, save.join().unwrap());
+        }
+        let started = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let hook = {
+            let (started, path, shown) = (started.clone(), path.to_owned(), shown.to_string());
+            move || {
+                let save = editor_save(&path, &shown, || {});
+                until(&|| save.is_finished());
+                *started.borrow_mut() = Some(save);
+            }
+        };
+        BEFORE_IMPORT_WRITE.set(Some(Box::new(hook)));
+        let written = write();
+        let save = started.borrow_mut().take().expect("the write read an edit");
+        (written, save.join().unwrap())
+    }
+
+    struct Raced {
+        _tmp: tempfile::TempDir,
+        catalog: Library,
+        file: PathBuf,
+        asset: String,
+    }
+
+    impl Raced {
+        /// A catalog holding one photograph, never edited.
+        fn new() -> Self {
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = rawtonic_fs::Canonical::canonical(tmp.path())
+                .unwrap()
+                .join("Main");
+            let catalog = Library::create(&dir, "Main", Mode::Catalog).unwrap();
+            let file = dir.join("Photos/a.png");
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            image::RgbImage::new(300, 200).save(&file).unwrap();
+            let asset = catalog.add_asset(&file).unwrap().id;
+            Self {
+                _tmp: tmp,
+                catalog,
+                file,
+                asset,
+            }
+        }
+
+        fn state(&self) -> Value {
+            self.catalog.editor_state(&self.asset).unwrap().unwrap()
+        }
+
+        fn shown(&self) -> String {
+            let adjustments = self
+                .catalog
+                .editor_state(&self.asset)
+                .unwrap()
+                .map_or(Value::Null, |state| state["adjustments"].clone());
+            crate::file_management::recipe_revision(&adjustments)
+        }
+
+        fn copy_values(&self, field: &str) -> Vec<f64> {
+            self.catalog
+                .copies(&self.asset)
+                .unwrap()
+                .iter()
+                .filter_map(|copy| {
+                    self.catalog.copy_state(&self.asset, copy).unwrap()?["adjustments"][field]
+                        .as_f64()
+                })
+                .collect()
+        }
+    }
+
+    fn lightroom_at(raced: &Raced, exposure: &str) -> Source {
+        lightroom_source(vec![lua_photo(
+            "1",
+            &raced.file,
+            &format!("Exposure2012 = {exposure}"),
+        )])
+    }
+
+    fn capture_one_at(raced: &Raced, pairs: &[(&str, &str)]) -> Source {
+        let entries = pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let mut source = lightroom_source(vec![photo(
+            "1",
+            raced.file.clone(),
+            Develop::CaptureOne(entries),
+            None,
+        )]);
+        source.name = "C1".into();
+        source
+    }
+
+    /// An import over a photograph already here, with a save in Develop
+    /// meanwhile: the save is refused, or it stays the photograph's edit and
+    /// what came in is beside it. `before` was imported earlier.
+    fn import_beside_a_save(before: Option<&str>, capture_one: bool, save_first: bool) {
+        // Capture One's exposure becomes a curve: its saturation is read back.
+        let (field, incoming) = if capture_one {
+            ("saturation", "30")
+        } else {
+            ("exposure", "1.25")
+        };
+        let source = |raced: &Raced, value: &str| {
+            if capture_one {
+                capture_one_at(raced, &[("Saturation", value)])
+            } else {
+                lightroom_at(raced, value)
+            }
+        };
+        // What the incoming settings give a photograph nothing else touches.
+        let alone = Raced::new();
+        import_into(&alone.catalog, &source(&alone, incoming)).unwrap();
+        let imported = alone.state()["adjustments"][field]
+            .as_f64()
+            .expect("a translated setting");
+        let raced = Raced::new();
+        if let Some(before) = before {
+            import_into(&raced.catalog, &source(&raced, before)).unwrap();
+        }
+        let incoming = source(&raced, incoming);
+        let shown = raced.shown();
+        let (report, save) = write_beside_a_save(&raced.file, &shown, save_first, || {
+            import_into(&raced.catalog, &incoming).unwrap()
+        });
+        assert!(report.errors.is_empty(), "{report:?}");
+        let state = raced.state();
+        assert_eq!(state["rating"], 4, "imported rating: {state}");
+        match save {
+            Ok(()) => {
+                assert_eq!(
+                    state["adjustments"]["exposure"], -2.5,
+                    "saved edit: {state}"
+                );
+                assert_eq!(raced.copy_values(field), [imported], "imported edit");
+            }
+            Err(e) => {
+                assert!(e.contains("saved edits changed on disk"), "{e}");
+                assert_eq!(
+                    state["adjustments"][field].as_f64(),
+                    Some(imported),
+                    "{state}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn first_import_does_not_write_over_a_save_made_meanwhile() {
+        import_beside_a_save(None, false, false);
+    }
+
+    #[test]
+    fn a_save_under_way_does_not_write_over_a_first_import() {
+        import_beside_a_save(None, false, true);
+    }
+
+    #[test]
+    fn repeated_import_does_not_write_over_a_save_made_meanwhile() {
+        import_beside_a_save(Some("0.5"), false, false);
+    }
+
+    #[test]
+    fn a_save_under_way_does_not_write_over_a_repeated_import() {
+        import_beside_a_save(Some("0.5"), false, true);
+    }
+
+    #[test]
+    fn capture_one_import_does_not_write_over_a_save_made_meanwhile() {
+        import_beside_a_save(Some("10"), true, false);
+    }
+
+    #[test]
+    fn a_save_under_way_does_not_write_over_a_capture_one_import() {
+        import_beside_a_save(Some("10"), true, true);
+    }
+
+    /// The first Lightroom import over a photograph edited here: its edit
+    /// stays, the imported rating and settings (as a copy) come in.
+    #[test]
+    fn a_save_under_way_does_not_write_over_a_first_import_of_an_edited_photo() {
+        let raced = Raced::new();
+        raced
+            .catalog
+            .save_editor_state(
+                &raced.asset,
+                &json!({"version": 1, "rating": 0, "tags": [], "adjustments": {"exposure": 0.7}}),
+            )
+            .unwrap();
+        let incoming = lightroom_at(&raced, "1.25");
+        let shown = raced.shown();
+        let (report, save) = write_beside_a_save(&raced.file, &shown, true, || {
+            import_into(&raced.catalog, &incoming).unwrap()
+        });
+        assert!(report.errors.is_empty(), "{report:?}");
+        save.unwrap();
+        let state = raced.state();
+        assert_eq!(state["rating"], 4, "imported rating: {state}");
+        assert_eq!(state["adjustments"]["exposure"], -2.5, "{state}");
+        assert_eq!(raced.copy_values("exposure"), [1.25], "imported edit");
+    }
+
+    /// "Apply Capture One straightening" with a save in Develop meanwhile:
+    /// neither takes the other's change away.
+    fn source_geometry_beside_a_save(save_first: bool) {
+        let raced = Raced::new();
+        import_into(
+            &raced.catalog,
+            &capture_one_at(&raced, &[("Exposure", "0.3")]),
+        )
+        .unwrap();
+        let mut state = raced.state();
+        state["adjustments"]["exposure"] = json!(0.9);
+        crate::file_management::write_editor_save_from(
+            &raced.file.to_string_lossy(),
+            state["adjustments"].clone(),
+            None,
+            None,
+        )
+        .unwrap();
+        let level = capture_one_at(
+            &raced,
+            &[("Exposure", "0.3"), ("Rotation", "5"), ("Crop", "0;0;0;0")],
+        );
+        let offers = import_into(&raced.catalog, &level).unwrap().geometry_offers;
+        assert_eq!(offers.len(), 1);
+        let shown = raced.shown();
+        let (applied, save) = write_beside_a_save(&raced.file, &shown, save_first, || {
+            apply_source_geometry(&raced.catalog, &level, &offers)
+        });
+        assert!(applied.errors.is_empty(), "{applied:?}");
+        let adjustments = raced.state()["adjustments"].clone();
+        match save {
+            Ok(()) => {
+                assert_eq!(adjustments["exposure"], -2.5, "saved edit: {adjustments}");
+                // The save came first: the geometry went onto it.
+                assert_eq!(adjustments["rotation"], 5.0, "{adjustments}");
+            }
+            Err(e) => {
+                assert!(e.contains("saved edits changed on disk"), "{e}");
+                assert_eq!(adjustments["rotation"], 5.0, "{adjustments}");
+                assert_eq!(adjustments["exposure"], 0.9, "{adjustments}");
+            }
+        }
+    }
+
+    #[test]
+    fn source_geometry_does_not_write_over_a_save_made_meanwhile() {
+        source_geometry_beside_a_save(false);
+    }
+
+    #[test]
+    fn a_save_under_way_does_not_write_over_source_geometry() {
+        source_geometry_beside_a_save(true);
     }
 }

@@ -203,12 +203,7 @@ fn import_catalog(
     // before the database is written until the sidecars follow: a save made
     // meanwhile then reads what came in and is refused, instead of checking
     // the edit from before and writing over it, rating included.
-    let turns = || {
-        (
-            crate::file_management::sidecar_field_edit(),
-            crate::session_bridge::write_turn(),
-        )
-    };
+    let turns = crate::library_search::metadata_turn;
     let mut held = None;
     let receipt =
         rawtonic_ingest::catalog_import::import(lib, other, options, &CANCEL_IMPORT, |progress| {
@@ -282,11 +277,20 @@ pub async fn library_import_catalog_travel(
     steps: Vec<rawtonic_catalog::XmpUndo>,
     undo: bool,
 ) -> Result<(), String> {
-    crate::session_bridge::with_library(target, true, move |lib| {
-        lib.travel_import(&steps, undo)
-            .map_err(|e| format!("{e:#}"))?;
-        // The derived editor sidecars and the XMP follow the metadata.
+    // The turns are taken here, not by `with_library`: its write lock alone
+    // lets a save in Develop write the metadata it read before over this.
+    crate::session_bridge::with_library(target, false, move |lib| {
+        {
+            let _turns = crate::library_search::metadata_turn();
+            lib.travel_import(&steps, undo)
+                .map_err(|e| format!("{e:#}"))?;
+        }
+        // The derived editor sidecars and the XMP follow the metadata, a
+        // photograph at a time: a save meanwhile reads the library, which
+        // holds what was put back already.
         for step in &steps {
+            crate::session_bridge::let_waiting_turns_go();
+            let _turns = crate::library_search::metadata_turn();
             crate::session_bridge::rederive(lib, &step.asset);
         }
         Ok(())
@@ -556,5 +560,69 @@ mod tests {
         let state = main.editor_state(&id).unwrap().unwrap();
         assert_eq!(state["adjustments"]["exposure"], 1.5);
         assert_eq!(state["rating"], 4);
+    }
+
+    /// Develop saves while the Undo of an import puts the metadata back: the
+    /// save, checked before, does not write the imported rating over it.
+    #[test]
+    fn an_editor_save_under_way_does_not_write_over_the_undone_metadata() {
+        use rawtonic_catalog::catalog_import::Choice;
+        use rawtonic_ingest::catalog_import::{NewPhotos, Options};
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonical().unwrap();
+        let catalog = |name: &str| {
+            let lib = Library::create(&root.join(name), name, Mode::Catalog).unwrap();
+            let photo = root.join(name).join("Photos/a.arw");
+            fs::create_dir_all(photo.parent().unwrap()).unwrap();
+            fs::write(&photo, b"raw").unwrap();
+            let id = lib.add_asset(&photo).unwrap().id;
+            (lib, photo, id)
+        };
+        let (main, photo, id) = catalog("Main");
+        let (other, _, theirs) = catalog("Other");
+        other
+            .save_editor_state(
+                &theirs,
+                &serde_json::json!({"version": 1, "rating": 4, "tags": [],
+                    "adjustments": {"exposure": 1.5}}),
+            )
+            .unwrap();
+        drop(other);
+        let options = Options {
+            new_photos: NewPhotos::Reference,
+            changed: Some(Choice::Replace),
+            overrides: Default::default(),
+            include_new: true,
+            before_snapshot: "Before import".into(),
+            kept_snapshot: "Not imported".into(),
+        };
+        let imported = import_catalog(&main, &root.join("Other"), &options, |_| {}).unwrap();
+        let steps = imported.receipt.report.undo;
+        assert_eq!(steps.len(), 1);
+        let shown = crate::file_management::recipe_revision(
+            &main.editor_state(&id).unwrap().unwrap()["adjustments"],
+        );
+        let (checked, wait) = std::sync::mpsc::channel();
+        let path = photo.to_string_lossy().into_owned();
+        let save = std::thread::spawn(move || {
+            crate::file_management::AFTER_RECIPE_CHECK.set(Some(Box::new(move || {
+                checked.send(()).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            })));
+            crate::file_management::write_editor_save_from(
+                &path,
+                serde_json::json!({"exposure": -2.5}),
+                None,
+                Some(&shown),
+            )
+            .map(|_| ())
+        });
+        wait.recv().expect("the save read the edit");
+        let target = root.join("Main").to_string_lossy().into_owned();
+        tauri::async_runtime::block_on(library_import_catalog_travel(target, steps, true)).unwrap();
+        save.join().unwrap().unwrap();
+        let state = main.editor_state(&id).unwrap().unwrap();
+        assert_eq!(state["rating"], 0, "the Undo: {state}");
+        assert_eq!(state["adjustments"]["exposure"], -2.5, "the save: {state}");
     }
 }
