@@ -47,3 +47,7 @@ RUSTSEC-2026-0724 (published 2026-12-26, a vulnerability, so merges fail too): z
 ## Update — 2026-12-30
 
 RUSTSEC-2026-0740 (a vulnerability): one message can end a program's D-Bus connection or use up its memory in zbus before 6.10.0. `cargo update -p zbus --precise 6.10.0`, then `cargo update -p zbus_macros --precise 6.10.0` (the first command alone takes the newer 6.11.0). zbus_utils and zruntime move with it, and zocket 0.3.0 (z-galaxy, MIT) comes in beside 0.2.2. Only Linux compiles them. Cargo again re-pointed 15 unrelated packages, those entries were put back.
+
+## Update — 2027-01-01
+
+RUSTSEC-2026-0752 (a vulnerability): a deadlock can stop a D-Bus service from answering calls in zbus before 6.12.0. `cargo update -p zbus --precise 6.12.0` updates zbus and zbus_macros 6.10.0 → 6.12.0, zbus_utils 6.2.1 → 6.3.0 and zoter 0.3.0 → 0.3.1, and removes zocket 0.2.2 (0.3.0 stays). These are z-galaxy packages under MIT; only Linux builds this dependency chain, through the vendored single-instance plugin. Cargo also re-pointed 16 unrelated packages; their entries were restored. No advisory exception is added.
