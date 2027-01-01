@@ -407,6 +407,11 @@ struct ExportArgs {
     /// free memory.
     #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
     jobs: Option<u16>,
+    /// Total Rayon render threads across concurrent exports (for example,
+    /// --threads 8). Split evenly across jobs, rounding down. Limits jobs
+    /// when needed. Other threads, such as GPU driver threads, are separate.
+    #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
+    threads: Option<u16>,
 }
 
 fn parse_color_space(
@@ -1358,6 +1363,15 @@ fn decode(path: &std::path::Path, repeats: u32, fast: bool) -> Result<()> {
         "measures": "rawdecode only: file bytes in memory to oriented linear RGB (CPU demosaic); excludes file read, GPU develop and encoding",
     }))
 }
+fn export_parallelism(workers: usize, cores: usize, threads: Option<u16>) -> (usize, usize) {
+    let Some(limit) = threads else {
+        return (workers, cores);
+    };
+    let budget = cores.min(usize::from(limit));
+    let workers = workers.min(budget);
+    (workers, budget / workers)
+}
+
 fn export(args: ExportArgs) -> Result<()> {
     use rawtonic_export::export_processing::{
         ExportSettings, TiffBitDepth, relative_export_dir_for_preserved_folders,
@@ -1388,6 +1402,7 @@ fn export(args: ExportArgs) -> Result<()> {
         negative,
         render_inputs,
         jobs: max_jobs,
+        threads,
     } = args;
     if let Some(path) = &render_inputs {
         anyhow::ensure!(
@@ -1872,22 +1887,15 @@ fn export(args: ExportArgs) -> Result<()> {
     // number of workers, each in a thread pool of its own
     // (`rawtonic_export::workers`). One at a time while the render inputs
     // are recorded, which each export replaces.
+    let cores = rawtonic_export::workers::available_cores();
     let workers = if inputs.is_some() {
         1
     } else {
-        rawtonic_export::workers::export_workers(
-            jobs.len(),
-            rawtonic_export::workers::available_cores(),
-            available_memory(),
-        )
-        .min(max_jobs.map_or(usize::MAX, usize::from))
+        rawtonic_export::workers::export_workers(jobs.len(), cores, available_memory())
+            .min(max_jobs.map_or(usize::MAX, usize::from))
     };
-    let pools = rawtonic_export::workers::lane_pools(
-        workers,
-        rawtonic_export::workers::available_cores(),
-        "export",
-        || {},
-    );
+    let (workers, per_job) = export_parallelism(workers, cores, threads);
+    let pools = rawtonic_export::workers::lane_pools(workers, per_job, "export", || {});
     let exporter = &exporter;
     // Files that stayed above --max-file-kb at the lowest JPEG quality.
     let size_limit_missed = std::sync::Mutex::new(Vec::new());
@@ -2564,6 +2572,36 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn export_threads_share_one_budget_across_jobs() {
+        assert_eq!(export_parallelism(4, 32, None), (4, 32));
+        assert_eq!(export_parallelism(1, 32, Some(8)), (1, 8));
+        assert_eq!(export_parallelism(4, 32, Some(8)), (4, 2));
+        assert_eq!(export_parallelism(3, 32, Some(8)), (3, 2));
+        assert_eq!(export_parallelism(4, 32, Some(2)), (2, 1));
+        assert_eq!(export_parallelism(2, 4, Some(16)), (2, 2));
+    }
+
+    #[test]
+    fn export_threads_require_a_positive_count() {
+        let parse = |n: &str| {
+            Args::try_parse_from([
+                "rawtonic",
+                "export",
+                "in",
+                "--output",
+                "out",
+                "--threads",
+                n,
+            ])
+        };
+        assert!(parse("0").is_err());
+        let Command::Export(args) = parse("8").unwrap().command else {
+            panic!("expected export");
+        };
+        assert_eq!(args.threads, Some(8));
+    }
 
     /// The CLI reads the app's GPU verdicts, so it loads models on the
     /// provider the app uses (and keeps devices accepted before).
