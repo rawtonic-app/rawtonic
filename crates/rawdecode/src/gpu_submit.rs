@@ -28,6 +28,8 @@ use std::sync::Mutex;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
+use crate::gpu_poll::poll;
+
 /// Submissions that take longer than this are logged: a quarter of
 /// Windows' 2 s watchdog.
 pub const SLOW_SUBMISSION: Duration = Duration::from_millis(500);
@@ -148,19 +150,67 @@ fn make_room<T>(queued: &mut VecDeque<T>, limit: usize, mut wait: impl FnMut(T))
     }
 }
 
-/// Polls the device until `done` receives, sleeping between polls. A
-/// blocking poll holds wgpu's fence lock while it waits and so stalls every
-/// other thread's submissions meanwhile (other export workers' passes,
-/// display frames).
-pub fn wait_without_blocking<T>(device: &wgpu::Device, done: &Receiver<T>) -> Result<T, String> {
-    let deadline = Instant::now() + Duration::from_secs(60);
+/// The longest GPU work is waited for.
+pub const WAIT_LIMIT: Duration = Duration::from_secs(60);
+
+/// A wait asks the driver for the device this often ([`ask_driver`]).
+const ASK_EVERY: Duration = Duration::from_secs(3);
+
+/// Hands the driver an empty submission. NVIDIA's Linux driver tells of a
+/// lost device only then: polling and waiting said nothing for 40 s after
+/// the kernel had reported it (DEVLOSS1). The driver alone decides: a slow
+/// card queues the submission behind its work like any other, and only a
+/// refusal with "device lost" reaches the device-lost callback.
+fn ask_driver(queue: &wgpu::Queue) {
+    queue.submit(std::iter::empty());
+}
+
+/// Polls the device until `done` receives, sleeping between polls, at most
+/// [`WAIT_LIMIT`]. A blocking poll holds wgpu's fence lock while it waits
+/// and so stalls every other thread's submissions meanwhile (other export
+/// workers' passes, display frames). A lost device ends the wait with
+/// `gpu_memory::GPU_DEVICE_LOST` ([`crate::gpu_poll`]).
+pub fn wait_without_blocking<T>(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    done: &Receiver<T>,
+) -> Result<T, String> {
+    wait(
+        done,
+        (WAIT_LIMIT, ASK_EVERY),
+        || Ok(poll(device, wgpu::PollType::Poll).map(|_| ())?),
+        || ask_driver(queue),
+    )
+}
+
+/// Waits until the GPU has done everything submitted so far, as
+/// [`wait_without_blocking`] does.
+pub fn wait_until_done(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<(), String> {
+    let (sender, done) = std::sync::mpsc::channel();
+    queue.on_submitted_work_done(move || {
+        let _ = sender.send(());
+    });
+    wait_without_blocking(device, queue, &done)
+}
+
+/// [`wait_without_blocking`] with its times and its two calls to the GPU.
+fn wait<T>(
+    done: &Receiver<T>,
+    (limit, ask_every): (Duration, Duration),
+    mut poll: impl FnMut() -> Result<(), String>,
+    mut ask: impl FnMut(),
+) -> Result<T, String> {
+    let started = Instant::now();
+    let mut ask_at = ask_every;
     loop {
-        device
-            .poll(wgpu::PollType::Poll)
-            .map_err(|e| format!("Failed while polling the GPU: {e}"))?;
+        poll()?;
         match done.try_recv() {
             Ok(value) => return Ok(value),
-            Err(std::sync::mpsc::TryRecvError::Empty) if Instant::now() < deadline => {
+            Err(std::sync::mpsc::TryRecvError::Empty) if started.elapsed() < limit => {
+                if started.elapsed() >= ask_at {
+                    ask_at = started.elapsed() + ask_every;
+                    ask();
+                }
                 std::thread::sleep(Duration::from_micros(200));
             }
             Err(error) => return Err(format!("GPU work did not finish: {error}")),
@@ -191,7 +241,7 @@ where
     QUEUED.with_borrow_mut(|queued| {
         make_room(queued, limit, |oldest| {
             // A lost device never finishes; its errors surface elsewhere.
-            let _ = wait_without_blocking(device, &oldest);
+            let _ = wait_without_blocking(device, queue, &oldest);
         });
     });
     let index = submit_at_once(device, queue, label, pixels, buffers);
@@ -406,6 +456,60 @@ mod tests {
         assert_eq!(queue_limit(), Some(8));
         std::thread::sleep(MOVING_FOR);
         assert_eq!(queue_limit(), None);
+    }
+
+    /// A card that is slow is asked again and again and never called lost;
+    /// the wait ends with its work.
+    #[test]
+    fn a_slow_card_is_asked_and_waited_for() {
+        let (sender, done) = std::sync::mpsc::channel();
+        let asked = Cell::new(0);
+        let times = (Duration::from_secs(60), Duration::from_millis(1));
+        let waited = wait(
+            &done,
+            times,
+            || {
+                if asked.get() == 3 {
+                    let _ = sender.send(7);
+                }
+                Ok(())
+            },
+            || asked.set(asked.get() + 1),
+        );
+        assert_eq!(waited, Ok(7));
+        assert_eq!(asked.get(), 3);
+    }
+
+    /// The driver tells of the loss only when it is asked; the wait ends
+    /// then, not at its limit.
+    #[test]
+    fn a_loss_told_when_asked_ends_the_wait() {
+        let (_sender, done) = std::sync::mpsc::channel::<()>();
+        let lost = Cell::new(false);
+        let times = (Duration::from_secs(60), Duration::from_millis(1));
+        let waited = wait(
+            &done,
+            times,
+            || {
+                if lost.get() {
+                    Err("lost".into())
+                } else {
+                    Ok(())
+                }
+            },
+            || lost.set(true),
+        );
+        assert_eq!(waited, Err("lost".into()));
+    }
+
+    #[test]
+    fn a_wait_ends_at_its_limit_and_when_nobody_answers() {
+        let (sender, done) = std::sync::mpsc::channel::<()>();
+        let times = (Duration::from_millis(5), Duration::from_secs(60));
+        assert!(wait(&done, times, || Ok(()), || panic!("too early")).is_err());
+        drop(sender);
+        let times = (Duration::from_secs(60), Duration::from_secs(60));
+        assert!(wait(&done, times, || Ok(()), || ()).is_err());
     }
 
     #[test]

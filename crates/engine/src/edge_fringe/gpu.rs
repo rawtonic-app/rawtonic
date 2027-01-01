@@ -210,25 +210,15 @@ fn pipelines_for(device: &Arc<wgpu::Device>) -> Arc<Pipelines> {
     pipelines.clone().expect("pipelines were just made")
 }
 
-/// Polls the device until `done` receives, sleeping between polls: a
-/// blocking poll holds the device's fence lock until the GPU is done and
-/// stalls other threads' submissions (display frames during an export).
-fn wait_for<T>(device: &wgpu::Device, done: &std::sync::mpsc::Receiver<T>) -> Result<T, String> {
+/// `gpu_submit::wait_without_blocking`, timed in profiling builds.
+fn wait_for<T>(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    done: &std::sync::mpsc::Receiver<T>,
+) -> Result<T, String> {
     #[cfg(feature = "performance-profiling")]
     let _stage = crate::performance::PerformanceStage::new("fringe_gpu_wait");
-    let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        device
-            .poll(wgpu::PollType::Poll)
-            .map_err(|e| format!("Failed while polling the GPU: {e}"))?;
-        match done.try_recv() {
-            Ok(value) => return Ok(value),
-            Err(std::sync::mpsc::TryRecvError::Empty) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_micros(200));
-            }
-            Err(error) => return Err(format!("The edge-fringe pass did not finish: {error}")),
-        }
-    }
+    rawtonic_rawdecode::gpu_submit::wait_without_blocking(device, queue, done)
 }
 
 /// Runs `plan` (a version 5 plan) on `w × h` pixels of `stride` floats (RGB
@@ -797,7 +787,7 @@ fn run(
                     let _ = sender.send(());
                 });
                 if let Some(previous) = in_flight.replace(done) {
-                    wait_for(device, &previous)?;
+                    wait_for(device, queue, &previous)?;
                 }
                 continue;
             }
@@ -820,14 +810,14 @@ fn run(
             if let Some(previous) = pending.replace((slot, [x0, y0, x1, y1]))
                 && let Target::Data(data) = &mut target
             {
-                read_back(device, &readbacks, previous, data, w, stride)?;
+                read_back(device, queue, &readbacks, previous, data, w, stride)?;
             }
         }
     }
     if let Some(previous) = pending.take()
         && let Target::Data(data) = &mut target
     {
-        read_back(device, &readbacks, previous, data, w, stride)?;
+        read_back(device, queue, &readbacks, previous, data, w, stride)?;
     }
     Ok(())
 }
@@ -842,6 +832,7 @@ fn texel_row_bytes(width: usize) -> usize {
 /// the GPU has written them.
 fn read_back(
     device: &wgpu::Device,
+    queue: &wgpu::Queue,
     readbacks: &[wgpu::Buffer; 2],
     (slot, [x0, y0, x1, y1]): (usize, [usize; 4]),
     data: &mut [f32],
@@ -854,7 +845,7 @@ fn read_back(
     slice.map_async(wgpu::MapMode::Read, move |result| {
         let _ = sender.send(result);
     });
-    wait_for(device, &receiver)?.map_err(|e| format!("Edge fringe readback failed: {e}"))?;
+    wait_for(device, queue, &receiver)?.map_err(|e| format!("Edge fringe readback failed: {e}"))?;
     {
         let mapped = slice
             .get_mapped_range()

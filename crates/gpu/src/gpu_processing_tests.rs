@@ -14040,6 +14040,28 @@ fn display_tone_stage_matches_exports_for_every_tone_slider() {
     );
 }
 
+/// DEVLOSS2: the thread of the histogram, scopes and multi view lives on
+/// when the job before it met a lost device.
+#[test]
+fn a_latest_job_worker_goes_on_after_a_lost_device() {
+    let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    rawtonic_rawdecode::gpu_poll::test_support::lose(&device);
+    let (answer, answers) = std::sync::mpsc::channel();
+    let worker = start_latest_job_worker(move |_: u32| {
+        let waited = gpu_submit::wait_until_done(&device, &queue);
+        answer.send(waited).unwrap();
+    });
+    for job in 0..2 {
+        worker.send(job);
+        assert_eq!(
+            answers.recv_timeout(std::time::Duration::from_secs(10)),
+            Ok(Err(
+                rawtonic_runtime::gpu_memory::GPU_DEVICE_LOST.to_string()
+            ))
+        );
+    }
+}
+
 #[test]
 fn renders_on_a_lost_device_fail_with_the_device_lost_error() {
     let invalid = || wgpu::Error::Validation {

@@ -1,6 +1,7 @@
 //! Report completion in submission order without holding the device fence
 //! lock or waiting for the current frame in the preview worker.
 use super::GpuContext;
+use rawtonic_rawdecode::gpu_poll::poll;
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -59,7 +60,7 @@ impl Default for FrameCompletions {
             for frame in receive {
                 let start = Instant::now();
                 loop {
-                    if frame.device.poll(wgpu::PollType::Poll).is_err()
+                    if poll(&frame.device, wgpu::PollType::Poll).is_err()
                         || start.elapsed() >= FRAME_LIMIT
                         || !matches!(
                             frame.done.recv_timeout(Duration::from_micros(200)),
@@ -132,6 +133,32 @@ mod tests {
         ended.send(()).unwrap();
         drop(second);
         assert!(waiting.join().unwrap(), "waited for the last frame only");
+    }
+
+    /// DEVLOSS2: the thread announces the frame of a lost device and goes on
+    /// with the next one (wgpu's panic in the poll ended it).
+    #[test]
+    fn a_lost_device_does_not_end_the_thread() {
+        let context = || {
+            let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+            GpuContext {
+                limits: device.limits(),
+                device: Arc::new(device),
+                queue: Arc::new(queue),
+                display: Default::default(),
+                display_space: Default::default(),
+            }
+        };
+        let (lost, new) = (context(), context());
+        rawtonic_rawdecode::gpu_poll::test_support::lose(&lost.device);
+        let completions = FrameCompletions::default();
+        for context in [&lost, &lost, &new] {
+            let (tx, announced) = mpsc::channel();
+            completions.after_submission(context, move || tx.send(()).unwrap());
+            announced
+                .recv_timeout(Duration::from_secs(10))
+                .expect("the frame is announced");
+        }
     }
 
     #[test]

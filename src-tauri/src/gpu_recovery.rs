@@ -60,6 +60,16 @@ pub struct Recovered {
     pub took_ms: u64,
 }
 
+/// What the window hears when no new device works (`gpu-device-lost`).
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GaveUp {
+    /// Whether the driver stopped more than once within `WINDOW`.
+    repeated: bool,
+    /// The driver's or the start's reason.
+    details: String,
+}
+
 /// What `recover` does after the loss at `now`, given the earlier ones.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Plan {
@@ -115,13 +125,24 @@ fn recover(app_handle: &tauri::AppHandle, lost: rawtonic_gpu::device_start::Lost
         );
         return;
     }
-    match plan(&mut lock_recover(&LOSSES), lost_at) {
+    let (plan, repeated) = {
+        let mut losses = lock_recover(&LOSSES);
+        (plan(&mut losses, lost_at), losses.len() > 1)
+    };
+    let give_up = |details: &str| {
+        let gave_up = GaveUp {
+            repeated,
+            details: details.to_string(),
+        };
+        let _ = app_handle.emit("gpu-device-lost", &gave_up);
+    };
+    match plan {
         Plan::GiveUp => {
             log::error!(
                 "GPU recovery: {GIVE_UP_AFTER} device losses within {} min, not starting another device",
                 WINDOW.as_secs() / 60
             );
-            let _ = app_handle.emit("gpu-device-lost", &lost.message);
+            give_up(&lost.message);
             return;
         }
         Plan::After(wait) => {
@@ -154,7 +175,7 @@ fn recover(app_handle: &tauri::AppHandle, lost: rawtonic_gpu::device_start::Lost
         Ok(context) => context,
         Err(error) => {
             log::error!("GPU recovery: no new device: {error}");
-            let _ = app_handle.emit("gpu-device-lost", &error);
+            give_up(&error);
             return;
         }
     };

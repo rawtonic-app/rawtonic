@@ -382,36 +382,28 @@ fn run(
 
     let mut rgb = vec![[0.0f32; 3]; width * height];
     let bands = height.div_ceil(BAND_ROWS);
-    // (staging buffer, first row, rows, submission)
-    let mut pending: Option<(usize, usize, usize, wgpu::SubmissionIndex)> = None;
-    let finish =
-        |rgb: &mut Vec<[f32; 3]>,
-         (index, first, rows, submission): (usize, usize, usize, wgpu::SubmissionIndex)| {
-            let slice = staging[index].slice(..(rows * width * 3 * 4) as u64);
-            let (sender, receiver) = std::sync::mpsc::channel();
-            slice.map_async(wgpu::MapMode::Read, move |result| {
-                let _ = sender.send(result);
-            });
-            // Only this band's work: the next band keeps the GPU busy meanwhile.
-            let _ = device.poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
-                timeout: None,
-            });
-            receiver
-                .recv()
-                .map_err(|e| e.to_string())?
-                .map_err(|e| e.to_string())?;
-            {
-                let data = slice.get_mapped_range().map_err(|e| e.to_string())?;
-                let floats: &[f32] = bytemuck::cast_slice(&data);
-                rgb[first * width..(first + rows) * width]
-                    .par_iter_mut()
-                    .zip(floats.par_chunks_exact(3))
-                    .for_each(|(dst, src)| *dst = [src[0], src[1], src[2]]);
-            }
-            staging[index].unmap();
-            Ok::<(), String>(())
-        };
+    // (staging buffer, first row, rows)
+    let mut pending: Option<(usize, usize, usize)> = None;
+    let finish = |rgb: &mut Vec<[f32; 3]>, (index, first, rows): (usize, usize, usize)| {
+        let slice = staging[index].slice(..(rows * width * 3 * 4) as u64);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |result| {
+            let _ = sender.send(result);
+        });
+        // Only this band's work: the next band keeps the GPU busy meanwhile.
+        crate::gpu_submit::wait_without_blocking(device, queue, &receiver)?
+            .map_err(|e| e.to_string())?;
+        {
+            let data = slice.get_mapped_range().map_err(|e| e.to_string())?;
+            let floats: &[f32] = bytemuck::cast_slice(&data);
+            rgb[first * width..(first + rows) * width]
+                .par_iter_mut()
+                .zip(floats.par_chunks_exact(3))
+                .for_each(|(dst, src)| *dst = [src[0], src[1], src[2]]);
+        }
+        staging[index].unmap();
+        Ok::<(), String>(())
+    };
 
     for band in 0..bands {
         // Work already submitted finishes on its own; its buffers are kept
@@ -489,9 +481,8 @@ fn run(
             0,
             (rows * width * 3 * 4) as u64,
         );
-        let submission =
-            crate::gpu_submit::submit(device, queue, "demosaic band", 0, Some(encoder.finish()));
-        if let Some(previous) = pending.replace((index, first, rows, submission)) {
+        crate::gpu_submit::submit(device, queue, "demosaic band", 0, Some(encoder.finish()));
+        if let Some(previous) = pending.replace((index, first, rows)) {
             finish(&mut rgb, previous)?;
         }
     }

@@ -15,6 +15,8 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use rawtonic_rawdecode::gpu_poll::poll;
+use rawtonic_rawdecode::gpu_submit::wait_without_blocking;
 use rawtonic_rawdecode::gpu_util::create_buffer_init;
 
 use crate::image_processing::{SourceRows, WarpUniforms};
@@ -272,25 +274,6 @@ fn system_bytes(out: OutputRows, max_workgroups: u32, share: bool) -> u64 {
     let upload = on_gpu(source) + staged;
     let warp = on_gpu(source + 2 * band) + 2 * band;
     upload.max(warp)
-}
-
-/// Polls the device until `done` receives, sleeping between polls: a
-/// blocking poll holds wgpu's fence lock and stalls other threads'
-/// submissions (display frames, other export workers) meanwhile.
-fn wait_for<T>(device: &wgpu::Device, done: &std::sync::mpsc::Receiver<T>) -> Result<T, String> {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        device
-            .poll(wgpu::PollType::Poll)
-            .map_err(|e| format!("Failed while polling the GPU: {e}"))?;
-        match done.try_recv() {
-            Ok(value) => return Ok(value),
-            Err(std::sync::mpsc::TryRecvError::Empty) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_micros(200));
-            }
-            Err(error) => return Err(format!("The GPU warp did not finish: {error}")),
-        }
-    }
 }
 
 /// The base uniforms of `u` warping `source` into `out`.
@@ -595,11 +578,11 @@ impl UploadedFrame<'_> {
                     let _ = sender.send(());
                 });
                 if let Some(previous) = in_flight.replace(done) {
-                    wait_for(device, &previous)?;
+                    wait_without_blocking(device, queue, &previous)?;
                 }
             }
             if let Some(last) = in_flight {
-                wait_for(device, &last)?;
+                wait_without_blocking(device, queue, &last)?;
             }
             warp.check(queue)?;
             Ok(frame)
@@ -607,7 +590,7 @@ impl UploadedFrame<'_> {
         // The source frame is idle: freed now, before the caller's next
         // full-size allocation.
         drop(warp);
-        let _ = device.poll(wgpu::PollType::Poll);
+        let _ = poll(device, wgpu::PollType::Poll);
         Ok(frame)
     }
 }
@@ -639,7 +622,7 @@ pub fn read_every_fourth_row(
         );
     }
     rawtonic_rawdecode::gpu_submit::submit(device, queue, "warp rows", 0, Some(encoder.finish()));
-    map(device, &readback, |bytes| {
+    map(device, queue, &readback, |bytes| {
         bytemuck::cast_slice(bytes).to_vec()
     })
 }
@@ -667,6 +650,7 @@ fn scoped<T>(device: &wgpu::Device, run: impl FnOnce() -> Result<T, String>) -> 
 /// `read`.
 fn map<T>(
     device: &wgpu::Device,
+    queue: &wgpu::Queue,
     buffer: &wgpu::Buffer,
     read: impl FnOnce(&[u8]) -> T,
 ) -> Result<T, String> {
@@ -676,7 +660,8 @@ fn map<T>(
         .map_async(wgpu::MapMode::Read, move |result| {
             let _ = sender.send(result);
         });
-    wait_for(device, &mapped)?.map_err(|e| format!("Warp readback failed: {e}"))?;
+    wait_without_blocking(device, queue, &mapped)?
+        .map_err(|e| format!("Warp readback failed: {e}"))?;
     let value = read(
         &buffer
             .slice(..)
@@ -724,11 +709,11 @@ fn upload_source(
             let _ = sender.send(());
         });
         if let Some(previous) = in_flight.replace(done) {
-            wait_for(device, &previous)?;
+            wait_without_blocking(device, queue, &previous)?;
         }
     }
     if let Some(last) = in_flight {
-        wait_for(device, &last)?;
+        wait_without_blocking(device, queue, &last)?;
     }
     Ok(buffer)
 }
@@ -891,7 +876,8 @@ impl<'a> Prepared<'a> {
             let Some((row0, rows, mapped)) = slot.pending.take() else {
                 return Ok(());
             };
-            wait_for(device, &mapped)?.map_err(|e| format!("Warp readback failed: {e}"))?;
+            wait_without_blocking(device, queue, &mapped)?
+                .map_err(|e| format!("Warp readback failed: {e}"))?;
             let bytes = u64::from(rows) * row_bytes;
             {
                 let view = slot
@@ -952,7 +938,7 @@ impl<'a> Prepared<'a> {
             0,
             Some(encoder.finish()),
         );
-        let missed: u32 = map(device, &readback, |bytes| {
+        let missed: u32 = map(device, queue, &readback, |bytes| {
             bytemuck::pod_read_unaligned(&bytes[..4])
         })?;
         if missed != 0 {

@@ -332,9 +332,13 @@ pub fn start_device(
     // A lost device otherwise shows only as the next resource's validation
     // error (WGT5: "Buffer … is invalid").
     let generation = mark_started();
+    rawtonic_rawdecode::gpu_poll::note_started(&device);
+    let key = rawtonic_rawdecode::gpu_poll::DeviceKey::of(&device);
     device.set_device_lost_callback(move |reason, message| {
         log::error!("GPU device lost ({reason:?}): {message} (device {generation})");
         if marks_device_lost(reason) {
+            // Whoever waits for work on it stops waiting.
+            rawtonic_rawdecode::gpu_poll::note_lost(key);
             mark_lost(generation);
             if let Some(hook) = LOST_HOOK.get() {
                 hook(LostDevice {

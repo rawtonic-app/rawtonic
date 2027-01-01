@@ -2,21 +2,23 @@
 //! takes the device away for, and that a new device works after it in the
 //! same process (the step the app's recovery rests on).
 //!
-//! The probes make real losses: submissions that grow until the device is
-//! lost or one runs for a minute. On Windows every window may flicker.
-//! On the Radeon 680M (Vulkan, driver 25.10) two losses seconds apart
-//! once froze Windows until a power cycle (no BugCheck, event 6008 only);
-//! `DVL1_PROBES=B` runs one probe (A, B, C) per process.
+//! **It makes a real loss**: submissions that grow until the device is lost
+//! or one runs for a minute. On Windows every window may flicker, and on the
+//! Radeon 680M (Vulkan, driver 25.10) two losses seconds apart once froze
+//! Windows until a power cycle (no BugCheck, event 6008 only). So it needs a
+//! switch of its own besides `--ignored`, and one process makes one loss:
+//! `DVL1_PROBE=B` picks the probe (A, B or C; default A).
 //! Measured there (2026-11-23): kept 1.67 / 1.86 / 1.75 s, lost at
 //! 2.15 / 2.18 / 2.41 s; a new device worked 0.24-0.26 s after the loss.
-//! Run them alone, on purpose:
+//! Run it alone, on purpose:
 //!
-//! `cargo test -p rawtonic-gpu --test device_loss_recovery -- --ignored --nocapture --test-threads 1`
+//! `RAWTONIC_REAL_DEVICE_LOSS=1 cargo test -p rawtonic-gpu --test device_loss_recovery -- --ignored --nocapture`
 
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use rawtonic_gpu::device_start::{self, LostDevice};
+use rawtonic_rawdecode::gpu_submit;
 
 /// Words in the probe's buffer.
 const WORDS: u32 = 1 << 16;
@@ -67,11 +69,11 @@ fn start() -> Gpu {
     }
 }
 
-fn wait(device: &wgpu::Device) {
-    let _ = device.poll(wgpu::PollType::Wait {
-        submission_index: None,
-        timeout: Some(Duration::from_secs(90)),
-    });
+/// Ends soon after a loss: it asks the driver every few seconds.
+fn wait(gpu: &Gpu) {
+    if let Err(error) = gpu_submit::wait_until_done(&gpu.device, &gpu.queue) {
+        eprintln!("DVL1 wait: {error}");
+    }
 }
 
 /// Runs one submission of `shape`: how long it took, and whether its result
@@ -115,10 +117,10 @@ fn run(gpu: &Gpu, shape: Shape) -> (Duration, Result<(), String>) {
         pass.dispatch_workgroups(shape.groups, shape.rows, 1);
     }
     // Compiled and created by now: the clock times the submission alone.
-    wait(device);
+    wait(gpu);
     let submitted = Instant::now();
     gpu.queue.submit(Some(encoder.finish()));
-    wait(device);
+    wait(gpu);
     let took = submitted.elapsed();
     (took, small(gpu))
 }
@@ -181,7 +183,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         .map_async(wgpu::MapMode::Read, move |result| {
             let _ = sender.send(result);
         });
-    wait(device);
+    wait(gpu);
     match receiver.recv_timeout(Duration::from_secs(5)) {
         Ok(Ok(())) => {
             let right = {
@@ -241,8 +243,12 @@ fn probe(
 }
 
 #[test]
-#[ignore = "requires a native GPU; may reset the display driver (Windows TDR)"]
-fn which_submissions_lose_the_device_and_a_new_device_works_after() {
+#[ignore = "makes a real device loss; only with RAWTONIC_REAL_DEVICE_LOSS=1"]
+fn a_submission_loses_the_device_and_a_new_device_works_after() {
+    if std::env::var("RAWTONIC_REAL_DEVICE_LOSS").as_deref() != Ok("1") {
+        eprintln!("SKIP: RAWTONIC_REAL_DEVICE_LOSS=1 is not set (this test resets the GPU)");
+        return;
+    }
     let (lost_sender, lost_receiver) = mpsc::channel::<LostDevice>();
     let lost_sender = std::sync::Mutex::new(lost_sender);
     device_start::on_device_lost(move |lost| {
@@ -252,15 +258,16 @@ fn which_submissions_lose_the_device_and_a_new_device_works_after() {
             .send(lost);
     });
     let grow_by = |factor: f64, value: u64| ((value as f64) * factor).ceil() as u64;
-    // DVL1_PROBES=BC runs only those probes (default all).
-    let probes = std::env::var("DVL1_PROBES").unwrap_or_else(|_| "ABC".into());
-    let skipped = (None, None);
-
-    // A: one dispatch whose invocations run long (few, long workgroups).
-    let a = if !probes.contains('A') {
-        skipped
-    } else {
-        probe(
+    let short = Shape {
+        steps: 512,
+        groups: 4096,
+        rows: 8,
+        dispatches: 1,
+    };
+    let which = std::env::var("DVL1_PROBE").unwrap_or_else(|_| "A".into());
+    let (kept, lost) = match which.as_str() {
+        // One dispatch whose invocations run long (few, long workgroups).
+        "A" => probe(
             "long workgroups",
             Shape {
                 steps: 1 << 16,
@@ -273,52 +280,38 @@ fn which_submissions_lose_the_device_and_a_new_device_works_after() {
                 ..s
             },
             &lost_receiver,
-        )
-    };
-    // B: one dispatch of many short workgroups (a whole-photo pass).
-    let b = if !probes.contains('B') {
-        skipped
-    } else {
-        probe(
+        ),
+        // One dispatch of many short workgroups (a whole-photo pass).
+        "B" => probe(
             "many short workgroups",
-            Shape {
-                steps: 512,
-                groups: 4096,
-                rows: 8,
-                dispatches: 1,
-            },
+            short,
             |s| Shape {
                 rows: grow_by(1.25, u64::from(s.rows)) as u32,
                 ..s
             },
             &lost_receiver,
-        )
-    };
-    // C: many short dispatches in one submission (a tile's passes).
-    let c = if !probes.contains('C') {
-        skipped
-    } else {
-        probe(
+        ),
+        // Many short dispatches in one submission (a tile's passes).
+        "C" => probe(
             "many short dispatches",
             Shape {
-                steps: 512,
-                groups: 4096,
-                rows: 8,
                 dispatches: 4,
+                ..short
             },
             |s| Shape {
                 dispatches: grow_by(1.25, u64::from(s.dispatches)) as u32,
                 ..s
             },
             &lost_receiver,
-        )
+        ),
+        other => panic!("DVL1_PROBE={other}: A, B or C"),
     };
-    eprintln!("DVL1 summary (longest kept, first lost): A {a:?}  B {b:?}  C {c:?}");
+    eprintln!("DVL1 {which}: longest kept {kept:?}, first lost {lost:?}");
 
-    // The recovery: after every loss a new device on the same adapter works.
+    // The recovery: after the loss a new device on the same adapter works.
     let restart = Instant::now();
     let gpu = start();
-    small(&gpu).expect("a new device after the losses failed");
+    small(&gpu).expect("a new device after the loss failed");
     eprintln!(
         "DVL1 a new device works, started in {:.2?}",
         restart.elapsed()

@@ -2493,7 +2493,11 @@ fn release_gpu_memory(app_handle: &tauri::AppHandle, context: &GpuContext) {
         })
         .count();
     // wgpu frees dropped resources once the device is polled.
-    let _ = context.device.poll(wgpu::PollType::wait_indefinitely());
+    if let Err(error) =
+        rawtonic_rawdecode::gpu_submit::wait_until_done(&context.device, &context.queue)
+    {
+        log::warn!("Export: waiting for the GPU before a retry: {error}");
+    }
     log::info!(
         "Export: freed GPU memory before a retry (export processor: {processor}, uploads: {caches})"
     );
