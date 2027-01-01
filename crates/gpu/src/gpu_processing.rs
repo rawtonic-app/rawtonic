@@ -5842,7 +5842,11 @@ struct AnalyticsReadbackJob {
     proof_warning: bool,
 }
 
-fn complete_analytics_readback(device: &wgpu::Device, job: AnalyticsReadbackJob) {
+fn complete_analytics_readback(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    job: AnalyticsReadbackJob,
+) {
     #[cfg(feature = "performance-profiling")]
     let _stage = crate::performance::PerformanceStage::new("analytics_readback");
     let buffer_slice = job.buffer.slice(..);
@@ -5852,24 +5856,14 @@ fn complete_analytics_readback(device: &wgpu::Device, job: AnalyticsReadbackJob)
     });
     // A blocking wgpu poll holds the device fence lock until the GPU finishes,
     // which stalls every other thread's submit and present, including the
-    // frame this readback belongs to. Poll briefly instead.
-    let deadline = Instant::now() + std::time::Duration::from_secs(60);
-    let mapped = loop {
-        if let Err(error) = poll(device, wgpu::PollType::Poll) {
-            log::error!("Async analytics readback poll failed: {error}");
+    // frame this readback belongs to.
+    match wait_without_blocking(device, queue, &rx) {
+        Ok(Ok(())) => {}
+        Ok(Err(_)) => return,
+        Err(error) => {
+            log::error!("Async analytics readback failed: {error}");
             return;
         }
-        match rx.try_recv() {
-            Ok(result) => break result,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => return,
-            Err(std::sync::mpsc::TryRecvError::Empty) if Instant::now() < deadline => {
-                std::thread::sleep(std::time::Duration::from_micros(500));
-            }
-            Err(std::sync::mpsc::TryRecvError::Empty) => return,
-        }
-    };
-    if mapped.is_err() {
-        return;
     }
     let Ok(mapped) = buffer_slice.get_mapped_range() else {
         job.buffer.unmap();
@@ -19444,7 +19438,8 @@ pub fn show_region_margin(
     if let Some((observation, buffer, pending)) = observed {
         let worker = processor.analytics_readback.get_or_init(|| {
             let device = Arc::clone(&context.device);
-            start_latest_job_worker(move |job| complete_analytics_readback(&device, job))
+            let queue = Arc::clone(&context.queue);
+            start_latest_job_worker(move |job| complete_analytics_readback(&device, &queue, job))
         });
         worker.send(AnalyticsReadbackJob {
             check: Some(observation),
@@ -20276,7 +20271,8 @@ fn render_dynamic_image(
     if let Some(buffer) = async_readback_buffer {
         let worker = processor.analytics_readback.get_or_init(|| {
             let device = Arc::clone(&context.device);
-            start_latest_job_worker(move |job| complete_analytics_readback(&device, job))
+            let queue = Arc::clone(&context.queue);
+            start_latest_job_worker(move |job| complete_analytics_readback(&device, &queue, job))
         });
         worker.send(AnalyticsReadbackJob {
             check,

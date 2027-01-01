@@ -229,8 +229,8 @@ fn probe(
             Err(_) => {
                 let why = lost
                     .recv_timeout(Duration::from_secs(10))
-                    .map(|lost| lost.message)
-                    .unwrap_or_else(|_| "no lost callback".into());
+                    .expect("the submission failed, but the driver reported no loss")
+                    .message;
                 eprintln!("DVL1 {name}: device lost after a {took:.2?} submission: {why}");
                 return (kept, Some(took));
             }
@@ -307,6 +307,10 @@ fn a_submission_loses_the_device_and_a_new_device_works_after() {
         other => panic!("DVL1_PROBE={other}: A, B or C"),
     };
     eprintln!("DVL1 {which}: longest kept {kept:?}, first lost {lost:?}");
+    assert!(
+        lost.is_some(),
+        "no submission lost the device: nothing shown"
+    );
 
     // The recovery: after the loss a new device on the same adapter works.
     let restart = Instant::now();

@@ -5,6 +5,7 @@
 //! would exceed the device's limits, or anything fails.
 
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use crate::gpu_util::create_buffer_init;
 use rayon::prelude::*;
@@ -175,8 +176,42 @@ impl Pipelines {
     }
 }
 
+/// How long a demosaic waits for the device that replaces a lost one. The
+/// app's recovery takes about 2.5 s, 10 s more after a second loss.
+const NEXT_DEVICE: Duration = Duration::from_secs(30);
+
+fn registered() -> Option<(Arc<wgpu::Device>, Arc<wgpu::Queue>)> {
+    let guard = DEVICE.lock().unwrap_or_else(PoisonError::into_inner);
+    guard.as_ref().map(|d| (d.device.clone(), d.queue.clone()))
+}
+
+/// The device registered after `lost`, waited for up to `limit`.
+fn device_after(
+    lost: &Arc<wgpu::Device>,
+    limit: Duration,
+    cancelled: Cancel,
+) -> Result<Option<(Arc<wgpu::Device>, Arc<wgpu::Queue>)>, Cancelled> {
+    let started = Instant::now();
+    loop {
+        if cancelled() {
+            return Err(Cancelled);
+        }
+        if let Some(next) = registered().filter(|(device, _)| !Arc::ptr_eq(device, lost)) {
+            return Ok(Some(next));
+        }
+        if started.elapsed() >= limit {
+            return Ok(None);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Demosaics a non-Bayer mosaic on the GPU; `None` leaves it to the CPU.
-/// `cancelled` is asked before each band.
+/// `cancelled` is asked before each band. A device lost meanwhile is no
+/// reason for the CPU, whose kernel rounds a few pixels differently: the
+/// decode is kept and exported from, so it is made again on the next device.
+/// Only when none comes does the CPU take over; then nothing renders or
+/// exports until a restart either.
 pub fn xtrans(
     mosaic: &[f32],
     width: usize,
@@ -188,28 +223,41 @@ pub fn xtrans(
     if std::env::var_os("RAWTONIC_CPU_DEMOSAIC").is_some() || width < 64 || height < 64 {
         return None;
     }
-    let (device, queue) = {
-        let guard = DEVICE.lock().unwrap_or_else(PoisonError::into_inner);
-        let d = guard.as_ref()?;
-        (d.device.clone(), d.queue.clone())
-    };
-    let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
-    if running
-        .as_ref()
-        .is_none_or(|p| !Arc::ptr_eq(&p.device, &device))
-    {
-        *running = Some(Pipelines::new(&device));
-    }
-    let pipelines = running.as_ref()?;
-    match run(
-        &device, &queue, pipelines, mosaic, width, height, cfa, tables, cancelled,
-    ) {
-        Ok(Some(rgb)) => Some(Ok(rgb)),
-        Ok(None) => Some(Err(Cancelled)),
-        Err(error) => {
-            log::warn!("GPU demosaic unavailable, using the CPU: {error}");
-            None
+    let (mut device, mut queue) = registered()?;
+    loop {
+        let result = {
+            let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
+            if running
+                .as_ref()
+                .is_none_or(|p| !Arc::ptr_eq(&p.device, &device))
+            {
+                *running = Some(Pipelines::new(&device));
+            }
+            let pipelines = running.as_ref()?;
+            run(
+                &device, &queue, pipelines, mosaic, width, height, cfa, tables, cancelled,
+            )
+        };
+        let error = match result {
+            Ok(Some(rgb)) => return Some(Ok(rgb)),
+            Ok(None) => return Some(Err(Cancelled)),
+            Err(error) => error,
+        };
+        let lost = error == rawtonic_runtime::gpu_memory::GPU_DEVICE_LOST
+            || crate::gpu_poll::is_lost(&device);
+        if lost {
+            log::warn!("GPU demosaic: the device was lost, waiting for the next one");
+            match device_after(&device, NEXT_DEVICE, cancelled) {
+                Ok(Some(next)) => {
+                    (device, queue) = next;
+                    continue;
+                }
+                Ok(None) => {}
+                Err(Cancelled) => return Some(Err(Cancelled)),
+            }
         }
+        log::warn!("GPU demosaic unavailable, using the CPU: {error}");
+        return None;
     }
 }
 
@@ -494,9 +542,13 @@ fn run(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::sync::{Arc, PoisonError};
+    use std::time::Duration;
 
     use crate::demosaic::{CfaPattern, DirectionalTables};
+
+    /// The registered device is the process's: one test at a time sets it.
+    static REGISTERED: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn xtrans() -> CfaPattern {
         let rows = ["GGRGGB", "GGBGGR", "BRGRBG", "GGBGGR", "GGRGGB", "RBGBRG"];
@@ -511,6 +563,49 @@ mod tests {
             })
             .collect();
         CfaPattern::new(6, 6, colors).unwrap()
+    }
+
+    /// DEVLOSS2: a loss during the demosaic does not hand the photo to the
+    /// CPU kernel; the next device makes it.
+    #[test]
+    fn a_lost_device_leaves_the_demosaic_to_the_next_one() {
+        let _turn = REGISTERED.lock().unwrap_or_else(PoisonError::into_inner);
+        let start = || {
+            let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+            (Arc::new(device), Arc::new(queue))
+        };
+        let (lost, queue) = start();
+        crate::gpu_poll::test_support::lose(&lost);
+        super::register(lost.clone(), queue);
+        let cfa = xtrans();
+        let tables = DirectionalTables::new(&cfa);
+        let mosaic = vec![0.5f32; 96 * 96];
+        let demosaic = |cancelled: crate::demosaic::Cancel| {
+            super::xtrans(&mosaic, 96, 96, &cfa, &tables, cancelled)
+        };
+        // Cancelled while it waits for a device that does not come.
+        let asked = std::sync::atomic::AtomicU32::new(0);
+        let later = || asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed) > 3;
+        assert!(matches!(
+            demosaic(&later),
+            Some(Err(crate::demosaic::Cancelled))
+        ));
+        assert!(matches!(
+            super::device_after(&lost, Duration::ZERO, &|| false),
+            Ok(None)
+        ));
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(100));
+                let (new, queue) = start();
+                super::register(new, queue);
+            });
+            assert!(
+                matches!(demosaic(&|| false), Some(Ok(rgb)) if rgb.len() == 96 * 96),
+                "made on the next device"
+            );
+        });
+        *super::DEVICE.lock().unwrap() = None;
     }
 
     /// The GPU kernel reproduces the CPU tiles (edges, texture, noise, the
@@ -529,6 +624,7 @@ mod tests {
             ..Default::default()
         }))
         .unwrap();
+        let _turn = REGISTERED.lock().unwrap_or_else(PoisonError::into_inner);
         super::register(Arc::new(device), Arc::new(queue));
 
         let cfa = xtrans();

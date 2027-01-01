@@ -59,8 +59,10 @@ impl Default for FrameCompletions {
         rawtonic_runtime::spawn_render_thread("preview-ready", move || {
             for frame in receive {
                 let start = Instant::now();
+                let mut lost = false;
                 loop {
-                    if poll(&frame.device, wgpu::PollType::Poll).is_err()
+                    lost = lost || poll(&frame.device, wgpu::PollType::Poll).is_err();
+                    if lost
                         || start.elapsed() >= FRAME_LIMIT
                         || !matches!(
                             frame.done.recv_timeout(Duration::from_micros(200)),
@@ -70,7 +72,11 @@ impl Default for FrameCompletions {
                         break;
                     }
                 }
-                (frame.notify)();
+                // A lost device never drew it: the recovery's frame is the
+                // next one to announce.
+                if !lost {
+                    (frame.notify)();
+                }
                 // After the notice: what it says of this frame's time holds
                 // for the next one.
                 drop(frame.unfinished);
@@ -135,8 +141,9 @@ mod tests {
         assert!(waiting.join().unwrap(), "waited for the last frame only");
     }
 
-    /// DEVLOSS2: the thread announces the frame of a lost device and goes on
-    /// with the next one (wgpu's panic in the poll ended it).
+    /// DEVLOSS2: the thread drops the frame of a lost device, which nobody
+    /// will see, and goes on with the next one (wgpu's panic in the poll
+    /// ended it).
     #[test]
     fn a_lost_device_does_not_end_the_thread() {
         let context = || {
@@ -152,12 +159,16 @@ mod tests {
         let (lost, new) = (context(), context());
         rawtonic_rawdecode::gpu_poll::test_support::lose(&lost.device);
         let completions = FrameCompletions::default();
-        for context in [&lost, &lost, &new] {
+        for (context, drawn) in [(&lost, false), (&lost, false), (&new, true)] {
             let (tx, announced) = mpsc::channel();
             completions.after_submission(context, move || tx.send(()).unwrap());
-            announced
-                .recv_timeout(Duration::from_secs(10))
-                .expect("the frame is announced");
+            let announced = announced.recv_timeout(Duration::from_secs(10));
+            let expected = if drawn {
+                Ok(())
+            } else {
+                Err(mpsc::RecvTimeoutError::Disconnected)
+            };
+            assert_eq!(announced, expected);
         }
     }
 
