@@ -1047,6 +1047,9 @@ fn index_folder(lib: &Library) -> anyhow::Result<Vec<SkippedDuplicate>> {
             // so an edit or explicit clear made since the index snapshot stays.
             match rawtonic_catalog::Contents::read_sidecars_with(&photo, &sidecars) {
                 Ok(contents) => {
+                    // In the photograph's turn: a save in Develop that found
+                    // it unedited writes first, and nothing is adopted then.
+                    let _turn = crate::library_search::photo_turn();
                     lib.adopt_contents(&asset.id, &contents)?;
                 }
                 Err(e) => log::warn!("Sidecar not adopted: {e:#}"),
@@ -5240,6 +5243,37 @@ mod tests {
             read_editor_sidecar(&sidecar).unwrap()["adjustments"]["exposure"],
             3
         );
+    }
+
+    /// Indexing takes over the rating of an XMP sidecar while a change in
+    /// Develop, checked before, is being saved: the save must not write its
+    /// own over it, in the library and then in the sidecar. It stays in one
+    /// of them, as when the save came first.
+    #[test]
+    fn a_save_under_way_does_not_write_over_adopted_sidecars() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = Library::create(tmp.path(), "Index", Mode::Session).unwrap();
+        let photo = tmp.path().join("Capture/a.nef");
+        fs::write(&photo, b"synthetic original").unwrap();
+        let id = lib.add_asset(&photo).unwrap().id;
+        // Written by another program after the photograph was registered.
+        fs::write(
+            photo.with_extension("xmp"),
+            r#"<?xml version="1.0" encoding="UTF-8"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="5"/></rdf:RDF></x:xmpmeta>"#,
+        )
+        .unwrap();
+        let (indexed, save) =
+            crate::file_management::save_under_way(&photo, &serde_json::Value::Null, || {
+                index_folder(&lib).map(|_| ())
+            });
+        indexed.unwrap();
+        save.unwrap();
+        // The XMP writer runs after every edit; a conflict stays one.
+        let _ = lib.sync_xmp(&id);
+        let state = lib.editor_state(&id).unwrap().unwrap();
+        assert_eq!(state["adjustments"]["exposure"], -2.5, "{state}");
+        let sidecar = fs::read_to_string(photo.with_extension("xmp")).unwrap();
+        assert!(sidecar.contains(r#"xmp:Rating="5""#), "{sidecar}");
     }
 }
 

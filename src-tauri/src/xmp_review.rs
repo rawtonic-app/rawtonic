@@ -4,14 +4,14 @@
 //! program for the library ("Keep library") or for the sidecar ("Use XMP",
 //! one step of the app's Undo). Writing the others again is "Try again"
 //! (`session_bridge::session_write_pending_xmp`). The catalog does the work
-//! (`rawtonic_catalog::xmp_review`) in a blocking worker under the library's
-//! write lock; an edit only in a photograph's editor sidecar is adopted
+//! (`rawtonic_catalog::xmp_review`) in a blocking worker, each photograph in
+//! its turn (`library_search::photo_turn`); an edit only in a photograph's editor sidecar is adopted
 //! before any of it (`Library::adopt_editor_sidecar`), and originals are
 //! never touched. Sidecars another program changes while they are in sync
 //! are found without waiting for a write (`session_xmp_check`, when a library
 //! opens, the app is back in front or a folder is shown).
 
-use crate::session_bridge::with_library;
+use crate::{library_search::photo_turn, session_bridge::with_library};
 use rawtonic_catalog::{CatalogError, Library, SidecarStamps, XmpProblem, XmpUndo};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
@@ -117,13 +117,18 @@ pub fn resolve(lib: &Library, paths: &[String], keep: XmpChoice) -> anyhow::Resu
             continue;
         }
         let shown = source.to_string_lossy().into_owned();
+        // Read before the turn: a save must not wait for the original.
+        let facts = (keep == XmpChoice::Xmp)
+            .then(|| rawtonic_ingest::capture::capture_facts(&asset.path))
+            .flatten();
+        let _turn = photo_turn();
         let result = match keep {
             XmpChoice::Library => lib.keep_library_xmp(&asset.id),
             XmpChoice::Xmp => {
                 // The file's whole capture time (fraction and offset; a
                 // library read before schema 28 has whole seconds), which
                 // the sidecar's is compared with.
-                if let Some(facts) = rawtonic_ingest::capture::capture_facts(&asset.path)
+                if let Some(facts) = facts
                     && let Err(e) = lib.record_facts(&asset.id, &facts)
                 {
                     log::warn!("Capture facts not refreshed before Use XMP: {e}");
@@ -158,6 +163,7 @@ pub fn resolve(lib: &Library, paths: &[String], keep: XmpChoice) -> anyhow::Resu
 pub fn undo(lib: &Library, undo: &[XmpUndo]) -> XmpReport {
     let mut report = XmpReport::default();
     for step in undo.iter().rev() {
+        let _turn = photo_turn();
         let path = lib
             .asset(&step.asset)
             .map(|a| a.path.to_string_lossy().into_owned())
@@ -227,7 +233,10 @@ pub async fn session_xmp_resolve(
     paths: Vec<String>,
     keep: XmpChoice,
 ) -> Result<XmpReport, String> {
-    let report = with_library(directory.clone(), true, move |lib| {
+    // `resolve` and `undo` take the turns, photograph by photograph: under
+    // `with_library`'s write lock alone, a save in Develop writes the
+    // metadata it read before over theirs.
+    let report = with_library(directory.clone(), false, move |lib| {
         resolve(lib, &paths, keep).map_err(|e| e.to_string())
     })
     .await
@@ -237,7 +246,7 @@ pub async fn session_xmp_resolve(
 
 #[tauri::command]
 pub async fn session_xmp_undo(directory: String, steps: Vec<XmpUndo>) -> Result<XmpReport, String> {
-    let report = with_library(directory.clone(), true, move |lib| Ok(undo(lib, &steps)))
+    let report = with_library(directory.clone(), false, move |lib| Ok(undo(lib, &steps)))
         .await
         .map_err(|e| e.to_string())??;
     followed(directory, report).await
@@ -541,5 +550,60 @@ mod tests {
             3,
             "back to before the first reading"
         );
+    }
+
+    /// The rating the library holds and the exposure saved.
+    fn rating_and_exposure(lib: &Library, photo: &Path) -> (u8, Option<f64>) {
+        let id = lib.asset_at(photo).unwrap().unwrap().id;
+        let exposure = lib
+            .editor_state(&id)
+            .unwrap()
+            .and_then(|state| state["adjustments"]["exposure"].as_f64());
+        (lib.metadata(&id).unwrap().rating, exposure)
+    }
+
+    /// The edit the editor shows of a photograph.
+    fn edit(lib: &Library, photo: &Path) -> serde_json::Value {
+        let id = lib.asset_at(photo).unwrap().unwrap().id;
+        lib.editor_state(&id)
+            .unwrap()
+            .map_or(serde_json::Value::Null, |state| {
+                state["adjustments"].clone()
+            })
+    }
+
+    /// "Use XMP" while a change in Develop is being saved: both stay.
+    #[test]
+    fn a_save_under_way_does_not_write_over_use_xmp() {
+        let (tmp, lib, photos) = session();
+        let (photo, directory) = (photos[2].clone(), shown(tmp.path()));
+        let before = edit(&lib, &photo);
+        let (report, save) = crate::file_management::save_under_way(&photo, &before, || {
+            tauri::async_runtime::block_on(session_xmp_resolve(
+                directory,
+                vec![shown(&photo)],
+                XmpChoice::Xmp,
+            ))
+            .unwrap()
+        });
+        assert_eq!(report.done, vec![shown(&photo)], "{report:?}");
+        save.unwrap();
+        assert_eq!(rating_and_exposure(&lib, &photo), (5, Some(-2.5)));
+    }
+
+    /// The Undo of "Use XMP" while a change in Develop is being saved.
+    #[test]
+    fn a_save_under_way_does_not_write_over_the_undo_of_use_xmp() {
+        let (tmp, lib, photos) = session();
+        let (photo, directory) = (photos[2].clone(), shown(tmp.path()));
+        let report = resolve(&lib, &[shown(&photo)], XmpChoice::Xmp).unwrap();
+        assert_eq!(rating_and_exposure(&lib, &photo), (5, None));
+        let before = edit(&lib, &photo);
+        let (undone, save) = crate::file_management::save_under_way(&photo, &before, || {
+            tauri::async_runtime::block_on(session_xmp_undo(directory, report.undo)).unwrap()
+        });
+        assert_eq!(undone.done, vec![shown(&photo)], "{undone:?}");
+        save.unwrap();
+        assert_eq!(rating_and_exposure(&lib, &photo), (3, Some(-2.5)));
     }
 }
