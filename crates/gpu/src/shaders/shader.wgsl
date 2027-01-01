@@ -12291,6 +12291,23 @@ fn near_white_share(light: vec3<f32>) -> f32 {
     return min(p.r, min(p.g, p.b)) / max(max(p.r, max(p.g, p.b)), 1e-6);
 }
 
+// The share travels to the tone map in the four lowest bits of each channel
+// of the colour entering the tone stage (`hlsh_pre_tone`), which moves it by
+// less than 2e-6 of itself: the display variants run `main` in three passes
+// (display_variant_ir.rs `with_tone_split`) whose tiles have no room left.
+// One-pass variants do the same, so both render the same picture. A channel
+// at zero would lose its bits (denormal), so it gets a value no output shows.
+fn carry_near_white(color: vec3<f32>, share: f32) -> vec3<f32> {
+    let q = u32(round(clamp(share, 0.0, 1.0) * 4095.0));
+    let c = bitcast<vec3<u32>>(select(color, vec3<f32>(1e-20), abs(color) < vec3<f32>(1e-20)));
+    return bitcast<vec3<f32>>((c & vec3<u32>(0xfffffff0u)) | vec3<u32>(q & 15u, (q >> 4u) & 15u, q >> 8u));
+}
+
+fn carried_near_white(color: vec3<f32>) -> f32 {
+    let q = bitcast<vec3<u32>>(color) & vec3<u32>(15u);
+    return f32(q.x | (q.y << 4u) | (q.z << 8u)) / 4095.0;
+}
+
 fn hsl_moved(hsl: array<HslColor, 8>) -> bool {
     var moved = false;
     for (var i = 0u; i < 8u; i = i + 1u) {
@@ -14460,6 +14477,11 @@ fn main(
         HslColor(h4_h, h4_s, h4_l, 0.0), HslColor(h5_h, h5_s, h5_l, 0.0),
         HslColor(h6_h, h6_s, h6_l, 0.0), HslColor(h7_h, h7_s, h7_l, 0.0)
     );
+    // Whether a control recolours light between Dehaze and the RAW look's tone
+    // map, which then reads `near_white_share` from before them.
+    let recoloured = is_raw == 1u && adjustments.global.tonemapper_mode >= 2u
+        && (t_dehaze != 0.0 || t_temperature != 0.0 || t_tint != 0.0 || t_hue != 0.0 || adjustments.global.centre != 0.0
+            || adjustments.global.calibration_active.x != 0u || hsl_moved(final_hsl));
 
     let tonal_blurred = textureLoad(tonal_blur_texture, id.xy, 0).rgb;
     let clarity_blurred = textureLoad(clarity_blur_texture, id.xy, 0).rgb;
@@ -14591,13 +14613,6 @@ fn main(
         processed_rgb *= exp2(clarity_lower_gain(processed_rgb, absolute_coord_i, t_clarity, is_raw));
     }
 
-    // 0 (no say in the tone map) while none of the controls that recolour the
-    // light from here to the tone map is used.
-    var near_white = 0.0;
-    if (t_dehaze != 0.0 || t_temperature != 0.0 || t_tint != 0.0 || t_hue != 0.0 || adjustments.global.centre != 0.0
-        || adjustments.global.calibration_active.x != 0u || hsl_moved(final_hsl)) {
-        near_white = near_white_share(processed_rgb);
-    }
     var composite_rgb_linear = apply_dehaze(processed_rgb, structure_blurred, is_raw, t_dehaze);
     // The line above stays as it was, so pipelines without DEHAZE_V2 compile
     // the code they always had.
@@ -14629,6 +14644,9 @@ fn main(
         composite_rgb_linear = apply_white_balance(composite_rgb_linear, t_temperature, t_tint);
     }
     composite_rgb_linear = apply_centre_tonal_and_color(composite_rgb_linear, adjustments.global.centre, absolute_coord_i);
+    if (recoloured) {
+        composite_rgb_linear = carry_near_white(composite_rgb_linear, near_white_share(processed_rgb));
+    }
     hlsh_pre_tone = composite_rgb_linear;
     if (ENABLE_TONE) {
         var wide_luma = 0.0;
@@ -14730,6 +14748,7 @@ fn main(
     // What the tone map reads bright light's level and colour from
     // (`camera_raw_tonemap_from`).
     let before_saturation = composite_rgb_linear;
+    let near_white = select(0.0, carried_near_white(hlsh_pre_tone), recoloured);
     if (VIBRANCE_V3 && adjustments.global.vibrance_version >= 3u) {
         composite_rgb_linear = apply_creative_color_v3(composite_rgb_linear, t_saturation, t_vibrance);
     } else if (VIBRANCE_V2 && adjustments.global.vibrance_version >= 2u) {
