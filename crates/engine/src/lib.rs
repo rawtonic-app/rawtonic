@@ -55,6 +55,7 @@ pub mod mask_generation;
 pub mod mask_parameters;
 pub mod mask_thumbnail;
 pub mod masks;
+pub mod moved_frame;
 pub mod negative;
 pub mod output_color_space;
 pub mod pasted_versions;

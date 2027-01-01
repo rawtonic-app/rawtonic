@@ -20142,6 +20142,9 @@ fn display_at_own_size_shows_whole_texels_between_device_pixels() {
             box_rect: [0.0; 4],
             split,
             region_shown: [0.0; 4],
+            to_photo: [[0.0; 4]; 3],
+            to_frame: [[0.0; 4]; 3],
+            moved: [0.0; 4],
         };
         let uniforms = create_buffer_init(
             device,
@@ -20325,6 +20328,9 @@ fn display_split_shows_the_before_left_of_the_divider() {
             box_rect: [0.0; 4],
             split,
             region_shown: [0.0; 4],
+            to_photo: [[0.0; 4]; 3],
+            to_frame: [[0.0; 4]; 3],
+            moved: [0.0; 4],
         };
         let uniforms = create_buffer_init(
             device,
@@ -35565,4 +35571,191 @@ fn preview_recovery_after_black_blocks() {
         width * height,
         before.as_bytes().len()
     );
+}
+
+/// The Crop panel's frame moved to a newer perspective (moved_frame.rs)
+/// against the exact frame of that perspective, both through the display's
+/// own pipeline.
+#[test]
+#[ignore = "requires a native GPU; the display pipeline moves a developed frame"]
+fn display_moves_a_frame_to_where_its_exact_frame_has_it() {
+    use rawtonic_engine::image_processing as ip;
+    use rawtonic_engine::moved_frame::{FrameGeometry, Outside};
+    let context = context();
+    let device = &context.device;
+    let queue = &context.queue;
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let (pipeline, layout, split_layout, monitor_layout) =
+        display_pipeline(device, format).unwrap();
+    let monitor = monitor_transform::MonitorBinding::none(device, &monitor_layout);
+    let (w, h) = (360u32, 240u32);
+    let photo = DynamicImage::ImageRgb32F(image::ImageBuffer::from_fn(w, h, |x, y| {
+        let wave = |v: u32, n: f32| 0.55 + 0.3 * (v as f32 / n).sin();
+        image::Rgb([wave(x, 9.0), wave(y, 7.0), wave(x + y, 13.0)])
+    }));
+    let target = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("Moved frame target"),
+        size: wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let target_view = target.create_view(&Default::default());
+    let blank = solid_display_texture(&context, 1, 1, [0; 4]);
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    });
+    let split_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout: &split_layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::TextureView(&blank),
+        }],
+    });
+    let draw = |recipe: &serde_json::Value, moved: Option<Moved>| -> Vec<u8> {
+        let frame =
+            ip::warp_image_geometry(&photo, ip::get_geometry_params_from_json(recipe)).unwrap();
+        // Developed with a curve that lifts black.
+        let mut frame = frame.to_rgba8();
+        for pixel in frame.pixels_mut() {
+            for v in &mut pixel.0[..3] {
+                *v = 60 + (u16::from(*v) * 195 / 255) as u8;
+            }
+        }
+        let frame = device
+            .create_texture_with_data(
+                queue,
+                &still_texture_descriptor(wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                }),
+                TextureDataOrder::LayerMajor,
+                frame.as_raw(),
+            )
+            .create_view(&Default::default());
+        let full = [0.0, 0.0, w as f32, h as f32];
+        let mut transform = DisplayTransform {
+            rect: full,
+            clip: full,
+            window: [w as f32, h as f32],
+            image_size: [w as f32, h as f32],
+            texture_size: [w as f32, h as f32],
+            pixelated: 0.0,
+            rotation: 0.0,
+            bg_primary: [1.0, 0.0, 0.0, 1.0],
+            bg_secondary: [1.0, 0.0, 0.0, 1.0],
+            overlay_color: [0.0; 4],
+            overlay_mode: [0.0; 4],
+            region: [0.0; 4],
+            box_rect: full,
+            split: [0.0; 4],
+            region_shown: [0.0; 4],
+            to_photo: [[0.0; 4]; 3],
+            to_frame: [[0.0; 4]; 3],
+            moved: [0.0; 4],
+        };
+        transform.set_moved(moved);
+        let uniforms = create_buffer_init(
+            device,
+            &wgpu::util::BufferInitDescriptor {
+                label: None,
+                contents: bytemuck::bytes_of(&transform),
+                usage: wgpu::BufferUsages::UNIFORM,
+            },
+        );
+        let view = |binding, view| wgpu::BindGroupEntry {
+            binding,
+            resource: wgpu::BindingResource::TextureView(view),
+        };
+        let frame_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniforms.as_entire_binding(),
+                },
+                view(1, &frame),
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+                view(3, &blank),
+                view(4, &blank),
+            ],
+        });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encode_display_pass(
+            &mut encoder,
+            &target_view,
+            [w, h],
+            [w as f32, h as f32],
+            DisplayPass {
+                pipeline: &pipeline,
+                empty_before: &split_group,
+                monitor: &monitor.bind_group,
+            },
+            [1.0, 0.0, 0.0, 1.0],
+            None,
+            Some(PrimaryDraw {
+                bind_group: &frame_group,
+                before: &split_group,
+                clip: full,
+            }),
+        );
+        queue.submit(Some(encoder.finish()));
+        read_texture_data_roi(
+            device,
+            queue,
+            &target,
+            wgpu::Origin3d::ZERO,
+            target.size(),
+            4,
+        )
+        .unwrap()
+    };
+    // Without lateral CA the warp leaves black outside the photograph, with
+    // it the photograph's edge pixels.
+    for (tca, outside) in [(1.0, Outside::Black), (1.0002, Outside::Edge)] {
+        let recipe = |value: f64| {
+            serde_json::json!({
+                "transformVertical": value, "autoChromaticAberration": false,
+                "lensTcaEnabled": true, "lensTcaAmount": 100,
+                "lensDistortionParams": {"tca_vr": tca, "tca_vb": 1.0}
+            })
+        };
+        let [old, new] = [8.0, 24.0].map(recipe);
+        assert_eq!(ip::outside_photo(&new, None), outside);
+        let geometry = |r| FrameGeometry::of(r).unwrap();
+        let moved = geometry(&old)
+            .moved_to(&geometry(&new), (w, h), outside)
+            .unwrap();
+        assert_eq!(
+            matches!(moved.outside, Fill::Developed(_)),
+            outside == Outside::Black
+        );
+        let exact = draw(&new, None);
+        let off = |pixels: &[u8]| {
+            let sum: u64 = exact
+                .iter()
+                .zip(pixels)
+                .map(|(a, b)| a.abs_diff(*b) as u64)
+                .sum();
+            sum as f64 / exact.len() as f64
+        };
+        let (moved, stale) = (off(&draw(&old, Some(moved))), off(&draw(&old, None)));
+        eprintln!("{outside:?}: moved {moved:.3}, not moved {stale:.3} of 255");
+        assert!(moved < 1.0 && stale > 5.0, "{outside:?}: {moved} {stale}");
+    }
 }

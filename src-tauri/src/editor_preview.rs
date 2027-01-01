@@ -54,6 +54,7 @@ use imgref::ImgRef;
 use mozjpeg_rs::Encoder;
 use mozjpeg_rs::Preset;
 use rawtonic_engine::formats;
+use rawtonic_engine::moved_frame::{DevelopedFrame, FrameGeometry};
 use rawtonic_engine::scopes;
 use rawtonic_recipe::effects;
 use rawtonic_recipe::geometry;
@@ -4302,6 +4303,8 @@ fn process_preview_job(
         settings,
         visible_roi,
     } = runtime;
+    // As `apply_adjustments` read it, so that both compare equal.
+    let frame_geometry = crop_edit.then(|| FrameGeometry::of(&adjustments_json));
     normalize_editor_recipe(develop, &mut adjustments_json);
     let adjustments_clone = adjustments_json;
 
@@ -4672,6 +4675,16 @@ fn process_preview_job(
     {
         display.overlay = display_overlay;
         display.next_frame_uncropped = crop_edit;
+        display.next_frame = frame_geometry.map(|geometry| DevelopedFrame {
+            path: loaded_image.path.clone(),
+            geometry,
+            size: full_dims,
+            outside: image_processing::outside_photo(
+                &adjustments_clone,
+                loaded_image.image.as_rgb32f(),
+            ),
+            settled: !is_interactive,
+        });
         display.next_frame_split_key = split_frame_key(&loaded_image.path, &adjustments_clone);
     }
     // Each layer's mask with its layer's id: the scopes can count one
@@ -5717,6 +5730,9 @@ pub(crate) fn start_preview_worker(app_handle: tauri::AppHandle) {
                 continue;
             }
             newest.started(&job);
+            rawtonic_rawdecode::gpu_submit::develops_perspective_drag(
+                job.is_interactive && job.crop_edit,
+            );
             // Of the frame before: never drawn beside another one.
             *app_handle
                 .state::<DevelopSession>()
@@ -7138,6 +7154,27 @@ fn develop_split_before(
     Ok(rendered.into_rgba8())
 }
 
+/// Draws the Crop panel's last frame where the perspective sliders of this
+/// request put it, while its exact frame is developed (moved_frame.rs).
+fn follow_perspective(
+    state: &AppState,
+    gpu: &crate::state::gpu::GpuState,
+    adjustments: &serde_json::Value,
+    sequence: Option<u64>,
+    dragging: bool,
+) {
+    let path = lock_recover(&state.source.current_source).clone();
+    let moves = gpu_processing::following()
+        .ask(&path, sequence, dragging, || FrameGeometry::of(adjustments));
+    if moves && let Some(context) = gpu.context_lock().clone() {
+        tokio::task::spawn_blocking(move || {
+            if let Some(display) = lock_recover(&context.display).as_mut() {
+                display.follow(&context.device, &context.queue);
+            }
+        });
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub(crate) async fn apply_adjustments(
@@ -7160,6 +7197,7 @@ pub(crate) async fn apply_adjustments(
     visible_roi: Option<(f32, f32, f32, f32)>,
     grain_drag: Option<bool>,
     state: tauri::State<'_, AppState>,
+    gpu: tauri::State<'_, crate::state::gpu::GpuState>,
 ) -> Result<Response, CommandError> {
     // An edit renders: a GPU check of an AI model gives way (rawtonic-onnx
     // `background`; it never times the GPU beside the render).
@@ -7186,6 +7224,13 @@ pub(crate) async fn apply_adjustments(
     // strokes the store does not hold, which the editor sends again.
     rawtonic_engine::mask_parameters::hydrate(&mut js_adjustments)
         .map_err(|e| CommandError::new(ErrorCode::MaskParametersMissing, e))?;
+    follow_perspective(
+        &state,
+        &gpu,
+        &js_adjustments,
+        sequence,
+        is_interactive && crop_edit == Some(true),
+    );
     let (tx, rx) = tokio::sync::oneshot::channel();
 
     let kept = state.preview.preview_jobs.submit(PreviewJob {
