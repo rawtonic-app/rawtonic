@@ -735,7 +735,7 @@ pub fn load_base_image_measured(
             Ok(Err(e)) => {
                 let classified = classify_raw_develop_error(path_for_ext_check, e);
 
-                if classified.to_string().contains("Load cancelled") {
+                if ends_the_load(&classified) {
                     return Err(classified);
                 }
 
@@ -934,6 +934,14 @@ fn ensure_raw_format_supported(path: &str) -> Result<()> {
         anyhow::bail!("Unsupported RAW format: {format}");
     }
     Ok(())
+}
+
+/// Whether a decode error says nothing of the file, so the embedded preview
+/// must not stand in for the RAW: the load was cancelled, or the graphics
+/// device was lost under it.
+fn ends_the_load(error: &anyhow::Error) -> bool {
+    let text = format!("{error:#}");
+    text.contains("Load cancelled") || text.contains(rawtonic_runtime::gpu_memory::GPU_DEVICE_LOST)
 }
 
 pub fn classify_raw_develop_error(path: &str, err: anyhow::Error) -> anyhow::Error {
@@ -3506,6 +3514,19 @@ mod lossless_jpeg_tests {
 #[cfg(test)]
 mod transmission_fallback_tests {
     use super::*;
+
+    /// DEVLOSS2: a RAW whose demosaic met a lost graphics device is not
+    /// replaced by its camera JPEG.
+    #[test]
+    fn a_lost_device_ends_the_load_without_the_embedded_preview() {
+        use rawtonic_rawdecode::demosaic::GivenUp;
+        for given_up in [GivenUp::Cancelled, GivenUp::DeviceLost] {
+            let error = classify_raw_develop_error("a.raf", given_up.into());
+            assert!(ends_the_load(&error), "{error:#}");
+        }
+        let broken = classify_raw_develop_error("a.raf", anyhow!("truncated strip"));
+        assert!(!ends_the_load(&broken));
+    }
 
     #[test]
     fn unsupported_raw_formats_use_the_standard_load_failure() {

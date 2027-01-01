@@ -21,7 +21,13 @@ import { useUIStore } from '../store/useUIStore';
 import { useActivityStore } from '../store/useActivityStore';
 import { useLibraryStore } from '../store/useLibraryStore';
 import { useMultiViewStore } from '../store/useMultiViewStore';
-import { GPU_DEVICE_LOST, GPU_DEVICE_RECOVERED } from '../utils/gpuRecovery';
+import {
+  GPU_DEVICE_LOST,
+  GPU_DEVICE_RECOVERED,
+  noteGpuGaveUp,
+  noteGpuRecovered,
+  type GpuGaveUp
+} from '../utils/gpuRecovery';
 import {
   forMonitorTransform,
   MONITOR_COLOUR_CHANGED,
@@ -957,7 +963,7 @@ export function useTauriListeners({
       // editor's frame renders again in useImageProcessing).
       listen(GPU_DEVICE_RECOVERED, () => {
         if (!isEffectActive) return;
-        notify.info(i18n.t('errors.gpuDeviceRecovered'), { toastId: GPU_DEVICE_RECOVERED, autoClose: 8000 });
+        noteGpuRecovered();
         useMultiViewStore.getState().displayChanged();
       }),
       // A new monitor transform (src-tauri browser_colour; Linux, Windows):
@@ -975,10 +981,10 @@ export function useTauriListeners({
         }));
         useMultiViewStore.getState().displayChanged();
       }),
-      // Repeated losses: no new device; the photo stays as last shown.
-      listen<string>(GPU_DEVICE_LOST, (event) => {
-        if (!isEffectActive) return;
-        notify.error(i18n.t('errors.gpuDeviceLost', { details: event.payload }), { toastId: GPU_DEVICE_LOST });
+      // No new device (several losses, or none would start): the photo stays
+      // as last shown.
+      listen<GpuGaveUp>(GPU_DEVICE_LOST, (event) => {
+        if (isEffectActive) noteGpuGaveUp(event.payload);
       }),
       listen<boolean>('gpu-compiling', (event) => {
         if (isEffectActive) compiles.event(event.payload);

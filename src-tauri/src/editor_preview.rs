@@ -1522,10 +1522,19 @@ pub(crate) fn pixel_region(
 /// The webview matches it to tell the user instead of keeping a stale frame.
 pub(crate) const PREVIEW_RENDER_FAILED: &str = "Preview rendering failed";
 
-/// The error of a preview the renderer could not make at all.
+/// The error of a preview the renderer could not make at all. Once the
+/// graphics device is lost every failure is the loss's, whatever the render
+/// met first.
 fn render_failed(error: impl std::fmt::Display) -> CommandError {
+    let error = error.to_string();
+    let lost = error.contains(rawtonic_runtime::gpu_memory::GPU_DEVICE_LOST)
+        || rawtonic_gpu::device_start::device_lost();
     CommandError::new(
-        ErrorCode::RenderFailed,
+        if lost {
+            ErrorCode::DeviceLost
+        } else {
+            ErrorCode::RenderFailed
+        },
         format!("{PREVIEW_RENDER_FAILED}: {error}"),
     )
 }
@@ -9067,7 +9076,7 @@ mod preview_memory_tests {
             rawtonic_gpu::device_start::start_device(|_| None, wgpu::Backends::empty(), |_| {})
                 .unwrap();
         let context = gpu_processing::GpuContext {
-            device: Arc::new(started.device),
+            device: started.device,
             queue: Arc::new(started.queue),
             limits: started.adapter.limits(),
             display: Default::default(),
@@ -11118,6 +11127,73 @@ mod negative_before_after_tests {
             ok.is_ok(),
             "offline Before with matching normal proxy should render: {ok:?}"
         );
+    }
+
+    /// DEVLOSS2: a preview job that meets a lost graphics device answers
+    /// with the lost error and its thread lives on; the same request then
+    /// renders on the new device. wgpu's panic in the poll used to end the
+    /// preview worker, and no photo came back until a restart.
+    #[test]
+    fn a_preview_job_survives_a_lost_device_and_renders_on_the_new_one() {
+        use super::{FramePass, PreviewJobContext, process_preview_job};
+        use crate::gpu_processing::GpuContext;
+        use crate::ipc::ErrorCode;
+
+        let Ok(lost) = GpuContext::headless() else {
+            return;
+        };
+        let state = AppState::default();
+        let develop = DevelopSession::default();
+        let gpu = crate::state::gpu::GpuState::default();
+        let settings = AppSettings::default();
+        *state.source.original_image.lock().unwrap() = Some(LoadedImage {
+            path: "/virtual/devloss2.jpg".to_string(),
+            image: Arc::new(DynamicImage::ImageRgb32F(Rgb32FImage::from_pixel(
+                32,
+                24,
+                Rgb([0.5, 0.5, 0.5]),
+            ))),
+            is_raw: false,
+            decode: None,
+            preview_decode: None,
+            ai_denoise: None,
+            decoder: None,
+            measures: None,
+        });
+        let render = |context: &GpuContext, generation| {
+            process_preview_job(
+                PreviewJobContext {
+                    app_handle: None,
+                    gpu: &gpu,
+                    context,
+                    settings: &settings,
+                    visible_roi: None,
+                },
+                &state,
+                &develop,
+                serde_json::json!({ "exposure": 0.5 }),
+                false,
+                false,
+                Some(256),
+                None,
+                false,
+                false,
+                None,
+                None,
+                false,
+                false,
+                generation,
+                FramePass::Requested,
+            )
+        };
+        rawtonic_rawdecode::gpu_poll::test_support::lose(&lost.device);
+        let error = render(&lost, 1).unwrap_err();
+        assert_eq!(error.code, ErrorCode::DeviceLost, "{}", error.message);
+
+        crate::gpu_recovery::drop_device_state(&gpu, Some(&develop));
+        let new = GpuContext::headless().expect("a device started before");
+        let again = render(&new, 2);
+        assert!(again.is_ok(), "renders on the new device: {again:?}");
     }
 
     /// A RAW opened online whose drive went away since (review NG2B r1): a
