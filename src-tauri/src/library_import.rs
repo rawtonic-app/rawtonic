@@ -1099,9 +1099,8 @@ pub fn import_into(catalog: &Library, source: &Source) -> Result<ImportReport, S
             }
             continue;
         }
-        let _turn = photo_turn();
         match import_photo(catalog, photo) {
-            Ok((asset, imported)) => {
+            Ok((asset, imported, _turn)) => {
                 report.imported += 1;
                 report.already_there += usize::from(imported.already_there);
                 report.still_removed += usize::from(imported.still_removed);
@@ -3170,14 +3169,16 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+type PhotoTurn = (
+    std::sync::MutexGuard<'static, ()>,
+    std::sync::MutexGuard<'static, ()>,
+);
+
 /// The turns of every other writer of a photograph's edits, for one
 /// photograph: held from reading its edit until it and its sidecar are
 /// written, so a save in Develop comes before (and is read here) or after
 /// (and is refused). Not over the whole import, which can take minutes.
-fn photo_turn() -> (
-    std::sync::MutexGuard<'static, ()>,
-    std::sync::MutexGuard<'static, ()>,
-) {
+fn photo_turn() -> PhotoTurn {
     crate::session_bridge::let_waiting_turns_go();
     crate::library_search::metadata_turn()
 }
@@ -3189,8 +3190,9 @@ fn before_import_write() {
     }
 }
 
-/// Registers one photograph with its translated edit and snapshots.
-fn import_photo(catalog: &Library, photo: &Photo) -> anyhow::Result<(String, Imported)> {
+/// Registers one photograph with its translated edit and snapshots, and
+/// returns its turn, still held for what follows (`settle_reimport`).
+fn import_photo(catalog: &Library, photo: &Photo) -> anyhow::Result<(String, Imported, PhotoTurn)> {
     let mut losses = LightroomLosses::default();
     let recipe = losses.recipe(photo);
     let mut imported = Imported {
@@ -3219,6 +3221,19 @@ fn import_photo(catalog: &Library, photo: &Photo) -> anyhow::Result<(String, Imp
         xmp_digest: None,
         capture: None,
     };
+    // The original is read before the turn: a save in Develop must not wait
+    // for a large file on a slow drive.
+    let planned = match catalog.asset_at(&photo.path)? {
+        Some(_) => None,
+        None => Some(catalog.plan_add(&photo.path, contents.clone())?),
+    };
+    let facts = match &photo.metadata.capture {
+        rawtonic_metadata::CaptureWrite::Set(_) => {
+            rawtonic_ingest::capture::capture_facts(&photo.path)
+        }
+        _ => None,
+    };
+    let turn = photo_turn();
     let own_adjustments = |id: &str| -> anyhow::Result<Option<Value>> {
         Ok(catalog
             .editor_state(id)?
@@ -3261,7 +3276,10 @@ fn import_photo(catalog: &Library, photo: &Photo) -> anyhow::Result<(String, Imp
             (asset.id, rule, Some(own))
         }
         None => {
-            let planned = catalog.plan_add(&photo.path, contents.clone())?;
+            let planned = match planned {
+                Some(planned) => planned,
+                None => catalog.plan_add(&photo.path, contents.clone())?,
+            };
             let (id, added) = catalog
                 .insert_planned(vec![planned])?
                 .pop()
@@ -3279,7 +3297,6 @@ fn import_photo(catalog: &Library, photo: &Photo) -> anyhow::Result<(String, Imp
     if let rawtonic_metadata::CaptureWrite::Set(value) = &photo.metadata.capture {
         // One step: this import's time waits before the facts are compared,
         // so an older one still waiting never wins over it.
-        let facts = rawtonic_ingest::capture::capture_facts(&photo.path);
         catalog.import_wall_capture_time_with_facts(&id, value, facts.as_ref())?;
     }
     let version = catalog.version_for(&id, None)?;
@@ -3306,7 +3323,7 @@ fn import_photo(catalog: &Library, photo: &Photo) -> anyhow::Result<(String, Imp
     }
     imported.crops_clipped +=
         import_snapshots(catalog, version.as_deref(), photo, &mut imported.losses)?;
-    Ok((id, imported))
+    Ok((id, imported, turn))
 }
 
 /// Takes over the photograph's (or copy's) snapshots as the snapshots of
@@ -5338,7 +5355,7 @@ mod tests {
         // offset-keeping path (a file that does carry a time, compared with
         // its own zone) is covered by catalog `imported_wall_times_wait_for_camera_facts_and_keep_its_zone`
         // and ingest `capture_one_offsets`.
-        let (id, _) = import_photo(&lib, &source).unwrap();
+        let (id, _, _) = import_photo(&lib, &source).unwrap();
         let applied = lib.capture_override(&id).unwrap().unwrap();
         assert_eq!(applied.local, "2016-09-11 18:16:08");
         assert_eq!(applied.subsec.as_deref(), Some("7"));
@@ -5387,7 +5404,7 @@ mod tests {
         std::fs::write(&path, b"synthetic raw").unwrap();
         let mut source = photo("1", path, Develop::None, None);
         // An older version imported the scan and left its time waiting.
-        let (id, _) = import_photo(&lib, &source).unwrap();
+        let (id, _, _) = import_photo(&lib, &source).unwrap();
         lib.import_wall_capture_time(&id, &XmpDateTime::parse("2001-01-01T01:01:01").unwrap())
             .unwrap();
         assert!(lib.capture_override(&id).unwrap().is_none(), "waiting");
