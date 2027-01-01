@@ -2488,30 +2488,19 @@ pub fn prepare_export_render(
         let wide = layers.iter().any(|def| layer_mask_is_wide(def));
         let uploader = Mutex::new(MaskUploader::new(context, img_w, img_h, layers.len(), wide));
         let next = std::sync::atomic::AtomicUsize::new(0);
-        std::thread::scope(|scope| {
-            let generators: Vec<_> = (0..MASK_GENERATORS.min(layers.len()))
-                .map(|_| {
-                    scope.spawn(|| -> Result<(), String> {
-                        loop {
-                            let index = next.fetch_add(1, Ordering::Relaxed);
-                            let Some(def) = layers.get(index) else {
-                                return Ok(());
-                            };
-                            let mask = generate(def)?;
-                            record_mask(index, &mask);
-                            uploader
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .push_at(context, index, &mask)?;
-                        }
-                    })
-                })
-                .collect();
-            generators.into_iter().try_for_each(|generator| {
-                generator
-                    .join()
-                    .map_err(|_| "Mask generation panicked.".to_string())?
-            })
+        run_mask_generators(crate::workers::limited_export(), layers.len(), || {
+            loop {
+                let index = next.fetch_add(1, Ordering::Relaxed);
+                let Some(def) = layers.get(index) else {
+                    return Ok(());
+                };
+                let mask = generate(def)?;
+                record_mask(index, &mask);
+                uploader
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push_at(context, index, &mask)?;
+            }
         })?;
         let masks = uploader
             .into_inner()
@@ -2954,6 +2943,63 @@ fn group_renders_after_write(
 /// at 45 MP and 32 layers, 4 kept the mask stage at its time with all layers
 /// at once (7.1 s) and the peak footprint at 6.7 GB (6 or more: 8.0–8.2 GB).
 const MASK_GENERATORS: usize = 4;
+
+fn run_mask_generators(
+    limited: bool,
+    layers: usize,
+    generate: impl Fn() -> Result<(), String> + Sync,
+) -> Result<(), String> {
+    // A plain thread would send parallel mask work to the global pool.
+    // Inside a bounded lane, process layers in order and let each layer
+    // use that lane's Rayon workers, even when there is only one.
+    if limited {
+        // Match the error boundary of joining a generator thread. On panic
+        // this photo's uploader is discarded and the batch can continue.
+        return std::panic::catch_unwind(std::panic::AssertUnwindSafe(generate))
+            .map_err(|_| "Mask generation panicked.".to_string())?;
+    }
+    std::thread::scope(|scope| {
+        let generators: Vec<_> = (0..MASK_GENERATORS.min(layers))
+            .map(|_| scope.spawn(&generate))
+            .collect();
+        generators.into_iter().try_for_each(|generator| {
+            generator
+                .join()
+                .map_err(|_| "Mask generation panicked.".to_string())?
+        })
+    })
+}
+
+#[test]
+#[cfg(panic = "unwind")]
+fn bounded_mask_panic_fails_only_the_photo() {
+    assert_eq!(
+        run_mask_generators(true, 1, || panic!("test mask")),
+        Err("Mask generation panicked.".to_string())
+    );
+}
+
+#[test]
+fn bounded_mask_work_stays_in_its_export_lane() {
+    for threads in [1, 2] {
+        let pools = crate::workers::lane_pools(1, threads, "bounded-mask", || {});
+        pools[0].install(|| {
+            run_mask_generators(true, 4, || {
+                assert_eq!(rayon::current_num_threads(), threads);
+                (0..64).into_par_iter().for_each(|_| {
+                    assert!(
+                        std::thread::current()
+                            .name()
+                            .unwrap()
+                            .starts_with("bounded-mask-")
+                    );
+                });
+                Ok(())
+            })
+            .unwrap();
+        });
+    }
+}
 
 // jxl-encoder's lossless effort for images zune-jpegxl refuses (a side of
 // one pixel); see `encode_lossless_jxl`.

@@ -51,6 +51,8 @@ usually enough.
 
 A change to user-facing code (`src/`, `src-tauri/src/`,
 `crates/*/src/`, `src-tauri/resources/`, `src-tauri/tauri.conf.json`) needs an
-entry under `## Unreleased` in `CHANGELOG.md`; `scripts/check.sh` fails without
-one, unless a commit message on the branch has the line `Changelog: none` for
-a refactor with no user-visible effect (`scripts/changelog_gate.py`).
+entry in a new file `changelog.d/<topic>.md`, with the heading
+`### Highlights` or `### Fixes` and one list item; `CHANGELOG.md` itself is
+written at release time. `scripts/check.sh` fails without one, unless a commit
+message on the branch has the line `Changelog: none` for a refactor with no
+user-visible effect (`scripts/changelog_gate.py`).
