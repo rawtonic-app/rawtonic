@@ -13,7 +13,7 @@ use std::{
     rc::Rc,
     sync::{
         Mutex, OnceLock,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
 };
 use tauri::{Emitter, Manager};
@@ -23,6 +23,25 @@ pub(crate) static BEFORE_SIDECAR_WRITE: Mutex<Vec<(PathBuf, &'static str)>> =
     Mutex::new(Vec::new());
 
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
+/// The threads waiting for `WRITE_LOCK` or for `sidecar_field_edit`.
+static WAITING_FOR_A_TURN: AtomicUsize = AtomicUsize::new(0);
+
+/// `lock`, counted while it waits (`let_waiting_turns_go`).
+pub(crate) fn counted_turn<T>(lock: impl FnOnce() -> T) -> T {
+    WAITING_FOR_A_TURN.fetch_add(1, Ordering::SeqCst);
+    let turn = lock();
+    WAITING_FOR_A_TURN.fetch_sub(1, Ordering::SeqCst);
+    turn
+}
+
+/// Waits until nothing waits for a turn. For a writer of many photographs
+/// that takes the turns anew for each: a `Mutex` alone usually hands them
+/// straight back to it, and a save in Develop waits for the whole run.
+pub(crate) fn let_waiting_turns_go() {
+    while WAITING_FOR_A_TURN.load(Ordering::SeqCst) > 0 {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
 static CANCEL_IMPORT: AtomicBool = AtomicBool::new(false);
 static IMPORT_RUNNING: AtomicBool = AtomicBool::new(false);
 /// The import grid's background capture-time reads (`session_ingest_capture_times`)
@@ -89,9 +108,11 @@ pub(crate) fn with_culling_owner<T>(directory: Option<&str>, work: impl FnOnce()
 /// The turn of a catalog metadata write outside the commands that already
 /// take it (the capture-facts pass taking a camera's rating).
 pub(crate) fn write_turn() -> std::sync::MutexGuard<'static, ()> {
-    WRITE_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    counted_turn(|| {
+        WRITE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    })
 }
 fn io_error(e: impl std::fmt::Display) -> io::Error {
     io::Error::other(e.to_string())
@@ -735,7 +756,7 @@ pub(crate) fn write_editor_sidecar_observed(
     base: &SidecarBase,
     committed: Option<&mut Value>,
 ) -> io::Result<()> {
-    let _lock = WRITE_LOCK.lock().map_err(io_error)?;
+    let _lock = counted_turn(|| WRITE_LOCK.lock()).map_err(io_error)?;
     #[cfg(test)]
     BEFORE_SIDECAR_WRITE
         .lock()
@@ -2542,7 +2563,7 @@ where
 {
     tauri::async_runtime::spawn_blocking(move || {
         let _lock = if write {
-            let locked = WRITE_LOCK.lock();
+            let locked = counted_turn(|| WRITE_LOCK.lock());
             let held: Result<_, E> = locked.map_err(|e| e.to_string()).map_err(Into::into);
             Some(held?)
         } else {

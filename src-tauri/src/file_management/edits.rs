@@ -203,6 +203,14 @@ fn check_recipe(path: &Path, recipe: &Value, expected: Option<&str>) -> Result<(
 }
 
 #[cfg(test)]
+thread_local! {
+    /// Run once by the next save on this thread, between its check of the
+    /// edit it replaces and its write.
+    pub(crate) static AFTER_RECIPE_CHECK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
 fn write_editor_save(
     path: &str,
     adjustments: Value,
@@ -225,6 +233,10 @@ pub(crate) fn write_editor_save_from(
     let _turn = sidecar_field_edit();
     let (mut metadata, base) = crate::exif_processing::load_sidecar_to_change(&sidecar_path)?;
     check_recipe(&sidecar_path, &metadata.adjustments, expected)?;
+    #[cfg(test)]
+    if let Some(hook) = AFTER_RECIPE_CHECK.take() {
+        hook();
+    }
     let shown_exif = crate::exif_processing::shown_exif(&source_path, &metadata);
 
     let mut final_adjustments = adjustments;
@@ -2300,9 +2312,11 @@ static SIDECAR_FIELD_EDITS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// change and write and is never held while waiting for other work (a
 /// batch's `par_iter`, a decode), so a rayon task may wait for it.
 pub(crate) fn sidecar_field_edit() -> std::sync::MutexGuard<'static, ()> {
-    SIDECAR_FIELD_EDITS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    crate::session_bridge::counted_turn(|| {
+        SIDECAR_FIELD_EDITS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    })
 }
 
 /// Every photo of `paths` unsaved: the worker saving them stopped (`error`).
