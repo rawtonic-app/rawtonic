@@ -1,6 +1,25 @@
 //! How many photos a batch export renders at once, for the app's export
 //! queue and the CLI alike, and the thread pools they run in.
 
+// Only the standalone CLI opts in, before loading or preparing any photos.
+static LIMITED_EXPORT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Bound the command's preparation work (including negative and face
+/// detection inputs). During rendering each lane uses its own private pool.
+/// Call once, before the first Rayon use in the export command.
+pub fn limit_cli_threads(limit: u16) -> Result<(), rayon::ThreadPoolBuildError> {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(usize::from(limit).clamp(1, available_cores()))
+        .stack_size(rawtonic_runtime::RENDER_STACK_SIZE)
+        .build_global()?;
+    LIMITED_EXPORT.store(true, std::sync::atomic::Ordering::Release);
+    Ok(())
+}
+
+pub(crate) fn limited_export() -> bool {
+    LIMITED_EXPORT.load(std::sync::atomic::Ordering::Acquire)
+}
+
 /// Export workers at most. The GPU renders one photo at a time and is the
 /// slowest stage; four keep it busy while they load, upload and encode the
 /// other photos. Measured on 20 RAWs with two recipes (M5 Pro): 4 workers
