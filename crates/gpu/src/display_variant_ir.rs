@@ -497,7 +497,7 @@ const SPLIT_PART1_EDITS: [(&str, &str); 3] = [
     ),
 ];
 /// The first cut: right before the tone stage.
-const SPLIT_CUT1: &str = "    composite_rgb_linear = apply_centre_tonal_and_color(composite_rgb_linear, adjustments.global.centre, absolute_coord_i);\n    if (recoloured) {\n        composite_rgb_linear = carry_near_white(composite_rgb_linear, near_white_share(processed_rgb));\n    }\n    hlsh_pre_tone = composite_rgb_linear;\n    if (ENABLE_TONE) {\n";
+const SPLIT_CUT1: &str = "    composite_rgb_linear = apply_centre_tonal_and_color(composite_rgb_linear, adjustments.global.centre, absolute_coord_i);\n    if (recoloured_early) {\n        composite_rgb_linear = carry_near_white(composite_rgb_linear, near_white_share(processed_rgb));\n    }\n    hlsh_pre_tone = composite_rgb_linear;\n    if (ENABLE_TONE) {\n";
 /// The second cut: right after Highlights.
 const SPLIT_CUT2: &str = "    composite_rgb_linear = apply_color_calibration(composite_rgb_linear, adjustments.global.color_calibration);\n";
 

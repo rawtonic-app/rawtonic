@@ -12291,7 +12291,9 @@ fn near_white_share(light: vec3<f32>) -> f32 {
     return min(p.r, min(p.g, p.b)) / max(max(p.r, max(p.g, p.b)), 1e-6);
 }
 
-// The share travels to the tone map in the four lowest bits of each channel
+// Where Dehaze or white balance changed the light (the mixer and calibration
+// come after the tone stage: there `hlsh_pre_tone` still has the share), it
+// travels to the tone map in the four lowest bits of each channel
 // of the colour entering the tone stage (`hlsh_pre_tone`), which moves it by
 // less than 2e-6 of itself: the display variants run `main` in three passes
 // (display_variant_ir.rs `with_tone_split`) whose tiles have no room left.
@@ -14479,9 +14481,11 @@ fn main(
     );
     // Whether a control recolours light between Dehaze and the RAW look's tone
     // map, which then reads `near_white_share` from before them.
-    let recoloured = is_raw == 1u && adjustments.global.tonemapper_mode >= 2u
-        && (t_dehaze != 0.0 || t_temperature != 0.0 || t_tint != 0.0 || t_hue != 0.0 || adjustments.global.centre != 0.0
-            || adjustments.global.calibration_active.x != 0u || hsl_moved(final_hsl));
+    // `recoloured_early`: before the tone stage.
+    let recoloured_early = is_raw == 1u && adjustments.global.tonemapper_mode >= 2u
+        && (t_dehaze != 0.0 || t_temperature != 0.0 || t_tint != 0.0 || adjustments.global.centre != 0.0);
+    let recoloured = recoloured_early || (is_raw == 1u && adjustments.global.tonemapper_mode >= 2u
+        && (t_hue != 0.0 || adjustments.global.calibration_active.x != 0u || hsl_moved(final_hsl)));
 
     let tonal_blurred = textureLoad(tonal_blur_texture, id.xy, 0).rgb;
     let clarity_blurred = textureLoad(clarity_blur_texture, id.xy, 0).rgb;
@@ -14644,7 +14648,7 @@ fn main(
         composite_rgb_linear = apply_white_balance(composite_rgb_linear, t_temperature, t_tint);
     }
     composite_rgb_linear = apply_centre_tonal_and_color(composite_rgb_linear, adjustments.global.centre, absolute_coord_i);
-    if (recoloured) {
+    if (recoloured_early) {
         composite_rgb_linear = carry_near_white(composite_rgb_linear, near_white_share(processed_rgb));
     }
     hlsh_pre_tone = composite_rgb_linear;
@@ -14748,7 +14752,10 @@ fn main(
     // What the tone map reads bright light's level and colour from
     // (`camera_raw_tonemap_from`).
     let before_saturation = composite_rgb_linear;
-    let near_white = select(0.0, carried_near_white(hlsh_pre_tone), recoloured);
+    var near_white = 0.0;
+    if (recoloured) {
+        near_white = select(near_white_share(hlsh_pre_tone), carried_near_white(hlsh_pre_tone), recoloured_early);
+    }
     if (VIBRANCE_V3 && adjustments.global.vibrance_version >= 3u) {
         composite_rgb_linear = apply_creative_color_v3(composite_rgb_linear, t_saturation, t_vibrance);
     } else if (VIBRANCE_V2 && adjustments.global.vibrance_version >= 2u) {
