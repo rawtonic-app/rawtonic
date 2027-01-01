@@ -2953,7 +2953,10 @@ fn run_mask_generators(
     // Inside a bounded lane, process layers in order and let each layer
     // use that lane's Rayon workers, even when there is only one.
     if limited {
-        return generate();
+        // Match the error boundary of joining a generator thread. On panic
+        // this photo's uploader is discarded and the batch can continue.
+        return std::panic::catch_unwind(std::panic::AssertUnwindSafe(generate))
+            .map_err(|_| "Mask generation panicked.".to_string())?;
     }
     std::thread::scope(|scope| {
         let generators: Vec<_> = (0..MASK_GENERATORS.min(layers))
@@ -2965,6 +2968,15 @@ fn run_mask_generators(
                 .map_err(|_| "Mask generation panicked.".to_string())?
         })
     })
+}
+
+#[test]
+#[cfg(panic = "unwind")]
+fn bounded_mask_panic_fails_only_the_photo() {
+    assert_eq!(
+        run_mask_generators(true, 1, || panic!("test mask")),
+        Err("Mask generation panicked.".to_string())
+    );
 }
 
 #[test]
