@@ -409,8 +409,10 @@ struct ExportArgs {
     jobs: Option<u16>,
     /// Limit the CPU render threads all concurrent jobs share (for example,
     /// --threads 8). They are split evenly, rounding down, and fewer photos
-    /// run at once when needed. The threads of AI models (AI Denoise, Super
-    /// Resolution, face detection), encoders and the GPU driver are not counted.
+    /// run at once when needed. Not counted: AI models (AI Denoise, Super
+    /// Resolution, face detection), reading AVIF photos, uploads to the GPU
+    /// and its driver. An AVIF file is packed as on a computer with that many
+    /// cores, so its bytes differ from an export without the limit.
     #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
     threads: Option<u16>,
 }
