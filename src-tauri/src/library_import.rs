@@ -21,6 +21,7 @@
 //! app), one changed here is kept, and when the other editor's settings
 //! changed too they come in as a new virtual copy beside it (`reimport`).
 use crate::file_management::RecipeChange;
+use crate::library_search::{PhotoTurn, photo_turn};
 use rawtonic_catalog::stacks::{Member, Stack};
 use rawtonic_catalog::{
     ALBUM, Combine, Field, GROUP, ImportRecord, Library, Mode, Op, Rule, SMART,
@@ -3167,20 +3168,6 @@ thread_local! {
     /// between reading a photograph's edit and writing it.
     static BEFORE_IMPORT_WRITE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
-}
-
-type PhotoTurn = (
-    std::sync::MutexGuard<'static, ()>,
-    std::sync::MutexGuard<'static, ()>,
-);
-
-/// The turns of every other writer of a photograph's edits, for one
-/// photograph: held from reading its edit until it and its sidecar are
-/// written, so a save in Develop comes before (and is read here) or after
-/// (and is refused). Not over the whole import, which can take minutes.
-fn photo_turn() -> PhotoTurn {
-    crate::session_bridge::let_waiting_turns_go();
-    crate::library_search::metadata_turn()
 }
 
 fn before_import_write() {

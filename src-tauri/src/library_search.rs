@@ -420,6 +420,17 @@ pub(crate) fn metadata_turn() -> (MutexGuard<'static, ()>, MutexGuard<'static, (
     )
 }
 
+/// `metadata_turn` for one photograph of a writer of many (an import, XMP
+/// review), held from reading what it replaces until that and its sidecar
+/// are written, so a save in Develop comes before (and is read) or after
+/// (and is refused). A waiting save goes first.
+pub(crate) fn photo_turn() -> PhotoTurn {
+    crate::session_bridge::let_waiting_turns_go();
+    metadata_turn()
+}
+
+pub(crate) type PhotoTurn = (MutexGuard<'static, ()>, MutexGuard<'static, ()>);
+
 /// Starts `read_facts` for the library at `directory` in the background,
 /// after a delay. A pass for another library is stopped; one already
 /// running for this library goes on.

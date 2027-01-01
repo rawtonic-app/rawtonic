@@ -210,6 +210,39 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+/// An editor save of `path` (exposure -2.5) that has read the edit it
+/// replaces before `write` starts and writes while it runs: what it returned,
+/// and the save's result.
+#[cfg(test)]
+pub(crate) fn save_under_way<T>(
+    path: &Path,
+    shown: &Value,
+    write: impl FnOnce() -> T,
+) -> (T, Result<(), String>) {
+    let (checked, wait) = std::sync::mpsc::channel();
+    let (ended, write_ended) = std::sync::mpsc::channel::<()>();
+    let path = path.to_string_lossy().into_owned();
+    let shown = recipe_revision(shown);
+    let save = std::thread::spawn(move || {
+        AFTER_RECIPE_CHECK.set(Some(Box::new(move || {
+            checked.send(()).unwrap();
+            // Long enough for a write that does not wait for this save.
+            let _ = write_ended.recv_timeout(std::time::Duration::from_secs(2));
+        })));
+        write_editor_save_from(
+            &path,
+            serde_json::json!({"exposure": -2.5}),
+            None,
+            Some(&shown),
+        )
+        .map(|_| ())
+    });
+    wait.recv().expect("the save read the edit");
+    let written = write();
+    let _ = ended.send(());
+    (written, save.join().unwrap())
+}
+
 #[cfg(test)]
 fn write_editor_save(
     path: &str,
