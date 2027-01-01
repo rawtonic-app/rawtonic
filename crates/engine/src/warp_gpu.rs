@@ -13,7 +13,6 @@
 //! alike ([`runs_for`]).
 
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
 
 use rawtonic_rawdecode::gpu_poll::poll;
 use rawtonic_rawdecode::gpu_submit::wait_without_blocking;

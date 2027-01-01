@@ -10,7 +10,6 @@
 //! fails, the pass returns an error and the render fails.
 
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
 
 use rawtonic_rawdecode::gpu_util::create_buffer_init;
 use rayon::prelude::*;
