@@ -152,6 +152,13 @@ fn work_done_in_the_exported_catalog_comes_back() {
     )
     .unwrap();
     assert_eq!(receipt.report.added, 1);
+    // The receipt names the batch the new photograph forms (Show opens it
+    // only while it is the newest).
+    assert_eq!(
+        receipt.report.batch,
+        w.main.previous_import().unwrap().map(|b| b.id)
+    );
+    assert!(receipt.report.batch.is_some());
     assert_eq!(receipt.report.replaced, 1);
     assert_eq!(receipt.unchanged, 1);
     assert_eq!(receipt.report.albums_created, 1);
@@ -181,6 +188,7 @@ fn work_done_in_the_exported_catalog_comes_back() {
         (same.report.added, same.report.replaced, same.unchanged),
         (0, 0, 3)
     );
+    assert_eq!(same.report.batch, None);
     // The replaced edit stays in history; the new photo brought its own.
     assert!(
         w.main

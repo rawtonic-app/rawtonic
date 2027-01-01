@@ -597,6 +597,7 @@ function App() {
           <SessionWorkspace
             onNavigate={handleSelectSubfolder}
             onSelectAlbum={(id, name, paths, preserveEditor) => handleSelectAlbum(id, name, paths, preserveEditor)}
+            onRefresh={handleLibraryRefresh}
             nativeTitlebar={hasNativeMacTitlebar || showWindowControls}
             windowControls={
               showWindowControls ? (

@@ -35,7 +35,7 @@ import { catalogImportAction, type XmpReceipt } from '../../utils/appUndo';
 import { useLibraryStore } from '../../store/useLibraryStore';
 import { useUIStore } from '../../store/useUIStore';
 import { previousImport, SHOW_PREVIOUS_IMPORT } from '../../utils/folderSync';
-import { importEndView, watchUserActivity } from '../../utils/importInteraction';
+import { type ImportEndView, importEndView, watchUserActivity } from '../../utils/importInteraction';
 import { viewerShown } from '../../utils/viewerMode';
 
 export type ImportChoice = 'replace' | 'keep' | 'virtualCopy';
@@ -101,8 +101,12 @@ interface SetAside {
   here: PhotoMetadata;
   there: PhotoMetadata;
 }
-interface Receipt {
+export interface CatalogImportReceipt {
   added: number;
+  /** The import batch the new photographs form. */
+  batch: number | null;
+  /** Photographs already here whose edits or copies the import changed. */
+  changedPaths: string[];
   replaced: number;
   virtualCopies: number;
   kept: number;
@@ -130,13 +134,13 @@ export const CATALOG_IMPORT_ACTIVITY = 'catalog-import';
 const CHOICES: ImportChoice[] = ['replace', 'keep', 'virtualCopy'];
 
 /** Runs the import with progress, Cancel and its result in the activity
- * centre; `onDone` refreshes the open catalog. */
+ * centre; `onDone` brings what is shown of the open catalog up to date. */
 export async function runCatalogImport(
   target: string,
   other: string,
   name: string,
   options: CatalogImportOptions,
-  onDone: () => Promise<void>
+  onDone: (receipt: CatalogImportReceipt, endView: ImportEndView) => Promise<void>
 ) {
   const t = i18n.t.bind(i18n);
   const id = useActivityStore.getState().start({
@@ -163,7 +167,7 @@ export async function runCatalogImport(
   // whether the view may change at its end, as after an ingest.
   const shownView = useLibraryStore.getState().currentFolderPath;
   const activity = watchUserActivity();
-  const run = invoke<Receipt>(Invokes.LibraryImportCatalog, { target, other, options });
+  const run = invoke<CatalogImportReceipt>(Invokes.LibraryImportCatalog, { target, other, options });
   const unregister = registerQuitFlush(async () => {
     await run.catch(() => {});
     return [];
@@ -193,7 +197,6 @@ export async function runCatalogImport(
     ]
       .filter(Boolean)
       .join('\n');
-    // Decided before `onDone` reopens the library.
     const endView = importEndView({
       imported: receipt.added > 0,
       viewerShown: viewerShown(useUIStore.getState()),
@@ -203,15 +206,12 @@ export async function runCatalogImport(
     const title = t('session.catalogImport.done', { name });
     const notice = { source: 'import' as const, toastId: CATALOG_IMPORT_ACTIVITY, detail };
     if (endView === 'offer') {
-      // Show opens Previous Import only while that is still this import's batch.
-      const batch = previousImport(target).then(
-        (previous) => previous.batch?.id,
-        () => undefined
-      );
+      // Show opens Previous Import only while that is this import's batch: a
+      // hot folder's or tethered camera's capture since makes a newer one.
       const show = () => {
-        void Promise.all([batch, previousImport(target)])
-          .then(([mine, { batch: newest }]) => {
-            if (mine !== undefined && newest?.id === mine && useLibraryStore.getState().sessionDirectory === target)
+        void previousImport(target)
+          .then(({ batch }) => {
+            if (batch?.id === receipt.batch && useLibraryStore.getState().sessionDirectory === target)
               window.dispatchEvent(new Event(SHOW_PREVIOUS_IMPORT));
           })
           .catch(() => {});
@@ -229,7 +229,8 @@ export async function runCatalogImport(
         { ...notice, title, closeOnClick: false, autoClose: 8000 }
       );
     } else notify.success(title, notice);
-    await onDone();
+    // The import is in the catalog by now: a failure to show it is its own.
+    await onDone(receipt, endView).catch((e) => notify.error(String(e), { source: 'import' }));
     if (endView === 'show') window.dispatchEvent(new Event(SHOW_PREVIOUS_IMPORT));
     void refreshStacks(target);
   } catch (e) {
@@ -285,7 +286,7 @@ interface Props {
   /** The open catalog. */
   directory: string;
   onClose(): void;
-  onDone(): Promise<void>;
+  onDone(receipt: CatalogImportReceipt, endView: ImportEndView): Promise<void>;
 }
 
 export default function CatalogImportDialog({ directory, onClose, onDone }: Props) {

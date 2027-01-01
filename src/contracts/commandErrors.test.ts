@@ -157,7 +157,7 @@ const CONVERTED: Record<string, { args: string; ok: string }> = {
   },
   library_import_catalog: {
     args: `target: String, other: String, options: rawtonic_ingest::catalog_import::Options, app: tauri::AppHandle`,
-    ok: `rawtonic_ingest::catalog_import::Receipt`
+    ok: `CatalogImported`
   },
   load_image: {
     args: `path: String, state: tauri::State<'_, AppState>, app_handle: tauri::AppHandle`,
