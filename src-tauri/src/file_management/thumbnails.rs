@@ -4092,7 +4092,11 @@ fn cache_or_make_thumbnail(
                 "embedded": embedded, "ok": made.is_ok(), "file": entry.small})
         );
         if let Err(error) = made {
-            emit_thumbnail_cache_setup_error(app_handle, path_str, &format!("{error:#}"));
+            let reason = format!("{error:#}");
+            if crate::gpu_recovery::tile_comes_again(app_handle, path_str, &reason) {
+                return None;
+            }
+            emit_thumbnail_cache_setup_error(app_handle, path_str, &reason);
             log::warn!("Thumbnail of {path_str} not made: {error:#}");
             return None;
         }

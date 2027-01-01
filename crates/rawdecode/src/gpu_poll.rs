@@ -94,7 +94,7 @@ pub fn poll(
         return Err(PollError::Lost);
     }
     catching_loss(|| {
-        #[cfg(feature = "test-support")]
+        #[cfg(any(test, feature = "test-support"))]
         test_support::meet_loss(device);
         device.poll(poll_type)
     })
@@ -137,7 +137,7 @@ pub fn handles_panic(info: &std::panic::PanicHookInfo<'_>) -> bool {
 }
 
 /// A lost device without a driver reset.
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub mod test_support {
     use super::*;
 

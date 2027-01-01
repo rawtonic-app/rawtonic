@@ -571,7 +571,13 @@ mod tests {
     fn a_lost_device_leaves_the_demosaic_to_the_next_one() {
         let _turn = REGISTERED.lock().unwrap_or_else(PoisonError::into_inner);
         let start = || {
-            let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+            let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
+                required_limits: wgpu::Limits {
+                    max_storage_buffers_per_shader_stage: 16,
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
             (Arc::new(device), Arc::new(queue))
         };
         let (lost, queue) = start();
