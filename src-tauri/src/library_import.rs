@@ -5412,7 +5412,7 @@ mod tests {
         // The date changed in Capture One since: the reimport's time wins.
         let import = |source: &mut Photo, time: &str| {
             source.metadata.capture = CaptureWrite::Set(XmpDateTime::parse(time).unwrap());
-            import_photo(&lib, source).unwrap();
+            drop(import_photo(&lib, source).unwrap());
             lib.capture_override(&id).unwrap().unwrap()
         };
         let applied = import(&mut source, "2016-09-11T18:16:08");
