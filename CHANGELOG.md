@@ -2,8 +2,6 @@
 
 ## Unreleased
 
-- The command-line export accepts `--threads 8` to share at most eight Rayon render threads across all concurrent jobs. Without the option each job keeps its usual pool.
-
 ## 0.1.0-beta.8 — 2026-12-31
 
 Saved edits are better protected: for photos outside a library, your next edit no longer writes over an edit file that Rawtonic cannot read or that a sync service changed. Pending edits get time to save when the computer shuts down or you sign out. Lightroom catalogs keep their Upright, Vertical and Horizontal corrections, and the import lists settings it leaves out. Masks and repairs stay on their spot when you change perspective or lens correction. Dragging sliders at 100 % is smoother. Edits you started in beta.4 or earlier can look different, see Changes to existing edits.

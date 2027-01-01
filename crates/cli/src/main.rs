@@ -407,9 +407,10 @@ struct ExportArgs {
     /// free memory.
     #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
     jobs: Option<u16>,
-    /// Limit Rayon rendering across concurrent jobs (for example,
-    /// --threads 8). Split available threads evenly, rounding down. Limits jobs
-    /// when needed. Other threads, such as GPU driver threads, are separate.
+    /// Limit the CPU render threads all concurrent jobs share (for example,
+    /// --threads 8). They are split evenly, rounding down, and fewer photos
+    /// run at once when needed. The threads of AI models (AI Denoise, Super
+    /// Resolution, face detection), encoders and the GPU driver are not counted.
     #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
     threads: Option<u16>,
 }
