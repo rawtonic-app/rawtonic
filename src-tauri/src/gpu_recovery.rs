@@ -28,6 +28,7 @@
 //! driver reset (`device_start::simulate_lost`), so the recovery is tested
 //! without one.
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -228,7 +229,8 @@ struct LostTiles {
 
 #[derive(Debug, PartialEq, Eq)]
 enum TileAfterLoss {
-    /// The recovery makes it ([`LostTiles::recovered`]).
+    /// The recovery makes it ([`LostTiles::recovered`]), or its second try
+    /// runs already.
     Waits,
     /// A new device works already (the render still held the old one).
     Now,
@@ -244,14 +246,17 @@ static LOST_TILES: Mutex<LostTiles> = Mutex::new(LostTiles {
 impl LostTiles {
     /// Asked under the lock `recovered` takes after the new device started,
     /// so no tile waits for a recovery that is over.
-    fn failed(&mut self, path: &str, device_lost: bool) -> TileAfterLoss {
+    /// `second_try`: this render is the one that made the tile again.
+    fn failed(&mut self, path: &str, device_lost: bool, second_try: bool) -> TileAfterLoss {
         if device_lost {
             self.waiting.insert(path.to_string());
             TileAfterLoss::Waits
+        } else if second_try {
+            TileAfterLoss::Fails
         } else if self.remaking.insert(path.to_string()) {
             TileAfterLoss::Now
         } else {
-            TileAfterLoss::Fails
+            TileAfterLoss::Waits
         }
     }
 
@@ -262,6 +267,11 @@ impl LostTiles {
     }
 }
 
+thread_local! {
+    /// Whether this thread makes a tile again ([`remake_tiles`]).
+    static SECOND_TRY: Cell<bool> = const { Cell::new(false) };
+}
+
 /// Whether the tile of `path`, not made because of `reason`, is made again
 /// after the recovery: then it is no error of the photograph.
 pub(crate) fn tile_comes_again(app_handle: &tauri::AppHandle, path: &str, reason: &str) -> bool {
@@ -270,7 +280,11 @@ pub(crate) fn tile_comes_again(app_handle: &tauri::AppHandle, path: &str, reason
     }
     let next = {
         let mut tiles = lock_recover(&LOST_TILES);
-        tiles.failed(path, rawtonic_gpu::device_start::device_lost())
+        tiles.failed(
+            path,
+            rawtonic_gpu::device_start::device_lost(),
+            SECOND_TRY.get(),
+        )
     };
     if next == TileAfterLoss::Now {
         remake_tiles(app_handle, vec![path.to_string()]);
@@ -285,7 +299,9 @@ fn remake_tiles(app_handle: &tauri::AppHandle, tiles: Vec<String>) {
     let app = app_handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
         for path in tiles {
+            SECOND_TRY.set(true);
             crate::file_management::redevelop_thumbnail(&app, &path);
+            SECOND_TRY.set(false);
             lock_recover(&LOST_TILES).remaking.remove(&path);
         }
     });
@@ -330,16 +346,22 @@ mod tests {
     #[test]
     fn a_tile_hit_by_a_loss_is_made_again_once() {
         let mut tiles = LostTiles::default();
-        assert_eq!(tiles.failed("a", true), TileAfterLoss::Waits);
-        assert_eq!(tiles.failed("a", true), TileAfterLoss::Waits);
+        assert_eq!(tiles.failed("a", true, false), TileAfterLoss::Waits);
+        assert_eq!(tiles.failed("a", true, false), TileAfterLoss::Waits);
         assert_eq!(tiles.recovered(), ["a"]);
         assert!(tiles.recovered().is_empty());
-        assert_eq!(tiles.failed("a", false), TileAfterLoss::Fails, "no loop");
+        // Another job of the photo still held the old device.
+        assert_eq!(tiles.failed("a", false, false), TileAfterLoss::Waits);
+        assert_eq!(
+            tiles.failed("a", false, true),
+            TileAfterLoss::Fails,
+            "no loop"
+        );
         // Another loss meanwhile: the next recovery makes it.
-        assert_eq!(tiles.failed("a", true), TileAfterLoss::Waits);
+        assert_eq!(tiles.failed("a", true, true), TileAfterLoss::Waits);
         // A render that held the old device past the recovery.
-        assert_eq!(tiles.failed("b", false), TileAfterLoss::Now);
-        assert_eq!(tiles.failed("b", false), TileAfterLoss::Fails);
+        assert_eq!(tiles.failed("b", false, false), TileAfterLoss::Now);
+        assert_eq!(tiles.failed("b", false, true), TileAfterLoss::Fails);
     }
 
     #[test]
