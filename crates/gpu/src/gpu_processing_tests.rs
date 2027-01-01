@@ -34910,6 +34910,241 @@ fn path_to_white_bends_bright_warm_colours_towards_yellow() {
     }
 }
 
+/// CIELAB of linear ProPhoto scene colours (D50 primaries, one per column) as
+/// the neutral RAW look renders them with the edit `recipe`.
+fn neutral_look_lab(
+    context: &GpuContext,
+    colours: &[[f32; 3]],
+    recipe: serde_json::Value,
+) -> Vec<[f32; 3]> {
+    let (width, height) = (colours.len() as u32, 4u32);
+    // The shader's `prophoto_to_srgb`; the look goes back with its inverse.
+    let to_srgb = [
+        [2.0340763f32, -0.7273343, -0.3067417],
+        [-0.2288135, 1.2317302, -0.0029169],
+        [-0.0085698, -0.1532866, 1.1618565],
+    ];
+    let data: Vec<f16> = (0..height)
+        .flat_map(|_| colours.iter())
+        .flat_map(|c| {
+            let c = to_srgb.map(|m| m[0] * c[0] + m[1] * c[1] + m[2] * c[2]);
+            [c[0], c[1], c[2], 1.0].map(f16::from_f32)
+        })
+        .collect();
+    let view = context
+        .device
+        .create_texture_with_data(
+            &context.queue,
+            &wgpu::TextureDescriptor {
+                label: Some("Light patches"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            },
+            TextureDataOrder::MipMajor,
+            bytemuck::cast_slice(&data),
+        )
+        .create_view(&Default::default());
+    // A new edit's responses without its sharpening and noise reduction,
+    // which would mix neighbouring patches.
+    let mut edit = crate::image_processing::new_edit_responses(true);
+    edit.extend(recipe.as_object().unwrap().clone());
+    let edit = serde_json::Value::Object(edit);
+    let mut adjustments = get_all_adjustments_from_json(&edit, true, Some(2));
+    adjustments.global.tonemapper_mode = 3;
+    adjustments.global.profile_curve[15][3] = 2.0;
+    let processor = GpuProcessor::new(context.clone(), width, height).unwrap();
+    let (pixels, ..) = processor
+        .run(
+            &view,
+            width,
+            height,
+            RenderRequest {
+                adjustments,
+                mask_bitmaps: &[],
+                lut: None,
+                roi: None,
+            },
+            false,
+            RenderOutputPrecision::SixteenBit,
+        )
+        .unwrap();
+    let RenderedPixels::U16(pixels) = pixels else {
+        unreachable!()
+    };
+    let row = (height / 2 * width * 4) as usize;
+    pixels[row..row + (width * 4) as usize]
+        .chunks(4)
+        .map(|p| {
+            let lin = [p[0], p[1], p[2]].map(|e| {
+                let e = e as f32 / 65535.0;
+                if e <= 0.04045 {
+                    e / 12.92
+                } else {
+                    ((e + 0.055) / 1.055).powf(2.4)
+                }
+            });
+            let f = |t: f32| {
+                if t > 0.008856452 {
+                    t.cbrt()
+                } else {
+                    t * 7.787037 + 16.0 / 116.0
+                }
+            };
+            let x = (0.4124564 * lin[0] + 0.3575761 * lin[1] + 0.1804375 * lin[2]) / 0.95047;
+            let y = 0.2126729 * lin[0] + 0.7151522 * lin[1] + 0.0721750 * lin[2];
+            let z = (0.0193339 * lin[0] + 0.119192 * lin[1] + 0.9503041 * lin[2]) / 1.08883;
+            let (fx, fy, fz) = (f(x), f(y), f(z));
+            [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
+        })
+        .collect()
+}
+
+/// WHITECOL1: very bright coloured light keeps colour on its way to white,
+/// without a disc where its last channel clips and without the false pink of a
+/// clipped green; whites and skin stay.
+#[test]
+#[ignore = "requires a native GPU; very bright coloured light in the neutral look"]
+fn bright_coloured_light_keeps_its_colour() {
+    let context = context();
+    let chroma = |l: &[f32; 3]| l[1].hypot(l[2]);
+    let print = |name: &str, v: &[[f32; 3]]| {
+        let v: Vec<String> = v
+            .iter()
+            .map(|l| format!("{:.1} {:.1} {:.1}", l[0], l[1], l[2]))
+            .collect();
+        eprintln!("{name}: {}", v.join(" | "));
+    };
+
+    // Fire, a low sun and a yellow lamp, 1.5 to 2.5 EV over white.
+    let warm = [
+        [3.0, 1.7, 0.35],
+        [4.0, 2.4, 0.3],
+        [5.5, 3.4, 0.35],
+        [4.0, 3.4, 0.3],
+    ];
+    let plain = neutral_look_lab(&context, &warm, json!({}));
+    print("warm", &plain);
+    for (scene, lab) in warm.iter().zip(&plain) {
+        // Without WHITECOL1 1 to 7.
+        assert!(chroma(lab) > 12.0, "{scene:?} turned white: {lab:?}");
+        assert!(lab[2] > lab[1].abs(), "{scene:?} is not warm: {lab:?}");
+    }
+
+    // More Saturation or Vibrance never takes colour from it.
+    for slider in ["saturation", "vibrance"] {
+        let mut last = plain.clone();
+        for amount in [1, 10, 20, 30, 40, 50, 60, 70, 80] {
+            let now = neutral_look_lab(&context, &warm, json!({ slider: amount }));
+            print(&format!("{slider} {amount}"), &now);
+            for ((scene, a), b) in warm.iter().zip(&last).zip(&now) {
+                assert!(
+                    chroma(b) > chroma(a) - 0.2,
+                    "{slider} {amount} took colour from {scene:?}: {a:?} {b:?}"
+                );
+            }
+            last = now;
+        }
+    }
+
+    // Towards the sun of a real photo (pr46671) blue, the last channel, comes
+    // near its clip level and the restored scene jumps from orange to neutral
+    // within a few pixels. Colour held up to there showed a hard white disc.
+    let sun = [
+        [2.8, 1.8, 0.8],
+        [5.5, 3.4, 1.2],
+        [5.0, 4.1, 1.5],
+        [3.5, 3.5, 3.0],
+        [3.5, 3.5, 3.5],
+    ];
+    // Before that, colour goes evenly as blue rises.
+    let fade: Vec<[f32; 3]> = (0..=70)
+        .map(|i| [4.5, 2.8, 0.1 + 0.01 * i as f32])
+        .collect();
+    for saturation in [0, 40] {
+        let recipe = json!({ "saturation": saturation });
+        let lab = neutral_look_lab(&context, &sun, recipe.clone());
+        print(&format!("sun {saturation}"), &lab);
+        for (scene, lab) in sun.iter().zip(&lab).skip(1) {
+            assert!(chroma(lab) < 4.0, "a disc edge at {scene:?}: {lab:?}");
+        }
+        let lab = neutral_look_lab(&context, &fade, recipe);
+        let step = lab
+            .windows(2)
+            .map(|w| {
+                (0..3)
+                    .map(|i| (w[1][i] - w[0][i]).powi(2))
+                    .sum::<f32>()
+                    .sqrt()
+            })
+            .fold(0.0f32, f32::max);
+        eprintln!("fade {saturation}: step {step:.2}");
+        assert!(step < 3.0, "an edge at Saturation {saturation}: {step}");
+    }
+
+    // Yellow light with green clipped too low looks pink to the curve: it
+    // holds no colour (the same values as without WHITECOL1).
+    let clipped = [[3.5, 0.6, 0.45], [4.5, 0.8, 0.6], [4.0, 0.7, 0.5]];
+    let lab = neutral_look_lab(&context, &clipped, json!({}));
+    print("clipped green", &lab);
+    for (scene, lab) in clipped.iter().zip(&lab) {
+        assert!(chroma(lab) < 6.0, "{scene:?} turned pink: {lab:?}");
+    }
+
+    // White at and over the clip level, near-white light and three skins: the
+    // values the look had before WHITECOL1 (main 01676fe19, Metal).
+    let kept = [
+        [1.0, 1.0, 1.0],
+        [4.0, 4.0, 4.0],
+        [3.0, 2.9, 2.7],
+        [0.55, 0.42, 0.3],
+        [0.3, 0.2, 0.13],
+        [0.8, 0.66, 0.5],
+    ];
+    let before = [
+        (
+            0,
+            [
+                [97.6, 0.0, 0.0],
+                [100.0, 0.0, 0.0],
+                [99.9, 0.1, 0.2],
+                [84.3, 15.0, 16.2],
+                [65.7, 27.2, 27.1],
+                [92.4, 7.3, 8.9],
+            ],
+        ),
+        (
+            40,
+            [
+                [97.6, 0.0, 0.0],
+                [100.0, 0.0, 0.0],
+                [99.8, 0.1, 0.3],
+                [82.3, 19.2, 24.6],
+                [65.1, 37.4, 42.8],
+                [90.7, 8.5, 13.4],
+            ],
+        ),
+    ];
+    for (saturation, before) in before {
+        let lab = neutral_look_lab(&context, &kept, json!({ "saturation": saturation }));
+        print(&format!("kept {saturation}"), &lab);
+        for ((scene, a), b) in kept.iter().zip(&before).zip(&lab) {
+            assert!(
+                a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.2),
+                "{scene:?} moved at Saturation {saturation}: {a:?} {b:?}"
+            );
+        }
+    }
+}
+
 #[test]
 #[ignore = "requires a native GPU; base colour table against its CPU reference"]
 fn base_colour_matches_its_cpu_reference() {

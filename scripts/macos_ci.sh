@@ -198,6 +198,7 @@ fi
 # its size so a renamed test cannot silently disappear from the night.
 METAL=(
   a_newer_frame_replaces_one_that_waits_for_a_helper
+  bright_coloured_light_keeps_its_colour
   cached_detail_matches_inline_detail
   camera_raw_shadow_gains_stay_smooth_down_to_black
   effect_passes_render_the_one_pass_frames

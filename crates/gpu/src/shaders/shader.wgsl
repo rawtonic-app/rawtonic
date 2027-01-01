@@ -12229,24 +12229,73 @@ fn path_to_white(ramped: vec3<f32>, toned: vec3<f32>, hi: f32, lo: f32, hi_t: f3
     return vec3<f32>(toned.r, lo_t + raised * (hi_t - lo_t), toned.b);
 }
 
-fn camera_raw_tonemap(scene: vec3<f32>) -> vec3<f32> {
-    return camera_raw_tonemap_at(scene, camera_raw_black(), adjustments.global.exposure);
-}
+// Very bright coloured light keeps part of its colour (WHITECOL1, notes:
+// benchmark-results/whitecol1-2027-01-01). The neutral look's curve pulls
+// every colour to white as its largest channel nears white; lamps, fire and
+// sunsets turned white where Camera Raw and Capture One both keep colour.
+//
+// Share of that pull taken away. Not all of it: the light still has to run
+// towards white.
+const WHITE_KEEP: f32 = 0.85;
+// The smallest channel (ramped linear ProPhoto) over which the pull comes
+// back in full. A light about to clip its last channel turns neutral within
+// a few pixels; the pull must be back before that, or a hard white disc shows
+// inside a coloured halo.
+const WHITE_KEEP_SMALLEST: vec2<f32> = vec2<f32>(0.15, 0.7);
+// Green's place above the smaller of red and blue, as a share of the spread,
+// over which colour is kept. Below it a very bright colour is mostly a clipped
+// green, which would hold yellow light at pink. The same band as
+// PTW_POSITION.
+const WHITE_KEEP_GREEN: vec2<f32> = vec2<f32>(0.15, 0.35);
+// How far the middle channel moves on towards the largest where colour is
+// kept: bright orange runs towards yellow, as light does on its way to white.
+const WHITE_KEEP_YELLOW: f32 = 0.4;
+// The middle channel's place over which that move fades in, so pure colours
+// keep their hue.
+const WHITE_KEEP_PLACE: vec2<f32> = vec2<f32>(0.1, 0.35);
+// The largest channel over which the level before Saturation and Vibrance
+// takes over from the level after them.
+const WHITE_KEEP_LEVEL: vec2<f32> = vec2<f32>(0.8, 2.0);
 
-// `camera_raw_tonemap` with the black ramp's black `ramp_black` and the
-// base tone's black following Exposure `exposure`: the photo's default
-// rendering (`whites_blacks_default`) takes both at Exposure 0.
-fn camera_raw_tonemap_at(scene: vec3<f32>, ramp_black: f32, exposure: f32) -> vec3<f32> {
+// The scene colour as the look's curve takes it: linear ProPhoto through the
+// black ramp and a camera profile's LookTable, which acts after exposure and
+// before the curve.
+fn camera_raw_ramped(scene: vec3<f32>, ramp_black: f32, exposure: f32) -> vec3<f32> {
     let p = max(srgb_to_prophoto(scene), vec3<f32>(0.0));
     var ramped = vec3<f32>(camera_raw_black_ramp(p.r, ramp_black), camera_raw_black_ramp(p.g, ramp_black), camera_raw_black_ramp(p.b, ramp_black));
     if (camera_raw_scene_black()) {
         let black = camera_raw_scene_black_level(exposure);
         ramped = vec3<f32>(camera_raw_scene_black_ramp(p.r, black), camera_raw_scene_black_ramp(p.g, black), camera_raw_scene_black_ramp(p.b, black));
     }
-    // A camera profile's LookTable acts after exposure, before the curve.
     if (adjustments.global.camera_profile.y != 0u && adjustments.global.camera_profile_look.x != 0u) {
         ramped = dcp_table(ramped, adjustments.global.camera_profile_look, adjustments.global.camera_profile.z);
     }
+    return ramped;
+}
+
+fn camera_raw_tonemap(scene: vec3<f32>) -> vec3<f32> {
+    return camera_raw_tonemap_at(scene, camera_raw_black(), adjustments.global.exposure);
+}
+
+// `camera_raw_tonemap` of a colour that Saturation or Vibrance made from
+// `before` (`changed`: they did something). How bright the light is and how
+// much of its colour it keeps follow `before`: read after the sliders, more
+// Saturation raised the largest channel and pulled bright light further to
+// white (fire lost its colour towards Saturation +80), and it lowered the
+// smallest channel, which hides that the light is about to clip.
+fn camera_raw_tonemap_from(scene: vec3<f32>, before: vec3<f32>, changed: bool) -> vec3<f32> {
+    return camera_raw_tonemap_keyed(scene, before, changed, camera_raw_black(), adjustments.global.exposure);
+}
+
+// `camera_raw_tonemap` with the black ramp's black `ramp_black` and the
+// base tone's black following Exposure `exposure`: the photo's default
+// rendering (`whites_blacks_default`) takes both at Exposure 0.
+fn camera_raw_tonemap_at(scene: vec3<f32>, ramp_black: f32, exposure: f32) -> vec3<f32> {
+    return camera_raw_tonemap_keyed(scene, scene, false, ramp_black, exposure);
+}
+
+fn camera_raw_tonemap_keyed(scene: vec3<f32>, before: vec3<f32>, keyed: bool, ramp_black: f32, exposure: f32) -> vec3<f32> {
+    let ramped = camera_raw_ramped(scene, ramp_black, exposure);
     // RGB tone: the curve sets the largest and smallest channel; the middle
     // one keeps its relative position, which preserves hue. In the neutral
     // look the largest channel first rolls off above the knee towards a
@@ -12257,8 +12306,24 @@ fn camera_raw_tonemap_at(scene: vec3<f32>, ramp_black: f32, exposure: f32) -> ve
     // bright saturated ones keep its saturation. Scaling every channel by
     // the roll-off of the largest kept near-white colours tinted (an α7R IV
     // dusk sky turned lavender).
-    let hi = max(ramped.r, max(ramped.g, ramped.b));
+    let largest = max(ramped.r, max(ramped.g, ramped.b));
     let lo = min(ramped.r, min(ramped.g, ramped.b));
+    // The level that drives the curve (`hi`), and what decides how much
+    // colour stays: from the colour before Saturation and Vibrance.
+    var hi = largest;
+    var smallest = lo;
+    var green = (ramped.g - min(ramped.r, ramped.b)) / max(largest - lo, 1e-6);
+    // Looks without the roll-off have no pull to white to follow.
+    if (keyed && adjustments.global.profile_curve[15].w > 1.5) {
+        let key = camera_raw_ramped(before, ramp_black, exposure);
+        let key_largest = max(key.r, max(key.g, key.b));
+        smallest = min(key.r, min(key.g, key.b));
+        green = (key.g - min(key.r, key.b)) / max(key_largest - smallest, 1e-6);
+        hi = max(mix(largest, key_largest, smoothstep(WHITE_KEEP_LEVEL.x, WHITE_KEEP_LEVEL.y, key_largest)), lo);
+    }
+    let keep = WHITE_KEEP * (1.0 - smoothstep(WHITE_KEEP_SMALLEST.x, WHITE_KEEP_SMALLEST.y, smallest))
+        * smoothstep(WHITE_KEEP_GREEN.x, WHITE_KEEP_GREEN.y, green);
+    var yellow = 0.0;
     let roll = adjustments.global.profile_curve[15].w > 1.5 && hi > CR_ROLLOFF_KNEE;
     let hi_t = camera_raw_curve(select(hi, cr_rolloff(hi), roll));
     var lo_t = camera_raw_curve(lo);
@@ -12270,20 +12335,27 @@ fn camera_raw_tonemap_at(scene: vec3<f32>, ramp_black: f32, exposure: f32) -> ve
         // smallest channel follows the largest towards white as the tail
         // closes in on it, so bright near-neutral colours keep their
         // gradation instead of holding a fixed tint (which rendered the
-        // RAW's top EVs as one flat tone).
+        // RAW's top EVs as one flat tone). Coloured light is spared
+        // `keep` of that.
         let white_level = cr_rolloff_white_level();
         if (hi > white_level) {
             let room = 1.0 - cr_rolloff(white_level);
             let closed = clamp(1.0 - (1.0 - cr_rolloff(hi)) / room, 0.0, 1.0);
-            lo_t = mix(lo_t, hi_t, closed);
+            lo_t = mix(lo_t, hi_t, closed * (1.0 - keep));
+            yellow = WHITE_KEEP_YELLOW * closed * keep;
         }
     }
     var toned = vec3<f32>(hi_t);
-    if (hi > lo) {
-        toned = lo_t + (ramped - vec3<f32>(lo)) * ((hi_t - lo_t) / (hi - lo));
+    if (largest > lo) {
+        toned = lo_t + (ramped - vec3<f32>(lo)) * ((hi_t - lo_t) / (largest - lo));
     }
     if (PATH_TO_WHITE && path_to_white_active()) {
         toned = path_to_white(ramped, toned, hi, lo, hi_t, lo_t);
+    }
+    if (yellow > 0.0 && hi_t > lo_t) {
+        let place = clamp((toned - vec3<f32>(lo_t)) / (hi_t - lo_t), vec3<f32>(0.0), vec3<f32>(1.0));
+        let moved = place + (vec3<f32>(1.0) - place) * yellow * smoothstep(vec3<f32>(WHITE_KEEP_PLACE.x), vec3<f32>(WHITE_KEEP_PLACE.y), place);
+        toned = vec3<f32>(lo_t) + moved * (hi_t - lo_t);
     }
     var rgb = prophoto_to_srgb(toned);
     // The saturation lift and blue turn stood in for Adobe Standard's
@@ -14621,6 +14693,9 @@ fn main(
         composite_rgb_linear = apply_hsl_panel(composite_rgb_linear, final_hsl, absolute_coord_i);
     }
     composite_rgb_linear = apply_hue_shift(composite_rgb_linear, t_hue);
+    // What the tone map reads bright light's level and colour from
+    // (`camera_raw_tonemap_from`).
+    let before_saturation = composite_rgb_linear;
     if (VIBRANCE_V3 && adjustments.global.vibrance_version >= 3u) {
         composite_rgb_linear = apply_creative_color_v3(composite_rgb_linear, t_saturation, t_vibrance);
     } else if (VIBRANCE_V2 && adjustments.global.vibrance_version >= 2u) {
@@ -14683,7 +14758,9 @@ fn main(
     if (adjustments.global.tonemapper_mode == 1u) {
         default_tonemapped = agx_full_transform(composite_rgb_linear);
     } else if (adjustments.global.tonemapper_mode >= 2u && is_raw == 1u) {
-        default_tonemapped = camera_raw_tonemap(composite_rgb_linear * exp2(adjustments.global.baseline_exposure));
+        let baseline = exp2(adjustments.global.baseline_exposure);
+        default_tonemapped = camera_raw_tonemap_from(composite_rgb_linear * baseline, before_saturation * baseline,
+            t_saturation != 0.0 || t_vibrance != 0.0);
         default_tonemapped = display_whites_blacks(default_tonemapped, t_whites, t_blacks, is_raw);
     } else if (is_raw == 1u) {
         var srgb_emulated = linear_to_srgb(composite_rgb_linear);
