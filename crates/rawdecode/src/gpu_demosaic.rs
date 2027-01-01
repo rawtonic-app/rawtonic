@@ -15,6 +15,7 @@ use crate::demosaic::{BORDER, Cancel, Cancelled, CfaPattern, DirectionalTables, 
 /// Output rows per band (plus `BORDER` rows of context above and below).
 const BAND_ROWS: usize = 256;
 
+#[derive(Clone)]
 struct Device {
     device: Arc<wgpu::Device>,
     queue: Arc<wgpu::Queue>,
@@ -180,9 +181,11 @@ impl Pipelines {
 /// app's recovery takes about 2.5 s, 10 s more after a second loss.
 const NEXT_DEVICE: Duration = Duration::from_secs(30);
 
-fn registered() -> Option<(Arc<wgpu::Device>, Arc<wgpu::Queue>)> {
-    let guard = DEVICE.lock().unwrap_or_else(PoisonError::into_inner);
-    guard.as_ref().map(|d| (d.device.clone(), d.queue.clone()))
+fn registered() -> Option<Device> {
+    DEVICE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
 }
 
 /// The device registered after `lost`, waited for up to `limit`.
@@ -190,13 +193,13 @@ fn device_after(
     lost: &Arc<wgpu::Device>,
     limit: Duration,
     cancelled: Cancel,
-) -> Result<Option<(Arc<wgpu::Device>, Arc<wgpu::Queue>)>, Cancelled> {
+) -> Result<Option<Device>, Cancelled> {
     let started = Instant::now();
     loop {
         if cancelled() {
             return Err(Cancelled);
         }
-        if let Some(next) = registered().filter(|(device, _)| !Arc::ptr_eq(device, lost)) {
+        if let Some(next) = registered().filter(|next| !Arc::ptr_eq(&next.device, lost)) {
             return Ok(Some(next));
         }
         if started.elapsed() >= limit {
@@ -235,7 +238,10 @@ fn xtrans_within(
     if std::env::var_os("RAWTONIC_CPU_DEMOSAIC").is_some() || width < 64 || height < 64 {
         return None;
     }
-    let (mut device, mut queue) = registered()?;
+    let Device {
+        mut device,
+        mut queue,
+    } = registered()?;
     loop {
         let result = {
             let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
@@ -261,7 +267,7 @@ fn xtrans_within(
             log::warn!("GPU demosaic: the device was lost, waiting for the next one");
             match device_after(&device, limit, cancelled) {
                 Ok(Some(next)) => {
-                    (device, queue) = next;
+                    Device { device, queue } = next;
                     continue;
                 }
                 Ok(None) => return Some(Err(GivenUp::DeviceLost)),
