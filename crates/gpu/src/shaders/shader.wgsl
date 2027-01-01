@@ -12220,7 +12220,8 @@ fn path_to_white(ramped: vec3<f32>, toned: vec3<f32>, hi: f32, lo: f32, hi_t: f3
     if (hi <= lo || ramped.r < ramped.g || ramped.g < ramped.b) {
         return toned;
     }
-    let position = (ramped.g - lo) / (hi - lo);
+    // `hi` can lie below the largest channel (`camera_raw_tonemap_keyed`).
+    let position = min((ramped.g - lo) / (hi - lo), 1.0);
     let saturation = (hi - lo) / hi;
     let k = PTW_STRENGTH * smoothstep(PTW_FROM, 1.0, hi_t)
         * smoothstep(PTW_POSITION.x, PTW_POSITION.y, position)
@@ -12319,7 +12320,9 @@ fn camera_raw_tonemap_keyed(scene: vec3<f32>, before: vec3<f32>, keyed: bool, ra
         let key_largest = max(key.r, max(key.g, key.b));
         smallest = min(key.r, min(key.g, key.b));
         green = (key.g - min(key.r, key.b)) / max(key_largest - smallest, 1e-6);
-        hi = max(mix(largest, key_largest, smoothstep(WHITE_KEEP_LEVEL.x, WHITE_KEEP_LEVEL.y, key_largest)), lo);
+        // Only down: lowered Saturation brings the channels together, and the
+        // old level would spread them again (light stayed tinted at −100).
+        hi = max(mix(largest, min(key_largest, largest), smoothstep(WHITE_KEEP_LEVEL.x, WHITE_KEEP_LEVEL.y, key_largest)), lo);
     }
     let keep = WHITE_KEEP * (1.0 - smoothstep(WHITE_KEEP_SMALLEST.x, WHITE_KEEP_SMALLEST.y, smallest))
         * smoothstep(WHITE_KEEP_GREEN.x, WHITE_KEEP_GREEN.y, green);

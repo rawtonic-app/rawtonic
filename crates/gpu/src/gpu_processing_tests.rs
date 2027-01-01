@@ -34956,6 +34956,10 @@ fn neutral_look_lab(
     // A new edit's responses without its sharpening and noise reduction,
     // which would mix neighbouring patches.
     let mut edit = crate::image_processing::new_edit_responses(true);
+    edit.insert(
+        "renderVersion".into(),
+        json!(crate::image_processing::RENDER_VERSION),
+    );
     edit.extend(recipe.as_object().unwrap().clone());
     let edit = serde_json::Value::Object(edit);
     let mut adjustments = get_all_adjustments_from_json(&edit, true, Some(2));
@@ -35055,6 +35059,49 @@ fn bright_coloured_light_keeps_its_colour() {
         }
     }
 
+    // Less Saturation takes its colour evenly, down to grey.
+    let mut last = plain.clone();
+    for amount in [-1, -10, -25, -50, -75, -90, -99, -100] {
+        let now = neutral_look_lab(&context, &warm, json!({ "saturation": amount }));
+        print(&format!("saturation {amount}"), &now);
+        for ((scene, a), b) in warm.iter().zip(&last).zip(&now) {
+            assert!(
+                chroma(b) < chroma(a) + 0.2,
+                "Saturation {amount} gave {scene:?} colour: {a:?} {b:?}"
+            );
+            assert!(
+                amount > -99 || chroma(b) < 1.0,
+                "{scene:?} keeps colour at Saturation {amount}: {b:?}"
+            );
+        }
+        last = now;
+    }
+
+    // Orange to yellow to green in very small steps, under and over white: no
+    // edge where green overtakes red.
+    for level in [1.5f32, 1.8, 2.5] {
+        let halo: Vec<[f32; 3]> = (0..=160)
+            .map(|i| [level, level * (0.96 + 0.0005 * i as f32), 0.05 * level])
+            .collect();
+        for saturation in [0, 40, 100] {
+            let lab = neutral_look_lab(&context, &halo, json!({ "saturation": saturation }));
+            let step = lab
+                .windows(2)
+                .map(|w| {
+                    (0..3)
+                        .map(|i| (w[1][i] - w[0][i]).powi(2))
+                        .sum::<f32>()
+                        .sqrt()
+                })
+                .fold(0.0f32, f32::max);
+            eprintln!("halo {level} at {saturation}: step {step:.2}");
+            assert!(
+                step < 0.75,
+                "an edge in yellow light of {level} at Saturation {saturation}: {step}"
+            );
+        }
+    }
+
     // Towards the sun of a real photo (pr46671) blue, the last channel, comes
     // near its clip level and the restored scene jumps from orange to neutral
     // within a few pixels. Colour held up to there showed a hard white disc.
@@ -35116,9 +35163,9 @@ fn bright_coloured_light_keeps_its_colour() {
                 [97.6, 0.0, 0.0],
                 [100.0, 0.0, 0.0],
                 [99.9, 0.1, 0.2],
-                [84.3, 15.0, 16.2],
-                [65.7, 27.2, 27.1],
-                [92.4, 7.3, 8.9],
+                [84.5, 12.0, 20.4],
+                [65.7, 25.9, 31.5],
+                [92.7, 4.5, 11.6],
             ],
         ),
         (
@@ -35127,9 +35174,9 @@ fn bright_coloured_light_keeps_its_colour() {
                 [97.6, 0.0, 0.0],
                 [100.0, 0.0, 0.0],
                 [99.8, 0.1, 0.3],
-                [82.3, 19.2, 24.6],
-                [65.1, 37.4, 42.8],
-                [90.7, 8.5, 13.4],
+                [83.6, 14.4, 31.9],
+                [65.1, 38.0, 49.4],
+                [92.2, 4.4, 18.0],
             ],
         ),
     ];
