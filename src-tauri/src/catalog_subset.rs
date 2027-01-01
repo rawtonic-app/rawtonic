@@ -267,6 +267,12 @@ pub fn library_import_catalog_cancel() {
     CANCEL_IMPORT.store(true, Ordering::Release);
 }
 
+/// Run once by the next Undo or Redo, after the metadata is written and
+/// before the sidecars follow.
+#[cfg(test)]
+static BEFORE_UNDO_SIDECARS: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>> =
+    std::sync::Mutex::new(None);
+
 /// Undo (`undo`) or Redo of an import's metadata replacements in the
 /// catalog at `target`: all of them or none (a photograph changed since
 /// refuses the step). The replaced edits travel in each photograph's
@@ -280,17 +286,18 @@ pub async fn library_import_catalog_travel(
     // The turns are taken here, not by `with_library`: its write lock alone
     // lets a save in Develop write the metadata it read before over this.
     crate::session_bridge::with_library(target, false, move |lib| {
-        {
-            let _turns = crate::library_search::metadata_turn();
-            lib.travel_import(&steps, undo)
-                .map_err(|e| format!("{e:#}"))?;
+        // Held until the sidecars follow: a photograph left with no edit and
+        // no metadata is read from its sidecar, and until then that still
+        // holds what the import brought.
+        let _turns = crate::library_search::metadata_turn();
+        lib.travel_import(&steps, undo)
+            .map_err(|e| format!("{e:#}"))?;
+        #[cfg(test)]
+        if let Some(hook) = BEFORE_UNDO_SIDECARS.lock().unwrap().take() {
+            hook();
         }
-        // The derived editor sidecars and the XMP follow the metadata, a
-        // photograph at a time: a save meanwhile reads the library, which
-        // holds what was put back already.
+        // The derived editor sidecars and the XMP follow the metadata.
         for step in &steps {
-            crate::session_bridge::let_waiting_turns_go();
-            let _turns = crate::library_search::metadata_turn();
             crate::session_bridge::rederive(lib, &step.asset);
         }
         Ok(())
@@ -621,6 +628,70 @@ mod tests {
         let target = root.join("Main").to_string_lossy().into_owned();
         tauri::async_runtime::block_on(library_import_catalog_travel(target, steps, true)).unwrap();
         save.join().unwrap().unwrap();
+        let state = main.editor_state(&id).unwrap().unwrap();
+        assert_eq!(state["rating"], 0, "the Undo: {state}");
+        assert_eq!(state["adjustments"]["exposure"], -2.5, "the save: {state}");
+    }
+
+    /// An import that only rated a photograph never edited, undone: until its
+    /// sidecar follows, that file is what a save reads, so none may be made.
+    #[test]
+    fn an_editor_save_during_the_undo_does_not_read_the_sidecar_from_before() {
+        use rawtonic_catalog::catalog_import::Choice;
+        use rawtonic_ingest::catalog_import::{NewPhotos, Options};
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonical().unwrap();
+        let catalog = |name: &str| {
+            let lib = Library::create(&root.join(name), name, Mode::Catalog).unwrap();
+            let photo = root.join(name).join("Photos/a.arw");
+            fs::create_dir_all(photo.parent().unwrap()).unwrap();
+            fs::write(&photo, b"raw").unwrap();
+            let id = lib.add_asset(&photo).unwrap().id;
+            (lib, photo, id)
+        };
+        let (main, photo, id) = catalog("Main");
+        let (other, _, theirs) = catalog("Other");
+        other
+            .save_editor_state(
+                &theirs,
+                &serde_json::json!({"version": 1, "rating": 4, "tags": [], "adjustments": null}),
+            )
+            .unwrap();
+        drop(other);
+        let options = Options {
+            new_photos: NewPhotos::Reference,
+            changed: Some(Choice::Replace),
+            overrides: Default::default(),
+            include_new: true,
+            before_snapshot: "Before import".into(),
+            kept_snapshot: "Not imported".into(),
+        };
+        let imported = import_catalog(&main, &root.join("Other"), &options, |_| {}).unwrap();
+        let steps = imported.receipt.report.undo;
+        assert_eq!(steps.len(), 1);
+        let shown = crate::file_management::recipe_revision(&serde_json::Value::Null);
+        let path = photo.to_string_lossy().into_owned();
+        let (started, save) = std::sync::mpsc::channel();
+        *BEFORE_UNDO_SIDECARS.lock().unwrap() = Some(Box::new(move || {
+            let saving = std::thread::spawn(move || {
+                crate::file_management::write_editor_save_from(
+                    &path,
+                    serde_json::json!({"exposure": -2.5}),
+                    None,
+                    Some(&shown),
+                )
+                .map(|_| ())
+            });
+            // Long enough to finish, were it allowed to meanwhile.
+            let begun = std::time::Instant::now();
+            while !saving.is_finished() && begun.elapsed() < std::time::Duration::from_secs(2) {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            started.send(saving).unwrap();
+        }));
+        let target = root.join("Main").to_string_lossy().into_owned();
+        tauri::async_runtime::block_on(library_import_catalog_travel(target, steps, true)).unwrap();
+        save.recv().unwrap().join().unwrap().unwrap();
         let state = main.editor_state(&id).unwrap().unwrap();
         assert_eq!(state["rating"], 0, "the Undo: {state}");
         assert_eq!(state["adjustments"]["exposure"], -2.5, "the save: {state}");
