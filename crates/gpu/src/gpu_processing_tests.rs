@@ -35192,6 +35192,50 @@ fn bright_coloured_light_keeps_its_colour() {
     }
 }
 
+/// Dehaze, the colour mixer and calibration lower the smallest channel of
+/// warm light about to clip. The tone map still has to see that it is, or a
+/// hard edge shows between coloured and white (photos f13, c026, pr46671).
+#[test]
+#[ignore = "requires a native GPU; recoloured bright light in the neutral look"]
+fn recoloured_bright_light_runs_to_white_without_an_edge() {
+    let context = context();
+    // Warm light whose blue rises from near its clip level to white.
+    let rise: Vec<[f32; 3]> = (0..=100)
+        .map(|i| {
+            let t = i as f32 / 100.0;
+            [3.5, 2.8 + 0.7 * t, 0.9 + 2.6 * t]
+        })
+        .collect();
+    for (name, recipe) in [
+        ("plain", json!({})),
+        ("dehaze 25", json!({ "dehaze": 25 })),
+        ("dehaze 50", json!({ "dehaze": 50 })),
+        ("dehaze 100", json!({ "dehaze": 100 })),
+        (
+            "dehaze 50, exposure 0.5",
+            json!({ "dehaze": 50, "exposure": 0.5 }),
+        ),
+        (
+            "dehaze 50, saturation 40",
+            json!({ "dehaze": 50, "saturation": 40 }),
+        ),
+        (
+            "mixer saturation",
+            json!({ "hsl": { "oranges": { "saturation": 100 }, "yellows": { "saturation": 100 } } }),
+        ),
+        (
+            "red calibration",
+            json!({ "colorCalibration": { "redSaturation": 100 } }),
+        ),
+    ] {
+        let lab = neutral_look_lab(&context, &rise, recipe);
+        let colour = lab.iter().map(|l| l[1].hypot(l[2])).fold(0.0, f32::max);
+        eprintln!("{name}: most colour {colour:.1}, first {:?}", lab[0]);
+        // At most 7; 23 to 34 when the tone map reads only the recoloured light.
+        assert!(colour < 10.0, "{name} holds colour next to white: {colour}");
+    }
+}
+
 #[test]
 #[ignore = "requires a native GPU; base colour table against its CPU reference"]
 fn base_colour_matches_its_cpu_reference() {

@@ -3044,12 +3044,12 @@ fn hlsh_v30_z(default_l: vec3<f32>) -> f32 {
 // The display colour of the photo's default rendering at the edit's
 // Exposure, from `pre_tone`, the colour entering the tone stage (Exposure
 // applied), as `main` finishes it with the tone sliders at 0. Its L* is X.
-fn hlsh_v30_default_display(pre_tone: vec3<f32>, is_raw: u32) -> vec3<f32> {
+fn hlsh_v30_default_display(pre_tone: vec3<f32>, near_white: f32, is_raw: u32) -> vec3<f32> {
     var c = apply_color_calibration(pre_tone, adjustments.global.color_calibration);
     if (adjustments.global.calibration_active.x != 0u) {
         c = apply_camera_raw_calibration(c);
     }
-    var toned = camera_raw_tonemap(c * exp2(adjustments.global.baseline_exposure));
+    var toned = camera_raw_tonemap(c * exp2(adjustments.global.baseline_exposure), near_white);
     if (adjustments.global.phone_defaults != 0u) {
         toned = display_whites_blacks(toned, PHONE_WHITES, PHONE_BLACKS, is_raw);
     }
@@ -12274,8 +12274,29 @@ fn camera_raw_ramped(scene: vec3<f32>, ramp_black: f32, exposure: f32) -> vec3<f
     return ramped;
 }
 
-fn camera_raw_tonemap(scene: vec3<f32>) -> vec3<f32> {
-    return camera_raw_tonemap_at(scene, camera_raw_black(), adjustments.global.exposure);
+// `near_white`: `near_white_share` of the light the scene colour was made from.
+fn camera_raw_tonemap(scene: vec3<f32>, near_white: f32) -> vec3<f32> {
+    return camera_raw_tonemap_keyed(scene, scene, false, near_white, camera_raw_black(), adjustments.global.exposure);
+}
+
+// The smallest channel of `light` (linear sRGB) as a share of its largest, in
+// ProPhoto as the look's curve reads them. The tone map reads how near bright
+// light is to clipping its last channel from it: Dehaze, white balance,
+// calibration and the colour mixer come before the tone map and can lower the
+// smallest channel of light that is about to turn white, which left a hard
+// edge between coloured and white. A share, not a level, because the tone
+// controls between the two move every channel.
+fn near_white_share(light: vec3<f32>) -> f32 {
+    let p = max(srgb_to_prophoto(light), vec3<f32>(0.0));
+    return min(p.r, min(p.g, p.b)) / max(max(p.r, max(p.g, p.b)), 1e-6);
+}
+
+fn hsl_moved(hsl: array<HslColor, 8>) -> bool {
+    var moved = false;
+    for (var i = 0u; i < 8u; i = i + 1u) {
+        moved = moved || hsl[i].hue != 0.0 || hsl[i].saturation != 0.0 || hsl[i].luminance != 0.0;
+    }
+    return moved;
 }
 
 // `camera_raw_tonemap` of a colour that Saturation or Vibrance made from
@@ -12284,18 +12305,18 @@ fn camera_raw_tonemap(scene: vec3<f32>) -> vec3<f32> {
 // Saturation raised the largest channel and pulled bright light further to
 // white (fire lost its colour towards Saturation +80), and it lowered the
 // smallest channel, which hides that the light is about to clip.
-fn camera_raw_tonemap_from(scene: vec3<f32>, before: vec3<f32>, changed: bool) -> vec3<f32> {
-    return camera_raw_tonemap_keyed(scene, before, changed, camera_raw_black(), adjustments.global.exposure);
+fn camera_raw_tonemap_from(scene: vec3<f32>, before: vec3<f32>, changed: bool, near_white: f32) -> vec3<f32> {
+    return camera_raw_tonemap_keyed(scene, before, changed, near_white, camera_raw_black(), adjustments.global.exposure);
 }
 
 // `camera_raw_tonemap` with the black ramp's black `ramp_black` and the
 // base tone's black following Exposure `exposure`: the photo's default
 // rendering (`whites_blacks_default`) takes both at Exposure 0.
 fn camera_raw_tonemap_at(scene: vec3<f32>, ramp_black: f32, exposure: f32) -> vec3<f32> {
-    return camera_raw_tonemap_keyed(scene, scene, false, ramp_black, exposure);
+    return camera_raw_tonemap_keyed(scene, scene, false, 0.0, ramp_black, exposure);
 }
 
-fn camera_raw_tonemap_keyed(scene: vec3<f32>, before: vec3<f32>, keyed: bool, ramp_black: f32, exposure: f32) -> vec3<f32> {
+fn camera_raw_tonemap_keyed(scene: vec3<f32>, before: vec3<f32>, keyed: bool, near_white: f32, ramp_black: f32, exposure: f32) -> vec3<f32> {
     let ramped = camera_raw_ramped(scene, ramp_black, exposure);
     // RGB tone: the curve sets the largest and smallest channel; the middle
     // one keeps its relative position, which preserves hue. In the neutral
@@ -12312,18 +12333,21 @@ fn camera_raw_tonemap_keyed(scene: vec3<f32>, before: vec3<f32>, keyed: bool, ra
     // The level that drives the curve (`hi`), and what decides how much
     // colour stays: from the colour before Saturation and Vibrance.
     var hi = largest;
+    var level = largest;
     var smallest = lo;
     var green = (ramped.g - min(ramped.r, ramped.b)) / max(largest - lo, 1e-6);
     // Looks without the roll-off have no pull to white to follow.
     if (keyed && adjustments.global.profile_curve[15].w > 1.5) {
         let key = camera_raw_ramped(before, ramp_black, exposure);
         let key_largest = max(key.r, max(key.g, key.b));
+        level = key_largest;
         smallest = min(key.r, min(key.g, key.b));
         green = (key.g - min(key.r, key.b)) / max(key_largest - smallest, 1e-6);
         // Only down: lowered Saturation brings the channels together, and the
         // old level would spread them again (light stayed tinted at −100).
         hi = max(mix(largest, min(key_largest, largest), smoothstep(WHITE_KEEP_LEVEL.x, WHITE_KEEP_LEVEL.y, key_largest)), lo);
     }
+    smallest = max(smallest, near_white * level);
     let keep = WHITE_KEEP * (1.0 - smoothstep(WHITE_KEEP_SMALLEST.x, WHITE_KEEP_SMALLEST.y, smallest))
         * smoothstep(WHITE_KEEP_GREEN.x, WHITE_KEEP_GREEN.y, green);
     var yellow = 0.0;
@@ -14567,6 +14591,13 @@ fn main(
         processed_rgb *= exp2(clarity_lower_gain(processed_rgb, absolute_coord_i, t_clarity, is_raw));
     }
 
+    // 0 (no say in the tone map) while none of the controls that recolour the
+    // light from here to the tone map is used.
+    var near_white = 0.0;
+    if (t_dehaze != 0.0 || t_temperature != 0.0 || t_tint != 0.0 || t_hue != 0.0 || adjustments.global.centre != 0.0
+        || adjustments.global.calibration_active.x != 0u || hsl_moved(final_hsl)) {
+        near_white = near_white_share(processed_rgb);
+    }
     var composite_rgb_linear = apply_dehaze(processed_rgb, structure_blurred, is_raw, t_dehaze);
     // The line above stays as it was, so pipelines without DEHAZE_V2 compile
     // the code they always had.
@@ -14763,7 +14794,7 @@ fn main(
     } else if (adjustments.global.tonemapper_mode >= 2u && is_raw == 1u) {
         let baseline = exp2(adjustments.global.baseline_exposure);
         default_tonemapped = camera_raw_tonemap_from(composite_rgb_linear * baseline, before_saturation * baseline,
-            t_saturation != 0.0 || t_vibrance != 0.0);
+            t_saturation != 0.0 || t_vibrance != 0.0, near_white);
         default_tonemapped = display_whites_blacks(default_tonemapped, t_whites, t_blacks, is_raw);
     } else if (is_raw == 1u) {
         var srgb_emulated = linear_to_srgb(composite_rgb_linear);
@@ -14799,7 +14830,7 @@ fn main(
                 var before_colour = toned_l;
                 if (any(wb_pre_colour != composite_rgb_linear)) {
                     before_colour = whites_blacks_lstar(look_finish(display_whites_blacks(
-                        camera_raw_tonemap(wb_pre_colour * exp2(adjustments.global.baseline_exposure)),
+                        camera_raw_tonemap(wb_pre_colour * exp2(adjustments.global.baseline_exposure), near_white),
                         t_whites, t_blacks, is_raw), is_raw, shoulder_amount, t_clarity, t_dehaze));
                 }
                 wb_change = before_colour - wb_default_l;
@@ -14816,7 +14847,7 @@ fn main(
             let toned_lin = srgb_to_linear(toned_clipped);
             let u = lstar_of_luma(dot(toned_lin, HLSH_Y));
             let guard = select(1.0, adjustments.highlights_shadows.y, adjustments.highlights_shadows.x > 0.5);
-            let x = hlsh_v30_lstar(hlsh_v30_default_display(hlsh_pre_tone, is_raw));
+            let x = hlsh_v30_lstar(hlsh_v30_default_display(hlsh_pre_tone, near_white, is_raw));
             let q = hlsh_v30_q(z, u, x, hlsh_v30_highlights(t_highlights), hlsh_v30_shadows(t_shadows),
                 t_exposure, 1.0 - smoothstep(0.0, 50.0, t_dehaze * 750.0));
             if (hlsh_probe) {

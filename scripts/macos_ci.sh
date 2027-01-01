@@ -205,6 +205,7 @@ METAL=(
   folded_export_variants_render_their_exports_within_rounding
   other_exports_under_a_compile_limit_render_with_the_display_variant
   path_to_white_bends_bright_warm_colours_towards_yellow
+  recoloured_bright_light_runs_to_white_without_an_edge
   renders_over_the_texture_limit_match_whole_renders
 )
 if ! step env RAWTONIC_GPU_TEST_THREADS=1 scripts/gpu_tests.sh "${METAL[@]}"; then
