@@ -372,10 +372,14 @@ pub(crate) fn compute_thumbnail_cache_hash(
 /// edits too: developed RAW tiles are made again once.
 fn with_bright_colour_key(path_str: &str, adjustments_bytes: &[u8], key: String) -> String {
     if develops_raw_tile(path_str, adjustments_bytes) {
-        tile_key_with_tag(&key, b"\0bright-colour-v1")
+        with_bright_colour_tag(&key)
     } else {
         key
     }
+}
+
+fn with_bright_colour_tag(key: &str) -> String {
+    tile_key_with_tag(key, b"\0bright-colour-v1")
 }
 
 /// Whether the tile of `path_str` is developed from a RAW: with an edit, the
@@ -3411,15 +3415,27 @@ fn older_tile_keys(path_str: &str, adjustments_bytes: &[u8]) -> Vec<String> {
     if develops_raw_tile(path_str, adjustments_bytes)
         && let Some(key) = thumbnail_hash_before_bright_colour(path_str, adjustments_bytes)
     {
+        let now = with_bright_colour_tag(&key);
         keys.insert(0, key);
-        let now = compute_thumbnail_cache_hash(path_str, adjustments_bytes);
         let of_copy = |held| {
-            thumbnail_hash_for_display_copy(path_str, adjustments_bytes, held)
-                .filter(|key| Some(key) != now.as_ref())
+            Some(thumbnail_hash_for_display_copy(
+                path_str,
+                adjustments_bytes,
+                held,
+            )?)
+            .filter(|key| *key != now)
         };
-        // A tile from before its proxy was renewed is the last choice.
-        keys.splice(0..0, of_copy(false));
-        keys.extend(of_copy(true));
+        // Both are tiles of today, the renewed copy's first: before every
+        // tile of clamped colours. Without a preview proxy nothing says a
+        // tile was made while one clamped: that key then comes last.
+        let proxy = crate::preview_proxy::proxy_path(&parse_virtual_path(path_str).0)
+            .is_some_and(|proxy| proxy.is_file());
+        let (held, unlikely) = match of_copy(true) {
+            held if proxy => (held, None),
+            held => (None, held),
+        };
+        keys.splice(0..0, of_copy(false).into_iter().chain(held));
+        keys.extend(unlikely);
     }
     keys
 }
@@ -7411,6 +7427,88 @@ mod thumbnail_queue_tests {
         }
     }
 
+    /// A RAF in a session with its preview proxy: path and edit.
+    fn raw_with_a_proxy(temp: &Path) -> (String, &'static [u8]) {
+        std::fs::write(temp.join("session.json"), br#"{"id":"proxy-keys"}"#).unwrap();
+        let source = temp.join("Capture/photo.RAF");
+        std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+        std::fs::write(&source, b"tile key fixture").unwrap();
+        let image = DynamicImage::ImageRgb32F(image::Rgb32FImage::from_pixel(
+            80,
+            60,
+            image::Rgb([0.2, 0.3, 0.4]),
+        ));
+        crate::preview_proxy::write_for_test(&source, &image, 40);
+        (
+            source.to_str().unwrap().to_string(),
+            br#"{"toneVersion":30,"lensCorrectionMode":"manual"}"#,
+        )
+    }
+
+    /// Offline, a tile made since bright coloured light kept its colour comes
+    /// before the clamped ones, also one made while its proxy still clamped.
+    #[test]
+    fn a_display_copy_tile_of_today_comes_before_the_clamped_ones() {
+        let temp = tempfile::tempdir().unwrap();
+        let (path, recipe) = raw_with_a_proxy(temp.path());
+        let held = thumbnail_hash_for_display_copy(&path, recipe, true).unwrap();
+        assert_ne!(
+            Some(&held),
+            compute_thumbnail_cache_hash(&path, recipe).as_ref()
+        );
+        let clamped = thumbnail_hash_before_bright_colour(&path, recipe).unwrap();
+        let keys = older_tile_keys(&path, recipe);
+        let at = |key: &String| keys.iter().position(|other| other == key);
+        assert!(at(&held).unwrap() < at(&clamped).unwrap());
+    }
+
+    #[test]
+    fn a_never_edited_raw_is_developed_with_a_preview_proxy() {
+        let temp = tempfile::tempdir().unwrap();
+        let (path, _) = raw_with_a_proxy(temp.path());
+        assert!(develops_raw_tile(&path, b"null"));
+        let plain = temp.path().join("Capture/no-proxy.RAF");
+        std::fs::write(&plain, b"tile key fixture").unwrap();
+        assert!(!develops_raw_tile(plain.to_str().unwrap(), b"null"));
+    }
+
+    #[test]
+    fn a_never_edited_raw_is_developed_with_develop_defaults() {
+        // The defaults are process-wide: run in a child process of its own.
+        const CHILD: &str = "RAWTONIC_TILE_DEFAULTS_TEST_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let test = concat!(
+                "file_management::thumbnails::thumbnail_queue_tests::",
+                "a_never_edited_raw_is_developed_with_develop_defaults"
+            );
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", test])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let report = String::from_utf8_lossy(&output.stdout);
+            assert!(output.status.success(), "{report}");
+            assert!(report.contains("1 passed"), "{report}");
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("photo.ARW");
+        std::fs::write(&path, b"tile key fixture").unwrap();
+        let path = path.to_str().unwrap();
+        assert!(!develops_raw_tile(path, b"null"));
+        rawtonic_engine::develop_defaults::set_current(
+            serde_json::from_value(serde_json::json!({
+                "global": {"settings": {"exposure": 0.5}}
+            }))
+            .unwrap(),
+        );
+        assert!(develops_raw_tile(path, b"null"));
+        assert_ne!(
+            compute_thumbnail_cache_hash(path, b"null"),
+            thumbnail_hash_before_bright_colour(path, b"null")
+        );
+    }
+
     #[test]
     fn saved_edits_refresh_tiles_when_the_tone_response_changes() {
         let temp = tempfile::tempdir().unwrap();
@@ -8337,21 +8435,21 @@ mod face_retouch_thumbnail_tests {
         let bytes = serde_json::to_vec(&recipe).unwrap();
         // A fast decode is a reduced base too: the tile is made again.
         assert_ne!(
-            compute_thumbnail_cache_hash(path, &bytes),
+            thumbnail_hash_before_bright_colour(path, &bytes),
             thumbnail_hash_before_refreshes(path, &bytes, crate::preview_proxy::ENGINE_VERSION)
         );
         let proxy = crate::preview_proxy::proxy_path(&source).expect("proxy location");
         std::fs::create_dir_all(proxy.parent().unwrap()).unwrap();
         std::fs::write(&proxy, b"proxy").unwrap();
         assert_ne!(
-            compute_thumbnail_cache_hash(path, &bytes),
+            thumbnail_hash_before_bright_colour(path, &bytes),
             thumbnail_hash_before_refreshes(path, &bytes, crate::preview_proxy::ENGINE_VERSION)
         );
         // A recipe without face retouch is made again only for its display
         // copy (`raw_tiles_that_clamped_colours_are_made_again…`).
         let plain = serde_json::to_vec(&json!({"lensCorrectionMode": "manual"})).unwrap();
         assert_ne!(
-            compute_thumbnail_cache_hash(path, &plain),
+            thumbnail_hash_before_bright_colour(path, &plain),
             thumbnail_hash_before_refreshes(path, &plain, crate::preview_proxy::ENGINE_VERSION)
         );
     }
@@ -8372,7 +8470,7 @@ mod face_retouch_thumbnail_tests {
             serde_json::to_vec(&json!({"toneVersion":30,"lensCorrectionMode": "manual"})).unwrap();
         // Developed from the RAW: a new key, so the tile is made again.
         assert_ne!(
-            compute_thumbnail_cache_hash(path, &bytes),
+            thumbnail_hash_before_bright_colour(path, &bytes),
             thumbnail_hash_before_refreshes(path, &bytes, crate::preview_proxy::ENGINE_VERSION)
         );
         // A JPEG was never reduced with a clamp that mattered.
@@ -8396,14 +8494,14 @@ mod face_retouch_thumbnail_tests {
         ));
         crate::preview_proxy::write_for_test(&source, &image, 40);
         assert_ne!(
-            compute_thumbnail_cache_hash(path, &bytes),
+            thumbnail_hash_before_bright_colour(path, &bytes),
             thumbnail_hash_before_refreshes(path, &bytes, crate::preview_proxy::ENGINE_VERSION),
             "a renewed proxy holds the colours: its tile is made again"
         );
         crate::preview_proxy::clear_display_copy_marker_for_test(&source);
         let new_edit = b"null".as_slice();
         assert_ne!(
-            compute_thumbnail_cache_hash(path, new_edit),
+            thumbnail_hash_before_bright_colour(path, new_edit),
             thumbnail_hash_before_refreshes(path, new_edit, crate::preview_proxy::ENGINE_VERSION),
             "without frame facts the stale frame-0 proxy cannot prove a match for a new RAF edit"
         );
@@ -8476,7 +8574,7 @@ mod face_retouch_thumbnail_tests {
         // that proxy): its tile is made again now, not once the master's
         // proxy is renewed.
         assert_ne!(
-            compute_thumbnail_cache_hash(&copy_path, &copy),
+            thumbnail_hash_before_bright_colour(&copy_path, &copy),
             thumbnail_hash_before_refreshes(
                 &copy_path,
                 &copy,
