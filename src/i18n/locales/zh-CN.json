@@ -70,7 +70,7 @@
     "duplicatesNotAdded_other": "目录文件夹中的 {{count}} 个重复项未添加 — 目录中已有(例如 {{name}})",
     "duplicatesNotAddedDetail": "它们的内容与目录中已有的照片相同。仍可通过“同步文件夹”添加。",
     "empty": {
-      "attention": "没有需要处理的会话。",
+      "attention": "没有需要处理的事项。",
       "done": "没有最近的结果。",
       "running": "没有进行中的任务。"
     },
@@ -115,7 +115,7 @@
       "removed_other": "已移除中断任务留下的 {{size}} 未完成副本",
       "removedDetail": "只移除了中断任务创建的副本；原件和已完成的文件未被改动。"
     },
-    "notice": "有会话需要处理",
+    "notice": "有事项需要处理",
     "progress": "已完成 {{percent}} %",
     "resume": "继续",
     "sections": {
@@ -176,7 +176,7 @@
         "shadows": "阴影"
       },
       "hue": "色相",
-      "localHue": "局部色调",
+      "localHue": "局部色相",
       "luminance": "亮度",
       "mixerColors": {
         "aquas": "青色",
@@ -349,7 +349,7 @@
       "toggle_auto_advance": "自动前进",
       "toggle_bottom_panel": "胶片栏",
       "toggle_camera_preview": "相机预览",
-      "toggle_clipping": "剪切警告",
+      "toggle_clipping": "溢出警告",
       "toggle_export": "导出…",
       "toggle_fullscreen": "仅照片（全屏）",
       "toggle_left_panel": "左侧面板",
@@ -528,7 +528,7 @@
       "noLabel": "无标签",
       "noRating": "无评分",
       "pasteAdjustments": "粘贴调整",
-      "productivity": "效率",
+      "productivity": "工具",
       "rating": "评分",
       "ratingLabel_one": "{{count}} 星",
       "ratingLabel_other": "{{count}} 星",
@@ -541,7 +541,7 @@
     },
     "editWith": {
       "cancel": "取消",
-      "cancelled": "{{cancelled}} cancelled, {{rendered}} rendered.",
+      "cancelled": "已取消 {{cancelled}} 张，已渲染 {{rendered}} 张。",
       "closeLibraryFirst": "请关闭当前打开的会话或目录后再试：这些照片是在资料库之外编辑的。",
       "defaultRecipe": "默认配方",
       "failed": "编辑失败：{{error}}",
@@ -565,7 +565,7 @@
       "usesDefault": "{{app}} 使用默认配方（{{recipe}}）。保存后它将拥有自己的设置；其他程序保留默认配方。"
     },
     "merge": {
-      "focusStack": "焦距合成",
+      "focusStack": "景深合成",
       "hdrPanorama": "HDR 全景图",
       "title": "合并"
     },
@@ -597,14 +597,14 @@
       "clearScopeReference": "清除示波器参考",
       "collage_one": "装裱图像",
       "collage_other": "创建拼贴画",
-      "confirmDelete": "确认删除",
-      "confirmDeleteVc": "确认删除 + 虚拟副本",
+      "confirmDelete": "移到废纸篓",
+      "confirmDeleteVc": "将照片和虚拟副本移到废纸篓",
       "copyImage_one": "复制图像",
       "copyImage_other": "复制 {{count}} 张图像",
-      "deleteAssociated": "删除 + 关联文件",
-      "deleteImage_one": "删除图像",
-      "deleteImage_other": "删除 {{count}} 张图像",
-      "deleteSelected": "仅删除选中项",
+      "deleteAssociated": "同时移动关联文件",
+      "deleteImage_one": "将照片移到废纸篓",
+      "deleteImage_other": "将 {{count}} 张照片移到废纸篓",
+      "deleteSelected": "仅移动所选照片",
       "duplicateImage": "复制图像",
       "exportImage_one": "导出图像",
       "exportImage_other": "导出 {{count}} 张图像",
@@ -914,7 +914,7 @@
         "pressure": "压力"
       },
       "peopleMaskFailed": "无法计算人物蒙版。",
-      "runtimeUnavailable": "无法加载 AI 运行时，因此 AI 工具不可用。其他功能照常可用。",
+      "runtimeUnavailable": "无法加载 AI 运行时。使用该运行时的工具不可用；其他工具可能仍可使用。请重新安装 Rawtonic，若问题依旧，请在“帮助”或“…”菜单中选择“报告问题”。",
       "skyMaskFailed": "无法计算天空蒙版。",
       "subjectMaskFailed": "无法计算主体的蒙版。"
     },
@@ -1390,7 +1390,7 @@
       "hour": "时",
       "iso": "ISO",
       "job": "任务名称",
-      "jobName": "会话名称",
+      "jobName": "任务名称",
       "lens": "镜头",
       "make": "相机品牌",
       "minute": "分",
@@ -1473,7 +1473,7 @@
       "full": "离线 · 1:1 预览",
       "fullTitle": "无法读取 RAW 文件。您正在以全分辨率查看和编辑其 1:1 预览；导出需要 RAW 文件。",
       "standard": "离线 · 标准预览",
-      "standardTitle": "无法读取 RAW 文件。您正在查看和编辑其标准预览；放大时会被拉伸，导出需要 RAW 文件。生成 1:1 预览即可将离线照片放大到 100 %。修饰和镜头模糊按其尺寸显示；AI 蒙版、移除和 自动校正 需要 RAW 文件或 1:1 预览。"
+      "standardTitle": "无法读取 RAW 文件。您正在查看和编辑其标准预览；放大时会被拉伸，导出需要 RAW 文件。生成 1:1 预览即可将离线照片放大到 100 %。修饰和镜头模糊按其尺寸显示；AI 蒙版、移除和透视校正需要 RAW 文件或 1:1 预览。"
     },
     "settings": {
       "after30Days": "30 天后",
@@ -1755,7 +1755,7 @@
       "addAfterLibrary": "添加到图库需要一个会话或目录。在此创建一个，或打开已有的；随后将添加该照片。",
       "catalog": "目录",
       "catalogDescription": "在一个目录文件夹中整理你的收藏。默认会将照片复制到其中；链接外部文件夹为可选项。",
-      "catalogHint": "容纳众多会话的图库",
+      "catalogHint": "适用于整个照片收藏",
       "catalogName": "目录名称",
       "catalogPlaceholder": "照片图库",
       "chooseParent": "选择上级文件夹…",
@@ -1772,9 +1772,9 @@
       "originalsUntouched": "原始照片保持不变。",
       "session": "会话",
       "sessionDescription": "照片、编辑和导出都保存在一个可携带的会话文件夹中。",
-      "sessionHint": "每个会话一个可携带的文件夹",
-      "subtitle": "会话就是一个可以随身携带的文件夹。",
-      "title": "开始新会话"
+      "sessionHint": "适用于单次拍摄或任务",
+      "subtitle": "选择整理照片的方式。两者使用相同的编辑工具。",
+      "title": "创建会话或目录"
     },
     "dialogs": {
       "close": "关闭",
@@ -1785,7 +1785,7 @@
     "driveFull": "此图库所在的驱动器已满（{{path}}）。请释放一些空间，然后重新打开图库。",
     "drop": {
       "importing": "正在导入；完成后再拖放更多照片。",
-      "noLibrary": "请先打开或创建一个会话，再拖放照片以导入。",
+      "noLibrary": "请先打开或创建一个会话或目录，再拖放照片以导入。",
       "overlay": "拖放以导入到 {{name}}"
     },
     "fields": {
@@ -1913,7 +1913,7 @@
       "addFiles": "添加照片…",
       "addFolder": "添加文件夹…",
       "addFromCard": "存储卡上的照片必须复制出来：存储卡会被清除并重复使用。",
-      "addNote": "照片保留在原位置并添加到目录；不会复制、重命名或在旁边写入任何内容。",
+      "addNote": "照片保留在原位置。它们不会随目录文件夹一起移动；如需包含它们，请使用“创建可携带副本”或完整备份。",
       "addToAlbum": "导入后添加到相册“{{name}}”",
       "backToGrid": "返回网格（空格键）",
       "capturedAt": "拍摄于 {{time}}",
@@ -2262,13 +2262,13 @@
       "title": "编辑未保存"
     },
     "welcome": {
-      "body": "为下一次拍摄创建一个可携带的会话。从第一张到最终精选，拍摄素材、调整和交付成果都放在一起。",
+      "body": "单次拍摄还是整个收藏？选择照片的整理方式——编辑工具完全相同。",
       "create": "创建会话",
       "createCatalog": "创建目录",
       "importFrom": "从 Lightroom 或 Capture One 开始",
       "open": "打开会话或目录",
       "tagline": "本地文件。无损编辑。你的照片。",
-      "title": "每个会话，都有归处。",
+      "title": "你的照片，你的工作流。",
       "toolsHint": "您可以稍后在设置 → 常规中更改。",
       "toolsLeft": "工具在左侧",
       "toolsRight": "工具在右侧",
@@ -2312,72 +2312,72 @@
   },
   "settings": {
     "about": {
-      "build": "this build",
+      "build": "此版本",
       "copyright": "Copyright © 2026 Rawtonic contributors. Portions copyright Timon Käch and the RapidRAW contributors.",
       "creditDescriptions": {
-        "2xBHI_small_compact_pretrain": "Super Resolution at export (Philip Hofmann). Changed: converted to ONNX and Core ML, averaging four rotations of each tile (sequentially in the CPU conversion, a single pass without the average in the Fast conversions; fp16 weights and computation in the GPU conversion).",
-        "avif-parse": "Reads the AVIF container.",
-        "BiRefNet": "Subject and background masks (Peng Zheng et al.).",
-        "ConvNeXt UperNet": "Sky and Landscape masks (Meta, ADE20K).",
-        "cyrb53": "String hash by bryc that names a mask bitmap's content between the editor and the renderer.",
-        "darktable": "Reference implementations that guided parts of the inherited editor.",
-        "DAViD": "Surface normals of people for Relight (Microsoft).",
-        "Dawn": "WebGPU for the AI models on Windows and Linux, inside ONNX Runtime's WebGPU plugin (Google).",
-        "Depth Anything 3 Base": "Relative scene geometry and camera estimation for Relight (ByteDance Seed).",
-        "Depth Anything V2 Small": "Depth masks.",
-        "DirectX Shader Compiler": "On Windows, Microsoft's shader compiler (dxcompiler.dll, dxil.dll), with which ONNX Runtime's WebGPU plugin runs the AI models on the GPU (Microsoft).",
+        "2xBHI_small_compact_pretrain": "导出时的超分辨率（Philip Hofmann）。已修改：转换为 ONNX 和 Core ML，并对每个图块的四个旋转取平均（CPU 转换中顺序执行，快速转换中单次运行不取平均；GPU 转换中使用 fp16 权重和计算）。",
+        "avif-parse": "读取 AVIF 容器。",
+        "BiRefNet": "主体与背景蒙版（Peng Zheng 等）。",
+        "ConvNeXt UperNet": "天空与风景蒙版（Meta，ADE20K）。",
+        "cyrb53": "由 bryc 编写的字符串哈希，用于在编辑器与渲染器之间标识蒙版位图的内容。",
+        "darktable": "指导部分继承自上游编辑器的参考实现。",
+        "DAViD": "用于重新布光的人物表面法线估计（Microsoft）。",
+        "Dawn": "在 Windows 和 Linux 上通过 ONNX Runtime 的 WebGPU 插件为 AI 模型提供 WebGPU 支持（Google）。",
+        "Depth Anything 3 Base": "用于重新布光的相对场景几何与相机估计（ByteDance Seed）。",
+        "Depth Anything V2 Small": "深度蒙版。",
+        "DirectX Shader Compiler": "Windows 上 Microsoft 的着色器编译器（dxcompiler.dll、dxil.dll），ONNX Runtime 的 WebGPU 插件借助它在 GPU 上运行 AI 模型（Microsoft）。",
         "EasyPortrait face parsing (FPN + ResNet-50)": "面部修饰所用的眼睛轮廓与牙齿（SberDevices: A. Kapitanov, K. Kvanchiani, E. Petrova, K. Efremyan, A. Sautin）。已修改：转换为 ONNX 和 Core ML，以 CC BY-SA 4.0 发布。",
-        "FLIP (flip-evaluator)": "Development tool only, not in the app: image difference column of the real-photo test gate (NVIDIA).",
+        "FLIP (flip-evaluator)": "仅用于开发，不包含在应用中：真实照片测试门禁的图像差异列（NVIDIA）。",
         "Jiff / Unicode CLDR": "Windows 时区名称与 IANA 标识符的对应表。",
-        "jxl-oxide": "Opens JPEG XL files (Wonwoo Choi), with a Rawtonic correction for empty Modular streams.",
+        "jxl-oxide": "打开 JPEG XL 文件（Wonwoo Choi），包含 Rawtonic 对空 Modular 流的修复。",
         "kamadak-exif": "EXIF 读取，包含 Rawtonic 的修复，可读取超过 64 KiB 的 HEIF EXIF 数据。",
-        "Lensfun database": "Lens profiles for automatic lens correction (data only; no Lensfun code).",
-        "libgphoto2": "Tethered shooting: talks to the camera over USB, in a separate helper process (with libltdl, and libusb on Linux; linked dynamically). On macOS through ImageCaptureCore.",
-        "libgphoto2 Rust bindings": "The tether helper's bindings to libgphoto2 (RapidRAW's fork of vibe-libgphoto2-rs).",
-        "libjpeg-turbo": "JPEG export.",
-        "MediaPipe Face Mesh V2 and selfie segmentation": "Face landmarks, Relight mesh topology, and skin, hair and clothes for People masks (Google).",
-        "MI-GAN": "Object removal (Picsart AI Research).",
-        "Microsoft Visual C++ runtime": "On Windows, the C++ runtime libraries ONNX Runtime needs, bundled beside it (Microsoft).",
-        "Moebius": "Removal of large objects (Huazhong University of Science and Technology, vivo AI Lab).",
-        "moxcms": "Reads the ICC profiles embedded in JPEG, PNG, TIFF, WebP and AVIF sources.",
+        "Lensfun database": "用于自动镜头校正的镜头配置文件（仅数据，不含 Lensfun 代码）。",
+        "libgphoto2": "联机拍摄：在独立的辅助进程中通过 USB 与相机通信（配合 libltdl，在 Linux 上还使用 libusb；动态链接）。在 macOS 上通过 ImageCaptureCore。",
+        "libgphoto2 Rust bindings": "联机拍摄辅助程序对 libgphoto2 的绑定（RapidRAW 对 vibe-libgphoto2-rs 的分支）。",
+        "libjpeg-turbo": "JPEG 导出。",
+        "MediaPipe Face Mesh V2 and selfie segmentation": "人脸关键点、重新布光网格拓扑，以及人物蒙版所用的皮肤、头发和衣物分割（Google）。",
+        "MI-GAN": "对象移除（Picsart AI Research）。",
+        "Microsoft Visual C++ runtime": "Windows 上 ONNX Runtime 所需的 C++ 运行时库，与其一同打包（Microsoft）。",
+        "Moebius": "大面积对象移除（华中科技大学、vivo AI 实验室）。",
+        "moxcms": "读取嵌入在 JPEG、PNG、TIFF、WebP 和 AVIF 源文件中的 ICC 配置文件。",
         "naga": "wgpu 的着色器转换器，包含 Rawtonic 的修复，使 Direct3D 12 的着色器编译器接受其 HLSL。",
-        "NegPy": "Inspiration for the negative conversion.",
+        "NegPy": "负片转换功能的灵感来源。",
         "NIST skin reflectance data": "矢量示波器的肤色范围：Rawtonic 根据 100 人的皮肤测量数据（Cooksey、Allen 和 Tsai，NIST）计算出的两个色相角和一个饱和度上限；不包含数据本身。",
-        "Nonlocal MatchFilter": "AI Denoise on the RAW mosaic.",
-        "NumPy": "Development tool only, not in the app: array maths of the real-photo test gate (scripts/photo-gate.sh).",
-        "ONNX Runtime": "Runs the AI models, on Windows and Linux also on the GPU through its WebGPU plugin (Microsoft). Changed: on Apple silicon Macs, Linux and Windows x64 built by Rawtonic from its source without Microsoft's telemetry.",
-        "OpenCV (opencv-python-headless)": "Development tool only, not in the app: image registration and resizing of the real-photo test gate.",
+        "Nonlocal MatchFilter": "针对 RAW 马赛克的 AI 降噪。",
+        "NumPy": "仅用于开发，不包含在应用中：真实照片测试门禁（scripts/photo-gate.sh）的数组运算。",
+        "ONNX Runtime": "运行 AI 模型，在 Windows 和 Linux 上亦可通过其 WebGPU 插件在 GPU 上运行（Microsoft）。已修改：在 Apple 芯片 Mac、Linux 和 Windows x64 上由 Rawtonic 从源码构建，不包含 Microsoft 遥测。",
+        "OpenCV (opencv-python-headless)": "仅用于开发，不包含在应用中：真实照片测试门禁的图像配准与缩放。",
         "p12-keystore / RustCrypto": "打开导入签名证书所用的 PKCS#12 证书文件。",
-        "RapidRAW": "The open-source RAW editor by Timon Käch that Rawtonic's editor derives from (commit a82251f); the hot and dead photosite test of new edits and parts of the photo merges (panorama point search, HDR ghost test) are ported from RapidRAW v1.7.1.",
-        "rav1d": "Decodes AVIF sources (the Rust port of dav1d).",
-        "rawler": "RAW decoding (dnglab, via RapidRAW-DngLab), with Rawtonic patches; Sony ARW 6 ported from LibRaw.",
-        "RawNIND (Raw Natural Image Noise Dataset)": "Training images of the Fast AI Denoise network, which Rawtonic trained from MatchFilter, and of the X-Trans AI Denoise network, which Rawtonic trained on its X-Trans pairs (B. Brummer, C. De Vleeschouwer, UCLouvain). Both networks are published under CC BY-SA 4.0.",
+        "RapidRAW": "由 Timon Käch 开发的开源 RAW 编辑器，Rawtonic 的编辑器衍生自此项目（提交 a82251f）；新编辑的坏点检测及部分照片合并功能（全景特征点搜索、HDR 重影检测）移植自 RapidRAW v1.7.1。",
+        "rav1d": "解码 AVIF 源文件（dav1d 的 Rust 移植版）。",
+        "rawler": "RAW 解码（dnglab，经由 RapidRAW-DngLab），包含 Rawtonic 补丁；Sony ARW 6 移植自 LibRaw。",
+        "RawNIND (Raw Natural Image Noise Dataset)": "快速 AI 降噪网络（Rawtonic 基于 MatchFilter 训练）和 X-Trans AI 降噪网络（Rawtonic 基于其 X-Trans 图像对训练）的训练图像（B. Brummer、C. De Vleeschouwer，UCLouvain）。两个网络均以 CC BY-SA 4.0 发布。",
         "ring": "为导出文件的来源证明 (C2PA) 清单签名：ECDSA、RSA-PSS 和 Ed25519 签名，SHA-256。",
-        "SAM 2": "Click and box masks (SAM 2.1 Hiera-T, Meta).",
-        "SDXL-VAE-FP16-Fix": "Image encoder and decoder of Moebius (madebyollin, from Stability AI's SDXL VAE).",
-        "SigLIP 2": "Automatic keywords (Google).",
-        "spektrafilm": "Film emulation LUTs by Andrea Volpato (renamed, contents unchanged).",
+        "SAM 2": "点选与框选蒙版（SAM 2.1 Hiera-T，Meta）。",
+        "SDXL-VAE-FP16-Fix": "Moebius 的图像编码器与解码器（madebyollin，源自 Stability AI 的 SDXL VAE）。",
+        "SigLIP 2": "自动关键词（Google）。",
+        "spektrafilm": "Andrea Volpato 制作的胶片模拟 LUT（已重命名，内容未变）。",
         "SQLite / rusqlite": "图库数据库，包含 Rawtonic 对 Windows WAL 锁定的修复。",
         "Tauri bundler": "Windows NSIS 安装程序模板，经过调整，支持仅为当前用户安装的版本与为所有用户安装的版本并存。",
         "Tauri updater plugin": "“安装更新”：获取版本的清单和更新包，检查其签名并替换 macOS 应用。",
         "trash": "Windows 和 Linux 的系统废纸篓，含 Rawtonic 的修改：Linux 废纸篓只在文件所在的驱动器内移动文件，绝不复制到其他驱动器。",
         "wgpu-hal": "wgpu 的图形后端，包含 Rawtonic 的修改，使 OpenGL 按驱动程序的能力提供每个着色器的纹理数量，并等待耗时较长的着色器编译。在 Metal 上会记录被驱动程序中止的 GPU 工作。",
         "x509-parser": "读取签名证书（签名者、有效期、允许的用途）。",
-        "YuNet": "Finds faces for People masks (Shiqi Yu et al.).",
-        "zune-jpegxl": "Lossless JPEG XL export (Caleb Etemesi)."
+        "YuNet": "用于人物蒙版的人脸检测（Shiqi Yu 等）。",
+        "zune-jpegxl": "无损 JPEG XL 导出（Caleb Etemesi）。"
       },
-      "credits": "Credits",
-      "creditsIntro": "Rawtonic builds on these projects, data and models. The license texts of included third-party packages and downloaded AI models are below.",
+      "credits": "致谢",
+      "creditsIntro": "Rawtonic 基于以下项目、数据和模型构建。所包含第三方软件包和已下载 AI 模型的许可证文本见下方。",
       "jpeg": "This software is based in part on the work of the Independent JPEG Group.",
       "licenseAfter": "; without even the implied warranty of merchantability or fitness for a particular purpose. See the",
       "licenseEnd": "for details; a copy ships with the app.",
       "licenseIntro": "This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed in the hope that it will be useful, but",
-      "licenses": "Third-party licenses",
-      "licenseTexts": "Third-party license texts",
+      "licenses": "第三方许可证",
+      "licenseTexts": "第三方许可证文本",
       "noWarranty": "without any warranty",
-      "privacy": "Photos, catalogs, projects and edits stay on your computer and in the folders you choose. The optional startup update check contacts GitHub at most once every 24 hours. AI models download from GitHub when needed and run locally; showing a photo on a map sends its location and your IP address to OpenStreetMap. Problem, crash and camera-test reports are sent only when you review what will be sent and click Send. Copy report sends nothing; Open on GitHub first shows the title and text, which GitHub receives when the page loads. Anonymous usage statistics are off by default; if enabled, weekly counters are sent to Rawtonic's relay. Rawtonic has no accounts or other telemetry. See PRIVACY.md for details.",
-      "showLicenses": "Show the license texts",
-      "source": "Source code:",
+      "privacy": "照片、目录、会话和编辑都保留在你的电脑和你选择的文件夹中。可选的启动更新检查每 24 小时最多联系 GitHub 一次。AI 模型按需从 GitHub 下载并在本地运行；在地图上显示照片会将其位置和你的 IP 地址发送给 OpenStreetMap。问题、崩溃和相机测试报告仅在你查看将要发送的内容并点击“发送”后才会发送。“复制报告”不发送任何内容；“在 GitHub 上打开”会先显示标题和正文，页面加载时 GitHub 会收到它们。匿名使用统计默认关闭；若开启，每周向 Rawtonic 的中继服务发送计数。Rawtonic 没有账户或其他遥测。详见 PRIVACY.md。",
+      "showLicenses": "显示许可证文本",
+      "source": "源代码：",
       "trademarks": "Rawtonic is an independent project. It is not affiliated with, endorsed or sponsored by Adobe, Capture One, Fujifilm or any camera or software maker. Product names are trademarks of their owners and are used only to identify their products, for example the catalogs and presets Rawtonic can import."
     },
     "categories": {
@@ -2563,7 +2563,7 @@
         "toggle_analytics": "切换分析显示",
         "toggle_bottom_panel": "切换胶片条",
         "toggle_camera_preview": "切换相机预览",
-        "toggle_clipping": "显示剪切警告",
+        "toggle_clipping": "显示溢出警告",
         "toggle_crop": "切换裁剪/拉直",
         "toggle_crop_panel": "切换裁剪面板",
         "toggle_export": "切换导出面板",
@@ -2674,7 +2674,7 @@
       "imageCache": "已解码图像缓存",
       "images": "张图像",
       "linuxCompat": "Linux 兼容模式",
-      "linuxCompatDesc": "启用针对常见 GPU 驱动和显示服务器问题的兼容方案。禁用此选项以启用完整的 GPU 加速。",
+      "linuxCompatDesc": "强制使用软件合成以规避 GPU 驱动崩溃。Nvidia 显卡已自动应用较轻量的规避方案，因此仅在启动或打开照片时仍出现崩溃时才启用此项。",
       "linuxCompatLabel": "启用兼容模式",
       "livePreviewQuality": "实时预览质量",
       "livePreviewQualityDesc": "控制拖动滑块时图像的分辨率和压缩。较低的质量可显著提高响应速度。",
@@ -2930,71 +2930,71 @@
     "trashTop_other": "只移动 {{count}} 个堆栈顶部的照片；每个堆栈的下一张成为顶部。"
   },
   "storage": {
-    "aiLimit": "AI result limit",
-    "atLeast": "At least {{size}} (scan limit reached)",
-    "cancel": "Cancel scan",
+    "aiLimit": "AI 结果上限",
+    "atLeast": "至少 {{size}}（已达扫描上限）",
+    "cancel": "取消扫描",
     "categories": {
       "aiResults": {
-        "description": "Rebuildable denoised mosaics on disk. Subject masks, depth maps and face analyses are cached in memory; saved mask rasters and edits are kept with photographs and are never cleared here.",
-        "title": "AI results"
+        "description": "磁盘上可重建的降噪马赛克数据。主体蒙版、深度图和面部分析缓存在内存中；已保存的蒙版栅格和编辑随照片保留，绝不会在此清除。",
+        "title": "AI 结果"
       },
       "compiledModels": {
-        "description": "Model preparation: first-run markers and the optimized AI graphs that make later AI masks start faster (about 1 GB for Subject; kept within the AI result limit, as a separate allowance beside the AI results). Clearing makes preparation run again on the next use; compiled weights inside downloaded models are included in their size.",
-        "title": "Prepared AI models"
+        "description": "模型准备数据：首次运行标记及优化后的 AI 计算图，可加快后续 AI 蒙版的启动速度（主体模型约 1 GB；计入 AI 结果上限，作为 AI 结果之外的单独额度）。清除后下次使用时将重新准备；已下载模型内包含的编译权重已计入其大小。",
+        "title": "已准备的 AI 模型"
       },
       "decoded": {
-        "description": "Decoded pixel data retained in RAM, not on disk. Clearing releases cache references; pixels used by the viewer or exports stay in memory.",
-        "title": "Decoded images (memory)"
+        "description": "保留在内存（而非磁盘）中的已解码像素数据。清除将释放缓存引用；查看器或导出正在使用的像素仍留在内存中。",
+        "title": "已解码照片（内存）"
       },
       "exif": {
-        "description": "Disposable copies of metadata read from photographs; originals and sidecars are kept.",
-        "title": "Metadata read cache"
+        "description": "从照片读取的元数据临时副本；原始文件和附属文件会保留。",
+        "title": "元数据读取缓存"
       },
       "logs": {
-        "description": "Diagnostic logs. Clear removes rotated logs only; the current app.log remains open and is kept.",
-        "title": "Logs"
+        "description": "诊断日志。清除仅移除已轮转的日志；当前的 app.log 保持打开并保留。",
+        "title": "日志"
       },
       "models": {
-        "description": "Model weights needed by local AI tools. Removing them requires a new download on next use. Installed GPU provider plug-ins are kept.",
-        "title": "Downloaded AI models"
+        "description": "本地 AI 工具所需的模型权重。移除后下次使用时需重新下载。已安装的 GPU 提供程序插件会保留。",
+        "title": "已下载的 AI 模型"
       },
       "previews": {
-        "description": "Standard and 1:1 previews for photographs outside managed libraries. Clearing removes offline viewing until the originals are available again.",
-        "title": "Previews outside libraries"
+        "description": "托管图库以外照片的标准预览和 1:1 预览。清除后在原始文件重新可用前无法离线查看。",
+        "title": "图库外的预览"
       },
       "session": {
-        "description": "Only the open library’s .cache directory. Previews rebuild when originals are available; clearing removes offline viewing. Catalogs, photographs, masks, edits, Output and Trash are kept.",
-        "title": "Current library cache"
+        "description": "仅限当前打开图库的 .cache 目录。原始文件可用时会重建预览；清除后无法离线查看。目录、照片、蒙版、编辑、Output 和 Trash 均会保留。",
+        "title": "当前图库缓存"
       },
       "systemModels": {
-        "description": "Compiled model data managed by the operating system. Read-only; Rawtonic does not remove it.",
-        "title": "System compiled-model cache"
+        "description": "由操作系统管理的已编译模型数据。只读；Rawtonic 不会移除它。",
+        "title": "系统已编译模型缓存"
       },
       "thumbnails": {
-        "description": "Small and medium Library images, rebuilt from photographs or available previews.",
-        "title": "Thumbnails"
+        "description": "图库中的小型和中型缩略图，会从照片或可用预览重新生成。",
+        "title": "缩略图"
       }
     },
-    "clear": "Clear",
-    "cleared": "Cache cleared. Files in use or used within the last minute were kept.",
-    "confirmRemove": "Remove on next launch",
-    "description": "Rebuildable app data and the current library cache. Clearing these leaves photographs, catalogs, edits, sidecars, Output and Trash untouched.",
-    "failed": "Storage could not be updated. Check that the drive is available and try again.",
-    "fullPreviewsConfirm": "1:1 previews will be removed. Full-resolution offline viewing will need the originals again. Existing Standard previews are kept.",
-    "images_one": "{{count}} image",
-    "images_other": "{{count}} images",
-    "limitsDescription": "Least recently used files are removed automatically within a minute. Files in use, staging files and entries used in the last minute are kept, so a cache may temporarily exceed its limit. Standard previews also keep offline photographs; 1:1 preview expiry is set in Previews.",
-    "manage": "Manage storage…",
-    "modelsConfirm": "Downloaded AI models will be removed when Rawtonic next starts, before any model loads. AI tools will download them again when needed (internet required). Your edits and AI masks saved with photographs are kept.",
-    "modelsPending": "Model removal is scheduled for the next launch. AI tools will download models again when needed.",
-    "previewsConfirm": "Saved previews will be removed. Offline photographs can only be viewed again when their originals are available. Originals, edits and catalogs are kept.",
-    "previewSettings": "Preview size and expiry…",
-    "refresh": "Refresh sizes",
-    "removeModels": "Remove downloaded models…",
-    "scanning": "Calculating sizes…",
-    "thumbnailLimit": "Thumbnail limit",
-    "title": "Storage",
-    "unavailable": "Size unavailable"
+    "clear": "清除",
+    "cleared": "缓存已清除。正在使用或最近一分钟内使用过的文件已保留。",
+    "confirmRemove": "下次启动时移除",
+    "description": "可重建的应用数据和当前图库缓存。清除这些内容不会影响照片、目录、编辑、附属文件、Output 和 Trash。",
+    "failed": "无法更新存储信息。请检查驱动器是否可用后重试。",
+    "fullPreviewsConfirm": "将移除 1:1 预览。全分辨率离线查看将需要重新访问原始文件。现有的标准预览会保留。",
+    "images_one": "{{count}} 张照片",
+    "images_other": "{{count}} 张照片",
+    "limitsDescription": "最久未使用的文件会在一分钟内自动移除。正在使用的文件、暂存文件以及最近一分钟内使用过的条目会保留，因此缓存可能会暂时超过上限。标准预览也会保留离线照片；1:1 预览的过期时间在“预览”中设置。",
+    "manage": "管理存储空间…",
+    "modelsConfirm": "已下载的 AI 模型将在 Rawtonic 下次启动时、任何模型加载之前被移除。需要时 AI 工具会重新下载（需要网络连接）。随照片保存的编辑和 AI 蒙版会保留。",
+    "modelsPending": "已安排在下次启动时移除模型。需要时 AI 工具会重新下载模型。",
+    "previewsConfirm": "将移除已保存的预览。离线照片只有在原始文件可用时才能再次查看。原始文件、编辑和目录会保留。",
+    "previewSettings": "预览大小与过期时间…",
+    "refresh": "刷新大小",
+    "removeModels": "移除已下载的模型…",
+    "scanning": "正在计算大小…",
+    "thumbnailLimit": "缩略图上限",
+    "title": "存储空间",
+    "unavailable": "大小不可用"
   },
   "studio": {
     "adjustment": {
@@ -3829,7 +3829,7 @@
       },
       "help": "绝不覆盖现有文件。您的原始照片保持不变。",
       "job": {
-        "label": "会话名称",
+        "label": "任务名称",
         "placeholder": "填入名称和文件夹中的 {job}"
       },
       "masks": {
@@ -4211,14 +4211,14 @@
       "graphEmpty": "打开照片后可查看直方图",
       "highlightClipping": "高光警告",
       "highlightClippingLit": "高光警告，已溢出",
-      "highlightClippingTitle": "高光剪切警告（照片中显示为红色；{{shortcut}} 同时切换两侧）",
+      "highlightClippingTitle": "高光溢出警告（照片中显示为红色；{{shortcut}} 同时切换两侧）",
       "proof": "校样",
       "proofSpace": "校样色彩空间",
       "proofTitle": "软校样：按所选色彩空间导出后的效果显示照片（{{shortcut}}）",
       "selectPhoto": "选择一张照片",
       "shadowClipping": "阴影警告",
-      "shadowClippingLit": "阴影警告，已压暗",
-      "shadowClippingTitle": "阴影剪切警告（照片中显示为蓝色；{{shortcut}} 同时切换两侧）",
+      "shadowClippingLit": "阴影警告，已溢出",
+      "shadowClippingTitle": "阴影溢出警告（照片中显示为蓝色；{{shortcut}} 同时切换两侧）",
       "title": "直方图"
     },
     "landscape": {
@@ -5005,7 +5005,7 @@
       "eyeTitle": "显示或隐藏；{{alt}}-单击仅显示此蒙版",
       "hints": {
         "color": "点击要选择的颜色。",
-        "object": "围绕对象拖出一个框。",
+        "object": "单击对象或围绕对象拖出一个框。",
         "objectMore": "{{shift}}+单击或拖动可添加另一个对象，{{alt}}+单击或拖动可排除一部分，{{undo}} 撤销最后一个。"
       },
       "intersectTitle": "仅保留此组件与蒙版重叠的部分",
@@ -5364,7 +5364,7 @@
       "mixed": "多个值",
       "notInSession": "部分选定照片不属于此会话。",
       "notInSession_catalog": "部分选定照片不属于此目录。",
-      "outsideSessions": "在会话之外，描述、创作者、版权和注释随每张照片的编辑一起保存；标题和 IPTC 字段保存在会话中。",
+      "outsideSessions": "在会话和目录之外，描述、创作者、版权和注释随每张照片的编辑一起保存；标题和 IPTC 字段保存在会话或目录中。",
       "selectToSee": "选择照片以查看其元数据。",
       "shiftCaptureTime": "调整拍摄时间…",
       "title": "元数据",
@@ -5981,7 +5981,7 @@
       "drawHelp": "沿应为<v>垂直</v>或<h>水平</h>的边缘绘制；从第二条参考线开始校正。拖动端点可调整；单击参考线并按 Delete 键可将其删除。",
       "drawTwo": "至少绘制两条参考线以校正透视。",
       "editGuides": "编辑参考线",
-      "failed": "自动校正失败：{{error}}",
+      "failed": "透视校正失败：{{error}}",
       "finding": "正在查找照片中的直线…",
       "guideCount": "垂直 {{vertical}} · 水平 {{horizontal}}",
       "imported": "已导入：{{mode}}",
@@ -6013,7 +6013,7 @@
       },
       "noLines": "未找到可用于校平的直线。",
       "notEnoughLines": "未找到足够的汇聚线；请尝试“水平”或“引导式”。",
-      "title": "自动校正"
+      "title": "透视校正"
     },
     "whiteBalance": {
       "aria": {
@@ -6265,7 +6265,7 @@
     "redoAction": "重做{{action}}",
     "rename": "重命名",
     "reset": "重置",
-    "skipFailed": "跳过失败的会话",
+    "skipFailed": "跳过失败的项目",
     "sourceGeometry": "应用 Capture One 几何设置",
     "stacks": "堆栈",
     "style": "应用样式",
