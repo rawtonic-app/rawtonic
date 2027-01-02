@@ -1383,6 +1383,41 @@ struct MappedRaw {
     stamp: Option<rawtonic_engine::camera_crop::FileStamp>,
 }
 
+/// What a tile just made shows, and so under which key it may be kept.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum TileShows {
+    /// The photograph as the app develops it.
+    #[default]
+    Developed,
+    /// The camera's picture, the tile of a RAW without an edit.
+    CameraPicture,
+    /// Not all of the edit (no graphics device, or its render failed): shown
+    /// for now and never kept as the photograph's tile (`stopgap_hash`).
+    Stopgap,
+}
+
+/// Whether a tile of `source` made without a graphics device lacks something
+/// of `recipe` (the tile's own, `tile_recipe`). Tone, colour, crop and masks
+/// are applied by the graphics; what is left is right only for a photograph
+/// without an edit.
+fn lacks_graphics(source: &Path, recipe: &serde_json::Value, settings: &AppSettings) -> bool {
+    let is_raw = is_raw_file(source);
+    if recipe.is_null() {
+        // A never-edited RAW with a preview proxy is developed from it (RAW
+        // defaults, lens data), not shown as the camera's picture.
+        return is_raw
+            && crate::preview_proxy::standard_header_is_current(source, settings, recipe);
+    }
+    let tonemapper = crate::image_processing::resolve_tonemapper_override(settings, is_raw);
+    // `is_image_edited` takes a crop at the corner for none.
+    is_raw
+        || tonemapper == Some(1)
+        || recipe
+            .get(geometry::CROP.name())
+            .is_some_and(|crop| !crop.is_null())
+        || crate::image_processing::is_image_edited(recipe, is_raw, tonemapper)
+}
+
 /// A preloaded full-resolution decode reused by a thumbnail render, together
 /// with whether that decode is a RAW camera-RGB transmission decode (`Some(true)`),
 /// a normal white-balanced RAW decode (`Some(false)`), or non-RAW / unknown (`None`).
@@ -1413,7 +1448,13 @@ pub fn generate_thumbnail_data(
         image,
         raw_transmission: None,
     });
-    generate_thumbnail_with_source(path_str, gpu_context, preloaded, app_handle, &mut false)
+    generate_thumbnail_with_source(
+        path_str,
+        gpu_context,
+        preloaded,
+        app_handle,
+        &mut TileShows::default(),
+    )
 }
 
 fn generate_thumbnail_with_source(
@@ -1421,7 +1462,7 @@ fn generate_thumbnail_with_source(
     gpu_context: Option<&GpuContext>,
     preloaded_image: Option<PreloadedThumbnailSource<'_>>,
     app_handle: &AppHandle,
-    embedded: &mut bool,
+    shows: &mut TileShows,
 ) -> anyhow::Result<DynamicImage> {
     let (source_path, sidecar_path) = parse_virtual_path(path_str);
     let metadata: Option<ImageMetadata> = if is_cloud_placeholder(&sidecar_path) {
@@ -1442,7 +1483,7 @@ fn generate_thumbnail_with_source(
         gpu_context,
         preloaded_image,
         app_handle,
-        embedded,
+        shows,
     )
 }
 
@@ -1482,7 +1523,7 @@ pub(super) fn quick_tile(
             Some(gpu_context),
             None,
             app_handle,
-            &mut false,
+            &mut TileShows::default(),
             DevelopOptions {
                 quick_edge: Some(edge),
                 never_decode: !may_decode,
@@ -1708,7 +1749,7 @@ pub(crate) fn develop_thumbnail(
         gpu_context,
         preloaded_image,
         app_handle,
-        &mut false,
+        &mut TileShows::default(),
     )
 }
 
@@ -1792,7 +1833,6 @@ pub(crate) fn develop_scope_frame(
         adjustments,
         ..Default::default()
     };
-    let mut embedded = false;
     let image = develop_thumbnail_with_options(
         path_str,
         &format!("{path_str}\0scope-ref\0{variant:?}{ai_tag}"),
@@ -1800,7 +1840,7 @@ pub(crate) fn develop_scope_frame(
         gpu.as_ref(),
         None,
         app_handle,
-        &mut embedded,
+        &mut TileShows::default(),
         DevelopOptions {
             target_res: Some(crate::scope_analytics::SCOPE_PROXY_EDGE),
             output_space: Some(space),
@@ -1854,7 +1894,7 @@ fn develop_thumbnail_with_source(
     gpu_context: Option<&GpuContext>,
     preloaded_image: Option<PreloadedThumbnailSource<'_>>,
     app_handle: &AppHandle,
-    embedded: &mut bool,
+    shows: &mut TileShows,
 ) -> anyhow::Result<DynamicImage> {
     develop_thumbnail_with_options(
         path_str,
@@ -1863,7 +1903,7 @@ fn develop_thumbnail_with_source(
         gpu_context,
         preloaded_image,
         app_handle,
-        embedded,
+        shows,
         DevelopOptions::default(),
     )
 }
@@ -1912,7 +1952,7 @@ fn develop_thumbnail_with_options(
     gpu_context: Option<&GpuContext>,
     preloaded_source: Option<PreloadedThumbnailSource<'_>>,
     app_handle: &AppHandle,
-    embedded: &mut bool,
+    shows: &mut TileShows,
     options: DevelopOptions,
 ) -> anyhow::Result<DynamicImage> {
     let gpu = app_handle.state::<crate::state::gpu::GpuState>();
@@ -1989,7 +2029,12 @@ fn develop_thumbnail_with_options(
         && !always_decode_raw
         && let Some((preview, file)) = embedded_raw_preview_and_file(&source_path, &settings)
     {
-        *embedded = true;
+        // With a preview proxy the tile is developed, not the camera's.
+        *shows = if gpu_context.is_none() && lacks_graphics(&source_path, &adjustments, &settings) {
+            TileShows::Stopgap
+        } else {
+            TileShows::CameraPicture
+        };
         return Ok(embedded_in_camera_crop(
             preview,
             &source_path_str,
@@ -2488,7 +2533,12 @@ fn develop_thumbnail_with_options(
             Err(error) if error.contains(rawtonic_runtime::gpu_memory::GPU_DEVICE_LOST) => {
                 Err(anyhow::Error::msg(error))
             }
-            Err(_) => Ok(cropped_preview.into_owned()),
+            // The same for any other failed render, shown until it works.
+            Err(error) => {
+                log::warn!("Thumbnail of {path_str} shown without its tone and colour: {error}");
+                *shows = TileShows::Stopgap;
+                Ok(cropped_preview.into_owned())
+            }
         };
     }
 
@@ -2498,6 +2548,9 @@ fn develop_thumbnail_with_options(
     // had the exact tiles 2.5 s later.
     if options.never_decode || (options.quick_edge.is_some() && is_raw) {
         anyhow::bail!("no camera picture without a decode");
+    }
+    if gpu_context.is_none() && lacks_graphics(&source_path, &adjustments, &settings) {
+        *shows = TileShows::Stopgap;
     }
     let mut final_image = if let Some(img) = preloaded_image {
         rawtonic_engine::image_loader::composite_patches_on_source(img, &adjustments, is_raw)?
@@ -3572,6 +3625,44 @@ fn embedded_thumbnail_allowed(path_str: &str, adjustments: &[u8], settings: &App
         }
 }
 
+fn is_tile_hash(name: &str) -> bool {
+    name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The file that names `path_str`'s newest developed tile in `directory`, and
+/// the digest of its owner.
+fn latest_index(directory: &Path, path_str: &str) -> (blake3::Hash, PathBuf) {
+    let (source, _) = parse_virtual_path(path_str);
+    let digest = blake3::hash(cache_label(path_str, &source).as_bytes());
+    (
+        digest,
+        directory.join(format!("{}.latest", digest.to_hex())),
+    )
+}
+
+/// The tile in `directory` that stays when a new one would be a stopgap: one
+/// of this recipe (`keys`), else the photograph's newest one, which shows the
+/// edit before it.
+fn tile_to_keep(
+    directory: &Path,
+    path_str: &str,
+    keys: &[String],
+    rating: Option<u8>,
+    edited: Option<bool>,
+) -> Option<CachedThumbnails> {
+    let latest = fs::read_to_string(latest_index(directory, path_str).1)
+        .ok()
+        .filter(|hash| is_tile_hash(hash));
+    keys.iter().chain(latest.as_ref()).find_map(|hash| {
+        cached_pair(
+            &directory.join(format!("{hash}_small.jpg")),
+            &directory.join(format!("{hash}_medium.jpg")),
+            rating,
+            edited,
+        )
+    })
+}
+
 /// Track one current developed recipe per photo/copy. Only strict cache file
 /// names from our manifest are eligible; anchored eviction refuses links and
 /// respects active readers. Originals and embedded previews are never eligible.
@@ -3579,16 +3670,11 @@ fn supersede_thumbnail(directory: &Path, path_str: &str, hash: &str) -> Result<(
     // Serialize replacement and eviction for the same manifest, while
     // unrelated owners can publish in parallel.
     static UPDATES: [std::sync::Mutex<()>; 256] = [const { std::sync::Mutex::new(()) }; 256];
-    let (source, _) = parse_virtual_path(path_str);
-    let digest = blake3::hash(cache_label(path_str, &source).as_bytes());
+    let (digest, index) = latest_index(directory, path_str);
     let _update = lock_recover(&UPDATES[usize::from(digest.as_bytes()[0])]);
-    let owner = digest.to_hex();
-    let index = directory.join(format!("{owner}.latest"));
     let previous = fs::read_to_string(&index).ok();
     cache_thumbnail(&index, hash.as_bytes())?;
-    if let Some(previous) = previous
-        .filter(|old| old != hash && old.len() == 64 && old.bytes().all(|b| b.is_ascii_hexdigit()))
-    {
+    if let Some(previous) = previous.filter(|old| old != hash && is_tile_hash(old)) {
         let root = directory
             .parent()
             .ok_or_else(|| anyhow::anyhow!("No thumbnail cache root"))?;
@@ -3625,6 +3711,12 @@ fn lut_missing_hash(developed: &str) -> String {
     hasher.update(developed.as_bytes());
     hasher.update(b"\0lut-missing-v1");
     hasher.finalize().to_hex().to_string()
+}
+
+/// The key of a tile that does not show all of the edit (`TileShows::Stopgap`):
+/// one no lookup asks for, so the next one makes the tile again.
+fn stopgap_hash(developed: &str) -> String {
+    tile_key_with_tag(developed, b"\0stopgap-v1")
 }
 
 /// A photo's cached thumbnails: small path, medium path, rating, edited.
@@ -3842,14 +3934,14 @@ impl ThumbnailCacheEntry {
         &mut self,
         path_str: &str,
         image: &DynamicImage,
-        embedded: bool,
+        shows: TileShows,
         settings: &AppSettings,
         folders: &TileFolders,
     ) -> Result<()> {
         self.store(
             path_str,
             &encode_tiles(image, settings)?,
-            embedded,
+            shows,
             settings,
             folders,
         )
@@ -3862,16 +3954,22 @@ impl ThumbnailCacheEntry {
         &mut self,
         path_str: &str,
         (small, medium): &(Vec<u8>, Vec<u8>),
-        embedded: bool,
+        shows: TileShows,
         settings: &AppSettings,
         folders: &TileFolders,
     ) -> Result<()> {
-        let lut_missing =
-            (!embedded && self.lut_missing).then(|| lut_missing_hash(&self.developed_hash));
+        let embedded = shows == TileShows::CameraPicture;
+        let stopgap = shows == TileShows::Stopgap;
+        // A key of its own for a tile that is not the photograph's.
+        let apart = if stopgap {
+            Some(stopgap_hash(&self.developed_hash))
+        } else {
+            (!embedded && self.lut_missing).then(|| lut_missing_hash(&self.developed_hash))
+        };
         let hash = if embedded {
             self.embedded_hash.as_ref().unwrap_or(&self.developed_hash)
         } else {
-            lut_missing.as_ref().unwrap_or(&self.developed_hash)
+            apart.as_ref().unwrap_or(&self.developed_hash)
         };
         // If a current-looking proxy could not actually be used (no GPU or
         // damaged payload), lookup may request the developed key. Backfill it
@@ -3893,14 +3991,17 @@ impl ThumbnailCacheEntry {
             Ok(())
         })?;
         if (!embedded || backfill)
-            && lut_missing.is_none()
+            && apart.is_none()
             && let Err(error) = supersede_thumbnail(&directory, path_str, &self.developed_hash)
         {
             log::warn!("Superseded thumbnail of {path_str} not removed: {error:#}");
         }
         let small = directory.join(format!("{hash}_small.jpg"));
         let medium = directory.join(format!("{hash}_medium.jpg"));
-        folders.keep_copy(path_str, &small, &medium, true);
+        // No copy for the library: its index would drop the tile before.
+        if !stopgap {
+            folders.keep_copy(path_str, &small, &medium, true);
+        }
         self.small = small;
         self.medium = medium;
         Ok(())
@@ -4146,14 +4247,32 @@ fn cache_or_make_thumbnail(
         return None;
     }
 
-    let mut embedded = false;
+    let mut shows = TileShows::default();
     let made = generate_thumbnail_with_source(
         path_str,
         gpu_context,
         preloaded_image,
         app_handle,
-        &mut embedded,
+        &mut shows,
     );
+    if made.is_ok() && shows == TileShows::Stopgap {
+        if gpu_context.is_none() {
+            crate::gpu_recovery::tile_waits_for_graphics(app_handle, path_str);
+        }
+        let inputs = ThumbnailInputs::read(path_str, settings, |_, _| {});
+        let mut keys = vec![entry.developed_hash.clone()];
+        keys.extend(older_tile_keys(path_str, &inputs.adjustments_bytes));
+        keys.extend(previous_engine_tile_keys(
+            path_str,
+            &inputs.adjustments_bytes,
+        ));
+        let mut kept = in_either_folder(path_str, &folders, |directory| {
+            tile_to_keep(directory, path_str, &keys, entry.rating, entry.is_edited)
+        });
+        if kept.is_some() {
+            return publish(&mut || kept.take());
+        }
+    }
     // The render took the recipe's LUT from the same cache.
     entry.lut_missing = entry.lut.as_deref().is_some_and(|lut| {
         crate::lut_processing::get_or_load_lut(
@@ -4163,14 +4282,13 @@ fn cache_or_make_thumbnail(
         .is_err()
     });
     publish_tiles(made, settings, publish, |tiles| {
-        let made =
-            tiles.and_then(|tiles| entry.store(path_str, &tiles, embedded, settings, &folders));
+        let made = tiles.and_then(|tiles| entry.store(path_str, &tiles, shows, settings, &folders));
         #[cfg(feature = "performance-profiling")]
         log::info!(
             "[PERF] {}",
             serde_json::json!({"stage": "thumbnail_made", "path": path_str,
                 "epoch_ms": crate::performance::epoch_ms(), "forced": force_regenerate,
-                "embedded": embedded, "ok": made.is_ok(), "file": entry.small})
+                "shows": format!("{shows:?}"), "ok": made.is_ok(), "file": entry.small})
         );
         if let Err(error) = made {
             let reason = format!("{error:#}");
@@ -4697,10 +4815,13 @@ pub fn get_cached_or_generate_thumbnail_image(
             return Ok(image);
         }
     }
-    let mut embedded = false;
+    let mut shows = TileShows::default();
     let image =
-        generate_thumbnail_with_source(path_str, gpu_context, None, app_handle, &mut embedded)?;
-    if let Err(error) = entry.save(path_str, &image, embedded, &settings, &folders) {
+        generate_thumbnail_with_source(path_str, gpu_context, None, app_handle, &mut shows)?;
+    // A stopgap is not kept: no grid asked for it.
+    if shows != TileShows::Stopgap
+        && let Err(error) = entry.save(path_str, &image, shows, &settings, &folders)
+    {
         log::warn!("Thumbnail of {path_str} not cached: {error:#}");
     }
     let medium = settings.medium_thumbnail_resolution.unwrap_or(1280);
@@ -5615,7 +5736,7 @@ mod source_preview_tests {
             .save(
                 path,
                 &image,
-                false,
+                TileShows::Developed,
                 &settings,
                 &TileFolders::new(None, &cache),
             )
@@ -5632,7 +5753,7 @@ mod source_preview_tests {
             .save(
                 path,
                 &image,
-                false,
+                TileShows::Developed,
                 &settings,
                 &TileFolders::new(None, &cache),
             )
@@ -5670,7 +5791,7 @@ mod source_preview_tests {
             .save(
                 path,
                 &image,
-                true,
+                TileShows::CameraPicture,
                 &settings,
                 &TileFolders::new(None, &cache),
             )
@@ -5696,7 +5817,7 @@ mod source_preview_tests {
             .save(
                 path,
                 &image,
-                false,
+                TileShows::Developed,
                 &settings,
                 &TileFolders::new(None, &cache),
             )
@@ -5746,7 +5867,7 @@ mod source_preview_tests {
             .save(
                 path,
                 &image::DynamicImage::new_rgb8(8, 8),
-                true,
+                TileShows::CameraPicture,
                 &settings,
                 &TileFolders::new(None, &cache),
             )
@@ -5782,7 +5903,7 @@ mod source_preview_tests {
             .save(
                 path,
                 &image,
-                true,
+                TileShows::CameraPicture,
                 &settings,
                 &TileFolders::new(None, &cache),
             )
@@ -7157,7 +7278,7 @@ mod thumbnail_queue_tests {
             .save(
                 &path,
                 &image,
-                false,
+                TileShows::Developed,
                 &settings,
                 &TileFolders::new(None, &app),
             )
@@ -7197,7 +7318,13 @@ mod thumbnail_queue_tests {
         assert!(find(&moved, &empty).is_none());
         let path = moved.join("Capture/A.RAF").to_string_lossy().into_owned();
         entry(&moved, &empty)
-            .save(&path, &image, false, &settings, &folders(&moved, &empty))
+            .save(
+                &path,
+                &image,
+                TileShows::Developed,
+                &settings,
+                &folders(&moved, &empty),
+            )
             .unwrap();
         assert!(find(&moved, &empty).is_some());
         assert_eq!(tiles(&moved.join(".cache/thumbnails")), 2);
@@ -7234,7 +7361,7 @@ mod thumbnail_queue_tests {
                 .save(
                     &photo,
                     &DynamicImage::new_rgb8(8, 8),
-                    false,
+                    TileShows::Developed,
                     &settings,
                     &TileFolders::new(None, &app),
                 )
@@ -7756,6 +7883,137 @@ mod lens_tile_tests {
         assert_eq!(lookup().developed_hash, online);
         assert_eq!(offline, old);
         assert_ne!(offline, online);
+    }
+}
+
+/// A tile made without a graphics device never becomes the photograph's.
+#[cfg(test)]
+mod stopgap_tile_tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    const EDIT: &str = r#"{"exposure":0.5,"saturation":-100}"#;
+
+    /// An edited RAW and an edited JPEG with their sidecars.
+    fn edited_photos(directory: &Path) -> [PathBuf; 2] {
+        ["edited.ARW", "edited.jpg"].map(|name| {
+            let source = directory.join(name);
+            std::fs::write(&source, b"photo").unwrap();
+            write_edit(&source, EDIT);
+            source
+        })
+    }
+
+    fn write_edit(source: &Path, adjustments: &str) {
+        std::fs::write(
+            format!("{}.rrdata", source.display()),
+            format!(r#"{{"version":1,"rating":0,"adjustments":{adjustments}}}"#),
+        )
+        .unwrap();
+    }
+
+    fn lookup(path: &str, cache: &Path) -> ThumbnailCacheEntry {
+        ThumbnailCacheEntry::lookup(path, cache, &AppSettings::default(), |_, _| {
+            panic!("no cloud sidecar")
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn without_graphics_only_a_photograph_without_an_edit_is_shown_whole() {
+        let settings = AppSettings::default();
+        let lacks = |name: &str, recipe: Value| lacks_graphics(Path::new(name), &recipe, &settings);
+        let edit: Value = serde_json::from_str(EDIT).unwrap();
+        for name in ["/photos/a.ARW", "/photos/a.jpg"] {
+            assert!(lacks(name, edit.clone()), "{name}");
+            assert!(!lacks(name, Value::Null), "{name} never edited");
+        }
+        // A RAW's recipe, a Reset's too, is developed by the graphics.
+        assert!(lacks("/photos/a.ARW", json!({})));
+        // A JPEG with only a label is the file as it is.
+        assert!(!lacks("/photos/a.jpg", json!({"colorLabel": "red"})));
+        // A crop at the corner is one the picture without graphics misses.
+        let crop = json!({"crop": {"x": 0, "y": 0, "width": 10, "height": 10}});
+        assert!(lacks("/photos/a.jpg", crop));
+    }
+
+    #[test]
+    fn a_stopgap_is_not_kept_as_the_photographs_tile() {
+        let temp = tempfile::tempdir().unwrap();
+        let settings = AppSettings::default();
+        for source in edited_photos(temp.path()) {
+            let path = source.to_str().unwrap();
+            let cache = temp
+                .path()
+                .join(format!("{}-cache", source.extension().unwrap().display()));
+            std::fs::create_dir(&cache).unwrap();
+            let folders = TileFolders::new(None, &cache);
+            let picture = DynamicImage::new_rgb8(60, 40);
+
+            let mut entry = lookup(path, &cache);
+            let developed = entry.developed_hash.clone();
+            entry
+                .save(path, &picture, TileShows::Stopgap, &settings, &folders)
+                .unwrap();
+            assert!(!thumbnail_files_exist(&cache, &developed), "{path}");
+            assert!(thumbnail_files_exist(&cache, &stopgap_hash(&developed)));
+            assert!(entry.cached().is_some(), "the grid shows it for now");
+            assert!(
+                lookup(path, &cache).cached().is_none(),
+                "the next lookup makes the tile again"
+            );
+
+            let mut entry = lookup(path, &cache);
+            entry
+                .save(path, &picture, TileShows::Developed, &settings, &folders)
+                .unwrap();
+            assert!(thumbnail_files_exist(&cache, &developed), "{path}");
+            assert!(lookup(path, &cache).cached().is_some());
+        }
+    }
+
+    #[test]
+    fn the_last_tile_that_showed_an_edit_stays_instead_of_a_stopgap() {
+        let temp = tempfile::tempdir().unwrap();
+        let settings = AppSettings::default();
+        for source in edited_photos(temp.path()) {
+            let path = source.to_str().unwrap();
+            let cache = temp
+                .path()
+                .join(format!("{}-cache", source.extension().unwrap().display()));
+            std::fs::create_dir(&cache).unwrap();
+            let folders = TileFolders::new(None, &cache);
+            let picture = DynamicImage::new_rgb8(60, 40);
+            let kept = |keys: &[String]| tile_to_keep(&cache, path, keys, None, None);
+            let small = |hash: &str| {
+                cache
+                    .join(format!("{hash}_small.jpg"))
+                    .to_string_lossy()
+                    .into_owned()
+            };
+
+            let mut entry = lookup(path, &cache);
+            let first = entry.developed_hash.clone();
+            assert!(kept(std::slice::from_ref(&first)).is_none(), "no tile yet");
+            entry
+                .save(path, &picture, TileShows::Developed, &settings, &folders)
+                .unwrap();
+            assert_eq!(kept(std::slice::from_ref(&first)).unwrap().0, small(&first));
+
+            // Edited again: the tile of the edit before stays, also beside a
+            // stopgap made meanwhile.
+            write_edit(&source, r#"{"exposure":1.5,"saturation":-100}"#);
+            let mut entry = lookup(path, &cache);
+            let second = entry.developed_hash.clone();
+            assert_ne!(first, second);
+            entry
+                .save(path, &picture, TileShows::Stopgap, &settings, &folders)
+                .unwrap();
+            assert_eq!(
+                kept(std::slice::from_ref(&second)).unwrap().0,
+                small(&first)
+            );
+        }
     }
 }
 

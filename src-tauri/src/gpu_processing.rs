@@ -46,6 +46,10 @@ pub fn get_or_init_gpu_context(
         })?;
     *lock_recover(&gpu.adapter) = Some((instance, adapter));
     *context_lock = Some(context.clone());
+    drop(context_lock);
+    if !first_start {
+        crate::gpu_recovery::graphics_started(app_handle);
+    }
     Ok(context)
 }
 

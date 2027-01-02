@@ -292,6 +292,28 @@ pub(crate) fn tile_comes_again(app_handle: &tauri::AppHandle, path: &str, reason
     next != TileAfterLoss::Fails
 }
 
+/// The tile of `path` was made without a graphics device and shows only a
+/// stopgap: it is made again once one works. Nothing tries before that.
+pub(crate) fn tile_waits_for_graphics(app_handle: &tauri::AppHandle, path: &str) {
+    let missing = app_handle.state::<GpuState>().context().is_none()
+        || rawtonic_gpu::device_start::device_lost();
+    let next = lock_recover(&LOST_TILES).failed(path, missing, SECOND_TRY.get());
+    if next == TileAfterLoss::Now {
+        remake_tiles(app_handle, vec![path.to_string()]);
+    }
+}
+
+/// A device started later than the first: after a recovery that found none,
+/// a render's own start brings the graphics back, with no one else to make
+/// the waiting tiles. A recovery under way makes them itself.
+pub(crate) fn graphics_started(app_handle: &tauri::AppHandle) {
+    let Ok(_none_recovering) = RECOVERING.try_lock() else {
+        return;
+    };
+    let tiles = lock_recover(&LOST_TILES).recovered();
+    remake_tiles(app_handle, tiles);
+}
+
 fn remake_tiles(app_handle: &tauri::AppHandle, tiles: Vec<String>) {
     if tiles.is_empty() {
         return;
