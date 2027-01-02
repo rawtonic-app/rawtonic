@@ -1585,6 +1585,7 @@ impl Library {
     /// loaded from that sidecar): then they are taken over, in the same
     /// transaction.
     pub fn save_editor_state(&self, asset: &str, legacy: &Value) -> Result<(), CatalogError> {
+        let tx = rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
         // A state read before its capture time was corrected (an editor
         // still open) keeps the correction in its EXIF.
         let corrected;
@@ -1599,7 +1600,6 @@ impl Library {
         };
         let version = self.primary_version(asset)?;
         let (bytes, meta) = self.editor_recipe(legacy, self.metadata(asset)?)?;
-        let tx = rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
         let adopting = add::untouched(&tx, asset)? && !snapshots::any(&tx, &version)?;
         write_recipe(&tx, &version, &bytes)?;
         write_metadata(&tx, asset, &meta)?;
@@ -1786,9 +1786,24 @@ impl Library {
             return Ok(true);
         };
         Ok(self
-            .same_stem_assets(photo)?
+            .same_stem_assets(photo, &sidecars)?
             .iter()
-            .filter(|(_, path)| sidecars.path(path).as_ref() == Some(&sidecar))
+            .filter(|(_, path)| {
+                sidecars.path(path).is_some_and(|packet| {
+                    if packet == sidecar {
+                        return true;
+                    }
+                    // Compare even before the first XMP exists, using a photo
+                    // in this very folder to ask the volume about case.
+                    packet.as_os_str().eq_ignore_ascii_case(sidecar.as_os_str())
+                        && path.file_stem().is_some_and(|stem| {
+                            let mut alias = stem.to_os_string();
+                            alias.push(".");
+                            alias.push(photo.extension().unwrap_or_default());
+                            rawtonic_fs::same_directory_entry(photo, &photo.with_file_name(alias))
+                        })
+                })
+            })
             .take(2)
             .count()
             > 1)
@@ -1799,7 +1814,20 @@ impl Library {
     /// existing (root_id, rel_path) index. Never deserialize every catalog
     /// asset for each imported photo. Roots can overlap after relocation,
     /// so check all matching root prefixes.
-    pub(crate) fn same_stem_assets(&self, photo: &Path) -> Result<Vec<(String, PathBuf)>> {
+    fn same_stem_assets(
+        &self,
+        photo: &Path,
+        sidecars: &rawtonic_metadata::sidecars::Sidecars,
+    ) -> Result<Vec<(String, PathBuf)>> {
+        // Look up each spelling actually present with the existing binary
+        // index. A NOCASE scan of an entire catalog per photo is quadratic.
+        let mut stems = HashSet::from([photo.with_extension("")]);
+        stems.extend(
+            sidecars
+                .same_stem(photo)
+                .iter()
+                .map(|p| p.with_extension("")),
+        );
         let mut roots = self.conn.prepare("SELECT id,path,external FROM roots")?;
         let roots = roots.query_map([], |row| {
             Ok((
@@ -1821,23 +1849,25 @@ impl Library {
             } else {
                 &self.directory
             };
-            let Ok(relative) = photo.strip_prefix(base) else {
-                continue;
-            };
-            let stem = portable_relative(&relative.with_extension(""))?;
-            let stem = stem.as_str();
-            // '.' followed by any extension lies before '/' in SQLite's
-            // binary collation. Also include an extensionless sibling.
-            let lower = format!("{stem}.");
-            let upper = format!("{stem}/");
-            for row in candidates.query_map(params![id, stem, lower, upper], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })? {
-                let (asset, relative) = row?;
-                let path = native_join(base, &relative);
-                // Only the same stem (`name.multi.extra.JPG` is not `name.multi`'s).
-                if path.with_extension("") == photo.with_extension("") {
-                    found.push((asset, path));
+            for candidate in &stems {
+                let Ok(relative) = candidate.strip_prefix(base) else {
+                    continue;
+                };
+                let stem = portable_relative(relative)?;
+                let stem = stem.as_str();
+                // '.' followed by any extension lies before '/' in SQLite's
+                // binary collation. Also include an extensionless sibling.
+                let lower = format!("{stem}.");
+                let upper = format!("{stem}/");
+                for row in candidates.query_map(params![id, stem, lower, upper], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })? {
+                    let (asset, relative) = row?;
+                    let path = native_join(base, &relative);
+                    // Only the same stem (`name.multi.extra.JPG` is not `name.multi`'s).
+                    if path.with_extension("") == *candidate {
+                        found.push((asset, path));
+                    }
                 }
             }
         }
@@ -3237,4 +3267,103 @@ pub fn library_name(directory: &Path) -> String {
 /// ([`LibraryLayout::holding`]); ordinary folders stay standalone.
 pub fn session_for(path: &Path) -> Option<PathBuf> {
     LibraryLayout::holding(path).map(LibraryLayout::into_directory)
+}
+
+#[cfg(test)]
+mod file_safety_tests {
+    use super::*;
+
+    fn add(lib: &Library, name: &str) -> Asset {
+        let photo = lib.directory.join("Capture").join(name);
+        rawtonic_fs::atomic_write(&photo, name).unwrap();
+        lib.add_asset(&photo).unwrap()
+    }
+
+    #[test]
+    fn editor_save_keeps_metadata_committed_while_waiting_for_the_writer() {
+        // Release the competing writer exactly when the editor requests
+        // its write transaction. No sleeps or races between test threads.
+        thread_local! { static WRITER: std::cell::RefCell<Option<Library>> = const { std::cell::RefCell::new(None) }; }
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::create(dir.path(), "Shoot", Mode::Session).unwrap();
+        let asset = add(&lib, "photo.ARW");
+        let writer = Library::open(dir.path()).unwrap();
+        writer.conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+        write_metadata(
+            &writer.conn,
+            &asset.id,
+            &Metadata {
+                title: "CLI title".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        WRITER.replace(Some(writer));
+        lib.conn
+            .busy_handler(Some(|_| {
+                WRITER
+                    .take()
+                    .is_some_and(|writer| writer.conn.execute_batch("COMMIT").is_ok())
+            }))
+            .unwrap();
+        lib.save_editor_state(&asset.id, &json!({"rating":3}))
+            .unwrap();
+        let saved = lib.metadata(&asset.id).unwrap();
+        assert_eq!(saved.rating, 3);
+        assert_eq!(saved.title, "CLI title");
+    }
+
+    #[test]
+    fn same_stem_candidates_include_different_case_without_conflating_distinct_packets() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::create(dir.path(), "Shoot", Mode::Session).unwrap();
+        let a = add(&lib, "a.ARW");
+        let other = add(&lib, "A.DNG");
+        let candidates = lib
+            .same_stem_assets(&a.path, &rawtonic_metadata::sidecars::Sidecars::new())
+            .unwrap();
+        assert!(candidates.iter().any(|(id, _)| *id == other.id));
+        let ignores_case = a.path.with_file_name("A.ARW").exists();
+        assert_eq!(lib.xmp_shared(&a.path).unwrap(), ignores_case);
+        assert_eq!(lib.xmp_shared(&other.path).unwrap(), ignores_case);
+    }
+
+    #[test]
+    fn a_recipe_change_during_xmp_publication_is_still_pending() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::create(dir.path(), "Shoot", Mode::Session).unwrap();
+        let a = add(&lib, "photo.ARW");
+        let version = lib.primary_version(&a.id).unwrap();
+        for value in [1, 2] {
+            lib.save_recipe(
+                &version,
+                &json!({"schema_version":1,"adjustments":{"exposure":value}}),
+                None,
+            )
+            .unwrap();
+        }
+        // Simulate committing another recipe after announcing the packet,
+        // before its final digest update. The metadata JSON stays identical.
+        lib.conn.execute_batch("CREATE TEMP TRIGGER concurrent_edit AFTER UPDATE OF xmp_publishing ON metadata
+            WHEN NEW.xmp_publishing IS NOT NULL BEGIN
+            UPDATE versions SET head=(SELECT parent FROM recipes WHERE id=head) WHERE asset_id=NEW.asset_id;
+            UPDATE metadata SET xmp_status='pending' WHERE asset_id=NEW.asset_id;
+            END;").unwrap();
+        lib.sync_xmp(&a.id).unwrap();
+        let status = || {
+            lib.conn
+                .query_row(
+                    "SELECT xmp_status FROM metadata WHERE asset_id=?",
+                    [&a.id],
+                    |row| row.get::<_, String>(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(status(), "pending");
+        lib.conn
+            .execute_batch("DROP TRIGGER concurrent_edit")
+            .unwrap();
+        lib.sync_xmp(&a.id).unwrap();
+        assert_eq!(status(), "synced");
+    }
 }
