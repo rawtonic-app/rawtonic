@@ -16,7 +16,9 @@
 use std::any::Any;
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+#[cfg(any(test, feature = "test-support"))]
+use std::sync::Arc;
+use std::sync::{Mutex, PoisonError, Weak};
 
 /// Devices known by the address of their shared handle. wgpu's own identity
 /// will not do: it counts per instance, and every device start makes an
