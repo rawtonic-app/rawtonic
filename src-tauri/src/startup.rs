@@ -86,6 +86,9 @@ pub(crate) fn flush_logs() {
 pub(crate) fn install_early_panic_hook() {
     let default = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
+        if rawtonic_rawdecode::gpu_poll::handles_panic(info) {
+            return;
+        }
         rawtonic_contribute::crash::note_panic(info);
         default(info);
     }));
@@ -231,6 +234,11 @@ pub(crate) fn setup_logging(app_handle: &tauri::AppHandle, file_name: &str) {
     }
 
     panic::set_hook(Box::new(|info| {
+        // A lost graphics device: an error for whoever polled it, no crash.
+        if rawtonic_rawdecode::gpu_poll::handles_panic(info) {
+            log::warn!("A graphics device was lost under a wait for it");
+            return;
+        }
         let message = if let Some(s) = info.payload().downcast_ref::<&'static str>() {
             s.to_string()
         } else if let Some(s) = info.payload().downcast_ref::<String>() {

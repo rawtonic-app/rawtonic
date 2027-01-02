@@ -28,6 +28,8 @@
 //! driver reset (`device_start::simulate_lost`), so the recovery is tested
 //! without one.
 
+use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -58,6 +60,16 @@ pub struct Recovered {
     pub reason: String,
     /// From the loss to the new device, in ms.
     pub took_ms: u64,
+}
+
+/// What the window hears when no new device works (`gpu-device-lost`).
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GaveUp {
+    /// Whether the driver stopped more than once within `WINDOW`.
+    repeated: bool,
+    /// The driver's or the start's reason.
+    details: String,
 }
 
 /// What `recover` does after the loss at `now`, given the earlier ones.
@@ -115,13 +127,24 @@ fn recover(app_handle: &tauri::AppHandle, lost: rawtonic_gpu::device_start::Lost
         );
         return;
     }
-    match plan(&mut lock_recover(&LOSSES), lost_at) {
+    let (plan, repeated) = {
+        let mut losses = lock_recover(&LOSSES);
+        (plan(&mut losses, lost_at), losses.len() > 1)
+    };
+    let give_up = |details: &str| {
+        let gave_up = GaveUp {
+            repeated,
+            details: details.to_string(),
+        };
+        let _ = app_handle.emit("gpu-device-lost", &gave_up);
+    };
+    match plan {
         Plan::GiveUp => {
             log::error!(
                 "GPU recovery: {GIVE_UP_AFTER} device losses within {} min, not starting another device",
                 WINDOW.as_secs() / 60
             );
-            let _ = app_handle.emit("gpu-device-lost", &lost.message);
+            give_up(&lost.message);
             return;
         }
         Plan::After(wait) => {
@@ -154,7 +177,7 @@ fn recover(app_handle: &tauri::AppHandle, lost: rawtonic_gpu::device_start::Lost
         Ok(context) => context,
         Err(error) => {
             log::error!("GPU recovery: no new device: {error}");
-            let _ = app_handle.emit("gpu-device-lost", &error);
+            give_up(&error);
             return;
         }
     };
@@ -192,6 +215,96 @@ fn recover(app_handle: &tauri::AppHandle, lost: rawtonic_gpu::device_start::Lost
         recovered.lost
     );
     let _ = app_handle.emit("gpu-device-recovered", &recovered);
+    let tiles = lock_recover(&LOST_TILES).recovered();
+    remake_tiles(app_handle, tiles);
+}
+
+/// Tiles whose render met a lost device. The photograph is fine: marking it
+/// "Can't open" would be wrong and would stay until its next edit.
+#[derive(Default)]
+struct LostTiles {
+    waiting: BTreeSet<String>,
+    remaking: BTreeSet<String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum TileAfterLoss {
+    /// The recovery makes it ([`LostTiles::recovered`]), or its second try
+    /// runs already.
+    Waits,
+    /// A new device works already (the render still held the old one).
+    Now,
+    /// It was made again and failed again: an error like any other.
+    Fails,
+}
+
+static LOST_TILES: Mutex<LostTiles> = Mutex::new(LostTiles {
+    waiting: BTreeSet::new(),
+    remaking: BTreeSet::new(),
+});
+
+impl LostTiles {
+    /// Asked under the lock `recovered` takes after the new device started,
+    /// so no tile waits for a recovery that is over.
+    /// `second_try`: this render is the one that made the tile again.
+    fn failed(&mut self, path: &str, device_lost: bool, second_try: bool) -> TileAfterLoss {
+        if device_lost {
+            self.waiting.insert(path.to_string());
+            TileAfterLoss::Waits
+        } else if second_try {
+            TileAfterLoss::Fails
+        } else if self.remaking.insert(path.to_string()) {
+            TileAfterLoss::Now
+        } else {
+            TileAfterLoss::Waits
+        }
+    }
+
+    fn recovered(&mut self) -> Vec<String> {
+        let tiles: Vec<_> = std::mem::take(&mut self.waiting).into_iter().collect();
+        self.remaking.extend(tiles.iter().cloned());
+        tiles
+    }
+}
+
+thread_local! {
+    /// Whether this thread makes a tile again ([`remake_tiles`]).
+    static SECOND_TRY: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether the tile of `path`, not made because of `reason`, is made again
+/// after the recovery: then it is no error of the photograph.
+pub(crate) fn tile_comes_again(app_handle: &tauri::AppHandle, path: &str, reason: &str) -> bool {
+    if !reason.contains(rawtonic_runtime::gpu_memory::GPU_DEVICE_LOST) {
+        return false;
+    }
+    let next = {
+        let mut tiles = lock_recover(&LOST_TILES);
+        tiles.failed(
+            path,
+            rawtonic_gpu::device_start::device_lost(),
+            SECOND_TRY.get(),
+        )
+    };
+    if next == TileAfterLoss::Now {
+        remake_tiles(app_handle, vec![path.to_string()]);
+    }
+    next != TileAfterLoss::Fails
+}
+
+fn remake_tiles(app_handle: &tauri::AppHandle, tiles: Vec<String>) {
+    if tiles.is_empty() {
+        return;
+    }
+    let app = app_handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        for path in tiles {
+            SECOND_TRY.set(true);
+            crate::file_management::redevelop_thumbnail(&app, &path);
+            SECOND_TRY.set(false);
+            lock_recover(&LOST_TILES).remaking.remove(&path);
+        }
+    });
 }
 
 /// Drops everything made on the current device, each lock held for its own
@@ -229,6 +342,27 @@ pub(crate) fn drop_device_state(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tile_hit_by_a_loss_is_made_again_once() {
+        let mut tiles = LostTiles::default();
+        assert_eq!(tiles.failed("a", true, false), TileAfterLoss::Waits);
+        assert_eq!(tiles.failed("a", true, false), TileAfterLoss::Waits);
+        assert_eq!(tiles.recovered(), ["a"]);
+        assert!(tiles.recovered().is_empty());
+        // Another job of the photo still held the old device.
+        assert_eq!(tiles.failed("a", false, false), TileAfterLoss::Waits);
+        assert_eq!(
+            tiles.failed("a", false, true),
+            TileAfterLoss::Fails,
+            "no loop"
+        );
+        // Another loss meanwhile: the next recovery makes it.
+        assert_eq!(tiles.failed("a", true, true), TileAfterLoss::Waits);
+        // A render that held the old device past the recovery.
+        assert_eq!(tiles.failed("b", false, false), TileAfterLoss::Now);
+        assert_eq!(tiles.failed("b", false, true), TileAfterLoss::Fails);
+    }
 
     #[test]
     fn repeated_losses_back_off_then_stop() {

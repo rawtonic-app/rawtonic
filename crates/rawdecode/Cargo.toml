@@ -30,6 +30,8 @@ serde = { workspace = true }
 sha2 = { workspace = true }
 
 [dev-dependencies]
+# A device without a GPU (gpu_poll tests).
+wgpu = { workspace = true, features = ["noop"] }
 pollster = { workspace = true }
 criterion = { workspace = true, features = ["cargo_bench_support"] }
 

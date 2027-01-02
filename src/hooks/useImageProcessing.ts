@@ -56,7 +56,7 @@ import { dragTargetResolution, needsFrameSize, previewTargetResolution } from '.
 import { applyLayerSolo } from '../utils/layerSolo';
 import { onSharpenViewReady, type SharpenView } from '../utils/sharpenView';
 import type { ClippingView } from '../utils/clippingView';
-import { onGpuRecovered } from '../utils/gpuRecovery';
+import { notePreviewLost, onGpuRecovered } from '../utils/gpuRecovery';
 import { onMonitorColourChanged } from '../utils/thumbnailUrl';
 import { onSettledFrameReady } from '../utils/settledFrameReady';
 import { acknowledgeParameters, forgetParameterReferences, withParameterReferences } from '../utils/maskParameterRefs';
@@ -521,6 +521,8 @@ export function useImageProcessing(
           return;
         }
         if (errorCode(err) === 'live_stroke_resync') forgetLiveStroke();
+        // The frame renders again on the new device (onGpuRecovered below).
+        else if (errorCode(err) === 'device_lost') notePreviewLost();
         // A newer request superseded this one.
         else if (errorCode(err) !== 'cancelled') {
           console.error('Failed to apply adjustments:', err);
@@ -1401,6 +1403,8 @@ export function requestSplitBefore(targetRes: number) {
     .catch((err) => {
       if (errorCode(err) === 'render_failed') {
         notify.error(errorMessage(err), { toastId: PREVIEW_RENDER_FAILED });
+      } else if (errorCode(err) === 'device_lost') {
+        notePreviewLost();
       } else {
         console.warn('Split view before failed:', err);
       }

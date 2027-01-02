@@ -469,7 +469,9 @@ mod tests {
                         buffer
                             .slice(..)
                             .map_async(wgpu::MapMode::Read, move |r| tx.send(r).unwrap());
-                        wait_without_blocking(&ctx.device, &rx).unwrap().unwrap();
+                        wait_without_blocking(&ctx.device, &ctx.queue, &rx)
+                            .unwrap()
+                            .unwrap();
                         let bytes = buffer.slice(..).get_mapped_range().unwrap().to_vec();
                         buffer.unmap();
                         let (result, marks) = pending.finish(buffer, &bytes);

@@ -5,6 +5,8 @@
  * never affected: they live in the recipe, only the pictures are redrawn.
  */
 import { listen } from '@tauri-apps/api/event';
+import i18n from 'i18next';
+import { notify } from '../activity/notify';
 
 export const GPU_DEVICE_RECOVERED = 'gpu-device-recovered';
 export const GPU_DEVICE_LOST = 'gpu-device-lost';
@@ -14,6 +16,35 @@ export interface GpuRecovered {
   lost: number;
   reason: string;
   tookMs: number;
+}
+
+/** What the app reports with `gpu-device-lost`: no new device works. */
+export interface GpuGaveUp {
+  /** The driver stopped several times within minutes. */
+  repeated: boolean;
+  details: string;
+}
+
+/** The last loss the app did not recover from. */
+let gaveUp: GpuGaveUp | null = null;
+
+/** The app recovered: one quiet notice. */
+export function noteGpuRecovered(): void {
+  gaveUp = null;
+  notify.info(i18n.t('errors.gpuDeviceRecovered'), { toastId: GPU_DEVICE_RECOVERED, autoClose: 8000 });
+}
+
+/** The app could not recover: what the user can do. */
+export function noteGpuGaveUp(lost: GpuGaveUp): void {
+  gaveUp = lost;
+  const key = lost.repeated ? 'errors.gpuDeviceLostRepeatedly' : 'errors.gpuDeviceLost';
+  notify.error(i18n.t(key, { details: lost.details }), { toastId: GPU_DEVICE_LOST });
+}
+
+/** A preview failed with `device_lost`. The recovery tells the user how it
+ * ends and renders again; after it gave up, every further change says so. */
+export function notePreviewLost(): void {
+  if (gaveUp) noteGpuGaveUp(gaveUp);
 }
 
 /** Calls `handler` after every recovery. Returns the stop. */
