@@ -1077,13 +1077,15 @@ impl Journal {
                     .try_for_each(|step| reapply_after_undo(step, trash));
                 let cleaned = remove_staging(&payload);
                 let mut note = format!("Undo failed: {error:#}");
+                let mut kept = keep_published_folders(&mut payload, Direction::Back);
                 if let Err(e) = redo {
-                    note.push_str(&format!("; could not restore: {e:#}"));
+                    let problem = format!("could not restore: {e:#}");
+                    note.push_str(&format!("; {problem}"));
+                    kept.push(problem);
                 }
                 if let Err(e) = cleaned {
                     note.push_str(&format!("; {e:#}"));
                 }
-                let mut kept = keep_published_folders(&mut payload, Direction::Back);
                 let in_place = keep_in_place(&mut payload, Direction::Back);
                 for kept in &in_place {
                     note.push_str(&format!("; {kept}"));
@@ -3348,6 +3350,42 @@ mod tests {
             )
             .unwrap();
         (journal, id)
+    }
+
+    #[test]
+    fn failed_undo_reports_a_step_that_could_not_be_reapplied() {
+        struct OccupyAfterReverse(PathBuf);
+        impl CopyObserver for OccupyAfterReverse {
+            fn cancelled(&self) -> bool {
+                if !self.0.join("b").exists() {
+                    return false;
+                }
+                fs::write(self.0.join("moved-b"), b"unrelated").unwrap();
+                true
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let journal = Journal::open(&root.join("journal.sqlite")).unwrap();
+        let steps = ["a", "b"]
+            .into_iter()
+            .map(|name| {
+                fs::write(root.join(name), name).unwrap();
+                Step::rename(root.join(name), root.join(format!("moved-{name}")))
+            })
+            .collect();
+        let op = journal
+            .execute("move", "Move", steps, &NoSystemTrash)
+            .unwrap();
+        let error = journal
+            .undo_with(&op.id, &NoSystemTrash, &OccupyAfterReverse(root.to_owned()))
+            .unwrap_err();
+        assert_eq!(fs::read(root.join("b")).unwrap(), b"b");
+        assert_eq!(fs::read(root.join("moved-b")).unwrap(), b"unrelated");
+        assert_eq!(fs::read(root.join("moved-a")).unwrap(), b"a");
+        let message = format!("{error:#}");
+        assert!(!message.contains("Nothing was undone"), "{message}");
+        assert!(message.contains("moved-b"), "{message}");
     }
 
     #[test]
