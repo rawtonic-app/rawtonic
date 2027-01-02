@@ -35203,6 +35203,63 @@ fn bright_coloured_light_keeps_its_colour() {
         assert!(chroma(lab) < 6.0, "{scene:?} turned pink: {lab:?}");
     }
 
+    // Light whose colour is not kept (here blue and a clipped green) follows
+    // its own level under raised Saturation and Vibrance, as before WHITECOL1:
+    // by the level before the sliders a blue LED wall got bands of up to 3 L*.
+    let unspared = [
+        [0.2, 0.09, 1.05],
+        [0.27, 0.126, 1.4],
+        [0.41, 0.19, 2.1],
+        [0.9, 0.5, 2.1],
+        [3.5, 0.6, 0.45],
+    ];
+    // main 01676fe19, Metal
+    let main = [
+        (
+            [50, 0],
+            [
+                [40.5, 40.4, -81.0],
+                [43.3, 45.4, -87.6],
+                [88.9, 3.9, -15.4],
+                [91.9, 4.6, -9.3],
+                [96.3, 4.1, 2.8],
+            ],
+        ),
+        (
+            [100, 0],
+            [
+                [37.9, 32.0, -71.2],
+                [80.3, 9.4, -29.6],
+                [94.4, 1.3, -5.7],
+                [95.0, 2.3, -4.2],
+                [97.7, 2.6, 1.6],
+            ],
+        ),
+        (
+            [50, 50],
+            [
+                [36.7, 43.8, -81.2],
+                [71.0, 16.6, -43.9],
+                [91.2, 2.7, -10.6],
+                [93.9, 3.0, -6.0],
+                [96.3, 4.1, 2.8],
+            ],
+        ),
+    ];
+    for ([saturation, vibrance], main) in main {
+        let recipe = json!({ "saturation": saturation, "vibrance": vibrance });
+        let lab = neutral_look_lab(&context, &unspared, recipe);
+        print(&format!("unspared {saturation} {vibrance}"), &lab);
+        for ((scene, a), b) in unspared.iter().zip(&main).zip(&lab) {
+            assert!(
+                a.iter()
+                    .zip(b)
+                    .all(|(a, b): (&f32, &f32)| (a - b).abs() < 0.2),
+                "{scene:?} moved at Saturation {saturation}, Vibrance {vibrance}: {a:?} {b:?}"
+            );
+        }
+    }
+
     // White at and over the clip level, near-white light and three skins: the
     // values the look had before WHITECOL1 (main 01676fe19, Metal).
     let kept = [

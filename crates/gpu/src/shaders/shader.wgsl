@@ -12372,13 +12372,19 @@ fn camera_raw_tonemap_keyed(ramped: vec3<f32>, key: vec3<f32>, keyed: bool, near
         level = key_largest;
         smallest = min(key.r, min(key.g, key.b));
         green = (key.g - min(key.r, key.b)) / max(key_largest - smallest, 1e-6);
-        // Only down: lowered Saturation brings the channels together, and the
-        // old level would spread them again (light stayed tinted at −100).
-        hi = max(mix(largest, min(key_largest, largest), smoothstep(WHITE_KEEP_LEVEL.x, WHITE_KEEP_LEVEL.y, key_largest)), lo);
     }
     smallest = max(smallest, near_white * level);
     let keep = WHITE_KEEP * (1.0 - smoothstep(WHITE_KEEP_SMALLEST.x, WHITE_KEEP_SMALLEST.y, smallest))
         * smoothstep(WHITE_KEEP_GREEN.x, WHITE_KEEP_GREEN.y, green);
+    if (keyed) {
+        // Only where colour is kept: other light goes to white by its own
+        // level, as without the rule. And only down: lowered Saturation
+        // brings the channels together, and the old level would spread them
+        // again (light stayed tinted at −100).
+        let share = smoothstep(0.0, 0.5, keep / WHITE_KEEP)
+            * smoothstep(WHITE_KEEP_LEVEL.x, WHITE_KEEP_LEVEL.y, level);
+        hi = max(mix(largest, min(level, largest), share), lo);
+    }
     var yellow = 0.0;
     let roll = adjustments.global.profile_curve[15].w > 1.5 && hi > CR_ROLLOFF_KNEE;
     let hi_t = camera_raw_curve(select(hi, cr_rolloff(hi), roll));
