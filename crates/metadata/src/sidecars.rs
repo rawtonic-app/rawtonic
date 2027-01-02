@@ -37,6 +37,13 @@ pub fn is_photo_name(path: &Path) -> bool {
         })
 }
 
+/// Use directory metadata only, so an evicted cloud photo still counts
+/// without downloading it. A dangling link may point to an offline drive:
+/// reserve its stem until we know it is not a file.
+fn counts_as_file(kind: fs::FileType, path: impl FnOnce() -> PathBuf) -> bool {
+    kind.is_file() || (kind.is_symlink() && fs::metadata(path()).ok().is_none_or(|m| m.is_file()))
+}
+
 type Stems = HashMap<String, Vec<PathBuf>>;
 
 /// Looks sidecars up, listing each folder at most once (one batch: an
@@ -124,7 +131,10 @@ impl Sidecars {
 
     /// Whether another file (not an XMP sidecar) shares the photo's stem.
     pub fn has_partner(&self, photo: &Path) -> bool {
-        self.same_stem(photo).len() > usize::from(photo.is_file())
+        let listed = photo
+            .symlink_metadata()
+            .is_ok_and(|m| counts_as_file(m.file_type(), || photo.to_owned()));
+        self.same_stem(photo).len() > usize::from(listed)
     }
 
     fn stems(&self, folder: &Path) -> Rc<Stems> {
@@ -133,7 +143,10 @@ impl Sidecars {
         }
         let mut stems = HashMap::new();
         for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
-            if !entry.file_type().is_ok_and(|t| t.is_file()) {
+            if !entry
+                .file_type()
+                .is_ok_and(|t| counts_as_file(t, || entry.path()))
+            {
                 continue;
             }
             let Ok(name) = entry.file_name().into_string() else {
@@ -337,6 +350,28 @@ mod tests {
             existing_sidecar(&d.path().join("IMG_2.JPG")),
             Some(d.path().join("IMG_2.xmp"))
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_photos_and_offline_links_reserve_their_stems_but_directories_do_not() {
+        use std::os::unix::fs::symlink;
+        let dir = folder(&["original", "A.JPG", "B.JPG", "C.JPG", "D.xmp"]);
+        let path = |name: &str| dir.path().join(name);
+        symlink(path("original"), path("A.ARW")).unwrap();
+        symlink(path("offline"), path("B.ARW")).unwrap();
+        symlink(dir.path(), path("C.ARW")).unwrap();
+        symlink(path("original"), path("D.JPG")).unwrap();
+        let batch = Sidecars::new();
+        for stem in ["A", "B"] {
+            assert!(batch.has_partner(&path(&format!("{stem}.ARW"))));
+            assert_eq!(
+                batch.path(&path(&format!("{stem}.JPG"))),
+                Some(path(&format!("{stem}.JPG.xmp")))
+            );
+        }
+        assert!(!batch.has_partner(&path("C.JPG")));
+        assert_eq!(batch.existing(&path("D.JPG")), Some(path("D.xmp")));
     }
 
     #[test]
