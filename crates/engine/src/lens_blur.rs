@@ -886,47 +886,48 @@ fn dof_box_filter(buf: &mut [f32], w: usize, h: usize, ch: usize, radius: usize)
         return;
     }
     let r = radius as isize;
-    let inv = 1.0 / (2 * radius + 1) as f32;
+    let inv = 1.0 / (2 * radius + 1) as f64;
     let wi = w as isize;
     let hi = h as isize;
     let stride = w * ch;
 
     buf.par_chunks_exact_mut(stride).for_each(|row| {
         let src = row.to_vec();
-        let mut sums = vec![0.0f32; ch];
+        let mut sums = vec![0.0f64; ch];
         for i in -r..=r {
             let ix = i.clamp(0, wi - 1) as usize;
             for (c, s) in sums.iter_mut().enumerate() {
-                *s += src[ix * ch + c];
+                *s += f64::from(src[ix * ch + c]);
             }
         }
         for x in 0..w {
             for (c, s) in sums.iter().enumerate() {
-                row[x * ch + c] = *s * inv;
+                row[x * ch + c] = (*s * inv) as f32;
             }
             let add = ((x as isize + r + 1).clamp(0, wi - 1)) as usize;
             let sub = ((x as isize - r).clamp(0, wi - 1)) as usize;
             for (c, s) in sums.iter_mut().enumerate() {
-                *s += src[add * ch + c] - src[sub * ch + c];
+                *s += f64::from(src[add * ch + c]) - f64::from(src[sub * ch + c]);
             }
         }
     });
 
     let src = buf.to_vec();
-    let threads = rayon::current_num_threads().max(1);
-    let block_rows = h.div_ceil(threads).max(1);
+    // Restart sums at fixed rows so Rayon scheduling and pool size cannot
+    // change rounding. Keep enough blocks for the smaller guided filter too.
+    const BLOCK_ROWS: usize = 32;
 
-    buf.par_chunks_mut(block_rows * stride)
+    buf.par_chunks_mut(BLOCK_ROWS * stride)
         .enumerate()
         .for_each(|(bi, block)| {
-            let y_start = bi * block_rows;
+            let y_start = bi * BLOCK_ROWS;
             let rows_here = block.len() / stride;
-            let mut sums = vec![0.0f32; stride];
+            let mut sums = vec![0.0f64; stride];
 
             for i in -r..=r {
                 let iy = (y_start as isize + i).clamp(0, hi - 1) as usize * stride;
                 for (j, s) in sums.iter_mut().enumerate() {
-                    *s += src[iy + j];
+                    *s += f64::from(src[iy + j]);
                 }
             }
 
@@ -934,12 +935,12 @@ fn dof_box_filter(buf: &mut [f32], w: usize, h: usize, ch: usize, radius: usize)
                 let y = y_start + yy;
                 let base = yy * stride;
                 for (j, s) in sums.iter().enumerate() {
-                    block[base + j] = *s * inv;
+                    block[base + j] = (*s * inv) as f32;
                 }
                 let add = ((y as isize + r + 1).clamp(0, hi - 1)) as usize * stride;
                 let sub = ((y as isize - r).clamp(0, hi - 1)) as usize * stride;
                 for (j, s) in sums.iter_mut().enumerate() {
-                    *s += src[add + j] - src[sub + j];
+                    *s += f64::from(src[add + j]) - f64::from(src[sub + j]);
                 }
             }
         });
@@ -1037,3 +1038,86 @@ fn dof_depth_to_f32(depth: &image::GrayImage, dw: usize, dh: usize) -> Vec<f32> 
 #[cfg(test)]
 #[path = "lens_blur_effects_tests.rs"]
 mod effects_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lens_blur_is_bit_identical_across_thread_counts() {
+        // Wide enough for the polygon kernel (radius > 3.5), with an uneven last block.
+        let source = DynamicImage::ImageRgb32F(Rgb32FImage::from_fn(321, 137, |x, y| {
+            image::Rgb([
+                ((17 * x + 31 * y) % 101) as f32 / 100.0,
+                x as f32 / 320.0,
+                y as f32 / 136.0,
+            ])
+        }));
+        let depth = image::GrayImage::from_fn(32, 24, |x, y| image::Luma([(y * 10 + x / 2) as u8]));
+        let mut png = std::io::Cursor::new(Vec::new());
+        depth.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        for (shape, diffusion) in [("circle", 0), ("hexagon", 50)] {
+            let edits = serde_json::json!({
+                "lensBlurEnabled":true, "lensBlurDepthMap":BASE64.encode(png.get_ref()),
+                "lensBlurAmount":100, "lensBlurShape":shape, "lensBlurDiffusion":diffusion,
+                "lensBlurMinDepth":40, "lensBlurMaxDepth":60,
+                "lensBlurMinFade":10, "lensBlurMaxFade":10
+            });
+            let render = |threads| {
+                rayon::ThreadPoolBuilder::new()
+                    .num_threads(threads)
+                    .build()
+                    .unwrap()
+                    .install(|| apply_lens_blur(Cow::Borrowed(&source), &edits).into_owned())
+            };
+            let reference = render(1);
+            assert!(reference.as_bytes() != source.as_bytes());
+            for threads in [2, 3, 4, 7, 12] {
+                let actual = render(threads);
+                let changed = actual
+                    .as_bytes()
+                    .iter()
+                    .zip(reference.as_bytes())
+                    .filter(|(a, b)| a != b)
+                    .count();
+                assert_eq!(actual.as_bytes().len(), reference.as_bytes().len());
+                assert_eq!(
+                    changed, 0,
+                    "{shape}, 1 vs {threads} threads, differing bytes"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn box_filter_matches_direct_mean_with_clamped_edges() {
+        for (w, h, ch, r) in [(9usize, 137usize, 1, 2usize), (4, 3, 4, 7), (17, 9, 4, 1)] {
+            let src: Vec<_> = (0..w * h * ch)
+                .map(|i| match i % 11 {
+                    0 => 65535.0,
+                    1..=7 => 0.0,
+                    _ => (i % 17) as f32 / 16.0,
+                })
+                .collect();
+            let mut actual = src.clone();
+            dof_box_filter(&mut actual, w, h, ch, r);
+            for (i, &value) in actual.iter().enumerate() {
+                let (x, y, c) = (i / ch % w, i / ch / w, i % ch);
+                let mut sum = 0.0;
+                for dy in 0..=2 * r {
+                    for dx in 0..=2 * r {
+                        let xx = (x + dx).saturating_sub(r).min(w - 1);
+                        let yy = (y + dy).saturating_sub(r).min(h - 1);
+                        sum += f64::from(src[(yy * w + xx) * ch + c]);
+                    }
+                }
+                let mean = sum / (2 * r + 1).pow(2) as f64;
+                // The intermediate row mean and the output each round to f32.
+                assert!(
+                    (f64::from(value) - mean).abs() <= 2.0 * f64::from(f32::EPSILON) * mean,
+                    "({x},{y}) channel {c}, radius {r}: {value} vs {mean}"
+                );
+            }
+        }
+    }
+}
