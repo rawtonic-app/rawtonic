@@ -1750,4 +1750,115 @@ mod tests {
             [(jpeg, to.join("A.JPG")), (packet, to.join("A.JPG.XMP"))]
         );
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn moving_a_hard_linked_photo_onto_its_other_link_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonical().unwrap();
+        let dir = root.join("Job");
+        let lib = rawtonic_catalog::Library::create(&dir, "Job", rawtonic_catalog::Mode::Session)
+            .unwrap();
+        let capture = dir.join("Capture");
+        let selects = dir.join("Selects");
+        let src = capture.join("A.RAF");
+        let dst = selects.join("A.RAF");
+        write(&src, "raw bytes");
+        fs::hard_link(&src, &dst).unwrap();
+
+        let src_asset = lib.add_asset(&src).unwrap();
+        let dst_asset = lib.add_asset(&dst).unwrap();
+        let mut src_meta = lib.metadata(&src_asset.id).unwrap();
+        src_meta.rating = 2;
+        lib.set_metadata(&src_asset.id, &src_meta).unwrap();
+        let mut dst_meta = lib.metadata(&dst_asset.id).unwrap();
+        dst_meta.rating = 5;
+        lib.set_metadata(&dst_asset.id, &dst_meta).unwrap();
+        let album = lib.create_collection("Best", None).unwrap();
+        lib.add_to_collection(&album.id, std::slice::from_ref(&dst_asset.id))
+            .unwrap();
+
+        let planned = plan_move(
+            &[src.to_string_lossy().into_owned()],
+            &selects.to_string_lossy(),
+        );
+        if let Ok((steps, _, label)) = planned {
+            let journal = rawtonic_fileops::Journal::open(&root.join("journal.sqlite")).unwrap();
+            let trash = rawtonic_fileops::NoSystemTrash;
+            let op = journal.execute("move", &label, steps, &trash).unwrap();
+            crate::file_operations::sync_catalog(&op, true).unwrap();
+            let dst_now = lib.asset_at(&dst).unwrap().unwrap();
+            let original_dst = lib.asset(&dst_asset.id).unwrap();
+            panic!(
+                "plan_move allowed moving hard link onto existing hard link: op state={:?}, \
+                 source still exists={}, Selects/A.RAF now has rating {} (was 5), \
+                 original Selects asset rel_path={:?} missing={}",
+                op.state,
+                src.exists(),
+                dst_now.rating,
+                original_dst.rel_path,
+                original_dst.missing,
+            );
+        }
+        assert!(src.is_file() && dst.is_file());
+        assert_eq!(lib.asset_at(&dst).unwrap().unwrap().rating, 5);
+        assert_eq!(lib.asset_at(&src).unwrap().unwrap().rating, 2);
+    }
+
+    #[test]
+    fn copying_a_raw_beside_a_lone_jpeg_preserves_the_jpegs_xmp_ownership() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonical().unwrap();
+        let src = root.join("From");
+        let dst = root.join("To");
+        let raw = src.join("A.NEF");
+        write(&raw, "raw");
+        write(&dst.join("A.JPG"), "jpeg");
+        write(&dst.join("A.xmp"), "jpeg packet");
+
+        copy_files_blocking(
+            vec![raw.to_string_lossy().into_owned()],
+            dst.to_string_lossy().into_owned(),
+            None,
+        )
+        .unwrap();
+
+        let jpeg_xmp = rawtonic_metadata::existing_sidecar(&dst.join("A.JPG"));
+        let raw_xmp = rawtonic_metadata::existing_sidecar(&dst.join("A.NEF"));
+        assert_eq!(
+            jpeg_xmp.as_deref().map(read).as_deref(),
+            Some("jpeg packet"),
+            "A.JPG lost its XMP sidecar after A.NEF was copied in; jpeg_xmp={jpeg_xmp:?}, raw_xmp={raw_xmp:?}"
+        );
+        assert_eq!(
+            raw_xmp, None,
+            "copied A.NEF silently stole A.JPG's XMP sidecar: {raw_xmp:?}"
+        );
+    }
+
+    #[test]
+    fn copying_a_raw_with_a_stem_xmp_copies_its_xmp_sidecar() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonical().unwrap();
+        let src = root.join("From");
+        let dst = root.join("To");
+        fs::create_dir_all(&dst).unwrap();
+        let raw = src.join("B.NEF");
+        write(&raw, "raw");
+        write(&src.join("B.xmp"), "raw packet");
+
+        copy_files_blocking(
+            vec![raw.to_string_lossy().into_owned()],
+            dst.to_string_lossy().into_owned(),
+            None,
+        )
+        .unwrap();
+
+        let copied_xmp = rawtonic_metadata::existing_sidecar(&dst.join("B.NEF"));
+        assert_eq!(
+            copied_xmp.as_deref().map(read).as_deref(),
+            Some("raw packet"),
+            "B.xmp was silently dropped by copy_files_blocking; copied_xmp={copied_xmp:?}"
+        );
+    }
 }

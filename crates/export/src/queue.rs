@@ -1775,4 +1775,41 @@ mod tests {
         let q = ExportQueue::open(&path).unwrap();
         assert_eq!(q.job("j").unwrap().state, JobState::Queued);
     }
+
+    #[test]
+    fn recover_keeps_interrupted_export_masks_job_pending_when_masks_are_not_done() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("export-queue.sqlite");
+        let main_output = dir.path().join("IMG_0001_edited.jpg");
+        let q = ExportQueue::open(&path).unwrap();
+        let request = json!({
+            "exportSettings": {
+                "exportMasks": true
+            }
+        });
+        let job_id = q
+            .enqueue("Export with masks", &request, &["/photos/IMG_0001.ARW".into()])
+            .unwrap();
+        let next = q.start_next().unwrap().unwrap();
+        assert_eq!(next.id, job_id);
+        q.item_started(&job_id, 0, &main_output).unwrap();
+        // Simulate crash after publishing the main output file, before
+        // export_masks_for_image writes the mask files and before item_done.
+        std::fs::write(&main_output, b"rendered jpeg bytes").unwrap();
+        drop(q);
+
+        let q = ExportQueue::open(&path).unwrap();
+        let interrupted = q.recover().unwrap();
+        let job = q.job(&job_id).unwrap();
+        let items = q.items(&job_id).unwrap();
+        assert_eq!(
+            interrupted.len(),
+            1,
+            "exportMasks job interrupted before masks finished must stay interrupted, got job state {:?} and item state {:?}",
+            job.state,
+            items[0].state
+        );
+        assert_eq!(job.state, JobState::Interrupted);
+        assert_eq!(items[0].state, ItemState::Pending);
+    }
 }
