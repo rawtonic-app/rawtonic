@@ -256,11 +256,8 @@ pub(crate) fn find_all_associated_files(source_image_path: &Path) -> Result<Vec<
                 &source_filename,
                 &entry.file_name().to_string_lossy(),
             );
-            if role.is_some_and(|r| match r {
-                super::rename_plan::FileRole::ExifCache => false,
-                super::rename_plan::FileRole::Xmp => false,
-                _ => true,
-            }) {
+            use super::rename_plan::FileRole;
+            if matches!(role, Some(FileRole::EditSidecar | FileRole::VirtualCopy)) {
                 associated_files.push(entry_path);
             }
         }
