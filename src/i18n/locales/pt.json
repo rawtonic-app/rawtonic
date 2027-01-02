@@ -3259,7 +3259,7 @@
     "clear": "Limpar",
     "cleared": "Cache limpo. Arquivos em uso ou usados no último minuto foram mantidos.",
     "confirmRemove": "Remover na próxima inicialização",
-    "description": "Dados reconstruíveis do aplicativo e o cache da biblioteca atual. Limpá-los mantém intactos fotos, catálogos, edições, sidecars, Output e Lixeira.",
+    "description": "Dados reconstruíveis do aplicativo e o cache da biblioteca atual. Limpá-los mantém intactos fotos, catálogos, edições, sidecars, Output e Trash.",
     "failed": "Não foi possível atualizar o armazenamento. Verifique se a unidade está disponível e tente novamente.",
     "fullPreviewsConfirm": "As pré-visualizações 1:1 serão removidas. A visualização offline em resolução total precisará dos originais novamente. As pré-visualizações padrão existentes são mantidas.",
     "images_one": "{{count}} foto",

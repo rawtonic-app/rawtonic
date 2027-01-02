@@ -678,7 +678,7 @@
       "copyImage_many": "Копировать {{count}} изображений",
       "copyImage_other": "Копировать {{count}} изображений",
       "deleteAssociated": "Переместить также связанные файлы",
-      "deleteImage_one": "Переместить фото в корзину",
+      "deleteImage_one": "Переместить {{count}} фото в корзину",
       "deleteImage_few": "Переместить {{count}} фото в корзину",
       "deleteImage_many": "Переместить {{count}} фото в корзину",
       "deleteImage_other": "Переместить {{count}} фото в корзину",
