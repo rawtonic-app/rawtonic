@@ -528,7 +528,7 @@
       "noLabel": "ラベルなし",
       "noRating": "評価なし",
       "pasteAdjustments": "補正設定を貼り付け",
-      "productivity": "生産性",
+      "productivity": "ツール",
       "rating": "評価",
       "ratingLabel_one": "{{count}} つ星",
       "ratingLabel_other": "{{count}} つ星",
@@ -541,7 +541,7 @@
     },
     "editWith": {
       "cancel": "キャンセル",
-      "cancelled": "{{cancelled}} cancelled, {{rendered}} rendered.",
+      "cancelled": "{{cancelled}} 件キャンセル、{{rendered}} 件レンダリング済み。",
       "closeLibraryFirst": "再試行するには、開いているセッションまたはカタログを閉じてください。これらの写真はライブラリの外で編集されました。",
       "defaultRecipe": "既定のレシピ",
       "failed": "編集を開始できませんでした: {{error}}",
@@ -597,14 +597,14 @@
       "clearScopeReference": "スコープの参照を解除",
       "collage_one": "画像にフレームを追加",
       "collage_other": "コラージュを作成",
-      "confirmDelete": "削除を確認",
-      "confirmDeleteVc": "削除 + 仮想コピーを確認",
+      "confirmDelete": "ゴミ箱に入れる",
+      "confirmDeleteVc": "写真と仮想コピーをゴミ箱に入れる",
       "copyImage_one": "画像をコピー",
       "copyImage_other": "{{count}} 枚の画像をコピー",
-      "deleteAssociated": "削除 + 関連ファイル",
-      "deleteImage_one": "画像を削除",
-      "deleteImage_other": "{{count}} 枚の画像を削除",
-      "deleteSelected": "選択したもののみ削除",
+      "deleteAssociated": "関連ファイルもゴミ箱に入れる",
+      "deleteImage_one": "写真をゴミ箱に入れる",
+      "deleteImage_other": "{{count}} 枚の写真をゴミ箱に入れる",
+      "deleteSelected": "選択した写真のみゴミ箱に入れる",
       "duplicateImage": "画像を複製",
       "exportImage_one": "画像を書き出し",
       "exportImage_other": "{{count}} 枚の画像を書き出し",
@@ -914,7 +914,7 @@
         "pressure": "圧力"
       },
       "peopleMaskFailed": "人物のマスクを計算できませんでした。",
-      "runtimeUnavailable": "AI ランタイムを読み込めなかったため、AI ツールは使用できません。その他の機能は通常どおり使えます。",
+      "runtimeUnavailable": "AI ランタイムを読み込めなかったため、AI ツールは使用できません。その他の機能は引き続き使える場合があります。Rawtonic を再インストールし、問題が続く場合はヘルプまたは「…」メニューの「問題を報告」を選んでください。",
       "skyMaskFailed": "空のマスクを計算できませんでした。",
       "subjectMaskFailed": "被写体のマスクを計算できませんでした。"
     },
@@ -990,7 +990,7 @@
         "feather": "ぼかし",
         "globalFeather": "全体のぼかし",
         "grow": "拡張",
-        "tolerance": "Tolerance"
+        "tolerance": "許容値"
       },
       "patches": {
         "copyName": "{{name}} のコピー",
@@ -1192,7 +1192,7 @@
       "groups": {
         "blackAndWhite": "白黒",
         "chromaticAberration": "色収差",
-        "clarityDehaze": "明瞭度とかすみの除去",
+        "clarityDehaze": "外観：明瞭度・構造・かすみの除去",
         "colorCalibration": "カラーキャリブレーション",
         "colorGrading": "カラーグレーディング",
         "colorMixer": "カラーミキサー",
@@ -1200,14 +1200,14 @@
         "curves": "トーンカーブ",
         "grain": "粒子",
         "guidedPerspective": "ガイド付きパースペクティブ",
-        "halationGlow": "ハレーションとグロー",
+        "halationGlow": "光の効果",
         "hueShift": "グローバル色相シフト",
         "lensCorrection": "レンズ補正",
         "lut": "LUT",
         "masks": "マスク",
         "negative": "ネガ",
         "noiseReduction": "ノイズ低減",
-        "presence": "外観",
+        "presence": "外観：彩度・自然な彩度",
         "sharpness": "シャープネス",
         "tone": "ダイナミックレンジ",
         "transformRotation": "変形と回転",
@@ -1473,7 +1473,7 @@
       "full": "オフライン · 1:1 プレビュー",
       "fullTitle": "RAW ファイルを読み込めません。フル解像度の 1:1 プレビューを表示・編集しています。書き出しには RAW ファイルが必要です。",
       "standard": "オフライン · 標準プレビュー",
-      "standardTitle": "RAW ファイルを読み込めません。標準プレビューを表示・編集しています。ズームすると拡大表示になり、書き出しには RAW ファイルが必要です。オフラインの写真を 100 % で表示するには 1:1 プレビューを作成してください。 レタッチとレンズぼかしはそのサイズで表示されます。AI マスク、削除、垂直補正 には RAW ファイルまたは 1:1 プレビューが必要です。"
+      "standardTitle": "RAW ファイルを読み込めません。標準プレビューを表示・編集しています。ズームすると拡大表示になり、書き出しには RAW ファイルが必要です。オフラインの写真を 100 % で表示するには 1:1 プレビューを作成してください。レタッチとレンズぼかしはそのサイズで表示されます。AI マスク、削除、遠近補正には RAW ファイルまたは 1:1 プレビューが必要です。"
     },
     "settings": {
       "after30Days": "30 日後",
@@ -1773,8 +1773,8 @@
       "session": "セッション",
       "sessionDescription": "写真、編集、書き出しが1つのポータブルなセッションフォルダーにまとまります。",
       "sessionHint": "仕事ごとに持ち運べるフォルダ",
-      "subtitle": "セッションはどこへでも持ち運べるひとつのフォルダです。",
-      "title": "新しい仕事を始める"
+      "subtitle": "写真の整理方法を選んでください。どちらも同じ編集ツールを使います。",
+      "title": "セッションまたはカタログを作成"
     },
     "dialogs": {
       "close": "閉じる",
@@ -1913,7 +1913,7 @@
       "addFiles": "写真を追加…",
       "addFolder": "フォルダを追加…",
       "addFromCard": "メモリーカード上の写真はコピーが必要です。カードは消去して再利用されます。",
-      "addNote": "写真は現在の場所のままカタログに追加されます。コピー、名前の変更、隣へのファイル書き込みは行われません。",
+      "addNote": "写真は現在の場所のまま残ります。カタログフォルダーと一緒には移動しないため、含めるには「ポータブルコピーを作成」または完全なバックアップを使用してください。",
       "addToAlbum": "読み込み後にアルバム「{{name}}」に追加",
       "backToGrid": "グリッドに戻る（スペース）",
       "capturedAt": "撮影 {{time}}",
@@ -2262,7 +2262,7 @@
       "title": "編集が保存されていません"
     },
     "welcome": {
-      "body": "次の撮影のために持ち運べるセッションを作成しましょう。撮影データ、補正、納品物を、最初のコマから最終セレクトまでひとまとめにできます。",
+      "body": "1 回の撮影単位か、コレクション全体か？写真の整理方法を選んでください。編集ツールはどちらも同じです。",
       "create": "セッションを作成",
       "createCatalog": "カタログを作成",
       "importFrom": "Lightroom または Capture One から始める",
@@ -2312,72 +2312,72 @@
   },
   "settings": {
     "about": {
-      "build": "this build",
+      "build": "このビルド",
       "copyright": "Copyright © 2026 Rawtonic contributors. Portions copyright Timon Käch and the RapidRAW contributors.",
       "creditDescriptions": {
-        "2xBHI_small_compact_pretrain": "Super Resolution at export (Philip Hofmann). Changed: converted to ONNX and Core ML, averaging four rotations of each tile (sequentially in the CPU conversion, a single pass without the average in the Fast conversions; fp16 weights and computation in the GPU conversion).",
-        "avif-parse": "Reads the AVIF container.",
-        "BiRefNet": "Subject and background masks (Peng Zheng et al.).",
-        "ConvNeXt UperNet": "Sky and Landscape masks (Meta, ADE20K).",
-        "cyrb53": "String hash by bryc that names a mask bitmap's content between the editor and the renderer.",
-        "darktable": "Reference implementations that guided parts of the inherited editor.",
-        "DAViD": "Surface normals of people for Relight (Microsoft).",
-        "Dawn": "WebGPU for the AI models on Windows and Linux, inside ONNX Runtime's WebGPU plugin (Google).",
-        "Depth Anything 3 Base": "Relative scene geometry and camera estimation for Relight (ByteDance Seed).",
-        "Depth Anything V2 Small": "Depth masks.",
-        "DirectX Shader Compiler": "On Windows, Microsoft's shader compiler (dxcompiler.dll, dxil.dll), with which ONNX Runtime's WebGPU plugin runs the AI models on the GPU (Microsoft).",
+        "2xBHI_small_compact_pretrain": "書き出し時の超解像（Philip Hofmann）。変更点: ONNX と Core ML に変換し、各タイルの 4 方向の回転を平均化（CPU 変換では順次処理、高速変換では平均化なしの単一パス、GPU 変換では fp16 の重みと演算を使用）。",
+        "avif-parse": "AVIF コンテナの読み取り。",
+        "BiRefNet": "被写体および背景マスク（Peng Zheng ほか）。",
+        "ConvNeXt UperNet": "空および風景マスク（Meta、ADE20K）。",
+        "cyrb53": "エディターとレンダラー間でマスクビットマップの内容を識別するための、bryc による文字列ハッシュ。",
+        "darktable": "継承したエディターの一部の参考となった実装。",
+        "DAViD": "再ライティング用の人物の表面法線（Microsoft）。",
+        "Dawn": "Windows および Linux 上で AI モデルを実行するための、ONNX Runtime の WebGPU プラグイン内の WebGPU（Google）。",
+        "Depth Anything 3 Base": "再ライティング用の相対シーン形状とカメラ推定（ByteDance Seed）。",
+        "Depth Anything V2 Small": "深度マスク。",
+        "DirectX Shader Compiler": "Windows で ONNX Runtime の WebGPU プラグインが GPU 上で AI モデルを実行するために使用する、Microsoft のシェーダーコンパイラー（dxcompiler.dll、dxil.dll）（Microsoft）。",
         "EasyPortrait face parsing (FPN + ResNet-50)": "顔のレタッチ用の目の開口部と歯（SberDevices: A. Kapitanov, K. Kvanchiani, E. Petrova, K. Efremyan, A. Sautin）。変更: ONNX と Core ML に変換し、CC BY-SA 4.0 で公開。",
-        "FLIP (flip-evaluator)": "Development tool only, not in the app: image difference column of the real-photo test gate (NVIDIA).",
+        "FLIP (flip-evaluator)": "開発ツールのみ（アプリには含まれません）: 実写真テストゲートの画像差分列（NVIDIA）。",
         "Jiff / Unicode CLDR": "Windows のタイムゾーン名と IANA 識別子の対応表。",
-        "jxl-oxide": "Opens JPEG XL files (Wonwoo Choi), with a Rawtonic correction for empty Modular streams.",
+        "jxl-oxide": "JPEG XL ファイルの読み込み（Wonwoo Choi）。空の Modular ストリームに対する Rawtonic 独自の修正を適用しています。",
         "kamadak-exif": "EXIF の読み取り。64 KiB を超える HEIF の EXIF 項目を受け付ける Rawtonic 独自の修正を適用しています。",
-        "Lensfun database": "Lens profiles for automatic lens correction (data only; no Lensfun code).",
-        "libgphoto2": "Tethered shooting: talks to the camera over USB, in a separate helper process (with libltdl, and libusb on Linux; linked dynamically). On macOS through ImageCaptureCore.",
-        "libgphoto2 Rust bindings": "The tether helper's bindings to libgphoto2 (RapidRAW's fork of vibe-libgphoto2-rs).",
-        "libjpeg-turbo": "JPEG export.",
-        "MediaPipe Face Mesh V2 and selfie segmentation": "Face landmarks, Relight mesh topology, and skin, hair and clothes for People masks (Google).",
-        "MI-GAN": "Object removal (Picsart AI Research).",
-        "Microsoft Visual C++ runtime": "On Windows, the C++ runtime libraries ONNX Runtime needs, bundled beside it (Microsoft).",
-        "Moebius": "Removal of large objects (Huazhong University of Science and Technology, vivo AI Lab).",
-        "moxcms": "Reads the ICC profiles embedded in JPEG, PNG, TIFF, WebP and AVIF sources.",
+        "Lensfun database": "自動レンズ補正用のレンズプロファイル（データのみ、Lensfun のコードは含みません）。",
+        "libgphoto2": "テザー撮影: 別のヘルパープロセスで USB 経由でカメラと通信します（libltdl、Linux では libusb と動的リンク）。macOS では ImageCaptureCore を使用します。",
+        "libgphoto2 Rust bindings": "テザー撮影ヘルパー用の libgphoto2 バインディング（vibe-libgphoto2-rs の RapidRAW フォーク）。",
+        "libjpeg-turbo": "JPEG の書き出し。",
+        "MediaPipe Face Mesh V2 and selfie segmentation": "顔のランドマーク、再ライティング用のメッシュトポロジ、人物マスク用の肌・髪・衣服の検出（Google）。",
+        "MI-GAN": "オブジェクト除去（Picsart AI Research）。",
+        "Microsoft Visual C++ runtime": "Windows で ONNX Runtime が必要とする C++ ランタイムライブラリ（同梱）（Microsoft）。",
+        "Moebius": "大きなオブジェクトの除去（華中科技大学、vivo AI Lab）。",
+        "moxcms": "JPEG、PNG、TIFF、WebP、AVIF に埋め込まれた ICC プロファイルの読み取り。",
         "naga": "wgpu のシェーダー変換器。Direct3D 12 のシェーダーコンパイラーがその HLSL を受け付けるよう、Rawtonic 独自の修正を適用しています。",
-        "NegPy": "Inspiration for the negative conversion.",
+        "NegPy": "ネガ変換の着想元。",
         "NIST skin reflectance data": "ベクトルスコープの肌の範囲：100 人の肌の測定値（Cooksey、Allen、Tsai、NIST）から Rawtonic が算出した 2 つの色相角と彩度の上限。データ自体は含まれていません。",
-        "Nonlocal MatchFilter": "AI Denoise on the RAW mosaic.",
-        "NumPy": "Development tool only, not in the app: array maths of the real-photo test gate (scripts/photo-gate.sh).",
-        "ONNX Runtime": "Runs the AI models, on Windows and Linux also on the GPU through its WebGPU plugin (Microsoft). Changed: on Apple silicon Macs, Linux and Windows x64 built by Rawtonic from its source without Microsoft's telemetry.",
-        "OpenCV (opencv-python-headless)": "Development tool only, not in the app: image registration and resizing of the real-photo test gate.",
+        "Nonlocal MatchFilter": "RAW モザイク上の AI ノイズ除去。",
+        "NumPy": "開発ツールのみ（アプリには含まれません）: 実写真テストゲート（scripts/photo-gate.sh）の配列演算。",
+        "ONNX Runtime": "AI モデルの実行。Windows および Linux では WebGPU プラグイン経由で GPU 上でも実行します（Microsoft）。変更点: Apple シリコン Mac、Linux、Windows x64 では Microsoft のテレメトリなしで Rawtonic がソースからビルドしています。",
+        "OpenCV (opencv-python-headless)": "開発ツールのみ（アプリには含まれません）: 実写真テストゲートの画像位置合わせとリサイズ。",
         "p12-keystore / RustCrypto": "署名証明書を読み込む PKCS#12 証明書ファイルを開く処理。",
-        "RapidRAW": "The open-source RAW editor by Timon Käch that Rawtonic's editor derives from (commit a82251f); the hot and dead photosite test of new edits and parts of the photo merges (panorama point search, HDR ghost test) are ported from RapidRAW v1.7.1.",
-        "rav1d": "Decodes AVIF sources (the Rust port of dav1d).",
-        "rawler": "RAW decoding (dnglab, via RapidRAW-DngLab), with Rawtonic patches; Sony ARW 6 ported from LibRaw.",
-        "RawNIND (Raw Natural Image Noise Dataset)": "Training images of the Fast AI Denoise network, which Rawtonic trained from MatchFilter, and of the X-Trans AI Denoise network, which Rawtonic trained on its X-Trans pairs (B. Brummer, C. De Vleeschouwer, UCLouvain). Both networks are published under CC BY-SA 4.0.",
+        "RapidRAW": "Rawtonic のエディターの派生元である、Timon Käch 氏によるオープンソース RAW エディター（commit a82251f）。新規編集時のホット/デッドピクセル検出と写真結合の一部（パノラマの特徴点探索、HDR ゴースト検出）は RapidRAW v1.7.1 から移植しています。",
+        "rav1d": "AVIF のデコード（dav1d の Rust 移植版）。",
+        "rawler": "RAW デコード（dnglab、RapidRAW-DngLab 経由、Rawtonic 独自のパッチ適用）。Sony ARW 6 は LibRaw から移植。",
+        "RawNIND (Raw Natural Image Noise Dataset)": "Rawtonic が MatchFilter から学習した高速 AI ノイズ除去ネットワーク、および X-Trans ペアで学習した X-Trans AI ノイズ除去ネットワークの学習画像（B. Brummer、C. De Vleeschouwer、UCLouvain）。両ネットワークは CC BY-SA 4.0 で公開されています。",
         "ring": "書き出し時の来歴 (C2PA) マニフェストへの署名: ECDSA、RSA-PSS、Ed25519 署名、SHA-256。",
-        "SAM 2": "Click and box masks (SAM 2.1 Hiera-T, Meta).",
-        "SDXL-VAE-FP16-Fix": "Image encoder and decoder of Moebius (madebyollin, from Stability AI's SDXL VAE).",
-        "SigLIP 2": "Automatic keywords (Google).",
-        "spektrafilm": "Film emulation LUTs by Andrea Volpato (renamed, contents unchanged).",
+        "SAM 2": "クリックおよび矩形マスク（SAM 2.1 Hiera-T、Meta）。",
+        "SDXL-VAE-FP16-Fix": "Moebius の画像エンコーダーとデコーダー（madebyollin、Stability AI の SDXL VAE に基づく）。",
+        "SigLIP 2": "自動キーワード（Google）。",
+        "spektrafilm": "Andrea Volpato によるフィルム風 LUT（名称変更、内容は変更なし）。",
         "SQLite / rusqlite": "ライブラリ用データベース。Windows の WAL ロック処理に Rawtonic 独自の修正を適用しています。",
         "Tauri bundler": "Windows 用 NSIS インストーラーのテンプレート。ユーザー単位と全ユーザー向けのインストールが共存できるように変更しています。",
         "Tauri updater plugin": "「アップデートをインストール」: リリースのマニフェストとパッケージを取得し、署名を確認して macOS アプリを置き換えます。",
         "trash": "Windows と Linux のシステムのゴミ箱。Rawtonic の変更により、Linux のゴミ箱はファイルを同じドライブ内でのみ移動し、別のドライブへコピーすることはありません。",
         "wgpu-hal": "wgpu のグラフィックスバックエンド。OpenGL がドライバーの持つ数だけシェーダーあたりのテクスチャを提供し、時間のかかるシェーダーのコンパイルを待つよう、Rawtonic 独自の変更を適用しています。Metal ではドライバーが中断した GPU 処理をログに記録します。",
         "x509-parser": "署名証明書の読み取り (署名者、有効期限、許可された用途)。",
-        "YuNet": "Finds faces for People masks (Shiqi Yu et al.).",
-        "zune-jpegxl": "Lossless JPEG XL export (Caleb Etemesi)."
+        "YuNet": "人物マスク用の顔検出（Shiqi Yu ほか）。",
+        "zune-jpegxl": "ロスレス JPEG XL 書き出し（Caleb Etemesi）。"
       },
-      "credits": "Credits",
-      "creditsIntro": "Rawtonic builds on these projects, data and models. The license texts of included third-party packages and downloaded AI models are below.",
+      "credits": "クレジット",
+      "creditsIntro": "Rawtonic はこれらのプロジェクト、データ、モデルを基盤としています。同梱のサードパーティパッケージおよびダウンロードした AI モデルのライセンステキストは以下に記載しています。",
       "jpeg": "This software is based in part on the work of the Independent JPEG Group.",
       "licenseAfter": "; without even the implied warranty of merchantability or fitness for a particular purpose. See the",
       "licenseEnd": "for details; a copy ships with the app.",
       "licenseIntro": "This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed in the hope that it will be useful, but",
-      "licenses": "Third-party licenses",
-      "licenseTexts": "Third-party license texts",
+      "licenses": "サードパーティライセンス",
+      "licenseTexts": "サードパーティライセンステキスト",
       "noWarranty": "without any warranty",
-      "privacy": "Photos, catalogs, projects and edits stay on your computer and in the folders you choose. The optional startup update check contacts GitHub at most once every 24 hours. AI models download from GitHub when needed and run locally; showing a photo on a map sends its location and your IP address to OpenStreetMap. Problem, crash and camera-test reports are sent only when you review what will be sent and click Send. Copy report sends nothing; Open on GitHub first shows the title and text, which GitHub receives when the page loads. Anonymous usage statistics are off by default; if enabled, weekly counters are sent to Rawtonic's relay. Rawtonic has no accounts or other telemetry. See PRIVACY.md for details.",
-      "showLicenses": "Show the license texts",
-      "source": "Source code:",
+      "privacy": "写真、カタログ、セッション、編集内容は、お使いのコンピューターと選択したフォルダー内に留まります。起動時のアップデート確認（任意）は 24 時間に最大 1 回 GitHub に接続します。AI モデルは必要なときに GitHub からダウンロードされ、ローカルで実行されます。写真を地図に表示すると、その位置情報と IP アドレスが OpenStreetMap に送信されます。問題・クラッシュ・カメラテストのレポートは、送信内容を確認して「送信」をクリックした場合にのみ送信されます。「レポートをコピー」は何も送信しません。「GitHub で開く」は最初にタイトルと本文を表示し、ページを読み込んだときに GitHub がそれを受け取ります。匿名の利用統計は既定でオフです。有効にすると週次のカウンターが Rawtonic のリレーに送信されます。Rawtonic にはアカウントやその他のテレメトリはありません。詳細は PRIVACY.md をご覧ください。",
+      "showLicenses": "ライセンステキストを表示",
+      "source": "ソースコード:",
       "trademarks": "Rawtonic is an independent project. It is not affiliated with, endorsed or sponsored by Adobe, Capture One, Fujifilm or any camera or software maker. Product names are trademarks of their owners and are used only to identify their products, for example the catalogs and presets Rawtonic can import."
     },
     "categories": {
@@ -2391,7 +2391,7 @@
       "keyboardTitle": "キーボードショートカット",
       "modes": {
         "mouse": "マウス",
-        "trackpad": "Touchpad"
+        "trackpad": "タッチパッド"
       },
       "notAssigned": "未割り当て",
       "optimization": "入力デバイスの最適化",
@@ -2474,7 +2474,7 @@
       "interfaceShade": "インターフェースの明るさ",
       "interfaceShadeDesc": "インターフェースの明るさです。写真の背景は個別の設定を維持します。",
       "nativeTitlebar": "OS標準のタイトルバー",
-      "nativeTitlebarDesc": "Rawtonicカスタムのもの代わりに、システムのデフォルトのウィンドウタイトルバーを使用します。",
+      "nativeTitlebarDesc": "Rawtonic カスタムのものの代わりに、システムのデフォルトのウィンドウタイトルバーを使用します。",
       "openImportOnCard": "メモリーカード",
       "openImportOnCardDesc": "メモリーカードを挿入したら、そのカードをソースにして読み込みを開きます。読み込み中やテザー撮影中は開きません。書き出し中は完了後に開きます。",
       "openImportOnCardSwitch": "メモリーカード挿入時に読み込みを開く",
@@ -2674,7 +2674,7 @@
       "imageCache": "デコード済み画像キャッシュ",
       "images": "画像",
       "linuxCompat": "Linux互換モード",
-      "linuxCompatDesc": "一般的なGPUドライバーやディスプレイサーバーの不具合の回避策を有効にします。フルGPUアクセラレーションを使用するには無効にしてください。",
+      "linuxCompatDesc": "GPU ドライバーのクラッシュを回避するため、ソフトウェア合成を強制します。NVIDIA GPU には軽量な回避策が自動で適用されるため、起動時や写真を開く際にまだクラッシュする場合にのみ有効にしてください。",
       "linuxCompatLabel": "互換モードを有効にする",
       "livePreviewQuality": "ライブプレビュー画質",
       "livePreviewQualityDesc": "スライダーをドラッグしている間の画像の解像度と圧縮を制御します。低画質にすると、操作のレスポンスが大幅に向上します。",
@@ -2930,71 +2930,71 @@
     "trashTop_other": "{{count}} 個のスタックの先頭の写真だけが移動され、それぞれ次の写真が先頭になります。"
   },
   "storage": {
-    "aiLimit": "AI result limit",
-    "atLeast": "At least {{size}} (scan limit reached)",
-    "cancel": "Cancel scan",
+    "aiLimit": "AI 結果の上限",
+    "atLeast": "少なくとも {{size}}（スキャン上限に到達）",
+    "cancel": "スキャンをキャンセル",
     "categories": {
       "aiResults": {
-        "description": "Rebuildable denoised mosaics on disk. Subject masks, depth maps and face analyses are cached in memory; saved mask rasters and edits are kept with photographs and are never cleared here.",
-        "title": "AI results"
+        "description": "ディスク上の再作成可能なノイズ除去済みモザイクデータです。被写体マスク、深度マップ、顔解析はメモリにキャッシュされます。保存されたマスクのラスタデータと編集内容は写真とともに保持され、ここでは消去されません。",
+        "title": "AI 処理結果"
       },
       "compiledModels": {
-        "description": "Model preparation: first-run markers and the optimized AI graphs that make later AI masks start faster (about 1 GB for Subject; kept within the AI result limit, as a separate allowance beside the AI results). Clearing makes preparation run again on the next use; compiled weights inside downloaded models are included in their size.",
-        "title": "Prepared AI models"
+        "description": "モデルの準備データ: 初回実行マーカーと、以降の AI マスクの起動を速くする最適化済み AI グラフです（被写体で約 1 GB。AI 結果の上限とは別枠で同上限内に保持されます）。消去すると次回の使用時に再度準備が実行されます。ダウンロード済みモデル内のコンパイル済み重みはモデルのサイズに含まれます。",
+        "title": "準備済み AI モデル"
       },
       "decoded": {
-        "description": "Decoded pixel data retained in RAM, not on disk. Clearing releases cache references; pixels used by the viewer or exports stay in memory.",
-        "title": "Decoded images (memory)"
+        "description": "ディスクではなく RAM に保持されているデコード済みピクセルデータです。消去するとキャッシュ参照を解放します。ビューアや書き出しで使用中のピクセルはメモリに残ります。",
+        "title": "デコード済み写真（メモリ）"
       },
       "exif": {
-        "description": "Disposable copies of metadata read from photographs; originals and sidecars are kept.",
-        "title": "Metadata read cache"
+        "description": "写真から読み取ったメタデータの再作成可能なコピーです。元ファイルとサイドカーは保持されます。",
+        "title": "メタデータ読み込みキャッシュ"
       },
       "logs": {
-        "description": "Diagnostic logs. Clear removes rotated logs only; the current app.log remains open and is kept.",
-        "title": "Logs"
+        "description": "診断ログです。消去するとローテーション済みのログのみを削除します。現在の app.log は開いたまま保持されます。",
+        "title": "ログ"
       },
       "models": {
-        "description": "Model weights needed by local AI tools. Removing them requires a new download on next use. Installed GPU provider plug-ins are kept.",
-        "title": "Downloaded AI models"
+        "description": "ローカル AI ツールに必要なモデルの重みです。削除すると次回の使用時に再ダウンロードが必要になります。インストール済みの GPU プロバイダープラグインは保持されます。",
+        "title": "ダウンロード済み AI モデル"
       },
       "previews": {
-        "description": "Standard and 1:1 previews for photographs outside managed libraries. Clearing removes offline viewing until the originals are available again.",
-        "title": "Previews outside libraries"
+        "description": "管理ライブラリ外の写真の標準および 1:1 プレビューです。消去すると、元ファイルが再び利用可能になるまでオフライン表示ができなくなります。",
+        "title": "ライブラリ外のプレビュー"
       },
       "session": {
-        "description": "Only the open library’s .cache directory. Previews rebuild when originals are available; clearing removes offline viewing. Catalogs, photographs, masks, edits, Output and Trash are kept.",
-        "title": "Current library cache"
+        "description": "開いているライブラリの .cache ディレクトリのみです。元ファイルが利用可能になるとプレビューは再作成されます。消去するとオフライン表示ができなくなります。カタログ、写真、マスク、編集、Output、ゴミ箱は保持されます。",
+        "title": "現在のライブラリのキャッシュ"
       },
       "systemModels": {
-        "description": "Compiled model data managed by the operating system. Read-only; Rawtonic does not remove it.",
-        "title": "System compiled-model cache"
+        "description": "OS が管理するコンパイル済みモデルデータです。読み取り専用であり、Rawtonic が削除することはありません。",
+        "title": "システムのコンパイル済みモデルキャッシュ"
       },
       "thumbnails": {
-        "description": "Small and medium Library images, rebuilt from photographs or available previews.",
-        "title": "Thumbnails"
+        "description": "ライブラリの小・中サイズのサムネイルです。写真または利用可能なプレビューから再作成されます。",
+        "title": "サムネイル"
       }
     },
-    "clear": "Clear",
-    "cleared": "Cache cleared. Files in use or used within the last minute were kept.",
-    "confirmRemove": "Remove on next launch",
-    "description": "Rebuildable app data and the current library cache. Clearing these leaves photographs, catalogs, edits, sidecars, Output and Trash untouched.",
-    "failed": "Storage could not be updated. Check that the drive is available and try again.",
-    "fullPreviewsConfirm": "1:1 previews will be removed. Full-resolution offline viewing will need the originals again. Existing Standard previews are kept.",
-    "images_one": "{{count}} image",
-    "images_other": "{{count}} images",
-    "limitsDescription": "Least recently used files are removed automatically within a minute. Files in use, staging files and entries used in the last minute are kept, so a cache may temporarily exceed its limit. Standard previews also keep offline photographs; 1:1 preview expiry is set in Previews.",
-    "manage": "Manage storage…",
-    "modelsConfirm": "Downloaded AI models will be removed when Rawtonic next starts, before any model loads. AI tools will download them again when needed (internet required). Your edits and AI masks saved with photographs are kept.",
-    "modelsPending": "Model removal is scheduled for the next launch. AI tools will download models again when needed.",
-    "previewsConfirm": "Saved previews will be removed. Offline photographs can only be viewed again when their originals are available. Originals, edits and catalogs are kept.",
-    "previewSettings": "Preview size and expiry…",
-    "refresh": "Refresh sizes",
-    "removeModels": "Remove downloaded models…",
-    "scanning": "Calculating sizes…",
-    "thumbnailLimit": "Thumbnail limit",
-    "title": "Storage",
-    "unavailable": "Size unavailable"
+    "clear": "消去",
+    "cleared": "キャッシュを消去しました。使用中または直近 1 分以内に使用されたファイルは保持されました。",
+    "confirmRemove": "次回起動時に削除",
+    "description": "再作成可能なアプリデータと現在のライブラリのキャッシュです。これらを消去しても、写真、カタログ、編集、サイドカー、Output、ゴミ箱には一切影響しません。",
+    "failed": "ストレージを更新できませんでした。ドライブが利用可能か確認して、もう一度お試しください。",
+    "fullPreviewsConfirm": "1:1 プレビューを削除します。フル解像度でのオフライン表示には再び元ファイルが必要になります。既存の標準プレビューは保持されます。",
+    "images_one": "{{count}} 枚の写真",
+    "images_other": "{{count}} 枚の写真",
+    "limitsDescription": "最も長く使われていないファイルは 1 分以内に自動で削除されます。使用中のファイル、ステージングファイル、直近 1 分以内に使われた項目は保持されるため、キャッシュが一時的に上限を超えることがあります。標準プレビューはオフライン写真も保持します。1:1 プレビューの有効期限は「プレビュー」で設定します。",
+    "manage": "ストレージを管理…",
+    "modelsConfirm": "ダウンロード済みの AI モデルは、次回 Rawtonic を起動したとき（どのモデルも読み込まれる前）に削除されます。AI ツールは必要なときにモデルを再ダウンロードします（インターネット接続が必要）。編集内容や写真とともに保存された AI マスクは保持されます。",
+    "modelsPending": "モデルの削除は次回起動時に予定されています。AI ツールは必要なときにモデルを再ダウンロードします。",
+    "previewsConfirm": "保存済みのプレビューを削除します。オフラインの写真は、元ファイルが利用可能になったときに再び表示できるようになります。元ファイル、編集、カタログは保持されます。",
+    "previewSettings": "プレビューのサイズと有効期限…",
+    "refresh": "サイズを再計算",
+    "removeModels": "ダウンロード済みモデルを削除…",
+    "scanning": "サイズを計算中…",
+    "thumbnailLimit": "サムネイルの上限",
+    "title": "ストレージ",
+    "unavailable": "サイズを取得できません"
   },
   "studio": {
     "adjustment": {
@@ -5005,7 +5005,7 @@
       "eyeTitle": "表示/非表示。{{alt}}-クリックでこのマスクのみ表示",
       "hints": {
         "color": "選択する色をクリックしてください。",
-        "object": "オブジェクトを囲むようにドラッグしてください。",
+        "object": "オブジェクトをクリックするか、囲むようにドラッグしてください。",
         "objectMore": "{{shift}}+クリックまたはドラッグで別の被写体を追加、{{alt}}+クリックまたはドラッグで一部を除外、{{undo}}で最後の操作を取り消します。"
       },
       "intersectTitle": "このコンポーネントとマスクが重なる部分だけを残す",
@@ -5981,7 +5981,7 @@
       "drawHelp": "<v>垂直</v>または<h>水平</h>にしたい縁に沿って描きます。補正は 2 本目のガイドから始まります。端をドラッグして調整し、ガイドをクリックして Delete キーを押すと削除できます。",
       "drawTwo": "遠近法を補正するには、ガイドを 2 本以上描いてください。",
       "editGuides": "ガイドを編集",
-      "failed": "垂直補正に失敗しました: {{error}}",
+      "failed": "遠近補正に失敗しました: {{error}}",
       "finding": "写真の直線を検出しています…",
       "guideCount": "垂直 {{vertical}} · 水平 {{horizontal}}",
       "imported": "読み込み済み: {{mode}}",
@@ -6013,7 +6013,7 @@
       },
       "noLines": "水平補正に使える直線が見つかりません。",
       "notEnoughLines": "収束する線が足りません。「水平」または「ガイド付き」をお試しください。",
-      "title": "垂直補正"
+      "title": "遠近補正"
     },
     "whiteBalance": {
       "aria": {
@@ -6108,7 +6108,7 @@
         "pasteFromPrevious": "前に開いた写真の設定を貼り付け（前回の選択で）",
         "photographs_other": "{{n}} 枚の写真",
         "previous": "前の写真",
-        "previousSettings": "前へ",
+        "previousSettings": "前の設定",
         "rate_other": "星 {{count}} つを付ける",
         "selected_other": "{{n}} 枚選択",
         "showFilmstrip": "フィルムストリップを表示",
