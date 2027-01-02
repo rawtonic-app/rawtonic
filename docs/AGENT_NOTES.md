@@ -122,9 +122,9 @@ Browser Develop previews (Linux and when WGPU renderer is off) read back the pic
 
 ## Library and metadata
 
-Plan XMP ownership with the final photo names for the whole batch (`file_operations::xmp_destination`, `partner_xmp_renames`). A copy may get a numbered stem. For a rename, compare directory entries with `rawtonic_fs::same_directory_entry`. File identity alone also matches separate hard links, each of which can own a catalog record.
+Plan XMP ownership with the final photo names for the whole batch (`file_operations::xmp_destination`, `partner_xmp_renames`). A copy may get a numbered stem. An XMP without a photo at the destination blocks a copy that would adopt it, even if the source has no XMP. With a linked RAW and a JPEG sharing the stem A, an existing `A.xmp` belongs to the RAW and the JPEG uses `A.JPG.xmp`. For a rename, compare directory entries with `rawtonic_fs::same_directory_entry`. File identity alone also matches separate hard links, each of which can own a catalog record.
 
-A queued export with separate mask files records each temporary file's digest before publication (`ExportQueue::note_part`). Keep the original output name on retry and verify each existing member before reuse. Only `item_done` confirms the whole set.
+A queued export with separate mask files records each temporary file's digest before publication (`ExportQueue::note_part`). Keep the original output name on retry and verify each existing member before reuse. Only `item_done` confirms the whole set. Replace if changed numbers a family with bitmap masks. With mask export enabled but no bitmap layers, the main file can still be replaced. Keep its original approval in `output_parts` across retries.
 
 A command that moves, copies, renames or trashes the user's files holds `running_operations::begin(label)` while it works (journaled ones get it through `file_operations::run_with_context`, undo and redo). Quit and restart ask only about what is listed there; a new file command without it is broken off without a word.
 

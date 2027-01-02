@@ -574,8 +574,47 @@ mod windows {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
+    use super::*;
+    #[test]
+    fn spelling_changes_work_for_files_and_folders_on_insensitive_volumes() {
+        #[cfg(unix)]
+        unix_tests::reset();
+        let dir = tempfile::tempdir().unwrap();
+        for (old, new) in [("Photo", "photo"), ("Café", "Cafe\u{301}")] {
+            for folder in [false, true] {
+                let parent = tempfile::tempdir_in(dir.path()).unwrap();
+                let a = parent.path().join(old);
+                let b = parent.path().join(new);
+                if folder {
+                    std::fs::create_dir(&a).unwrap();
+                } else {
+                    std::fs::write(&a, b"photo").unwrap();
+                }
+                let alias = b.exists();
+                assert_eq!(same_directory_entry(&a, &b), alias);
+                rename_no_clobber(&a, &b).unwrap();
+                assert!(b.exists());
+                assert_eq!(std::fs::read_dir(parent.path()).unwrap().count(), 1);
+                if new == "photo" {
+                    assert_eq!(
+                        std::fs::read_dir(parent.path())
+                            .unwrap()
+                            .next()
+                            .unwrap()
+                            .unwrap()
+                            .file_name(),
+                        new
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod unix_tests {
     use super::unix::hook;
     use super::*;
     use std::os::unix::fs::MetadataExt;
@@ -596,7 +635,7 @@ mod tests {
         hook::LINK.set(link);
     }
 
-    fn reset() {
+    pub(super) fn reset() {
         hook::RENAME.set(None);
         hook::LINK.set(None);
         hook::UNLINK.set(None);
@@ -1063,38 +1102,5 @@ mod claim_tests {
         fs::write(g.join("theirs"), "x").unwrap();
         assert!(!claim_left(&f, &g, &folder));
         assert!(g.join("theirs").exists());
-    }
-}
-
-#[test]
-fn spelling_changes_work_for_files_and_folders_on_insensitive_volumes() {
-    let dir = tempfile::tempdir().unwrap();
-    for (old, new) in [("Photo", "photo"), ("Café", "Cafe\u{301}")] {
-        for folder in [false, true] {
-            let parent = tempfile::tempdir_in(dir.path()).unwrap();
-            let a = parent.path().join(old);
-            let b = parent.path().join(new);
-            if folder {
-                std::fs::create_dir(&a).unwrap();
-            } else {
-                std::fs::write(&a, b"photo").unwrap();
-            }
-            let alias = b.exists();
-            assert_eq!(same_directory_entry(&a, &b), alias);
-            rename_no_clobber(&a, &b).unwrap();
-            assert!(b.exists());
-            assert_eq!(std::fs::read_dir(parent.path()).unwrap().count(), 1);
-            if new == "photo" {
-                assert_eq!(
-                    std::fs::read_dir(parent.path())
-                        .unwrap()
-                        .next()
-                        .unwrap()
-                        .unwrap()
-                        .file_name(),
-                    new
-                );
-            }
-        }
     }
 }
