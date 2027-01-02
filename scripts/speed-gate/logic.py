@@ -219,20 +219,16 @@ def compare(turns):
 
 
 def export_row(cell, reference, candidate):
-    """Median wall times in ms. Reject a within-build range above the budget on either side."""
+    """Mean wall times in ms, judged against the same control scatter as sliders."""
     sides = (reference, candidate)
     if len(reference) != len(candidate) or len(reference) < 3 or any(
             not 0 < t < 30000 for values in sides for t in values):
         raise Invalid(f"{cell}: need equal counts of at least three exports under 30 seconds on each side")
-    ref, cand = map(statistics.median, sides)
-    spread = max(max(values) - min(values) for values in sides)
-    limit = ref * 0.05
-    if spread > limit:
-        status = "over" if min(candidate) - max(reference) > limit else "unclear"
-    else:
-        status = "over" if cand - ref > limit else "ok"
-    return dict(cell=cell, measure="export", launches=[len(reference), len(candidate)], reference=ref, candidate=cand,
-                change=cand - ref, scatter=spread, limit=limit, state=status, samples=sides)
+    ref, cand = map(statistics.fmean, sides)
+    row = dict(cell=cell, measure="export", launches=[len(reference), len(candidate)], reference=ref, candidate=cand,
+               change=cand - ref, scatter=scatter(reference, candidate), limit=ref * 0.05, samples=sides)
+    row["state"] = state(row)
+    return row
 
 
 def state(row):
