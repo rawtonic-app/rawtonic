@@ -973,6 +973,21 @@ struct ExportParts<'a> {
     note: &'a dyn Fn(&Path, &str) -> std::io::Result<()>,
 }
 
+fn finish_main_file(
+    path: &Path,
+    published: bool,
+    captured: Option<jiff::Timestamp>,
+    write: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    if !published {
+        write()?;
+    }
+    if let Some(captured) = captured {
+        set_capture_file_times(path, captured);
+    }
+    Ok(())
+}
+
 impl ExportParts<'_> {
     fn published(&self, path: &Path) -> Result<Option<Written>, String> {
         match self.previous {
@@ -2759,6 +2774,18 @@ fn resume_family(
     reserve_name: bool,
     own: &[std::path::PathBuf],
 ) -> Result<Planned, String> {
+    // A receipt may precede the swap. Only retry the original approval,
+    // never consult a more recent export record for that name.
+    let replace = if let Some(previous) = &parts.previous
+        && let Err(error) = parts.published(&parts.output)
+    {
+        if !previous.is_export_of(&parts.output, &previous.source) {
+            return Err(format!("{error:#}"));
+        }
+        Some(Replacing::Previous(previous.clone()))
+    } else {
+        None
+    };
     let family = output_family(target, mask_layers, &parts.output);
     let mut used = used_paths.lock().unwrap();
     if family.iter().any(|path| used.taken_by_others(path, own)) {
@@ -2770,8 +2797,8 @@ fn resume_family(
     Ok(Planned::Write {
         path: parts.output.clone(),
         slot: parts.slot.clone(),
-        replace: None,
-        kept: Some(parts.outcome),
+        kept: replace.is_none().then_some(parts.outcome),
+        replace,
     })
 }
 
@@ -4406,6 +4433,22 @@ fn export_photo(
             },
             note: &note,
         };
+        if export_settings.export_masks
+            && let Some(tracking) = &targets[target].tracking
+            && let Planned::Write { slot, .. } = &current
+        {
+            let approved = match &previous {
+                Some(Replacing::Previous(record)) => Some(record),
+                _ => None, // Save As stores its confirmation in the request.
+            };
+            tracking.plan_family(
+                item.global_index,
+                &output_family(&targets[target], mask_layers, output_path),
+                slot,
+                current.outcome(),
+                approved,
+            )?;
+        }
         let written = Mutex::new(parts.published(output_path)?);
         let write_export =
             |path: &Path,
@@ -4445,7 +4488,8 @@ fn export_photo(
                 .preserve_timestamps
                 .then(|| original.read(|| pinned.capture_date(original_path)))
                 .transpose()?;
-            if lock_recover(&written).is_none() {
+            let already_published = lock_recover(&written).is_some();
+            finish_main_file(output_path, already_published, captured, || {
                 let output = ExportOutput {
                     path: output_path,
                     format: targets[target].output_format.as_str(),
@@ -4515,10 +4559,8 @@ fn export_photo(
                     )?,
                 }
 
-                if let Some(captured) = captured {
-                    set_capture_file_times(output_path, captured);
-                }
-            }
+                Ok(())
+            })?;
             // Finish the family even if cancellation arrived during publication.
             let finish_photo = AtomicBool::new(false);
             if export_settings.export_masks
@@ -5883,6 +5925,24 @@ mod tests {
             ..open(&queued, true)
         };
         assert!(!reusable_for_export(&preview, &queued, source, &settings));
+    }
+
+    #[test]
+    fn resumed_main_recovers_capture_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("main.png");
+        rawtonic_fs::atomic_write(&path, b"published").unwrap();
+        let modified = || std::fs::metadata(&path).unwrap().modified().unwrap();
+        let before = modified();
+        super::finish_main_file(&path, true, None, || panic!("already published")).unwrap();
+        assert_eq!(modified(), before);
+        let capture = jiff::Timestamp::from_second(1234567890).unwrap();
+        super::finish_main_file(&path, true, Some(capture), || panic!("already published"))
+            .unwrap();
+        assert_eq!(
+            modified(),
+            std::time::UNIX_EPOCH + std::time::Duration::from_secs(1234567890)
+        );
     }
 
     #[test]
@@ -8179,7 +8239,8 @@ mod tests {
         assert_eq!(changed.path(), numbered);
 
         // Our own export, recorded: unchanged → skipped, changed → replaced.
-        let export = target("replaceIfChanged", "{orig_base}-edited");
+        let mut export = target("replaceIfChanged", "{orig_base}-edited");
+        export.export_settings.export_masks = true;
         let own = dir.path().join("a-edited.jpg");
         assert_eq!(
             plan(&export, &raw, "v1"),
@@ -8211,6 +8272,49 @@ mod tests {
         else {
             unreachable!()
         };
+        // Masks enabled but no bitmap layers: the main file alone can be replaced.
+        let db = dir.path().join("queue.sqlite");
+        let q = rawtonic_export::queue::ExportQueue::open(&db).unwrap();
+        let id = q
+            .enqueue(
+                "Replace",
+                &serde_json::json!({"exportSettings":{"exportMasks":true}}),
+                &[raw_key.into()],
+            )
+            .unwrap();
+        q.start_next().unwrap();
+        q.item_began(&id, 0).unwrap();
+        let super::Replacing::Previous(record) = previous else {
+            panic!()
+        };
+        q.plan_family(
+            &id,
+            0,
+            std::slice::from_ref(&own),
+            &own,
+            Outcome::Replaced,
+            Some(record),
+        )
+        .unwrap();
+        q.note_part(
+            &id,
+            0,
+            &own,
+            &own,
+            Outcome::Replaced,
+            &own,
+            &rawtonic_fs::sha256_hex(b"export v2"),
+        )
+        .unwrap();
+        drop(q);
+        let q = rawtonic_export::queue::ExportQueue::open(&db).unwrap();
+        q.recover().unwrap();
+        let prior = q.partial_export(&id, 0).unwrap().unwrap();
+        let resume = || super::resume_family(&prior, &export, 0, &Default::default(), true, &[]);
+        assert_eq!(resume().unwrap(), planned);
+        rawtonic_fs::atomic_write(&own, b"edited").unwrap();
+        assert!(resume().is_err());
+        rawtonic_fs::atomic_write(&own, b"export v1").unwrap();
         let written =
             super::publish_with(Some(previous), raw_key, &|_| false, &|_| false, &|| false)
                 .write_with(&own, |file| std::io::Write::write_all(file, b"export v2"))
