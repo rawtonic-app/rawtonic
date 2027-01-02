@@ -339,7 +339,15 @@ impl Library {
         path: &Path,
         expected: Option<&str>,
     ) -> Result<()> {
-        let recipe = self.recipe(&self.primary_version(asset)?)?;
+        // Read one consistent snapshot, then release it before writing
+        // the packet. A recipe or time change need not change metadata.data.
+        let snapshot = self.conn.unchecked_transaction()?;
+        let version = self.primary_version(asset)?;
+        let head: Option<i64> =
+            snapshot.query_row("SELECT head FROM versions WHERE id=?", [&version], |r| {
+                r.get(0)
+            })?;
+        let recipe = self.recipe(&version)?;
         let data: String =
             self.conn
                 .query_row("SELECT data FROM metadata WHERE asset_id=?", [asset], |r| {
@@ -348,6 +356,7 @@ impl Library {
         let mut metadata: Metadata = serde_json::from_str(&data)?;
         let (capture, owned) = crate::capture_time::capture_write(&self.conn, asset)?;
         metadata.capture = capture;
+        snapshot.commit()?;
         // The digest to be published is committed first (`xmp_publishing`,
         // its own statement outside any transaction), so a crash between
         // the publish and the commit of `xmp_hash` leaves a sidecar the next
@@ -381,13 +390,29 @@ impl Library {
             Ok(hash) => {
                 // In sync only with the metadata written: an edit committed
                 // meanwhile (another connection) keeps the photograph pending.
-                self.conn.execute(
-                    "UPDATE metadata SET xmp_hash=?,xmp_capture=?,
-                     xmp_publishing=CASE WHEN xmp_publishing=? THEN NULL ELSE xmp_publishing END,
-                     xmp_status=CASE WHEN data=? THEN 'synced' ELSE xmp_status END
-                     WHERE asset_id=?",
-                    params![hash, owned, hash, data, asset],
+                let tx = rusqlite::Transaction::new_unchecked(
+                    &self.conn,
+                    TransactionBehavior::Immediate,
                 )?;
+                let (_, current_time) = crate::capture_time::capture_write(&tx, asset)?;
+                tx.execute(
+                    "UPDATE metadata SET xmp_hash=?1,xmp_capture=?2,
+                     xmp_publishing=CASE WHEN xmp_publishing=?1 THEN NULL ELSE xmp_publishing END,
+                     xmp_status=CASE WHEN data=?3 AND ?4 AND EXISTS(
+                       SELECT 1 FROM versions WHERE id=?5 AND is_primary=1 AND head IS ?6
+                     ) THEN 'synced' WHEN xmp_status='conflict' THEN 'conflict' ELSE 'pending' END
+                     WHERE asset_id=?7",
+                    params![
+                        hash,
+                        owned,
+                        data,
+                        current_time == owned,
+                        version,
+                        head,
+                        asset
+                    ],
+                )?;
+                tx.commit()?;
                 Ok(())
             }
             Err(e) => {

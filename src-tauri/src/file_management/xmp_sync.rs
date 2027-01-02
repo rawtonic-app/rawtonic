@@ -190,4 +190,48 @@ mod tests {
         let packet = std::fs::read_to_string(&xmp).unwrap();
         assert_eq!(rawtonic_metadata::read_xmp(&packet).unwrap().0.rating, 3);
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_raw_partner_prevents_jpeg_xmp_sync_from_overwriting_raw_xmp() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("archive");
+        let folder = dir.path().join("shoot");
+        std::fs::create_dir_all(&archive).unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+
+        let real_raw = archive.join("A.NEF");
+        std::fs::write(&real_raw, "raw bytes").unwrap();
+        std::os::unix::fs::symlink(&real_raw, folder.join("A.NEF")).unwrap();
+
+        let raw_xmp = folder.join("A.xmp");
+        let raw_meta = rawtonic_metadata::Metadata {
+            rating: 5,
+            keywords: vec!["hero".into()],
+            ..Default::default()
+        };
+        rawtonic_metadata::write_xmp(&raw_xmp, &raw_meta, None, None).unwrap();
+
+        let jpeg = folder.join("A.JPG");
+        std::fs::write(&jpeg, "jpeg bytes").unwrap();
+
+        let jpeg_edit = ImageMetadata {
+            rating: 1,
+            ..ImageMetadata::default()
+        };
+        sync_metadata_to_xmp(&jpeg, &jpeg_edit, true);
+
+        let raw_packet = std::fs::read_to_string(&raw_xmp).unwrap();
+        let (raw_after, _) = rawtonic_metadata::read_xmp(&raw_packet).unwrap();
+        assert_eq!(
+            raw_after.rating, 5,
+            "sync_metadata_to_xmp on A.JPG overwrote symlinked A.NEF's A.xmp (rating became {}, keywords={:?})",
+            raw_after.rating, raw_after.keywords
+        );
+        let jpeg_xmp = folder.join("A.JPG.xmp");
+        assert!(
+            jpeg_xmp.is_file(),
+            "A.JPG beside symlinked A.NEF should write A.JPG.xmp, not A.xmp"
+        );
+    }
 }

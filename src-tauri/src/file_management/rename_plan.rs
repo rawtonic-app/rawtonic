@@ -557,7 +557,7 @@ fn find_conflicts(planned: &mut [PlannedPhoto]) {
                     path: file.to.clone(),
                 });
             } else if fs::symlink_metadata(&file.to).is_ok()
-                && !rawtonic_fileops::same_file(&file.from, &file.to)
+                && !rawtonic_fs::same_directory_entry(&file.from, &file.to)
             {
                 problems.push(Problem::Occupied {
                     path: file.to.clone(),

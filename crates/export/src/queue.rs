@@ -5,7 +5,7 @@
 //! The queue stores state only; rendering stays with the caller. Each photo
 //! records its planned output path before rendering. Outputs are published
 //! atomically and never overwrite (see [`crate::output::write_new_output`]),
-//! so after a crash an existing planned output is a finished photo.
+//! but an export with separate files is complete only after `item_done`.
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -178,6 +178,35 @@ pub struct ExportQueue {
     conn: Connection,
 }
 
+/// One photo's output name and receipts, recorded before each publication.
+#[derive(Debug)]
+pub struct PartialExport {
+    pub output: PathBuf,
+    pub slot: PathBuf,
+    pub outcome: crate::existing_files::Outcome,
+    files: std::collections::HashMap<PathBuf, String>,
+}
+
+impl PartialExport {
+    /// Missing files still need writing. Never accept a replaced output,
+    /// a symlink or a file that appeared in a missing mask's place.
+    pub fn published(&self, path: &Path) -> Result<Option<crate::output::Written>> {
+        let meta = match path.symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            result => result?,
+        };
+        let changed = || format!("{} changed or belongs to another export", path.display());
+        ensure!(meta.is_file(), "{}", changed());
+        let digest = self.files.get(path).with_context(changed)?;
+        let sha256 = rawtonic_fs::sha256_hex_read(&mut std::fs::File::open(path)?)?;
+        ensure!(&sha256 == digest, "{}", changed());
+        Ok(Some(crate::output::Written {
+            size: meta.len(),
+            sha256,
+        }))
+    }
+}
+
 impl ExportQueue {
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(parent) = path.parent() {
@@ -215,7 +244,13 @@ impl ExportQueue {
                snapshot TEXT,
                outcome TEXT,
                size_limit_miss TEXT, -- JSON list of SizeLimitNotice
-               PRIMARY KEY(job_id, idx));",
+               PRIMARY KEY(job_id, idx));
+             CREATE TABLE IF NOT EXISTS output_parts(
+               job_id TEXT NOT NULL, idx INTEGER NOT NULL,
+               output TEXT NOT NULL, slot TEXT NOT NULL, outcome TEXT NOT NULL,
+               file TEXT NOT NULL, digest TEXT NOT NULL,
+               PRIMARY KEY(job_id,idx,file),
+               FOREIGN KEY(job_id,idx) REFERENCES items(job_id,idx) ON DELETE CASCADE);",
         )?;
         if version < 2 {
             // Version 1 created `items` without the timing columns.
@@ -589,6 +624,46 @@ impl ExportQueue {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn note_part(
+        &self,
+        job: &str,
+        index: usize,
+        output: &Path,
+        slot: &Path,
+        outcome: crate::existing_files::Outcome,
+        file: &Path,
+        digest: &str,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO output_parts(job_id,idx,output,slot,outcome,file,digest) VALUES (?,?,?,?,?,?,?)",
+            params![job,index as i64,output.to_string_lossy(),slot.to_string_lossy(),outcome.as_str(),file.to_string_lossy(),digest],
+        )?;
+        Ok(())
+    }
+
+    pub fn partial_export(&self, job: &str, index: usize) -> Result<Option<PartialExport>> {
+        let mut query = self.conn.prepare(
+            "SELECT output,slot,outcome,file,digest FROM output_parts WHERE job_id=? AND idx=?",
+        )?;
+        let mut rows = query.query(params![job, index as i64])?;
+        let mut partial = None;
+        while let Some(row) = rows.next()? {
+            let output = PathBuf::from(row.get::<_, String>(0)?);
+            let plan = partial.get_or_insert(PartialExport {
+                output: output.clone(),
+                slot: PathBuf::from(row.get::<_, String>(1)?),
+                outcome: crate::existing_files::Outcome::parse(&row.get::<_, String>(2)?)
+                    .context("Unknown export outcome")?,
+                files: Default::default(),
+            });
+            ensure!(plan.output == output, "Inconsistent export file names");
+            plan.files
+                .insert(PathBuf::from(row.get::<_, String>(3)?), row.get(4)?);
+        }
+        Ok(partial)
+    }
+
     pub fn item_done(&self, job: &str, index: usize) -> Result<()> {
         self.conn.execute(
             "UPDATE items SET state=?, error=NULL, finished_ms=?, snapshot=NULL
@@ -661,7 +736,16 @@ impl ExportQueue {
         let ids: Vec<String> =
             self.ids("SELECT id FROM jobs WHERE state='running' ORDER BY seq")?;
         for id in &ids {
-            let sheet = is_proof_sheet(&self.job(id)?);
+            let job = self.job(id)?;
+            let sheet = is_proof_sheet(&job);
+            let separate_files = job
+                .request
+                .pointer("/exportSettings/exportMasks")
+                .and_then(serde_json::Value::as_bool)
+                == Some(true)
+                && !job.request["outputFormat"]
+                    .as_str()
+                    .is_some_and(|format| format.eq_ignore_ascii_case("cube"));
             for item in self.items(id)? {
                 if item.state != ItemState::Running {
                     continue;
@@ -683,7 +767,9 @@ impl ExportQueue {
                     self.item_failed(id, item.index, error)?;
                     continue;
                 }
-                let finished = empty.is_none() && item.output.as_deref().is_some_and(Path::is_file);
+                let finished = !separate_files
+                    && empty.is_none()
+                    && item.output.as_deref().is_some_and(Path::is_file);
                 self.conn.execute(
                     "UPDATE items SET state=? WHERE job_id=? AND idx=?",
                     params![
@@ -1774,5 +1860,46 @@ mod tests {
         // Opening again neither fails nor alters it.
         let q = ExportQueue::open(&path).unwrap();
         assert_eq!(q.job("j").unwrap().state, JobState::Queued);
+    }
+
+    #[test]
+    fn recover_keeps_interrupted_export_masks_job_pending_when_masks_are_not_done() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("export-queue.sqlite");
+        let main_output = dir.path().join("IMG_0001_edited.jpg");
+        let q = ExportQueue::open(&path).unwrap();
+        let request = json!({
+            "exportSettings": {
+                "exportMasks": true
+            }
+        });
+        let job_id = q
+            .enqueue(
+                "Export with masks",
+                &request,
+                &["/photos/IMG_0001.ARW".into()],
+            )
+            .unwrap();
+        let next = q.start_next().unwrap().unwrap();
+        assert_eq!(next.id, job_id);
+        q.item_started(&job_id, 0, &main_output).unwrap();
+        // Simulate crash after publishing the main output file, before
+        // export_masks_for_image writes the mask files and before item_done.
+        std::fs::write(&main_output, b"rendered jpeg bytes").unwrap();
+        drop(q);
+
+        let q = ExportQueue::open(&path).unwrap();
+        let interrupted = q.recover().unwrap();
+        let job = q.job(&job_id).unwrap();
+        let items = q.items(&job_id).unwrap();
+        assert_eq!(
+            interrupted.len(),
+            1,
+            "exportMasks job interrupted before masks finished must stay interrupted, got job state {:?} and item state {:?}",
+            job.state,
+            items[0].state
+        );
+        assert_eq!(job.state, JobState::Interrupted);
+        assert_eq!(items[0].state, ItemState::Pending);
     }
 }
