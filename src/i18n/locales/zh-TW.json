@@ -4409,6 +4409,7 @@
         "alreadyInSelects": "已在 Selects 中。",
         "copyFilesFailed": "無法拷貝檔案：{{error}}",
         "copying": "{{label}}：已複製 {{done}} / {{total}}",
+        "copyXmpRenamed": "XMP 檔案 {{from}} 已重新命名為 {{to}}。",
         "createFolderFailed": "無法建立資料夾：{{error}}",
         "deleteFailed": "無法將檔案移到垃圾桶：{{error}}",
         "keptCopies_other": "{{count}} 個副本留在另一個磁碟上；原始檔未被更動：",

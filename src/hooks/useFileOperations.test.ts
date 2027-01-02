@@ -1188,6 +1188,17 @@ describe('moving photos or a folder out of their session', () => {
     expect(vi.mocked(invoke)).toHaveBeenCalledTimes(1);
   });
 
+  it('shows the new partner XMP name with the copy error', async () => {
+    const { result } = hook();
+    useProcessStore.setState({ copiedFilePaths: ['/src/A.NEF', '/src/B.NEF'] });
+    vi.mocked(invoke).mockRejectedValueOnce({
+      message: 'B.NEF missing',
+      renamed: [['/dest/A.xmp', '/dest/A.JPG.xmp']]
+    });
+    await result.current.handlePasteFiles('copy', '/dest');
+    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/B.NEF missing[\s\S]*A.xmp.*A.JPG.xmp/));
+  });
+
   it('offers the same for a folder of the session and for a cut and paste', async () => {
     vi.mocked(invoke).mockResolvedValue(offered({}));
     const { result } = hook();

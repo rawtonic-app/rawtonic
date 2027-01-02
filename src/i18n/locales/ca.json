@@ -4738,6 +4738,7 @@
         "alreadyInSelects": "Ja és a Selects.",
         "copyFilesFailed": "No s’han pogut copiar els fitxers: {{error}}",
         "copying": "{{label}}: {{done}} de {{total}} copiats",
+        "copyXmpRenamed": "El fitxer XMP {{from}} ara es diu {{to}}.",
         "createFolderFailed": "No s’ha pogut crear la carpeta: {{error}}",
         "deleteFailed": "No s’han pogut moure els fitxers a la paperera: {{error}}",
         "keptCopies_one": "{{count}} còpia es queda a l'altra unitat; l'original no s'ha tocat:",

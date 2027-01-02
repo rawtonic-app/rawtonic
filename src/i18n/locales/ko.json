@@ -4409,6 +4409,7 @@
         "alreadyInSelects": "이미 Selects에 있습니다.",
         "copyFilesFailed": "파일을 복사하지 못했습니다: {{error}}",
         "copying": "{{label}}: {{total}} 중 {{done}} 복사됨",
+        "copyXmpRenamed": "XMP 파일 {{from}}의 이름이 {{to}}(으)로 변경되었습니다.",
         "createFolderFailed": "폴더를 만들지 못했습니다: {{error}}",
         "deleteFailed": "파일을 휴지통으로 이동하지 못했습니다: {{error}}",
         "keptCopies_other": "복사본 {{count}}개가 다른 드라이브에 남아 있습니다. 원본은 변경되지 않았습니다:",

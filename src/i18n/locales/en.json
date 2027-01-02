@@ -4545,6 +4545,7 @@
         "alreadyInSelects": "Already in Selects.",
         "copyFilesFailed": "Could not copy the files: {{error}}",
         "copying": "{{label}}: {{done}} of {{total}} copied",
+        "copyXmpRenamed": "The XMP file {{from}} was renamed to {{to}}.",
         "createFolderFailed": "Could not create the folder: {{error}}",
         "deleteFailed": "Could not move the files to the Trash: {{error}}",
         "keptCopies_one": "{{count}} copy stays on the other drive; its original was not touched:",

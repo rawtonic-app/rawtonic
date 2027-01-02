@@ -266,12 +266,27 @@ pub(crate) fn find_all_associated_files(source_image_path: &Path) -> Result<Vec<
     Ok(associated_files)
 }
 
+#[derive(Debug, Serialize)]
+pub struct CopyFailure {
+    message: String,
+    renamed: Vec<(String, String)>,
+}
+
+impl From<String> for CopyFailure {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            renamed: Vec::new(),
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn copy_files(
     source_paths: Vec<String>,
     destination_folder: String,
     app_handle: AppHandle,
-) -> Result<(), String> {
+) -> Result<(), CopyFailure> {
     let records = crate::interrupted_operations::records_dir(&app_handle);
     crate::file_management::blocking(move || {
         copy_files_blocking(source_paths, destination_folder, records.as_deref())
@@ -283,13 +298,10 @@ fn copy_files_blocking(
     source_paths: Vec<String>,
     destination_folder: String,
     records: Option<&Path>,
-) -> Result<(), String> {
+) -> Result<(), CopyFailure> {
     let dest_path = Path::new(&destination_folder);
     if !dest_path.is_dir() {
-        return Err(format!(
-            "Destination is not a folder: {}",
-            destination_folder
-        ));
+        return Err(format!("Destination is not a folder: {}", destination_folder).into());
     }
 
     // In the order given, each photo once.
@@ -333,7 +345,8 @@ fn copy_files_blocking(
         }
         Ok(())
     })();
-    if let Err(mut error) = result {
+    if let Err(message) = result {
+        let mut error = CopyFailure::from(message);
         for (from, to, stamp) in moved.into_iter().rev() {
             // A published photo now needs the partner to keep its full name.
             // Never put that packet under the new photo's stem.
@@ -346,12 +359,9 @@ fn copy_files_blocking(
                     && taken(dest)
             });
             if arrived || !stamp.matches(to) || rawtonic_fs::rename_no_clobber(to, from).is_err() {
-                record.keep();
-                error.push_str(&format!(
-                    "; {} was renamed to {}",
-                    from.display(),
-                    to.display()
-                ));
+                error
+                    .renamed
+                    .push((from.display().to_string(), to.display().to_string()));
             }
         }
         return Err(error);
@@ -1803,7 +1813,7 @@ mod tests {
             None,
         )
         .unwrap_err();
-        assert!(error.contains("already exists"), "{error}");
+        assert!(error.message.contains("already exists"), "{error:?}");
         assert!(!dest.join("photo.jpg").exists());
         assert_eq!(read(&dest.join("photo.jpg.rrdata")), "other edits");
 
@@ -2042,6 +2052,52 @@ mod tests {
     }
 
     #[test]
+    fn failed_copy_reports_partner_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let dest = dir.join("to");
+        let records = dir.join("records");
+        write(&dest.join("A.JPG"), "jpeg");
+        write(&dest.join("A.xmp"), "jpeg packet");
+        write(&dir.join("A.NEF"), "raw");
+        let error = copy_files_blocking(
+            ["A.NEF", "missing/B.NEF"]
+                .map(|name| dir.join(name).to_string_lossy().into_owned())
+                .to_vec(),
+            dest.to_string_lossy().into_owned(),
+            Some(&records),
+        )
+        .unwrap_err();
+        assert_eq!(read(&dest.join("A.JPG.xmp")), "jpeg packet");
+        assert_eq!(
+            error.renamed,
+            [(
+                dest.join("A.xmp").display().to_string(),
+                dest.join("A.JPG.xmp").display().to_string()
+            )]
+        );
+        assert_eq!(std::fs::read_dir(records).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn orphan_xmp_blocks_even_a_copy_without_metadata() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let dest = dir.join("to");
+        write(&dest.join("A.xmp"), "unowned");
+        write(&dir.join("A.NEF"), "raw");
+        let error = copy_files_blocking(
+            vec![dir.join("A.NEF").to_string_lossy().into_owned()],
+            dest.to_string_lossy().into_owned(),
+            None,
+        )
+        .unwrap_err();
+        assert!(error.message.contains("already exists"), "{error:?}");
+        assert!(!dest.join("A.NEF").exists());
+        assert_eq!(read(&dest.join("A.xmp")), "unowned");
+    }
+
+    #[test]
     fn copy_checks_all_packets_first_and_restores_a_partner_on_failure() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
@@ -2065,6 +2121,7 @@ mod tests {
         assert!(
             copy(&["A.NEF", "B.NEF"])
                 .unwrap_err()
+                .message
                 .contains("already exists")
         );
         assert!(!dest.join("A.NEF").exists());
