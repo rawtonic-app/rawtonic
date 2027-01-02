@@ -189,7 +189,7 @@ impl Publish<'_> {
         path: &Path,
         fill: impl FnOnce(&mut fs::File) -> io::Result<()>,
     ) -> io::Result<Written> {
-        self.write_while(path, fill, &|| Ok(()))
+        self.write_while(path, fill, &|| Ok(()), |_| Ok(()))
     }
 
     /// [`Self::write_with`] of a file made from `original`: published only
@@ -200,7 +200,9 @@ impl Publish<'_> {
         original: Option<&Original>,
         fill: impl FnOnce(&mut fs::File) -> io::Result<()>,
     ) -> Result<Written, String> {
-        while_original(path, original, |still| self.write_while(path, fill, still))
+        while_original(path, original, |still| {
+            self.write_while(path, fill, still, |_| Ok(()))
+        })
     }
 
     fn write_while(
@@ -208,11 +210,14 @@ impl Publish<'_> {
         path: &Path,
         fill: impl FnOnce(&mut fs::File) -> io::Result<()>,
         still: &dyn Fn() -> io::Result<()>,
+        note: impl FnOnce(&Written) -> io::Result<()>,
     ) -> io::Result<Written> {
         let mut written = None;
         let fill = |file: &mut fs::File| {
             fill(file)?;
-            written = Some(Written::of(file)?);
+            let receipt = Written::of(file)?;
+            note(&receipt)?;
+            written = Some(receipt);
             Ok(())
         };
         match self {
@@ -231,15 +236,31 @@ impl Publish<'_> {
         written.ok_or_else(|| io::Error::other("Nothing was written"))
     }
 
+    /// Record the finished temporary file before publication. A crash on
+    /// either side of the rename can then be resolved by checking its bytes.
+    pub fn write_export_noting(
+        self,
+        path: &Path,
+        encoded: crate::export_processing::EncodedExport,
+        note: impl FnOnce(&Written) -> io::Result<()>,
+    ) -> Result<Written, String> {
+        while_original(path, encoded.original(), |still| {
+            self.write_while(
+                path,
+                |file| encoded.write_to(file).map_err(io::Error::other),
+                still,
+                note,
+            )
+        })
+    }
+
     /// [`Self::write_with`] of an encoded export.
     pub fn write_export(
         self,
         path: &Path,
         encoded: crate::export_processing::EncodedExport,
     ) -> Result<Written, String> {
-        self.write_of(path, encoded.original(), |file| {
-            encoded.write_to(file).map_err(io::Error::other)
-        })
+        self.write_export_noting(path, encoded, |_| Ok(()))
     }
 }
 

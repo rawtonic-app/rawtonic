@@ -8,6 +8,7 @@ pub use rawtonic_export::export_processing::*;
 use rawtonic_export::file_export::require_local_tiff;
 use rawtonic_export::original::Original;
 use rawtonic_export::output::Written;
+use rawtonic_export::queue::PartialExport;
 use rawtonic_recipe::masks;
 
 use crate::state::ai::AiState;
@@ -965,6 +966,30 @@ fn cap_estimate(bytes: usize, export_settings: &ExportSettings, format: &str) ->
     }
 }
 
+/// Reuse only bytes recorded for this queue item, even after a second
+/// interruption. A missing member is always published with no clobber.
+struct ExportParts<'a> {
+    previous: Option<&'a PartialExport>,
+    note: &'a dyn Fn(&Path, &str) -> std::io::Result<()>,
+}
+
+impl ExportParts<'_> {
+    fn published(&self, path: &Path) -> Result<Option<Written>, String> {
+        match self.previous {
+            Some(parts) => parts.published(path).map_err(|e| format!("{e:#}")),
+            None => Ok(None),
+        }
+    }
+
+    fn alpha(&self, path: &Path, bytes: Vec<u8>) -> Result<(), String> {
+        if self.published(path)?.is_none() {
+            (self.note)(path, &rawtonic_fs::sha256_hex(&bytes)).map_err(|e| e.to_string())?;
+            crate::session_bridge::write_new_output(path, bytes).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn save_image_with_metadata(
     image: DynamicImage,
@@ -974,6 +999,7 @@ fn save_image_with_metadata(
     generated: bool,
     pinned: &PinnedPhoto,
     original: Option<&Original>,
+    parts: &ExportParts<'_>,
     size_limit_missed: &dyn Fn(rawtonic_export::size_limit::SizeLimitNotice),
 ) -> Result<(), String> {
     let exif_sidecar = || pinned.exif(Path::new(source_path_str));
@@ -984,7 +1010,8 @@ fn save_image_with_metadata(
                  _extension: &str,
                  encoded: rawtonic_export::export_processing::EncodedExport| {
         let miss = encoded.size_limit_miss();
-        write_export_bytes(path, "", encoded)?;
+        rawtonic_export::output::Publish::New
+            .write_export_noting(path, encoded, |written| (parts.note)(path, &written.sha256))?;
         // Told once the file is on disk: a failed write left nothing above its limit.
         if let Some(miss) = miss {
             size_limit_missed(miss.for_file(path));
@@ -1148,6 +1175,7 @@ pub(crate) fn open_export_records(app_handle: &tauri::AppHandle) -> Option<Expor
 }
 
 /// Writes an export to a new file (never over an existing one).
+#[cfg(test)]
 fn write_export_bytes(
     output_path: &std::path::Path,
     _extension: &str,
@@ -1175,6 +1203,7 @@ fn export_masks_for_image(
     original: &Original,
     captured: Option<jiff::Timestamp>,
     cancellation_token: &AtomicBool,
+    parts: &ExportParts<'_>,
     size_limit_missed: &dyn Fn(rawtonic_export::size_limit::SizeLimitNotice),
 ) -> Result<(), String> {
     ensure_export_not_cancelled(cancellation_token)?;
@@ -1277,28 +1306,29 @@ fn export_masks_for_image(
 
             let [mask_image_path, mask_alpha_path] = mask_file_paths(output_path_obj, i);
 
-            save_image_with_metadata(
-                with_options,
-                &mask_image_path,
-                source_path_str,
-                export_settings,
-                rawtonic_engine::image_loader::has_generated_areas(js_adjustments)
-                    || pinned.generated_source,
-                pinned,
-                Some(original),
-                size_limit_missed,
-            )?;
-            ensure_export_not_cancelled(cancellation_token)?;
+            if parts.published(&mask_image_path)?.is_none() {
+                save_image_with_metadata(
+                    with_options,
+                    &mask_image_path,
+                    source_path_str,
+                    export_settings,
+                    rawtonic_engine::image_loader::has_generated_areas(js_adjustments)
+                        || pinned.generated_source,
+                    pinned,
+                    Some(original),
+                    parts,
+                    size_limit_missed,
+                )?;
+                ensure_export_not_cancelled(cancellation_token)?;
 
-            if let Some(captured) = captured {
-                set_capture_file_times(&mask_image_path, captured);
+                if let Some(captured) = captured {
+                    set_capture_file_times(&mask_image_path, captured);
+                }
             }
-
             let alpha_bytes = encode_grayscale_to_png(&alpha_resized)?;
             ensure_export_not_cancelled(cancellation_token)?;
 
-            crate::session_bridge::write_new_output(&mask_alpha_path, alpha_bytes)
-                .map_err(|e| e.to_string())?;
+            parts.alpha(&mask_alpha_path, alpha_bytes)?;
             ensure_export_not_cancelled(cancellation_token)?;
         }
     }
@@ -2721,6 +2751,30 @@ fn output_family(
         .collect()
 }
 
+fn resume_family(
+    parts: &PartialExport,
+    target: &ExportTarget,
+    mask_layers: usize,
+    used_paths: &Mutex<UsedPaths>,
+    reserve_name: bool,
+    own: &[std::path::PathBuf],
+) -> Result<Planned, String> {
+    let family = output_family(target, mask_layers, &parts.output);
+    let mut used = used_paths.lock().unwrap();
+    if family.iter().any(|path| used.taken_by_others(path, own)) {
+        return Err(format!("{} is already reserved", parts.output.display()));
+    }
+    if reserve_name {
+        used.extend(family);
+    }
+    Ok(Planned::Write {
+        path: parts.output.clone(),
+        slot: parts.slot.clone(),
+        replace: None,
+        kept: Some(parts.outcome),
+    })
+}
+
 /// The file names the outputs of an export run reserved, and with them the
 /// folders those files lie in (G74 EXPN3): a recipe whose subfolder is
 /// named like a file (a `{orig}` folder `client.jpg/`) holds that folder
@@ -3738,7 +3792,44 @@ fn export_photo(
             .filter(|definition| definition.produces_bitmap())
             .take(crate::image_processing::MAX_MASKS)
             .count();
+    // Read the previous attempt before item_began clears its display path.
+    let partials: Vec<_> = targets
+        .iter()
+        .map(|target| {
+            if target.export_settings.export_masks
+                && let Some(tracking) = &target.tracking
+            {
+                tracking.partial_export(item.global_index)
+            } else {
+                Ok(None)
+            }
+        })
+        .collect();
+    let partial = |target: usize| {
+        partials[target]
+            .as_ref()
+            .map(Option::as_ref)
+            .map_err(Clone::clone)
+    };
     let compute_plan = |target, reserve_name, own: &[std::path::PathBuf]| {
+        if let Some(parts) = partial(target)? {
+            // A confirmed file still unchanged since Save As means the
+            // crash preceded its replacement. Apply the usual guards again.
+            let before_replace = targets[target]
+                .confirmed
+                .as_ref()
+                .is_some_and(|stamp| stamp.matches(&parts.output));
+            if !before_replace {
+                return resume_family(
+                    parts,
+                    &targets[target],
+                    mask_layers,
+                    used_paths,
+                    reserve_name,
+                    own,
+                );
+            }
+        }
         let inputs = inputs(target);
         plan_output_path_with_reservation(
             &targets[target],
@@ -4288,8 +4379,34 @@ fn export_photo(
     results.extend(export_in_turn(images, plan, |target, output_path| {
         let export_settings = &targets[target].export_settings;
         let previous = replacing(target);
-        // What was written, as its record certifies it.
-        let written = Mutex::new(None);
+        let current = planned
+            .get(target)
+            .expect("output planned before publication");
+        let note = |file: &Path, digest: &str| {
+            if export_settings.export_masks
+                && let Some(tracking) = &targets[target].tracking
+                && let Planned::Write { slot, .. } = &current
+            {
+                tracking.note_part(
+                    item.global_index,
+                    output_path,
+                    slot,
+                    current.outcome(),
+                    file,
+                    digest,
+                )?;
+            }
+            Ok(())
+        };
+        let parts = ExportParts {
+            previous: if previous.is_none() {
+                partial(target)?
+            } else {
+                None
+            },
+            note: &note,
+        };
+        let written = Mutex::new(parts.published(output_path)?);
         let write_export =
             |path: &Path,
              _extension: &str,
@@ -4302,7 +4419,7 @@ fn export_photo(
                     &protected,
                     &cancelled,
                 )
-                .write_export(path, encoded)?;
+                .write_export_noting(path, encoded, |file| note(path, &file.sha256))?;
                 *lock_recover(&written) = Some(file);
                 if let Some(miss) = miss {
                     let notice = miss.for_file(path);
@@ -4328,84 +4445,82 @@ fn export_photo(
                 .preserve_timestamps
                 .then(|| original.read(|| pinned.capture_date(original_path)))
                 .transpose()?;
-            let output = ExportOutput {
-                path: output_path,
-                format: targets[target].output_format.as_str(),
-                exif_sidecar: &exif_sidecar,
-                catalog: &catalog,
-                write: &write_export,
-                enlarger: Some(&enlarger),
-                provenance: provenance.as_deref(),
-                source_generated: pinned.generated_source,
-                original: Some(&original),
-            };
-            let cancelled = || ensure_export_not_cancelled(cancellation_token);
-            // A group renders at the first of its recipes still to be
-            // saved (earlier ones may have been skipped), whose file is
-            // then written while it renders when that file is a TIFF of the
-            // render unchanged (`save_group_rendering`).
-            let render = rendered.take(target, |group| {
-                let outputs: Vec<_> = group
-                    .iter()
-                    .map(|&target| {
-                        (
-                            precision(target),
-                            targets[target].export_settings.color_space,
-                        )
-                    })
-                    .collect();
-                #[cfg(feature = "performance-profiling")]
-                let _stage = crate::performance::PerformanceStage::new("export_render");
-                let own = group
-                    .iter()
-                    .position(|&member| member == target)
-                    .unwrap_or(group.len());
-                save_group_rendering(
-                    &source_path_str,
-                    prepared,
-                    &js_adjustments,
-                    export_settings,
-                    &env,
-                    &output,
-                    &cancelled,
-                    "process_image_for_export",
-                    &outputs,
-                    own,
-                )
-            });
-            match render {
-                Some(processed) => match processed? {
-                    GroupRender::Saved => {}
-                    GroupRender::Failed(e) => return Err(e),
-                    GroupRender::Image(processed) => save_rendered_export(
-                        processed,
+            if lock_recover(&written).is_none() {
+                let output = ExportOutput {
+                    path: output_path,
+                    format: targets[target].output_format.as_str(),
+                    exif_sidecar: &exif_sidecar,
+                    catalog: &catalog,
+                    write: &write_export,
+                    enlarger: Some(&enlarger),
+                    provenance: provenance.as_deref(),
+                    source_generated: pinned.generated_source,
+                    original: Some(&original),
+                };
+                let cancelled = || ensure_export_not_cancelled(cancellation_token);
+                // A group renders at the first of its recipes still to be
+                // saved (earlier ones may have been skipped), whose file is
+                // then written while it renders when that file is a TIFF of the
+                // render unchanged (`save_group_rendering`).
+                let render = rendered.take(target, |group| {
+                    let outputs: Vec<_> = group
+                        .iter()
+                        .map(|&target| {
+                            (
+                                precision(target),
+                                targets[target].export_settings.color_space,
+                            )
+                        })
+                        .collect();
+                    #[cfg(feature = "performance-profiling")]
+                    let _stage = crate::performance::PerformanceStage::new("export_render");
+                    let own = group
+                        .iter()
+                        .position(|&member| member == target)
+                        .unwrap_or(group.len());
+                    save_group_rendering(
                         &source_path_str,
+                        prepared,
                         &js_adjustments,
                         export_settings,
+                        &env,
+                        &output,
+                        &cancelled,
+                        "process_image_for_export",
+                        &outputs,
+                        own,
+                    )
+                });
+                match render {
+                    Some(processed) => match processed? {
+                        GroupRender::Saved => {}
+                        GroupRender::Failed(e) => return Err(e),
+                        GroupRender::Image(processed) => save_rendered_export(
+                            processed,
+                            &source_path_str,
+                            &js_adjustments,
+                            export_settings,
+                            &output,
+                            &cancelled,
+                        )?,
+                    },
+                    None => render_prepared_and_save(
+                        &source_path_str,
+                        prepared,
+                        &js_adjustments,
+                        export_settings,
+                        &env,
                         &output,
                         &cancelled,
                     )?,
-                },
-                None => render_prepared_and_save(
-                    &source_path_str,
-                    prepared,
-                    &js_adjustments,
-                    export_settings,
-                    &env,
-                    &output,
-                    &cancelled,
-                )?,
-            }
+                }
 
-            // The photo's file is published: its other outputs are
-            // finished too, cancelled or not, so the photo is either
-            // complete or not exported (a resume would otherwise
-            // export it again under a new name or miss its masks).
+                if let Some(captured) = captured {
+                    set_capture_file_times(output_path, captured);
+                }
+            }
+            // Finish the family even if cancellation arrived during publication.
             let finish_photo = AtomicBool::new(false);
-            if let Some(captured) = captured {
-                set_capture_file_times(output_path, captured);
-            }
-
             if export_settings.export_masks
                 && let Some(source) = mask_source.as_ref()
             {
@@ -4438,6 +4553,7 @@ fn export_photo(
                     &original,
                     captured,
                     &finish_photo,
+                    &parts,
                     &|notice| match &targets[target].tracking {
                         Some(tracking) => tracking.size_limit_miss(item.global_index, notice),
                         None => log::warn!("{}", notice.describe()),
@@ -5769,6 +5885,102 @@ mod tests {
         assert!(!reusable_for_export(&preview, &queued, source, &settings));
     }
 
+    #[test]
+    fn resume_writes_only_missing_mask_files_at_the_original_export_name() {
+        use super::*;
+        use rawtonic_export::queue::{ExportQueue, JobState, RunEnd};
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("queue.sqlite");
+        let main = dir.path().join("photo.png");
+        let [image, alpha] = mask_file_paths(&main, 0);
+        let request = serde_json::json!({"exportSettings":{
+            "exportMasks":true, "jpegQuality":90, "keepMetadata":false, "stripGps":false
+        }});
+        let target = ExportTarget {
+            output_folder_or_file: dir.path().to_string_lossy().into_owned(),
+            output_format: "png".into(),
+            export_settings: serde_json::from_value(request["exportSettings"].clone()).unwrap(),
+            is_explicit_file_path: false,
+            confirmed: None,
+            base_origin_folders: Vec::new(),
+            tracking: None,
+        };
+        let q = ExportQueue::open(&db).unwrap();
+        let id = q
+            .enqueue("Masks", &request, &["source.png".into()])
+            .unwrap();
+        q.start_next().unwrap().unwrap();
+        q.item_started(&id, 0, &main).unwrap();
+        let pinned: PinnedPhoto =
+            serde_json::from_value(serde_json::json!({"adjustments": {}, "metadata": null}))
+                .unwrap();
+        let save = |path: &Path, parts: &ExportParts<'_>| {
+            save_image_with_metadata(
+                DynamicImage::new_rgb8(2, 2),
+                path,
+                "source.png",
+                &target.export_settings,
+                false,
+                &pinned,
+                None,
+                parts,
+                &|_| {},
+            )
+        };
+        let record = |queue: &ExportQueue, file: &Path, digest: &str| {
+            queue
+                .note_part(&id, 0, &main, &main, Outcome::Written, file, digest)
+                .map_err(std::io::Error::other)
+        };
+        save(
+            &main,
+            &ExportParts {
+                previous: None,
+                note: &|p, d| record(&q, p, d),
+            },
+        )
+        .unwrap();
+        let stamp = rawtonic_fs::ConfirmedFile::read(&main).unwrap();
+        drop(q);
+        // First restart after the main file, second after the layer image.
+        for pass in 0..2 {
+            let q = ExportQueue::open(&db).unwrap();
+            assert_eq!(q.recover().unwrap().len(), 1);
+            assert_eq!(q.retry(&id).unwrap(), 1);
+            q.start_next().unwrap().unwrap();
+            q.item_began(&id, 0).unwrap();
+            let prior = q.partial_export(&id, 0).unwrap().unwrap();
+            let plan = resume_family(&prior, &target, 1, &Mutex::default(), true, &[]).unwrap();
+            assert_eq!(plan.path(), main);
+            q.item_started(&id, 0, plan.path()).unwrap();
+            let parts = ExportParts {
+                previous: Some(&prior),
+                note: &|p, d| record(&q, p, d),
+            };
+            assert!(parts.published(plan.path()).unwrap().is_some());
+            if pass == 0 {
+                save(&image, &parts).unwrap();
+                continue;
+            }
+            assert!(parts.published(&image).unwrap().is_some());
+            let bytes = encode_grayscale_to_png(&GrayImage::new(2, 2)).unwrap();
+            rawtonic_export::output::write_new_output(&alpha, b"another file").unwrap();
+            assert!(parts.alpha(&alpha, bytes.clone()).is_err());
+            assert_eq!(fs::read(&alpha).unwrap(), b"another file");
+            rawtonic_fs::rename_no_clobber(&alpha, &dir.path().join("other.png")).unwrap();
+            parts.alpha(&alpha, bytes).unwrap();
+            q.item_done(&id, 0).unwrap();
+            assert_eq!(
+                q.finish(&id, RunEnd::Completed).unwrap().state,
+                JobState::Done
+            );
+        }
+        assert!(stamp.matches(&main));
+        assert!(!dir.path().join("photo_1.png").exists());
+        assert_eq!(image::open(image).unwrap().dimensions(), (2, 2));
+        assert_eq!(image::open(alpha).unwrap().dimensions(), (2, 2));
+    }
+
     /// Exercise the app's layer export, including real PNG encoding and
     /// no-clobber file publication, with an upscaler accepted by production.
     #[test]
@@ -5827,6 +6039,10 @@ mod tests {
             let (main, _) =
                 finish_rendered_export(photo.clone(), &settings, Some(&Doubler), &|| Ok(()))
                     .unwrap();
+            let parts = ExportParts {
+                previous: None,
+                note: &|_, _| Ok(()),
+            };
             save_image_with_metadata(
                 main,
                 &output,
@@ -5835,6 +6051,7 @@ mod tests {
                 false,
                 &pinned,
                 Some(&held),
+                &parts,
                 &|_| {},
             )
             .unwrap();
@@ -5856,6 +6073,7 @@ mod tests {
                 &held,
                 None,
                 &AtomicBool::new(false),
+                &parts,
                 &|_| {},
             )
             .unwrap();
