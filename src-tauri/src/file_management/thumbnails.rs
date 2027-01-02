@@ -3656,9 +3656,21 @@ fn latest_index(directory: &Path, path_str: &str) -> (blake3::Hash, PathBuf) {
     )
 }
 
+/// Beside `.latest`: which state of the file that tile shows
+/// (`tile_revision`), which the tile's hashed name does not tell.
+fn revision_file(digest: blake3::Hash, directory: &Path) -> PathBuf {
+    directory.join(format!("{}.revision.latest", digest.to_hex()))
+}
+
+fn tile_revision(path_str: &str, hash: &str) -> Option<String> {
+    let (source, _) = parse_virtual_path(path_str);
+    Some(format!("{hash} {}", source_mtime(&source)?))
+}
+
 /// The tile in `directory` that stays when a new one would be a stopgap: one
 /// of this recipe (`keys`), else the photograph's newest one, which shows the
-/// edit before it.
+/// edit before it. That one only while the file is the one it was made from:
+/// after another program saved over it, it shows the old picture.
 fn tile_to_keep(
     directory: &Path,
     path_str: &str,
@@ -3666,9 +3678,14 @@ fn tile_to_keep(
     rating: Option<u8>,
     edited: Option<bool>,
 ) -> Option<CachedThumbnails> {
-    let latest = fs::read_to_string(latest_index(directory, path_str).1)
+    let (digest, index) = latest_index(directory, path_str);
+    let latest = fs::read_to_string(index)
         .ok()
-        .filter(|hash| is_tile_hash(hash));
+        .filter(|hash| is_tile_hash(hash))
+        .filter(|hash| {
+            fs::read_to_string(revision_file(digest, directory)).ok()
+                == tile_revision(path_str, hash)
+        });
     keys.iter().chain(latest.as_ref()).find_map(|hash| {
         cached_pair(
             &directory.join(format!("{hash}_small.jpg")),
@@ -3690,6 +3707,9 @@ fn supersede_thumbnail(directory: &Path, path_str: &str, hash: &str) -> Result<(
     let _update = lock_recover(&UPDATES[usize::from(digest.as_bytes()[0])]);
     let previous = fs::read_to_string(&index).ok();
     cache_thumbnail(&index, hash.as_bytes())?;
+    if let Some(revision) = tile_revision(path_str, hash) {
+        cache_thumbnail(&revision_file(digest, directory), revision.as_bytes())?;
+    }
     if let Some(previous) = previous.filter(|old| old != hash && is_tile_hash(old)) {
         let root = directory
             .parent()
@@ -8111,6 +8131,15 @@ mod stopgap_tile_tests {
                 kept(std::slice::from_ref(&second)).unwrap().0,
                 small(&first)
             );
+
+            // Saved over by another program: that tile shows the old picture.
+            std::fs::File::options()
+                .write(true)
+                .open(&source)
+                .unwrap()
+                .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5))
+                .unwrap();
+            assert!(kept(std::slice::from_ref(&second)).is_none(), "{path}");
         }
     }
 }
