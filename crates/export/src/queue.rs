@@ -167,7 +167,7 @@ pub struct Job {
     pub error: Option<String>,
 }
 
-const QUEUE_VERSION: u32 = 6;
+const QUEUE_VERSION: u32 = 7;
 
 /// The notices a `size_limit_miss` column holds (unreadable: none).
 fn read_notices(json: &str) -> Vec<crate::size_limit::SizeLimitNotice> {
@@ -184,6 +184,7 @@ pub struct PartialExport {
     pub output: PathBuf,
     pub slot: PathBuf,
     pub outcome: crate::existing_files::Outcome,
+    pub previous: Option<crate::existing_files::Recorded>,
     files: std::collections::HashMap<PathBuf, String>,
 }
 
@@ -322,6 +323,14 @@ impl ExportQueue {
                 tx.execute_batch("ALTER TABLE items ADD COLUMN size_limit_miss TEXT;")?;
             }
             tx.execute_batch("PRAGMA user_version=6;")?;
+            tx.commit()?;
+        }
+        if version < 7 {
+            let tx = conn.unchecked_transaction()?;
+            tx.execute_batch(
+                "ALTER TABLE output_parts ADD COLUMN previous TEXT;
+                              PRAGMA user_version=7;",
+            )?;
             tx.commit()?;
         }
         Ok(Self { conn })
@@ -624,6 +633,52 @@ impl ExportQueue {
         Ok(())
     }
 
+    /// Reserve every member before opening any temporary file. An empty
+    /// digest cannot authenticate a file. Only the main file can have a
+    /// previous export approved for replacement. Never renew that approval.
+    pub fn plan_family(
+        &self,
+        job: &str,
+        index: usize,
+        family: &[PathBuf],
+        slot: &Path,
+        outcome: crate::existing_files::Outcome,
+        previous: Option<&crate::existing_files::Recorded>,
+    ) -> Result<()> {
+        let output = family.first().context("Missing main export")?;
+        let tx = self.conn.unchecked_transaction()?;
+        // An attempt stopped before the first receipt only reserved names
+        // for cleanup. Replace that entire plan atomically, never a single
+        // row of a family with a receipt or replacement approval.
+        tx.execute(
+            "DELETE FROM output_parts WHERE job_id=?1 AND idx=?2
+             AND NOT EXISTS (SELECT 1 FROM output_parts WHERE job_id=?1 AND idx=?2
+                             AND (digest<>'' OR previous IS NOT NULL))",
+            params![job, index as i64],
+        )?;
+        for file in family {
+            let approval = previous
+                .filter(|_| file == output)
+                .map(serde_json::to_string)
+                .transpose()?;
+            tx.execute(
+                "INSERT INTO output_parts(job_id,idx,output,slot,outcome,file,digest,previous)
+                VALUES (?,?,?,?,?,?,'',?) ON CONFLICT(job_id,idx,file) DO NOTHING",
+                params![
+                    job,
+                    index as i64,
+                    output.to_string_lossy(),
+                    slot.to_string_lossy(),
+                    outcome.as_str(),
+                    file.to_string_lossy(),
+                    approval
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn note_part(
         &self,
@@ -636,15 +691,23 @@ impl ExportQueue {
         digest: &str,
     ) -> Result<()> {
         self.conn.execute(
-            "INSERT OR REPLACE INTO output_parts(job_id,idx,output,slot,outcome,file,digest) VALUES (?,?,?,?,?,?,?)",
+            "INSERT INTO output_parts(job_id,idx,output,slot,outcome,file,digest) VALUES (?,?,?,?,?,?,?) ON CONFLICT(job_id,idx,file) DO UPDATE SET digest=excluded.digest",
             params![job,index as i64,output.to_string_lossy(),slot.to_string_lossy(),outcome.as_str(),file.to_string_lossy(),digest],
         )?;
         Ok(())
     }
 
+    /// Only an approval or a receipt binds a retry to the old output name.
     pub fn partial_export(&self, job: &str, index: usize) -> Result<Option<PartialExport>> {
+        Ok(self.recorded_family(job, index)?.filter(|plan| {
+            plan.previous.is_some() || plan.files.values().any(|digest| !digest.is_empty())
+        }))
+    }
+
+    // Recovery needs the temporary names even before the first receipt.
+    fn recorded_family(&self, job: &str, index: usize) -> Result<Option<PartialExport>> {
         let mut query = self.conn.prepare(
-            "SELECT output,slot,outcome,file,digest FROM output_parts WHERE job_id=? AND idx=?",
+            "SELECT output,slot,outcome,file,digest,previous FROM output_parts WHERE job_id=? AND idx=?",
         )?;
         let mut rows = query.query(params![job, index as i64])?;
         let mut partial = None;
@@ -655,11 +718,17 @@ impl ExportQueue {
                 slot: PathBuf::from(row.get::<_, String>(1)?),
                 outcome: crate::existing_files::Outcome::parse(&row.get::<_, String>(2)?)
                     .context("Unknown export outcome")?,
+                previous: None,
                 files: Default::default(),
             });
             ensure!(plan.output == output, "Inconsistent export file names");
-            plan.files
-                .insert(PathBuf::from(row.get::<_, String>(3)?), row.get(4)?);
+            let file = PathBuf::from(row.get::<_, String>(3)?);
+            if file == output
+                && let Some(json) = row.get::<_, Option<String>>(5)?
+            {
+                plan.previous = Some(serde_json::from_str(&json)?);
+            }
+            plan.files.insert(file, row.get(4)?);
         }
         Ok(partial)
     }
@@ -750,7 +819,13 @@ impl ExportQueue {
                 if item.state != ItemState::Running {
                     continue;
                 }
-                if let Some(output) = item.output.as_deref() {
+                let partial = self.recorded_family(id, item.index)?;
+                let mut outputs = std::collections::BTreeSet::new();
+                outputs.extend(item.output.as_deref());
+                if let Some(parts) = &partial {
+                    outputs.extend(parts.files.keys().map(PathBuf::as_path));
+                }
+                for output in outputs {
                     // Only this output's temporary files go (`prefix_for`),
                     // never a file in the folder.
                     let removed = rawtonic_fs::temp::remove_leftovers_of(output);
@@ -1595,6 +1670,103 @@ mod tests {
         assert_eq!(interrupted.len(), 1, "the sheet is not written yet");
         assert_eq!(interrupted[0].state, JobState::Interrupted);
         q.retry(&job).unwrap();
+    }
+
+    #[test]
+    fn version_six_receipts_grant_no_replacement() {
+        let (dir, q) = queue();
+        let job = q.enqueue("Old", &json!({}), &paths(1)).unwrap();
+        let path = dir.path().join("photo.png");
+        q.note_part(
+            &job,
+            0,
+            &path,
+            &path,
+            crate::existing_files::Outcome::Replaced,
+            &path,
+            "receipt",
+        )
+        .unwrap();
+        q.conn
+            .execute_batch("ALTER TABLE output_parts DROP COLUMN previous; PRAGMA user_version=6;")
+            .unwrap();
+        drop(q);
+        let q = ExportQueue::open(&dir.path().join("export-queue.sqlite")).unwrap();
+        let prior = q.partial_export(&job, 0).unwrap().unwrap();
+        assert!(prior.previous.is_none());
+        assert_eq!(prior.files[&path], "receipt");
+    }
+
+    #[test]
+    fn one_mask_receipt_keeps_the_whole_family_on_retry() {
+        use crate::existing_files::Outcome;
+        let (dir, q) = queue();
+        let job = q
+            .enqueue(
+                "Masks",
+                &json!({"exportSettings":{"exportMasks":true}}),
+                &paths(1),
+            )
+            .unwrap();
+        let main = dir.path().join("photo.tif");
+        let mask = dir.path().join("photo_mask_0_alpha.png");
+        let family = [main.clone(), mask.clone()];
+        let plan = || {
+            q.plan_family(&job, 0, &family, &main, Outcome::Written, None)
+                .unwrap()
+        };
+        plan();
+        let digest = rawtonic_fs::sha256_hex(b"alpha");
+        q.note_part(&job, 0, &main, &main, Outcome::Written, &mask, &digest)
+            .unwrap();
+        plan();
+        let prior = q.partial_export(&job, 0).unwrap().unwrap();
+        assert_eq!(prior.output, main);
+        assert_eq!(prior.files[&mask], digest);
+        assert_eq!(prior.files[&main], "");
+    }
+
+    #[test]
+    fn recovery_cleans_recorded_masks_only() {
+        let (dir, q) = queue();
+        let main = dir.path().join("0.png");
+        let job = q
+            .enqueue(
+                "Masks",
+                &json!({"exportSettings":{"exportMasks":true}}),
+                &paths(1),
+            )
+            .unwrap();
+        q.start_next().unwrap();
+        q.item_started(&job, 0, &main).unwrap();
+        let temp = |path: &Path| rawtonic_fs::temp::file_for(path).unwrap().keep().unwrap().1;
+        let image = dir.path().join("0_mask_0_image.png");
+        let alpha = dir.path().join("0_mask_0_alpha.png");
+        let leftovers = [temp(&image), temp(&alpha)];
+        let other = temp(&dir.path().join("0_mask_1_alpha.png"));
+        let similar = temp(&dir.path().join("0_mask_0_alpha.png-other"));
+        q.plan_family(
+            &job,
+            0,
+            &[main.clone(), image.clone(), alpha],
+            &main,
+            crate::existing_files::Outcome::Written,
+            None,
+        )
+        .unwrap();
+        q.note_part(
+            &job,
+            0,
+            &main,
+            &main,
+            crate::existing_files::Outcome::Written,
+            &image,
+            "digest",
+        )
+        .unwrap();
+        q.recover().unwrap();
+        assert!(leftovers.iter().all(|path| !path.exists()));
+        assert!(other.exists() && similar.exists());
     }
 
     #[test]

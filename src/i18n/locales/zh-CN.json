@@ -4409,6 +4409,7 @@
         "alreadyInSelects": "已在 Selects 中。",
         "copyFilesFailed": "无法复制文件：{{error}}",
         "copying": "{{label}}：已复制 {{done}} / {{total}}",
+        "copyXmpRenamed": "XMP 文件 {{from}} 已重命名为 {{to}}。",
         "createFolderFailed": "无法创建文件夹：{{error}}",
         "deleteFailed": "无法将文件移到废纸篓：{{error}}",
         "keptCopies_other": "{{count}} 个副本留在另一个驱动器上；原件未被改动：",

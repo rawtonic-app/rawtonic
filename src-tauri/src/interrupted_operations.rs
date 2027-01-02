@@ -336,10 +336,6 @@ impl CopyRecord {
             .map_err(|e| format!("Cannot record the partner XMP rename: {e:#}"))
     }
 
-    pub(crate) fn keep(&mut self) {
-        self.file = None;
-    }
-
     /// `temp` was created to become `target`, a copy of `source`.
     pub(crate) fn copying(
         &mut self,

@@ -116,7 +116,7 @@ pub fn photo_key(photo: &str, original_fingerprint: Option<&str>) -> Option<Stri
 }
 
 /// What was recorded for a file an export wrote.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Recorded {
     /// The photo it was exported from ([`photo_key`]).
     pub source: String,

@@ -54,12 +54,16 @@ pub fn file_for(dest: &Path) -> io::Result<tempfile::NamedTempFile> {
 /// files only), whatever their age: for a job that resumes the write of
 /// `dest`, which only it makes. Returns how many and their bytes.
 pub fn remove_leftovers_of(dest: &Path) -> Removed {
-    let (Some(parent), prefix) = (dest.parent(), prefix_for(dest)) else {
+    let (Some(parent), Some(target)) = (dest.parent(), dest.file_name().and_then(OsStr::to_str))
+    else {
         return Removed::default();
     };
-    remove_leftovers_named(parent, |name| {
-        name.to_str().is_some_and(|name| name.starts_with(&prefix))
-    })
+    // A truncated prefix can also belong to a longer name. Leave ambiguous
+    // leftovers for the age-based sweep.
+    if target.len() + 4 > NAME_PART {
+        return Removed::default();
+    }
+    remove_leftovers_named(parent, |name| target_name(name) == Some(target))
 }
 
 /// Whether a file name is one of our temporary files.

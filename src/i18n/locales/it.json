@@ -4738,6 +4738,7 @@
         "alreadyInSelects": "Già in Selects.",
         "copyFilesFailed": "Impossibile copiare i file: {{error}}",
         "copying": "{{label}}: {{done}} di {{total}} copiati",
+        "copyXmpRenamed": "Il file XMP {{from}} è stato rinominato in {{to}}.",
         "createFolderFailed": "Impossibile creare la cartella: {{error}}",
         "deleteFailed": "Impossibile spostare i file nel cestino: {{error}}",
         "keptCopies_one": "{{count}} copia resta sull'altra unità; il suo originale non è stato toccato:",

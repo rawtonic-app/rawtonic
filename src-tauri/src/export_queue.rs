@@ -515,6 +515,21 @@ impl Tracking {
             .ok_or_else(|| "Cannot read the export's file records".to_string())
     }
 
+    pub fn plan_family(
+        &self,
+        index: usize,
+        family: &[std::path::PathBuf],
+        slot: &Path,
+        outcome: rawtonic_export::existing_files::Outcome,
+        previous: Option<&rawtonic_export::existing_files::Recorded>,
+    ) -> Result<(), String> {
+        let exports = self.app.state::<ExportState>();
+        with_queue(&exports, |q| {
+            q.plan_family(&self.job, index, family, slot, outcome, previous)
+        })
+        .ok_or_else(|| "Cannot record the export plan before writing".to_string())
+    }
+
     pub fn note_part(
         &self,
         index: usize,

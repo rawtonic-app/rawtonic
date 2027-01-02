@@ -416,6 +416,7 @@ export const redoKey = () => (useSettingsStore.getState().osPlatform === 'macos'
 type FileOperationText =
   | 'alreadyInSelects'
   | 'copyFilesFailed'
+  | 'copyXmpRenamed'
   | 'createFolderFailed'
   | 'deleteFailed'
   | 'noTrashOnDrive'
@@ -1527,7 +1528,19 @@ export function useFileOperations(
         }
         await refreshImageList();
       } catch (err) {
-        notify.error(ops(mode === 'copy' ? 'copyFilesFailed' : 'moveFilesFailed', { error: String(err) }));
+        if (
+          mode === 'copy' &&
+          err &&
+          typeof err === 'object' &&
+          'message' in err &&
+          'renamed' in err &&
+          Array.isArray(err.renamed)
+        ) {
+          const names = err.renamed.map(([from, to]) => ops('copyXmpRenamed', { from, to }));
+          notify.error([ops('copyFilesFailed', { error: err.message }), ...names].join('\n'));
+        } else {
+          notify.error(ops(mode === 'copy' ? 'copyFilesFailed' : 'moveFilesFailed', { error: String(err) }));
+        }
       }
     },
     [refreshImageList, refreshAllFolderTrees, followMoves]
