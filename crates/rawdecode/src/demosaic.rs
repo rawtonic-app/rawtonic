@@ -93,6 +93,32 @@ pub type Cancel<'a> = &'a (dyn Fn() -> bool + Sync);
 #[derive(Debug, PartialEq, Eq)]
 pub struct Cancelled;
 
+/// Why [`demosaic_unless`] gave no picture.
+#[derive(Debug, PartialEq, Eq)]
+pub enum GivenUp {
+    Cancelled,
+    /// The graphics device was lost and none came after it
+    /// (`gpu_demosaic::xtrans`).
+    DeviceLost,
+}
+
+impl From<Cancelled> for GivenUp {
+    fn from(_: Cancelled) -> Self {
+        Self::Cancelled
+    }
+}
+
+impl std::fmt::Display for GivenUp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Cancelled => "Load cancelled",
+            Self::DeviceLost => rawtonic_runtime::gpu_memory::GPU_DEVICE_LOST,
+        })
+    }
+}
+
+impl std::error::Error for GivenUp {}
+
 #[inline]
 fn encode(v: f32) -> f32 {
     v.max(0.0).sqrt()
@@ -161,7 +187,7 @@ pub fn bin(
 /// Demosaics `mosaic` (row-major, `width` × `height`, colours by `cfa` at
 /// absolute positions) into RGB.
 pub fn demosaic(mosaic: &[f32], width: usize, height: usize, cfa: &CfaPattern) -> Vec<[f32; 3]> {
-    demosaic_unless(mosaic, width, height, cfa, &|| false).expect("never cancelled")
+    demosaic_unless(mosaic, width, height, cfa, &|| false).expect("the demosaic")
 }
 
 /// `demosaic`, given up as soon as `cancelled` says so (asked before each
@@ -172,10 +198,10 @@ pub fn demosaic_unless(
     height: usize,
     cfa: &CfaPattern,
     cancelled: Cancel,
-) -> Result<Vec<[f32; 3]>, Cancelled> {
+) -> Result<Vec<[f32; 3]>, GivenUp> {
     assert_eq!(mosaic.len(), width * height);
     if cfa.is_bayer() {
-        run_bayer(mosaic, width, height, cfa, cancelled)
+        Ok(run_bayer(mosaic, width, height, cfa, cancelled)?)
     } else {
         let blend = noise_blend(mosaic, width, height, cfa);
         let cleaned;
@@ -2242,7 +2268,7 @@ mod tests {
             let cancelled = || asked.fetch_add(1, Ordering::SeqCst) >= 2;
             assert_eq!(
                 demosaic_unless(&mosaic, w, h, &cfa, &cancelled),
-                Err(Cancelled)
+                Err(GivenUp::Cancelled)
             );
             // Tiles skip without asking once one was told to stop; those
             // asking meanwhile on other threads stop too.

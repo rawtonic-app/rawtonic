@@ -2218,8 +2218,7 @@ fn develop_rgb_mosaic(
     let mut rgb = if bin > 1 {
         crate::demosaic::bin(&mosaic, roi_w, roi_h, &pattern, bin)
     } else {
-        crate::demosaic::demosaic_unless(&mosaic, roi_w, roi_h, &pattern, cancelled)
-            .map_err(|_| anyhow!("Load cancelled"))?
+        crate::demosaic::demosaic_unless(&mosaic, roi_w, roi_h, &pattern, cancelled)?
     };
     let (out_w, out_h) = (roi_w / bin, roi_h / bin);
     drop(mosaic);

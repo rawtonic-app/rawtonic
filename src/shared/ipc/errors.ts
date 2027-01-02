@@ -24,6 +24,7 @@ export type ErrorCode =
   | 'mask_parameters_missing'
   | 'live_stroke_resync'
   | 'render_failed'
+  | 'device_lost'
   | 'exports_pending'
   | 'download_failed'
   | keyof typeof tetherError;

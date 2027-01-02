@@ -44,6 +44,10 @@ pub enum ErrorCode {
     LiveStrokeResync,
     /// The preview could not be rendered at all (e.g. an invalid shader).
     RenderFailed,
+    /// The graphics device was lost under the preview. The recovery
+    /// (`gpu_recovery`) tells the user how it ended, and the window renders
+    /// the newest state again on the new device.
+    DeviceLost,
     /// A session cannot move while an export of it waits, runs or is
     /// paused (`session_move::EXPORTS_PENDING`); the Library offers the
     /// export queue.

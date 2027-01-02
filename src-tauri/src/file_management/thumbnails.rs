@@ -2417,11 +2417,15 @@ fn develop_thumbnail_with_options(
                 )
                 .map_err(anyhow::Error::msg);
         }
-        if let Ok(processed_image) = render(gpu_adjustments, None) {
-            return Ok(processed_image);
-        } else {
-            return Ok(cropped_preview.into_owned());
-        }
+        return match render(gpu_adjustments, None) {
+            Ok(processed_image) => Ok(processed_image),
+            // Without its tone and colour the tile would be kept as the
+            // edit's; it is made again on the next device.
+            Err(error) if error.contains(rawtonic_runtime::gpu_memory::GPU_DEVICE_LOST) => {
+                Err(anyhow::Error::msg(error))
+            }
+            Err(_) => Ok(cropped_preview.into_owned()),
+        };
     }
 
     // Nothing of this decode would be kept for the exact tile, which needs no
@@ -4092,7 +4096,11 @@ fn cache_or_make_thumbnail(
                 "embedded": embedded, "ok": made.is_ok(), "file": entry.small})
         );
         if let Err(error) = made {
-            emit_thumbnail_cache_setup_error(app_handle, path_str, &format!("{error:#}"));
+            let reason = format!("{error:#}");
+            if crate::gpu_recovery::tile_comes_again(app_handle, path_str, &reason) {
+                return None;
+            }
+            emit_thumbnail_cache_setup_error(app_handle, path_str, &reason);
             log::warn!("Thumbnail of {path_str} not made: {error:#}");
             return None;
         }
