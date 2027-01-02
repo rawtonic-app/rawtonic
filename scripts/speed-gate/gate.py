@@ -14,6 +14,8 @@
   --can-run         exit 0 when this host can run the gate, else say why not
 
 Over a limit only with Niels' yes, value by value: scripts/speed-gate/accepted.tsv.
+An approved slider value does not stop further blocks for undecided cells. An unclear export cell gets up to
+three more series of three alternating pairs, pooling all timed launches.
 
 What is recorded for a commit is its newest run with a result. A run slower than a limit, short or --full, also one
 narrowed by --cells or --blocks, replaces an earlier pass of either matrix; a new pass is needed then. A run without
@@ -23,7 +25,7 @@ what is recorded, a pass or a failure, as it is.
 Exit: 0 pass (or only approved values over a limit), 1 slower than a limit, 2 no valid measurement. Machine settings (environment or
 ~/.config/rawtonic/speed-gate.env): RAWTONIC_SPEED_DIR (work folder, default ~/rawtonic-speed-gate),
 RAWTONIC_SPEED_RUNS (logs, scratch sessions and reports, default runs/ in it), RAWTONIC_BUILD_LOCK (command prefix that holds the host's locks; taken for
-each build and each series of four turns, free in between),
+each build, slider block and export series, free in between),
 RAWTONIC_SPEED_EXPORT (folder of checksummed export inputs), RAWTONIC_SPEED_SIGN (codesign identity of the QA apps), RAWTONIC_SPEED_ASK (command that must succeed before the
 app takes the focus), RAWTONIC_SPEED_PORT (default 7987), RAWTONIC_MIN_FREE_GB (default 15: with less free on the
 disk of the home, work or runs folder the gate stops before the next build or block, without a result)."""
@@ -78,7 +80,7 @@ FULL = [
 # Fixed, not the last release: small losses must not add up (Niels 2026-12-22). Moving it is his decision.
 REFERENCE = "v0.1.0-beta.4"
 MATRIX = {"merge": MERGE, "full": FULL}
-# Blocks of four launches; cells whose scatter is still too large after the first get more, up to the second.
+# Blocks of four launches; cells whose scatter is still too large after the first get more, up to the matrix cap.
 BLOCKS = {"merge": (1, 4), "full": (1, 5)}
 # Measured drags after one to warm up: there and back in turn, so the slider ends where it began.
 REPEATS = 3
@@ -138,6 +140,13 @@ def host():
             yield
         finally:
             holder.stdin.close()
+
+
+@contextlib.contextmanager
+def measurement_host():
+    with host():
+        enough_space()
+        yield
 
 
 # --- which commits -----------------------------------------------------------
@@ -415,20 +424,18 @@ class Run:
             (self.folder / "turns.json").write_text(json.dumps(self.turns))
             say(f"turn {label} ({side}): {len(samples)} values")
 
-    def measure(self):
+    def measure(self, accepted):
         steps = cell_plan(MATRIX[self.args.matrix], text=self.args.cells)
         if not steps:
             raise logic.Invalid(f"no cell contains {self.args.cells!r}")
         for side in ("reference", "candidate"):
             say(f"preparing {side}")
-            with host():
-                enough_space()
+            with measurement_host():
                 self.prepare(side, steps)
         least, most = (self.args.blocks,) * 2 if self.args.blocks else BLOCKS[self.args.matrix]
         want, now = expected(steps), steps
         for number in range(1, most + 1):
-            with host():
-                enough_space()
+            with measurement_host():
                 self.block(number, now)
             if number < least:
                 continue
@@ -436,7 +443,7 @@ class Run:
             open_cells = logic.undecided(rows)
             if not open_cells or number == most:
                 break
-            if self.args.matrix == "merge" and any(r["state"] == "over" for r in rows):
+            if self.args.matrix == "merge" and any(r["state"] == "over" and not logic.covered(r, accepted) for r in rows):
                 break   # it fails already; the release run measures on, for the whole list
             now = cell_plan(MATRIX[self.args.matrix], open_cells, self.args.cells)
             say(f"{len(open_cells)} cells not decided yet, block {number + 1}: {', '.join(sorted(open_cells))}")
@@ -476,13 +483,11 @@ def judge(args):
             binaries = {k: v / f"{PRODUCT}.app/Contents/MacOS/rawtonic-app" for k, v in builds.items()}
             fixtures = {k: json.loads(git("show", f"{v}:{exports.FIXTURE}")) for k, v in shas.items()}
             for cell in exports.SETS:
-                with host():
-                    enough_space()
-                    rows.append(exports.measure(cell, binaries, fixtures, folder, say))
+                rows.append(exports.measure(cell, binaries, fixtures, folder, say, measurement_host))
                 want.append((cell, "export"))
             say(f"folder exports: {time.time() - began:.1f} s including lock waits")
         if sliders:
-            preview, required = Run(args, builds, folder).measure()
+            preview, required = Run(args, builds, folder).measure(accepted)
             rows.extend(preview)
             want.extend(required)
     finally:
