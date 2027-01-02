@@ -198,12 +198,14 @@ fi
 # its size so a renamed test cannot silently disappear from the night.
 METAL=(
   a_newer_frame_replaces_one_that_waits_for_a_helper
+  bright_coloured_light_keeps_its_colour
   cached_detail_matches_inline_detail
   camera_raw_shadow_gains_stay_smooth_down_to_black
   effect_passes_render_the_one_pass_frames
   folded_export_variants_render_their_exports_within_rounding
   other_exports_under_a_compile_limit_render_with_the_display_variant
   path_to_white_bends_bright_warm_colours_towards_yellow
+  recoloured_bright_light_runs_to_white_without_an_edge
   renders_over_the_texture_limit_match_whole_renders
 )
 if ! step env RAWTONIC_GPU_TEST_THREADS=1 scripts/gpu_tests.sh "${METAL[@]}"; then
