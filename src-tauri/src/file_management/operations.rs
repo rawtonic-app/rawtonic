@@ -479,15 +479,25 @@ fn plan_copies(images: &[PathBuf], dest: &Path) -> Result<CopyPlan, String> {
             ));
         }
         let vacated = |path: &Path| {
-            renames.iter().any(|(from, _)| {
-                from == path
-                    || (taken(path)
-                        && from
-                            .canonical()
-                            .is_ok_and(|p| path.canonical().ok() == Some(p)))
-            })
+            renames
+                .iter()
+                .any(|(from, _)| rawtonic_fs::same_directory_entry(from, path))
         };
-        let packet = sidecars.existing(&source);
+        let packet = sidecars.existing(&source).map(|packet| {
+            // On case-insensitive Unix volumes both .xmp and .XMP open
+            // the same entry. Keep the spelling listed on disk.
+            let upper = packet.with_extension("XMP");
+            if packet.extension().is_some_and(|ext| ext == "xmp")
+                && rawtonic_fs::same_directory_entry(&packet, &upper)
+                && fs::read_dir(source.parent().unwrap_or(Path::new("."))).is_ok_and(
+                    |mut entries| entries.any(|item| item.is_ok_and(|entry| entry.path() == upper)),
+                )
+            {
+                upper
+            } else {
+                packet
+            }
+        });
         let output = packet
             .as_ref()
             .map(|path| xmp_destination(&source, path, &target, &destinations, &sidecars));
