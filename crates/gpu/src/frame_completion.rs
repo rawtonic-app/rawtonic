@@ -1,6 +1,7 @@
 //! Report completion in submission order without holding the device fence
 //! lock or waiting for the current frame in the preview worker.
 use super::GpuContext;
+use rawtonic_rawdecode::gpu_poll::poll;
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -58,8 +59,10 @@ impl Default for FrameCompletions {
         rawtonic_runtime::spawn_render_thread("preview-ready", move || {
             for frame in receive {
                 let start = Instant::now();
+                let mut lost = false;
                 loop {
-                    if frame.device.poll(wgpu::PollType::Poll).is_err()
+                    lost = lost || poll(&frame.device, wgpu::PollType::Poll).is_err();
+                    if lost
                         || start.elapsed() >= FRAME_LIMIT
                         || !matches!(
                             frame.done.recv_timeout(Duration::from_micros(200)),
@@ -69,7 +72,11 @@ impl Default for FrameCompletions {
                         break;
                     }
                 }
-                (frame.notify)();
+                // A lost device never drew it: the recovery's frame is the
+                // next one to announce.
+                if !lost {
+                    (frame.notify)();
+                }
                 // After the notice: what it says of this frame's time holds
                 // for the next one.
                 drop(frame.unfinished);
@@ -132,6 +139,37 @@ mod tests {
         ended.send(()).unwrap();
         drop(second);
         assert!(waiting.join().unwrap(), "waited for the last frame only");
+    }
+
+    /// DEVLOSS2: the thread drops the frame of a lost device, which nobody
+    /// will see, and goes on with the next one (wgpu's panic in the poll
+    /// ended it).
+    #[test]
+    fn a_lost_device_does_not_end_the_thread() {
+        let context = || {
+            let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+            GpuContext {
+                limits: device.limits(),
+                device: Arc::new(device),
+                queue: Arc::new(queue),
+                display: Default::default(),
+                display_space: Default::default(),
+            }
+        };
+        let (lost, new) = (context(), context());
+        rawtonic_rawdecode::gpu_poll::test_support::lose(&lost.device);
+        let completions = FrameCompletions::default();
+        for (context, drawn) in [(&lost, false), (&lost, false), (&new, true)] {
+            let (tx, announced) = mpsc::channel();
+            completions.after_submission(context, move || tx.send(()).unwrap());
+            let announced = announced.recv_timeout(Duration::from_secs(10));
+            let expected = if drawn {
+                Ok(())
+            } else {
+                Err(mpsc::RecvTimeoutError::Disconnected)
+            };
+            assert_eq!(announced, expected);
+        }
     }
 
     #[test]

@@ -44,6 +44,8 @@ tempfile = { workspace = true }
 windows-sys = { version = "0.61", features = ["Win32_System_LibraryLoader"] }
 
 [dev-dependencies]
+# A device without a GPU (frame_completion tests).
+wgpu = { workspace = true, features = ["naga-ir", "noop"] }
 rawtonic-gpu = { path = ".", version = "0.1.0", features = ["test-support"] }
 moxcms = "0.8"
 base64 = { workspace = true }

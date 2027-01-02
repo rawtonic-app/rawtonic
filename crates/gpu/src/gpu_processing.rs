@@ -7,6 +7,7 @@ use image::Luma;
 use image::{DynamicImage, GenericImageView, GrayImage, ImageBuffer, Rgba};
 use std::num::NonZero;
 
+use rawtonic_rawdecode::gpu_poll::poll;
 use rawtonic_rawdecode::gpu_submit::{self, wait_without_blocking};
 use rawtonic_rawdecode::gpu_util::create_buffer_init;
 use wgpu::util::{DeviceExt, TextureDataOrder};
@@ -247,7 +248,7 @@ impl GpuContext {
             log::error!("[wgpu-error] {}", err);
         }));
         let context = GpuContext {
-            device: Arc::new(device),
+            device,
             queue: Arc::new(queue),
             limits,
             display: Arc::new(Mutex::new(None)),
@@ -678,7 +679,7 @@ fn submit_and_wait(
     context.queue.on_submitted_work_done(move || {
         let _ = tx.send(());
     });
-    wait_without_blocking(&context.device, &done)
+    wait_without_blocking(&context.device, &context.queue, &done)
 }
 
 /// Photos of this width fail to build their GPU pyramid (tests of the
@@ -940,7 +941,8 @@ impl GpuPyramid {
             .map_async(wgpu::MapMode::Read, move |result| {
                 let _ = tx.send(result);
             });
-        wait_without_blocking(&context.device, &mapped)?.map_err(|e| e.to_string())?;
+        wait_without_blocking(&context.device, &context.queue, &mapped)?
+            .map_err(|e| e.to_string())?;
         let measured = {
             let data = readback
                 .slice(..)
@@ -4400,7 +4402,7 @@ pub fn read_texture_data_roi(
 ) -> Result<Vec<u8>, String> {
     let pending =
         begin_texture_readback(device, queue, texture, origin, size, bytes_per_pixel, None);
-    finish_texture_readback(device, pending, None)
+    finish_texture_readback(device, queue, pending, None)
 }
 
 /// Readback buffers of preview sizes, kept for the next frame: otherwise
@@ -4510,10 +4512,11 @@ fn begin_texture_readback(
 /// tightly packed rows.
 fn finish_texture_readback(
     device: &wgpu::Device,
+    queue: &wgpu::Queue,
     pending: PendingReadback,
     pool: Option<&ReadbackPool>,
 ) -> Result<Vec<u8>, String> {
-    finish_texture_readback_with(device, pending, pool, |mapped, padded, unpadded| {
+    finish_texture_readback_with(device, queue, pending, pool, |mapped, padded, unpadded| {
         if padded == unpadded {
             mapped.to_vec()
         } else {
@@ -4530,6 +4533,7 @@ fn finish_texture_readback(
 /// length, then the unpadded length) to `consume`, without copying them.
 fn finish_texture_readback_with<R>(
     device: &wgpu::Device,
+    queue: &wgpu::Queue,
     pending: PendingReadback,
     pool: Option<&ReadbackPool>,
     consume: impl FnOnce(&[u8], usize, usize) -> R,
@@ -4543,7 +4547,7 @@ fn finish_texture_readback_with<R>(
     } = pending;
     #[cfg(feature = "performance-profiling")]
     let wait_stage = crate::performance::PerformanceStage::new("gpu_readback_wait");
-    wait_without_blocking(device, &rx)?.map_err(|e| e.to_string())?;
+    wait_without_blocking(device, queue, &rx)?.map_err(|e| e.to_string())?;
     #[cfg(feature = "performance-profiling")]
     drop(wait_stage);
     #[cfg(feature = "performance-profiling")]
@@ -4902,7 +4906,7 @@ fn create_window_texture(
             let _ = tx.send(());
         });
         if let Some(previous) = in_flight.replace(done) {
-            wait_without_blocking(device, &previous)
+            wait_without_blocking(device, queue, &previous)
                 .map_err(|e| format!("Failed while uploading the input texture: {e}"))?;
         }
     }
@@ -5838,7 +5842,11 @@ struct AnalyticsReadbackJob {
     proof_warning: bool,
 }
 
-fn complete_analytics_readback(device: &wgpu::Device, job: AnalyticsReadbackJob) {
+fn complete_analytics_readback(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    job: AnalyticsReadbackJob,
+) {
     #[cfg(feature = "performance-profiling")]
     let _stage = crate::performance::PerformanceStage::new("analytics_readback");
     let buffer_slice = job.buffer.slice(..);
@@ -5848,24 +5856,14 @@ fn complete_analytics_readback(device: &wgpu::Device, job: AnalyticsReadbackJob)
     });
     // A blocking wgpu poll holds the device fence lock until the GPU finishes,
     // which stalls every other thread's submit and present, including the
-    // frame this readback belongs to. Poll briefly instead.
-    let deadline = Instant::now() + std::time::Duration::from_secs(60);
-    let mapped = loop {
-        if let Err(error) = device.poll(wgpu::PollType::Poll) {
-            log::error!("Async analytics readback poll failed: {error}");
+    // frame this readback belongs to.
+    match wait_without_blocking(device, queue, &rx) {
+        Ok(Ok(())) => {}
+        Ok(Err(_)) => return,
+        Err(error) => {
+            log::error!("Async analytics readback failed: {error}");
             return;
         }
-        match rx.try_recv() {
-            Ok(result) => break result,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => return,
-            Err(std::sync::mpsc::TryRecvError::Empty) if Instant::now() < deadline => {
-                std::thread::sleep(std::time::Duration::from_micros(500));
-            }
-            Err(std::sync::mpsc::TryRecvError::Empty) => return,
-        }
-    };
-    if mapped.is_err() {
-        return;
     }
     let Ok(mapped) = buffer_slice.get_mapped_range() else {
         job.buffer.unmap();
@@ -6221,18 +6219,20 @@ impl MaskUploader {
                 self.wide,
             );
             if self.pending >= MASK_UPLOAD_FLUSH_BYTES {
-                self.flush(context);
+                self.flush(context)?;
             }
-        })?;
+            Ok::<(), String>(())
+        })??;
         self.uploaded[index] = true;
         Ok(())
     }
 
     /// Submits the queued layers and waits, so their staging copies are freed.
-    pub fn flush(&mut self, context: &GpuContext) {
+    pub fn flush(&mut self, context: &GpuContext) -> Result<(), String> {
         context.queue.submit(None);
-        let _ = context.device.poll(wgpu::PollType::wait_indefinitely());
+        gpu_submit::wait_until_done(&context.device, &context.queue)?;
         self.pending = 0;
+        Ok(())
     }
 
     pub fn finish(mut self, context: &GpuContext) -> Result<UploadedMasks, String> {
@@ -6243,7 +6243,7 @@ impl MaskUploader {
         if self.any_wide != self.wide {
             return Err("No 16-bit mask layer in a 16-bit mask array.".to_string());
         }
-        gpu_scoped(&context.device, || self.flush(context))?;
+        gpu_scoped(&context.device, || self.flush(context))??;
         Ok(UploadedMasks {
             view: self.texture.create_view(&wgpu::TextureViewDescriptor {
                 dimension: Some(wgpu::TextureViewDimension::D2Array),
@@ -16536,6 +16536,7 @@ impl GpuProcessor {
                                 crate::performance::PerformanceStage::new("gpu_tile_readback");
                             finish_texture_readback_with(
                                 device,
+                                queue,
                                 previous,
                                 Some(&self.readback_pool),
                                 |rows, stride, _| {
@@ -16555,6 +16556,7 @@ impl GpuProcessor {
                     crate::performance::PerformanceStage::new("gpu_tile_readback");
                 finish_texture_readback_with(
                     device,
+                    queue,
                     previous,
                     Some(&self.readback_pool),
                     |rows, stride, _| target.store(placement, out_width, rows, stride),
@@ -16742,10 +16744,11 @@ pub fn upload_fringed_render_source(
 /// noise levels held 1.4 GB through a 60 MP render; notes:
 /// benchmark-results/mem11-2026-11-17). Waits for the queued GPU work.
 pub fn free_dropped_resources(device: &wgpu::Device) {
-    let _ = device.poll(wgpu::PollType::Wait {
+    let wait = wgpu::PollType::Wait {
         submission_index: None,
         timeout: Some(std::time::Duration::from_secs(5)),
-    });
+    };
+    let _ = poll(device, wait);
 }
 
 /// What [`upload_warped_render_source`] made of its source.
@@ -17622,10 +17625,11 @@ fn lock_processor<'a>(
         let old_processor = processor_lock.take();
         drop(old_processor);
 
-        let _ = context.device.poll(wgpu::PollType::Wait {
+        let wait = wgpu::PollType::Wait {
             submission_index: None,
             timeout: Some(std::time::Duration::from_millis(500)),
-        });
+        };
+        let _ = poll(&context.device, wait);
 
         #[cfg(feature = "performance-profiling")]
         let processor_init_stage = crate::performance::PerformanceStage::new("gpu_processor_init");
@@ -18906,7 +18910,7 @@ pub fn gpu_scoped<T>(device: &wgpu::Device, work: impl FnOnce() -> T) -> Result<
     scoped_result(
         value,
         memory.or(validation).or(internal),
-        crate::device_start::device_lost(),
+        crate::device_start::device_lost() || rawtonic_rawdecode::gpu_poll::is_lost(device),
     )
 }
 
@@ -19434,7 +19438,8 @@ pub fn show_region_margin(
     if let Some((observation, buffer, pending)) = observed {
         let worker = processor.analytics_readback.get_or_init(|| {
             let device = Arc::clone(&context.device);
-            start_latest_job_worker(move |job| complete_analytics_readback(&device, job))
+            let queue = Arc::clone(&context.queue);
+            start_latest_job_worker(move |job| complete_analytics_readback(&device, &queue, job))
         });
         worker.send(AnalyticsReadbackJob {
             check: Some(observation),
@@ -19739,10 +19744,11 @@ fn render_dynamic_image(
     if needs_new_cache {
         let base_image = base_image.ok_or("Missing source image for GPU upload.")?;
 
-        let _ = context.device.poll(wgpu::PollType::Wait {
+        let wait = wgpu::PollType::Wait {
             submission_index: None,
             timeout: Some(std::time::Duration::from_millis(500)),
-        });
+        };
+        let _ = poll(&context.device, wait);
 
         #[cfg(feature = "performance-profiling")]
         let upload_stage = crate::performance::PerformanceStage::new("gpu_texture_upload");
@@ -20265,7 +20271,8 @@ fn render_dynamic_image(
     if let Some(buffer) = async_readback_buffer {
         let worker = processor.analytics_readback.get_or_init(|| {
             let device = Arc::clone(&context.device);
-            start_latest_job_worker(move |job| complete_analytics_readback(&device, job))
+            let queue = Arc::clone(&context.queue);
+            start_latest_job_worker(move |job| complete_analytics_readback(&device, &queue, job))
         });
         worker.send(AnalyticsReadbackJob {
             check,

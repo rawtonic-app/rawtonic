@@ -677,6 +677,29 @@ it('reports a native render failure but not a superseded preview', async () => {
   });
 });
 
+// DEVLOSS2: after a lost graphics device the newest state renders once more
+// by itself, and the lost frame is no error of the photo.
+it('renders the newest state again on the new graphics device', async () => {
+  let recovered = () => {};
+  vi.mocked(listen).mockImplementation(async (event, handler) => {
+    if (event === 'gpu-device-recovered')
+      recovered = () => handler({ event, id: 0, payload: { lost: 1, reason: 'lost', tookMs: 2300 } } as never);
+    return () => {};
+  });
+  mount();
+  await finish();
+  act(() => useEditorStore.setState({ adjustments: { ...INITIAL_ADJUSTMENTS, exposure: 1 } }));
+  await act(async () => {
+    fail.at(-1)!({ code: 'device_lost', message: 'Preview rendering failed: lost' });
+  });
+  expect(toast.error).not.toHaveBeenCalled();
+  const before = calls().length;
+  act(() => recovered());
+  expect(calls()).toHaveLength(before + 1);
+  expect(calls().at(-1)![1]).toMatchObject({ jsAdjustments: { exposure: 1 }, isInteractive: false });
+  vi.mocked(listen).mockImplementation(() => Promise.resolve(() => {}));
+});
+
 it('reports only a render failure by its code, not by its text', async () => {
   mount();
   await act(async () => {

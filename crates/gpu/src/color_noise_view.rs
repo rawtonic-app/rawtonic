@@ -606,16 +606,22 @@ pub fn reduced_render_input(
             16,
             None,
         );
-        finish_texture_readback_with(device, pending, None, |mapped, padded, unpadded| {
-            rgb.clear();
-            rgb.reserve(source_width as usize * rows as usize * 3);
-            for row in mapped.chunks_exact(padded) {
-                let texels: &[f32] = bytemuck::cast_slice(&row[..unpadded]);
-                for texel in texels.as_chunks::<4>().0 {
-                    rgb.extend_from_slice(&texel[..3]);
+        finish_texture_readback_with(
+            device,
+            &context.queue,
+            pending,
+            None,
+            |mapped, padded, unpadded| {
+                rgb.clear();
+                rgb.reserve(source_width as usize * rows as usize * 3);
+                for row in mapped.chunks_exact(padded) {
+                    let texels: &[f32] = bytemuck::cast_slice(&row[..unpadded]);
+                    for texel in texels.as_chunks::<4>().0 {
+                        rgb.extend_from_slice(&texel[..3]);
+                    }
                 }
-            }
-        })?;
+            },
+        )?;
         if stop() {
             return Ok(None);
         }
