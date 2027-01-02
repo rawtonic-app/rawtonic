@@ -4545,6 +4545,7 @@
         "alreadyInSelects": "Schon in Selects.",
         "copyFilesFailed": "Dateien konnten nicht kopiert werden: {{error}}",
         "copying": "{{label}}: {{done}} von {{total}} kopiert",
+        "copyXmpRenamed": "Die XMP-Datei {{from}} wurde in {{to}} umbenannt.",
         "createFolderFailed": "Ordner konnte nicht erstellt werden: {{error}}",
         "deleteFailed": "Dateien konnten nicht in den Papierkorb: {{error}}",
         "keptCopies_one": "{{count}} Kopie bleibt auf dem anderen Laufwerk; ihr Original blieb unberührt:",

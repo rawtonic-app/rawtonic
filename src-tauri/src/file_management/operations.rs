@@ -243,8 +243,7 @@ pub(crate) fn find_all_associated_files(source_image_path: &Path) -> Result<Vec<
         .ok_or("Could not get source filename")?
         .to_string_lossy();
 
-    let xmp = rawtonic_metadata::existing_sidecar(source_image_path)
-        .and_then(|path| rawtonic_fs::canonicalize(path).ok());
+    // Ownership of both XMP forms is resolved separately for the whole batch.
     if let Ok(entries) = fs::read_dir(parent_dir) {
         for entry in entries.filter_map(Result::ok) {
             let entry_path = entry.path();
@@ -257,13 +256,8 @@ pub(crate) fn find_all_associated_files(source_image_path: &Path) -> Result<Vec<
                 &source_filename,
                 &entry.file_name().to_string_lossy(),
             );
-            if role.is_some_and(|r| match r {
-                super::rename_plan::FileRole::ExifCache => false,
-                super::rename_plan::FileRole::Xmp => xmp.as_ref().is_some_and(|path| {
-                    rawtonic_fs::canonicalize(&entry_path).is_ok_and(|entry| entry == *path)
-                }),
-                _ => true,
-            }) {
+            use super::rename_plan::FileRole;
+            if matches!(role, Some(FileRole::EditSidecar | FileRole::VirtualCopy)) {
                 associated_files.push(entry_path);
             }
         }
@@ -272,12 +266,27 @@ pub(crate) fn find_all_associated_files(source_image_path: &Path) -> Result<Vec<
     Ok(associated_files)
 }
 
+#[derive(Debug, Serialize)]
+pub struct CopyFailure {
+    message: String,
+    renamed: Vec<(String, String)>,
+}
+
+impl From<String> for CopyFailure {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            renamed: Vec::new(),
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn copy_files(
     source_paths: Vec<String>,
     destination_folder: String,
     app_handle: AppHandle,
-) -> Result<(), String> {
+) -> Result<(), CopyFailure> {
     let records = crate::interrupted_operations::records_dir(&app_handle);
     crate::file_management::blocking(move || {
         copy_files_blocking(source_paths, destination_folder, records.as_deref())
@@ -289,13 +298,10 @@ fn copy_files_blocking(
     source_paths: Vec<String>,
     destination_folder: String,
     records: Option<&Path>,
-) -> Result<(), String> {
+) -> Result<(), CopyFailure> {
     let dest_path = Path::new(&destination_folder);
     if !dest_path.is_dir() {
-        return Err(format!(
-            "Destination is not a folder: {}",
-            destination_folder
-        ));
+        return Err(format!("Destination is not a folder: {}", destination_folder).into());
     }
 
     // In the order given, each photo once.
@@ -313,32 +319,52 @@ fn copy_files_blocking(
         format!("Copy {} photos to {folder}", images.len())
     });
     let plan = plan_copies(&images, dest_path)?;
-    let sidecars = rawtonic_metadata::sidecars::Sidecars::new();
-    for (source, target) in &plan {
-        if images.contains(source)
-            && let Some(packet) = sidecars.ambiguous_packet(target)
-        {
-            return Err(format!(
-                "Copy would make XMP ownership ambiguous at {}",
-                packet.display()
-            ));
-        }
-    }
     let mut record = CopyRecord::new(records, dest_path, images.len());
-    let mut files = plan.iter().peekable();
-    while let Some((source, dest)) = files.next() {
-        // Each photo is followed by the files that go with it.
-        let photo = images.contains(source);
-        let last = files.peek().is_none_or(|(next, _)| images.contains(next));
-        rawtonic_ingest::verified_copy_noting(
-            source,
-            dest,
-            &AtomicBool::new(false),
-            |_| {},
-            |temp| record.copying(source, dest, temp, photo, last),
-        )
-        .map_err(|e| format!("Copy failed for {}: {e:#}", source.display()))?;
-        record.copied();
+    let mut moved = Vec::new();
+    let result: Result<(), String> = (|| {
+        for (from, to) in &plan.renames {
+            let stamp = rawtonic_fs::ConfirmedFile::read(from).map_err(|e| e.to_string())?;
+            record.renaming(from, to)?;
+            rawtonic_fs::rename_no_clobber(from, to)
+                .map_err(|e| format!("Cannot rename {}: {e}", from.display()))?;
+            moved.push((from, to, stamp));
+        }
+        let mut files = plan.copies.iter().peekable();
+        while let Some((source, dest)) = files.next() {
+            let photo = images.contains(source);
+            let last = files.peek().is_none_or(|(next, _)| images.contains(next));
+            rawtonic_ingest::verified_copy_noting(
+                source,
+                dest,
+                &AtomicBool::new(false),
+                |_| {},
+                |temp| record.copying(source, dest, temp, photo, last),
+            )
+            .map_err(|e| format!("Copy failed for {}: {e:#}", source.display()))?;
+            record.copied();
+        }
+        Ok(())
+    })();
+    if let Err(message) = result {
+        let mut error = CopyFailure::from(message);
+        for (from, to, stamp) in moved.into_iter().rev() {
+            // A published photo now needs the partner to keep its full name.
+            // Never put that packet under the new photo's stem.
+            let arrived = plan.copies.iter().any(|(source, dest)| {
+                images.contains(source)
+                    && dest
+                        .file_stem()
+                        .zip(from.file_stem())
+                        .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+                    && taken(dest)
+            });
+            if arrived || !stamp.matches(to) || rawtonic_fs::rename_no_clobber(to, from).is_err() {
+                error
+                    .renamed
+                    .push((from.display().to_string(), to.display().to_string()));
+            }
+        }
+        return Err(error);
     }
     Ok(())
 }
@@ -357,12 +383,26 @@ fn copy_to_new(from: &Path, to: &Path) -> Result<(), String> {
         .map_err(|e| format!("Copy failed for {}: {e:#}", from.display()))
 }
 
+struct CopyPlan {
+    renames: Vec<(PathBuf, PathBuf)>,
+    copies: Vec<(PathBuf, PathBuf)>,
+}
+
 /// Where each photo and its sidecars (editor data, virtual copies, EXIF
 /// cache) are copied in `dest`, every target distinct and free. A photo
 /// copied into its own folder, or whose name another photo of this copy
 /// takes first, becomes `name_copy_N` with its sidecars; a name already in
 /// `dest` stops the copy before anything is written.
-fn plan_copies(images: &[PathBuf], dest: &Path) -> Result<Vec<(PathBuf, PathBuf)>, String> {
+fn plan_copies(images: &[PathBuf], dest: &Path) -> Result<CopyPlan, String> {
+    use crate::file_operations::{full_name_sidecar, partner_xmp_renames, xmp_destination};
+    let sidecars = rawtonic_metadata::sidecars::Sidecars::new();
+    let conflict = |path: &Path| {
+        format!(
+            "Copy aborted: File already exists at destination: {}",
+            path.display()
+        )
+    };
+    let mut destinations = Vec::new();
     let mut plan = Vec::new();
     let mut planned: HashSet<PathBuf> = HashSet::new();
     for image in images {
@@ -406,15 +446,121 @@ fn plan_copies(images: &[PathBuf], dest: &Path) -> Result<Vec<(PathBuf, PathBuf)
             Some(targets) => targets,
             None => (1..)
                 .map(|counter| targets_for(&format!("{stem}_copy_{counter}.{extension}")))
-                .find(|targets| free(targets))
+                .find(|targets| {
+                    let target = &targets[0];
+                    free(targets)
+                        && !sidecars.has_partner(target)
+                        && !taken(&rawtonic_metadata::sidecars::stem_sidecar(target))
+                        && !taken(&full_name_sidecar(target))
+                        && !taken(&full_name_sidecar(target).with_extension("XMP"))
+                })
                 .expect("some numbered name is free"),
         };
+        destinations.push(targets[0].clone());
         for (file, target) in files.into_iter().zip(targets) {
             planned.insert(target.clone());
             plan.push((file, target));
         }
     }
-    Ok(plan)
+    let renames = partner_xmp_renames(&destinations, dest);
+    for (_, to) in &renames {
+        if taken(to) || taken(&to.with_extension("XMP")) || !planned.insert(to.clone()) {
+            return Err(conflict(to));
+        }
+    }
+    let mut packets = HashMap::new();
+    let mut copies = Vec::new();
+    for (source, target) in plan {
+        let photo = images.contains(&source);
+        copies.push((source.clone(), target.clone()));
+        if !photo {
+            continue;
+        }
+        if let Some(packet) = sidecars
+            .ambiguous_packet(&source)
+            .or_else(|| sidecars.ambiguous_packet(&target))
+        {
+            return Err(format!(
+                "Copy blocked by ambiguous XMP ownership at {}",
+                packet.display()
+            ));
+        }
+        let vacated = |path: &Path| {
+            renames
+                .iter()
+                .any(|(from, _)| rawtonic_fs::same_directory_entry(from, path))
+        };
+        let packet = sidecars.existing(&source).map(|packet| {
+            // On case-insensitive Unix volumes both .xmp and .XMP open
+            // the same entry. Keep the spelling listed on disk.
+            let upper = packet.with_extension("XMP");
+            if packet.extension().is_some_and(|ext| ext == "xmp")
+                && rawtonic_fs::same_directory_entry(&packet, &upper)
+                && fs::read_dir(source.parent().unwrap_or(Path::new("."))).is_ok_and(
+                    |mut entries| entries.any(|item| item.is_ok_and(|entry| entry.path() == upper)),
+                )
+            {
+                upper
+            } else {
+                packet
+            }
+        });
+        let output = packet
+            .as_ref()
+            .map(|path| xmp_destination(&source, path, &target, &destinations, &sidecars));
+        // A pre-existing full-name packet wins even if the incoming JPEG
+        // uses the stem form. Never let a copy adopt an unrelated packet.
+        let owner = xmp_destination(
+            &source,
+            &source.with_extension("xmp"),
+            &target,
+            &destinations,
+            &sidecars,
+        );
+        for path in [
+            Some(owner),
+            rawtonic_metadata::sidecars::is_developed(&source).then(|| full_name_sidecar(&target)),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            for spelling in [&path, &path.with_extension("XMP")] {
+                if taken(spelling) && !vacated(spelling) {
+                    return Err(conflict(spelling));
+                }
+            }
+        }
+        if let (Some(packet), Some(output)) = (packet, output) {
+            if packets.get(&output) == Some(&packet) {
+                continue;
+            }
+            if planned.contains(&output.with_extension("xmp"))
+                || planned.contains(&output.with_extension("XMP"))
+            {
+                return Err(conflict(&output));
+            }
+            if let Some(short) = output.file_stem().map(|name| output.with_file_name(name))
+                && (short.is_file() || destinations.contains(&short))
+                && rawtonic_metadata::sidecars::is_photo_name(&short)
+                && destinations
+                    .iter()
+                    .chain(sidecars.same_stem(&output).iter())
+                    .any(|p| {
+                        p.file_stem() == output.file_stem()
+                            && rawtonic_metadata::sidecars::is_photo_name(p)
+                    })
+            {
+                return Err(format!(
+                    "Copy blocked by ambiguous XMP ownership at {}",
+                    output.display()
+                ));
+            }
+            planned.insert(output.clone());
+            packets.insert(output.clone(), packet.clone());
+            copies.push((packet, output));
+        }
+    }
+    Ok(CopyPlan { renames, copies })
 }
 
 #[tauri::command]
@@ -1667,7 +1813,7 @@ mod tests {
             None,
         )
         .unwrap_err();
-        assert!(error.contains("already exists"), "{error}");
+        assert!(error.message.contains("already exists"), "{error:?}");
         assert!(!dest.join("photo.jpg").exists());
         assert_eq!(read(&dest.join("photo.jpg.rrdata")), "other edits");
 
@@ -1721,7 +1867,7 @@ mod tests {
         write(&root.join("A/photo_copy_1.jpg.rrdata"), "stray");
         let plan = plan_copies(std::slice::from_ref(&a), &root.join("A")).unwrap();
         assert_eq!(
-            plan,
+            plan.copies,
             vec![
                 (a.clone(), root.join("A/photo_copy_2.jpg")),
                 (
@@ -1746,8 +1892,245 @@ mod tests {
         let to = root.join("Copies");
         let plan = plan_copies(std::slice::from_ref(&jpeg), &to).unwrap();
         assert_eq!(
-            plan,
+            plan.copies,
             [(jpeg, to.join("A.JPG")), (packet, to.join("A.JPG.XMP"))]
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn moving_a_hard_linked_photo_onto_its_other_link_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonical().unwrap();
+        let dir = root.join("Job");
+        let lib = rawtonic_catalog::Library::create(&dir, "Job", rawtonic_catalog::Mode::Session)
+            .unwrap();
+        let capture = dir.join("Capture");
+        let selects = dir.join("Selects");
+        let src = capture.join("A.RAF");
+        let dst = selects.join("A.RAF");
+        write(&src, "raw bytes");
+        fs::hard_link(&src, &dst).unwrap();
+
+        let src_asset = lib.add_asset(&src).unwrap();
+        let dst_asset = lib.add_asset(&dst).unwrap();
+        let mut src_meta = lib.metadata(&src_asset.id).unwrap();
+        src_meta.rating = 2;
+        lib.set_metadata(&src_asset.id, &src_meta).unwrap();
+        let mut dst_meta = lib.metadata(&dst_asset.id).unwrap();
+        dst_meta.rating = 5;
+        lib.set_metadata(&dst_asset.id, &dst_meta).unwrap();
+        let album = lib.create_collection("Best", None).unwrap();
+        lib.add_to_collection(&album.id, std::slice::from_ref(&dst_asset.id))
+            .unwrap();
+
+        let planned = plan_move(
+            &[src.to_string_lossy().into_owned()],
+            &selects.to_string_lossy(),
+        );
+        if let Ok((steps, _, label)) = planned {
+            let journal = rawtonic_fileops::Journal::open(&root.join("journal.sqlite")).unwrap();
+            let trash = rawtonic_fileops::NoSystemTrash;
+            let op = journal.execute("move", &label, steps, &trash).unwrap();
+            crate::file_operations::sync_catalog(&op, true).unwrap();
+            let dst_now = lib.asset_at(&dst).unwrap().unwrap();
+            let original_dst = lib.asset(&dst_asset.id).unwrap();
+            panic!(
+                "plan_move allowed moving hard link onto existing hard link: op state={:?}, \
+                 source still exists={}, Selects/A.RAF now has rating {} (was 5), \
+                 original Selects asset rel_path={:?} missing={}",
+                op.state,
+                src.exists(),
+                dst_now.rating,
+                original_dst.rel_path,
+                original_dst.missing,
+            );
+        }
+        assert!(src.is_file() && dst.is_file());
+        assert_eq!(lib.asset_at(&dst).unwrap().unwrap().rating, 5);
+        assert_eq!(lib.asset_at(&src).unwrap().unwrap().rating, 2);
+    }
+
+    #[test]
+    fn copying_a_raw_beside_a_lone_jpeg_preserves_the_jpegs_xmp_ownership() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonical().unwrap();
+        let src = root.join("From");
+        let dst = root.join("To");
+        let raw = src.join("A.NEF");
+        write(&raw, "raw");
+        write(&dst.join("A.JPG"), "jpeg");
+        write(&dst.join("A.xmp"), "jpeg packet");
+
+        copy_files_blocking(
+            vec![raw.to_string_lossy().into_owned()],
+            dst.to_string_lossy().into_owned(),
+            None,
+        )
+        .unwrap();
+
+        let jpeg_xmp = rawtonic_metadata::existing_sidecar(&dst.join("A.JPG"));
+        let raw_xmp = rawtonic_metadata::existing_sidecar(&dst.join("A.NEF"));
+        assert_eq!(
+            jpeg_xmp.as_deref().map(read).as_deref(),
+            Some("jpeg packet"),
+            "A.JPG lost its XMP sidecar after A.NEF was copied in; jpeg_xmp={jpeg_xmp:?}, raw_xmp={raw_xmp:?}"
+        );
+        assert_eq!(
+            raw_xmp, None,
+            "copied A.NEF silently stole A.JPG's XMP sidecar: {raw_xmp:?}"
+        );
+    }
+
+    #[test]
+    fn copying_a_raw_with_a_stem_xmp_copies_its_xmp_sidecar() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonical().unwrap();
+        let src = root.join("From");
+        let dst = root.join("To");
+        fs::create_dir_all(&dst).unwrap();
+        let raw = src.join("B.NEF");
+        write(&raw, "raw");
+        write(&src.join("B.xmp"), "raw packet");
+
+        copy_files_blocking(
+            vec![raw.to_string_lossy().into_owned()],
+            dst.to_string_lossy().into_owned(),
+            None,
+        )
+        .unwrap();
+
+        let copied_xmp = rawtonic_metadata::existing_sidecar(&dst.join("B.NEF"));
+        assert_eq!(
+            copied_xmp.as_deref().map(read).as_deref(),
+            Some("raw packet"),
+            "B.xmp was silently dropped by copy_files_blocking; copied_xmp={copied_xmp:?}"
+        );
+    }
+
+    #[test]
+    fn copies_resolve_the_final_stem_for_pairs_and_numbered_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let copy = |names: &[&str], dest: &Path| {
+            copy_files_blocking(
+                names
+                    .iter()
+                    .map(|name| dir.join(name).to_string_lossy().into_owned())
+                    .collect(),
+                dest.to_string_lossy().into_owned(),
+                None,
+            )
+        };
+        for file in [
+            "A.NEF",
+            "A.JPG",
+            "A.xmp",
+            "A_copy_1.xmp",
+            "B.ARW",
+            "B.DNG",
+            "B.xmp",
+        ] {
+            write(&dir.join(file), file);
+        }
+        copy(&["A.JPG", "A.NEF", "B.ARW", "B.DNG"], dir).unwrap();
+        assert_eq!(read(&dir.join("A_copy_2.xmp")), "A.xmp");
+        assert_eq!(read(&dir.join("A_copy_1.xmp")), "A_copy_1.xmp");
+        assert_eq!(read(&dir.join("B_copy_1.xmp")), "B.xmp");
+        assert!(rawtonic_metadata::existing_sidecar(&dir.join("A_copy_2.JPG")).is_none());
+        let dest = dir.join("to");
+        fs::create_dir(&dest).unwrap();
+        copy(&["A.JPG"], &dest).unwrap();
+        assert!(!dest.join("A.xmp").exists());
+        write(&dir.join("other/A.xmp"), "jpeg packet");
+        write(&dir.join("other/A.JPG"), "jpeg");
+        let dest = dir.join("both");
+        fs::create_dir(&dest).unwrap();
+        copy(&["other/A.JPG", "A.NEF"], &dest).unwrap();
+        assert_eq!(read(&dest.join("A.JPG.xmp")), "jpeg packet");
+        assert_eq!(read(&dest.join("A.xmp")), "A.xmp");
+    }
+
+    #[test]
+    fn failed_copy_reports_partner_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let dest = dir.join("to");
+        let records = dir.join("records");
+        write(&dest.join("A.JPG"), "jpeg");
+        write(&dest.join("A.xmp"), "jpeg packet");
+        write(&dir.join("A.NEF"), "raw");
+        let error = copy_files_blocking(
+            ["A.NEF", "missing/B.NEF"]
+                .map(|name| dir.join(name).to_string_lossy().into_owned())
+                .to_vec(),
+            dest.to_string_lossy().into_owned(),
+            Some(&records),
+        )
+        .unwrap_err();
+        assert_eq!(read(&dest.join("A.JPG.xmp")), "jpeg packet");
+        assert_eq!(
+            error.renamed,
+            [(
+                dest.join("A.xmp").display().to_string(),
+                dest.join("A.JPG.xmp").display().to_string()
+            )]
+        );
+        assert_eq!(std::fs::read_dir(records).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn orphan_xmp_blocks_even_a_copy_without_metadata() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let dest = dir.join("to");
+        write(&dest.join("A.xmp"), "unowned");
+        write(&dir.join("A.NEF"), "raw");
+        let error = copy_files_blocking(
+            vec![dir.join("A.NEF").to_string_lossy().into_owned()],
+            dest.to_string_lossy().into_owned(),
+            None,
+        )
+        .unwrap_err();
+        assert!(error.message.contains("already exists"), "{error:?}");
+        assert!(!dest.join("A.NEF").exists());
+        assert_eq!(read(&dest.join("A.xmp")), "unowned");
+    }
+
+    #[test]
+    fn copy_checks_all_packets_first_and_restores_a_partner_on_failure() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let dest = dir.join("to");
+        write(&dest.join("A.JPG"), "jpeg");
+        write(&dest.join("A.xmp"), "jpeg packet");
+        write(&dest.join("B.XMP"), "occupied");
+        for file in ["A.NEF", "A.xmp", "B.NEF", "B.xmp"] {
+            write(&dir.join(file), file);
+        }
+        let copy = |names: &[&str]| {
+            copy_files_blocking(
+                names
+                    .iter()
+                    .map(|name| dir.join(name).to_string_lossy().into_owned())
+                    .collect(),
+                dest.to_string_lossy().into_owned(),
+                Some(&dir.join("records")),
+            )
+        };
+        assert!(
+            copy(&["A.NEF", "B.NEF"])
+                .unwrap_err()
+                .message
+                .contains("already exists")
+        );
+        assert!(!dest.join("A.NEF").exists());
+        assert_eq!(read(&dest.join("A.xmp")), "jpeg packet");
+        assert!(copy(&["missing/A.NEF"]).is_err());
+        assert_eq!(read(&dest.join("A.xmp")), "jpeg packet");
+        assert!(!dest.join("A.JPG.xmp").exists());
+        copy(&["A.NEF"]).unwrap();
+        assert_eq!(read(&dest.join("A.JPG.xmp")), "jpeg packet");
+        assert_eq!(read(&dest.join("A.xmp")), "A.xmp");
     }
 }

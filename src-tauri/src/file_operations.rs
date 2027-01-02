@@ -415,32 +415,51 @@ fn xmp_for(image: &Path) -> Option<PathBuf> {
 /// moved with it) becomes `A.JPG.xmp`, so the RAW never takes it for its own
 /// there (`rawtonic_metadata::sidecars`).
 pub fn xmp_targets(images: &[PathBuf], dest: &Path) -> HashMap<PathBuf, PathBuf> {
-    let there = rawtonic_metadata::sidecars::Sidecars::new();
-    let mut targets = HashMap::new();
-    for image in images {
-        let (Some(name), Some(stem)) = (image.file_name(), image.file_stem()) else {
-            continue;
-        };
-        if !is_developed(image) {
-            continue;
-        }
-        let Some(xmp) = rawtonic_metadata::existing_sidecar(image) else {
-            continue;
-        };
-        let stem_form = xmp
-            .file_stem()
-            .is_some_and(|s| s.eq_ignore_ascii_case(stem));
-        let partner_moves = images.iter().any(|other| {
-            other != image
-                && other
-                    .file_stem()
-                    .is_some_and(|s| s.eq_ignore_ascii_case(stem))
-        });
-        if stem_form && (partner_moves || there.has_partner(&dest.join(name))) {
-            targets.insert(xmp, full_name_sidecar(&dest.join(name)));
-        }
+    let destinations: Vec<_> = images
+        .iter()
+        .map(|p| dest.join(p.file_name().unwrap_or_default()))
+        .collect();
+    let sidecars = rawtonic_metadata::sidecars::Sidecars::new();
+    images
+        .iter()
+        .zip(&destinations)
+        .filter_map(|(image, target)| {
+            let packet = sidecars.existing(image)?;
+            let output = xmp_destination(image, &packet, target, &destinations, &sidecars);
+            (output.file_name() != packet.file_name()).then_some((packet, output))
+        })
+        .collect()
+}
+
+/// Resolve ownership after naming the whole batch, including numbered copies.
+pub(crate) fn xmp_destination(
+    image: &Path,
+    packet: &Path,
+    target: &Path,
+    destinations: &[PathBuf],
+    sidecars: &rawtonic_metadata::sidecars::Sidecars,
+) -> PathBuf {
+    let full = packet
+        .file_stem()
+        .zip(image.file_name())
+        .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
+    let paired = || {
+        sidecars.has_partner(target)
+            || destinations.iter().any(|other| {
+                other != target
+                    && other
+                        .file_stem()
+                        .zip(target.file_stem())
+                        .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+            })
+    };
+    if full {
+        full_name_sidecar(target).with_extension(packet.extension().unwrap_or_default())
+    } else if is_developed(image) && paired() {
+        full_name_sidecar(target)
+    } else {
+        target.with_extension(packet.extension().unwrap_or_default())
     }
-    targets
 }
 
 /// Renames a move into `dest` needs first: a JPEG there alone whose
@@ -479,7 +498,7 @@ pub fn partner_xmp_renames(images: &[PathBuf], dest: &Path) -> Vec<(PathBuf, Pat
 }
 
 /// `A.JPG.xmp` for `A.JPG`.
-fn full_name_sidecar(image: &Path) -> PathBuf {
+pub(crate) fn full_name_sidecar(image: &Path) -> PathBuf {
     let mut name = image.file_name().unwrap_or_default().to_os_string();
     name.push(".xmp");
     image.with_file_name(name)
@@ -511,27 +530,7 @@ pub fn associated_files(images: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
         let Some(xmp) = sidecars.existing(image) else {
             continue;
         };
-        // Listed already (a JPEG's own `A.JPG.xmp`), maybe under its stored
-        // spelling (`A.JPG.XMP` on a case-insensitive volume, where the
-        // name asked for is not in the folder's listing). On a
-        // case-sensitive volume `a.xmp` beside `A.xmp` is a file of its own.
-        let parent = image.parent().ok_or("No parent folder")?;
-        let spelled_so = || {
-            fs::read_dir(parent)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .any(|e| Some(e.file_name().as_os_str()) == xmp.file_name())
-        };
-        let listed = files.contains(&xmp)
-            || (files.iter().any(|f| {
-                f.parent() == xmp.parent()
-                    && f.file_name().zip(xmp.file_name()).is_some_and(|(a, b)| {
-                        a.to_string_lossy()
-                            .eq_ignore_ascii_case(&b.to_string_lossy())
-                    })
-            }) && !spelled_so());
-        if !xmp.is_file() || listed {
+        if !xmp.is_file() || files.contains(&xmp) {
             continue;
         }
         // A JPEG partner's sidecar is its own (`A.JPG.xmp`), not this one;

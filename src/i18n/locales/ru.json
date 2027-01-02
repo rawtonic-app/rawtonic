@@ -4930,6 +4930,7 @@
         "alreadyInSelects": "Уже в Selects.",
         "copyFilesFailed": "Не удалось скопировать файлы: {{error}}",
         "copying": "{{label}}: скопировано {{done}} из {{total}}",
+        "copyXmpRenamed": "Файл XMP {{from}} переименован в {{to}}.",
         "createFolderFailed": "Не удалось создать папку: {{error}}",
         "deleteFailed": "Не удалось переместить файлы в корзину: {{error}}",
         "keptCopies_one": "{{count}} копия остаётся на другом диске; оригинал не тронут:",

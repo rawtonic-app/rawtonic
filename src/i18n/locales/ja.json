@@ -4409,6 +4409,7 @@
         "alreadyInSelects": "すでに Selects にあります。",
         "copyFilesFailed": "ファイルをコピーできませんでした: {{error}}",
         "copying": "{{label}}：{{total}} 中 {{done}} をコピー済み",
+        "copyXmpRenamed": "XMP ファイル {{from}} の名前が {{to}} に変更されました。",
         "createFolderFailed": "フォルダを作成できませんでした: {{error}}",
         "deleteFailed": "ファイルをゴミ箱に入れられませんでした: {{error}}",
         "keptCopies_other": "{{count}} 個のコピーがもう一方のドライブに残っています。元のファイルは変更されていません：",

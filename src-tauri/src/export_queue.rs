@@ -506,6 +506,46 @@ impl Tracking {
         with_queue(&exports, |q| q.item_began(&self.job, index));
         self.report(index, Some(Stage::Loading), None);
     }
+    pub fn partial_export(
+        &self,
+        index: usize,
+    ) -> Result<Option<rawtonic_export::queue::PartialExport>, String> {
+        let exports = self.app.state::<ExportState>();
+        with_queue(&exports, |q| q.partial_export(&self.job, index))
+            .ok_or_else(|| "Cannot read the export's file records".to_string())
+    }
+
+    pub fn plan_family(
+        &self,
+        index: usize,
+        family: &[std::path::PathBuf],
+        slot: &Path,
+        outcome: rawtonic_export::existing_files::Outcome,
+        previous: Option<&rawtonic_export::existing_files::Recorded>,
+    ) -> Result<(), String> {
+        let exports = self.app.state::<ExportState>();
+        with_queue(&exports, |q| {
+            q.plan_family(&self.job, index, family, slot, outcome, previous)
+        })
+        .ok_or_else(|| "Cannot record the export plan before writing".to_string())
+    }
+
+    pub fn note_part(
+        &self,
+        index: usize,
+        output: &Path,
+        slot: &Path,
+        outcome: rawtonic_export::existing_files::Outcome,
+        file: &Path,
+        digest: &str,
+    ) -> std::io::Result<()> {
+        let exports = self.app.state::<ExportState>();
+        with_queue(&exports, |q| {
+            q.note_part(&self.job, index, output, slot, outcome, file, digest)
+        })
+        .ok_or_else(|| std::io::Error::other("Cannot record the export file before publishing"))
+    }
+
     pub fn started(&self, index: usize, output: &Path) {
         let exports = self.app.state::<ExportState>();
         with_queue(&exports, |q| q.item_started(&self.job, index, output));

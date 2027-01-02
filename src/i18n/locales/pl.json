@@ -4930,6 +4930,7 @@
         "alreadyInSelects": "Już w Selects.",
         "copyFilesFailed": "Nie udało się skopiować plików: {{error}}",
         "copying": "{{label}}: skopiowano {{done}} z {{total}}",
+        "copyXmpRenamed": "Plik XMP {{from}} ma teraz nazwę {{to}}.",
         "createFolderFailed": "Nie udało się utworzyć folderu: {{error}}",
         "deleteFailed": "Nie udało się przenieść plików do kosza: {{error}}",
         "keptCopies_one": "{{count}} kopia zostaje na drugim dysku; jej oryginał nie został zmieniony:",

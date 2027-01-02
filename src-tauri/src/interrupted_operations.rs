@@ -278,6 +278,9 @@ fn notice(recovered: &Recovered) -> Notice {
 /// A running paste's record of itself.
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Pasting {
+    /// Existing partners whose XMP must move aside before publication.
+    #[serde(default)]
+    partner_renames: Vec<(PathBuf, PathBuf)>,
     folder: PathBuf,
     /// Photos to copy, and those whose own file is copied.
     count: usize,
@@ -315,6 +318,24 @@ impl CopyRecord {
         }
     }
 
+    fn save(&self) -> anyhow::Result<()> {
+        if let Some(file) = &self.file {
+            if let Some(parent) = file.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            rawtonic_fs::atomic_write(file, serde_json::to_vec(&self.pasting)?)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn renaming(&mut self, from: &Path, to: &Path) -> Result<(), String> {
+        self.pasting
+            .partner_renames
+            .push((from.to_owned(), to.to_owned()));
+        self.save()
+            .map_err(|e| format!("Cannot record the partner XMP rename: {e:#}"))
+    }
+
     /// `temp` was created to become `target`, a copy of `source`.
     pub(crate) fn copying(
         &mut self,
@@ -329,15 +350,7 @@ impl CopyRecord {
         self.pasting.temp = Some(temp.to_path_buf());
         self.pasting.photo = photo;
         self.pasting.last = last;
-        let Some(file) = &self.file else {
-            return;
-        };
-        let written = file
-            .parent()
-            .map_or(Ok(()), fs::create_dir_all)
-            .map_err(anyhow::Error::from)
-            .and_then(|()| rawtonic_fs::atomic_write(file, serde_json::to_vec(&self.pasting)?));
-        if let Err(e) = written {
+        if let Err(e) = self.save() {
             log::warn!("Cannot record the running copy: {e:#}");
         }
     }
@@ -389,6 +402,13 @@ fn broken_copy(record: &Path) -> Option<Notice> {
         log::warn!("Cannot remove {}: {e}", record.display());
     }
     let pasting = pasting?;
+    for (from, to) in &pasting.partner_renames {
+        log::warn!(
+            "Interrupted copy planned XMP rename {} to {}",
+            from.display(),
+            to.display()
+        );
+    }
     // The last file got its name and then the app ended: only what holds the
     // source's very bytes counts, not whatever is under that name now.
     let published = pasting
