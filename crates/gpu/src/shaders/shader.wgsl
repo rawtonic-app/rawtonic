@@ -12276,7 +12276,8 @@ fn camera_raw_ramped(scene: vec3<f32>, ramp_black: f32, exposure: f32) -> vec3<f
 
 // `near_white`: `near_white_share` of the light the scene colour was made from.
 fn camera_raw_tonemap(scene: vec3<f32>, near_white: f32) -> vec3<f32> {
-    return camera_raw_tonemap_keyed(scene, scene, false, near_white, camera_raw_black(), adjustments.global.exposure);
+    let ramped = camera_raw_ramped(scene, camera_raw_black(), adjustments.global.exposure);
+    return camera_raw_tonemap_keyed(ramped, ramped, false, near_white);
 }
 
 // The smallest channel of `light` (linear sRGB) as a share of its largest, in
@@ -12325,18 +12326,29 @@ fn hsl_moved(hsl: array<HslColor, 8>) -> bool {
 // white (fire lost its colour towards Saturation +80), and it lowered the
 // smallest channel, which hides that the light is about to clip.
 fn camera_raw_tonemap_from(scene: vec3<f32>, before: vec3<f32>, changed: bool, near_white: f32) -> vec3<f32> {
-    return camera_raw_tonemap_keyed(scene, before, changed, near_white, camera_raw_black(), adjustments.global.exposure);
+    let ramped = camera_raw_ramped(scene, camera_raw_black(), adjustments.global.exposure);
+    // Looks without the roll-off have no pull to white to follow.
+    let keyed = changed && adjustments.global.profile_curve[15].w > 1.5;
+    var key = ramped;
+    if (keyed) {
+        key = camera_raw_ramped(before, camera_raw_black(), adjustments.global.exposure);
+    }
+    return camera_raw_tonemap_keyed(ramped, key, keyed, near_white);
 }
 
 // `camera_raw_tonemap` with the black ramp's black `ramp_black` and the
 // base tone's black following Exposure `exposure`: the photo's default
 // rendering (`whites_blacks_default`) takes both at Exposure 0.
 fn camera_raw_tonemap_at(scene: vec3<f32>, ramp_black: f32, exposure: f32) -> vec3<f32> {
-    return camera_raw_tonemap_keyed(scene, scene, false, 0.0, ramp_black, exposure);
+    let ramped = camera_raw_ramped(scene, ramp_black, exposure);
+    return camera_raw_tonemap_keyed(ramped, ramped, false, 0.0);
 }
 
-fn camera_raw_tonemap_keyed(scene: vec3<f32>, before: vec3<f32>, keyed: bool, near_white: f32, ramp_black: f32, exposure: f32) -> vec3<f32> {
-    let ramped = camera_raw_ramped(scene, ramp_black, exposure);
+// The tone map of `ramped` (`camera_raw_ramped`); with `keyed`, level and kept
+// colour follow `key`. The callers ramp both: a second ramp in here would be
+// compiled into every default rendering too, which never uses it (the compile
+// budget of `whites_blacks_v29_compile_only_where_a_recipe_uses_them`).
+fn camera_raw_tonemap_keyed(ramped: vec3<f32>, key: vec3<f32>, keyed: bool, near_white: f32) -> vec3<f32> {
     // RGB tone: the curve sets the largest and smallest channel; the middle
     // one keeps its relative position, which preserves hue. In the neutral
     // look the largest channel first rolls off above the knee towards a
@@ -12355,9 +12367,7 @@ fn camera_raw_tonemap_keyed(scene: vec3<f32>, before: vec3<f32>, keyed: bool, ne
     var level = largest;
     var smallest = lo;
     var green = (ramped.g - min(ramped.r, ramped.b)) / max(largest - lo, 1e-6);
-    // Looks without the roll-off have no pull to white to follow.
-    if (keyed && adjustments.global.profile_curve[15].w > 1.5) {
-        let key = camera_raw_ramped(before, ramp_black, exposure);
+    if (keyed) {
         let key_largest = max(key.r, max(key.g, key.b));
         level = key_largest;
         smallest = min(key.r, min(key.g, key.b));
