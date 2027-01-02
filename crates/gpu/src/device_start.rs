@@ -35,6 +35,8 @@
 //! makes device creation fail on those backends, to test the fallback on a
 //! machine where they work.
 
+use std::sync::Arc;
+
 use crate::gpu_processing::processing_device_descriptor;
 
 /// The backend sets tried in order, each as one wgpu pick: the preferred set
@@ -207,7 +209,7 @@ pub struct StartedDevice {
     pub instance: wgpu::Instance,
     pub adapter: wgpu::Adapter,
     pub surface: Option<wgpu::Surface<'static>>,
-    pub device: wgpu::Device,
+    pub device: Arc<wgpu::Device>,
     pub queue: wgpu::Queue,
 }
 
@@ -332,9 +334,13 @@ pub fn start_device(
     // A lost device otherwise shows only as the next resource's validation
     // error (WGT5: "Buffer … is invalid").
     let generation = mark_started();
+    let device = Arc::new(device);
+    let this = Arc::downgrade(&device);
     device.set_device_lost_callback(move |reason, message| {
         log::error!("GPU device lost ({reason:?}): {message} (device {generation})");
         if marks_device_lost(reason) {
+            // Whoever waits for work on it stops waiting.
+            rawtonic_rawdecode::gpu_poll::note_lost(this.clone());
             mark_lost(generation);
             if let Some(hook) = LOST_HOOK.get() {
                 hook(LostDevice {
