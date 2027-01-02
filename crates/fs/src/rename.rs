@@ -75,6 +75,69 @@ pub enum ClaimKind {
     PlaceholderFolder,
 }
 
+/// Whether both paths resolve to one directory entry. Distinct hard links
+/// share file identity but each has its own name and catalog record.
+pub fn same_directory_entry(a: &Path, b: &Path) -> bool {
+    let (Some(left), Some(right)) = (a.parent(), b.parent()) else {
+        return false;
+    };
+    if a.file_name().is_none() || b.file_name().is_none() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        // FindFirstFile returns the stored spelling even for directories.
+        // Parent canonicalization also handles paths through junctions.
+        crate::stored_name(a).is_some_and(|name| crate::stored_name(b) == Some(name))
+            && (left == right
+                || crate::canonicalize(left)
+                    .is_ok_and(|p| crate::canonicalize(right).ok() == Some(p)))
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirEntryExt, MetadataExt};
+        let (Ok(one), Ok(two)) = (fs::symlink_metadata(a), fs::symlink_metadata(b)) else {
+            return false;
+        };
+        if (one.dev(), one.ino()) != (two.dev(), two.ino())
+            || (left != right && !crate::same_file(left, right))
+        {
+            return false;
+        }
+        // Let the volume resolve case and Unicode. Directories have link
+        // counts for subdirectories but cannot have other names here.
+        if one.is_dir() || one.nlink() == 1 || a.file_name() == b.file_name() {
+            return true;
+        }
+        // Another link may be in another directory. Require a unique name
+        // here, failing closed if the directory cannot be inspected.
+        let parent = if left.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            left
+        };
+        let Ok(entries) = fs::read_dir(parent) else {
+            return false;
+        };
+        let mut found = false;
+        for entry in entries {
+            let Ok(entry) = entry else { return false };
+            if entry.ino() == one.ino() {
+                if found {
+                    return false;
+                }
+                found = true;
+            }
+        }
+        found
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (left, right);
+        false
+    }
+}
+
 /// Renames `from` to `to`, failing with `AlreadyExists` if `to` exists
 /// (except for a case-only rename of the same file); see the module notes
 /// for how, and `Unsupported` where the volume offers no exclusive way.
@@ -98,6 +161,9 @@ pub fn rename_no_clobber_noting(
         // can be case-sensitive, with two different entries named a.RAF and
         // A.RAF.
         let _ = &mut note;
+        if to.symlink_metadata().is_ok() && !same_directory_entry(from, to) {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
         windows::move_exclusive(from, to).map(|()| Renamed::Exclusive)
     }
     #[cfg(unix)]
@@ -146,7 +212,7 @@ mod unix {
     type Note<'a> = &'a mut dyn FnMut(&Claim) -> io::Result<()>;
 
     pub(super) fn rename_no_clobber(from: &Path, to: &Path, note: Note) -> io::Result<Renamed> {
-        if same_file(from, to) {
+        if same_directory_entry(from, to) {
             fs::rename(from, to)?;
             return Ok(Renamed::SameFile);
         }
@@ -553,13 +619,18 @@ mod tests {
     }
 
     #[test]
-    fn the_same_file_under_another_name_is_renamed_in_place() {
+    fn another_link_in_the_same_directory_is_an_occupied_name() {
         reset();
         let dir = tempfile::tempdir().unwrap();
         let (a, b) = (dir.path().join("a"), dir.path().join("b"));
         fs::write(&a, "a").unwrap();
         fs::hard_link(&a, &b).unwrap();
-        assert_eq!(rename_no_clobber(&a, &b).unwrap(), Renamed::SameFile);
+        assert!(!same_directory_entry(&a, &b));
+        assert_eq!(
+            rename_no_clobber(&a, &b).unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(fs::read(&a).unwrap(), b"a");
         assert_eq!(fs::read(&b).unwrap(), b"a");
     }
 
@@ -992,5 +1063,38 @@ mod claim_tests {
         fs::write(g.join("theirs"), "x").unwrap();
         assert!(!claim_left(&f, &g, &folder));
         assert!(g.join("theirs").exists());
+    }
+}
+
+#[test]
+fn spelling_changes_work_for_files_and_folders_on_insensitive_volumes() {
+    let dir = tempfile::tempdir().unwrap();
+    for (old, new) in [("Photo", "photo"), ("Café", "Cafe\u{301}")] {
+        for folder in [false, true] {
+            let parent = tempfile::tempdir_in(dir.path()).unwrap();
+            let a = parent.path().join(old);
+            let b = parent.path().join(new);
+            if folder {
+                std::fs::create_dir(&a).unwrap();
+            } else {
+                std::fs::write(&a, b"photo").unwrap();
+            }
+            let alias = b.exists();
+            assert_eq!(same_directory_entry(&a, &b), alias);
+            rename_no_clobber(&a, &b).unwrap();
+            assert!(b.exists());
+            assert_eq!(std::fs::read_dir(parent.path()).unwrap().count(), 1);
+            if new == "photo" {
+                assert_eq!(
+                    std::fs::read_dir(parent.path())
+                        .unwrap()
+                        .next()
+                        .unwrap()
+                        .unwrap()
+                        .file_name(),
+                    new
+                );
+            }
+        }
     }
 }

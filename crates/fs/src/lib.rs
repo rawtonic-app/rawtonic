@@ -22,6 +22,7 @@ pub use flush::{sync_dir, sync_file};
 pub use rename::test_hooks;
 pub use rename::{
     Claim, ClaimKind, Renamed, claim_left, rename_no_clobber, rename_no_clobber_noting,
+    same_directory_entry,
 };
 
 use anyhow::{Context, Result, ensure};

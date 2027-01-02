@@ -956,7 +956,7 @@ impl Journal {
                     );
                     ensure!(
                         !exists(&step.from)
-                            || same_file(&step.from, path)
+                            || rawtonic_fs::same_directory_entry(&step.from, path)
                             || vacated.contains(&stored_path(&step.from)),
                         "{} exists again; nothing was undone",
                         step.from.display()
@@ -2133,7 +2133,7 @@ fn validate_with(steps: &[Step], probe: impl Fn(&Path) -> io::Result<bool>) -> R
                 }
                 _ => ensure!(
                     !exists(path)
-                        || same_file(&step.from, path)
+                        || rawtonic_fs::same_directory_entry(&step.from, path)
                         || vacated.contains(&stored_path(path)),
                     "{} already exists",
                     path.display()
