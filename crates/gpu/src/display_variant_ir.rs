@@ -497,7 +497,7 @@ const SPLIT_PART1_EDITS: [(&str, &str); 3] = [
     ),
 ];
 /// The first cut: right before the tone stage.
-const SPLIT_CUT1: &str = "    composite_rgb_linear = apply_centre_tonal_and_color(composite_rgb_linear, adjustments.global.centre, absolute_coord_i);\n    hlsh_pre_tone = composite_rgb_linear;\n    if (ENABLE_TONE) {\n";
+const SPLIT_CUT1: &str = "    composite_rgb_linear = apply_centre_tonal_and_color(composite_rgb_linear, adjustments.global.centre, absolute_coord_i);\n    if (recoloured_early) {\n        composite_rgb_linear = carry_near_white(composite_rgb_linear, near_white_share(processed_rgb));\n    }\n    hlsh_pre_tone = composite_rgb_linear;\n    if (ENABLE_TONE) {\n";
 /// The second cut: right after Highlights.
 const SPLIT_CUT2: &str = "    composite_rgb_linear = apply_color_calibration(composite_rgb_linear, adjustments.global.color_calibration);\n";
 
@@ -543,13 +543,13 @@ fn with_tone_split(source: &str) -> Option<String> {
     }
     // With tone version 30 (`HLSH_V30`) the main pass reads the tile
     // before the tone stage too: its colour is the correction's X input
-    // (`hlsh_pre_tone`). (An `if` on the override, so variants without it
-    // compile none of it.)
+    // (`hlsh_pre_tone`). Where a control recolours light it also holds the
+    // tone map's `near_white`.
     let load = |n: u32| {
         let pre_tone = if n == 1 {
             "hlsh_pre_tone = stored.rgb;\n        "
         } else {
-            "if (HLSH_V30) {\n            \
+            "if (HLSH_V30 || recoloured) {\n            \
              hlsh_pre_tone = textureLoad(split_in1, id.xy, 0).rgb;\n        \
              }\n        "
         };

@@ -557,7 +557,7 @@
       "autoLensCorrection": "Correcció d'objectiu automàtica",
       "autoStraighten": "Redreça automàticament",
       "cancel": "Cancel·lar",
-      "clearScopeReference": "Esborra la referència de l'abast",
+      "clearScopeReference": "Esborra la referència dels monitors",
       "colorLabel": "Etiqueta de color",
       "confirmReset": "Confirmar restabliment",
       "copyAdjustments": "Copiar ajustaments",
@@ -568,7 +568,7 @@
       "noLabel": "Sense etiqueta",
       "noRating": "Sense puntuació",
       "pasteAdjustments": "Enganxar ajustaments",
-      "productivity": "Productivitat",
+      "productivity": "Eines",
       "rating": "Puntuació",
       "ratingLabel_one": "{{count}} Estrella",
       "ratingLabel_many": "{{count}} Estrelles",
@@ -578,11 +578,11 @@
       "stitchPanorama": "Unir panorama",
       "tagging": "Etiquetatge",
       "undo": "Desfer",
-      "useAsScopeReference": "Usa com a referència de l'abast"
+      "useAsScopeReference": "Usa com a referència dels monitors"
     },
     "editWith": {
       "cancel": "Cancel·la",
-      "cancelled": "{{cancelled}} cancelled, {{rendered}} rendered.",
+      "cancelled": "{{cancelled}} cancel·lades, {{rendered}} renderitzades.",
       "closeLibraryFirst": "Tanca la sessió o el catàleg obert per tornar-ho a provar: aquestes fotos es van editar fora d’una biblioteca.",
       "defaultRecipe": "Recepta predeterminada",
       "failed": "Edita amb ha fallat: {{error}}",
@@ -637,20 +637,20 @@
       "autoLensCorrection_one": "Correcció d'objectiu automàtica",
       "autoLensCorrection_many": "Correcció d'objectiu automàtica",
       "autoLensCorrection_other": "Correcció d'objectiu automàtica",
-      "clearScopeReference": "Esborra la referència de l'abast",
+      "clearScopeReference": "Esborra la referència dels monitors",
       "collage_one": "Emmarcar imatge",
       "collage_many": "Crear collage",
       "collage_other": "Crear collage",
-      "confirmDelete": "Confirmar eliminació",
-      "confirmDeleteVc": "Confirmar eliminació + Còpies virtuals",
+      "confirmDelete": "Mou a la paperera",
+      "confirmDeleteVc": "Mou la foto i les còpies virtuals a la paperera",
       "copyImage_one": "Copiar imatge",
       "copyImage_many": "Copiar {{count}} imatges",
       "copyImage_other": "Copiar {{count}} imatges",
-      "deleteAssociated": "Eliminar + Associades",
-      "deleteImage_one": "Eliminar imatge",
-      "deleteImage_many": "Eliminar {{count}} imatges",
-      "deleteImage_other": "Eliminar {{count}} imatges",
-      "deleteSelected": "Eliminar només seleccionades",
+      "deleteAssociated": "Mou també els fitxers associats",
+      "deleteImage_one": "Mou la foto a la paperera",
+      "deleteImage_many": "Mou {{count}} fotos a la paperera",
+      "deleteImage_other": "Mou {{count}} fotos a la paperera",
+      "deleteSelected": "Mou només les fotos seleccionades",
       "duplicateImage": "Duplicar imatge",
       "exportImage_one": "Exportar imatge",
       "exportImage_many": "Exportar {{count}} imatges",
@@ -677,7 +677,7 @@
       "showExplorer": "Mostrar a l'Explorador de fitxers",
       "showFileManager": "Mostra al gestor de fitxers",
       "showFinder": "Mostra al Finder",
-      "useAsScopeReference": "Usa com a referència de l'abast",
+      "useAsScopeReference": "Usa com a referència dels monitors",
       "virtualCopy": "Còpia virtual",
       "xmpConflicts": "Conflictes d’XMP",
       "xmpKeepLibrary": "Mantén la biblioteca per a les fotos seleccionades",
@@ -976,7 +976,7 @@
         "pressure": "Pressió"
       },
       "peopleMaskFailed": "No s'ha pogut calcular la màscara de persones.",
-      "runtimeUnavailable": "No s'ha pogut carregar l'entorn d'execució d'IA, per tant les eines d'IA no estan disponibles. Tota la resta funciona amb normalitat.",
+      "runtimeUnavailable": "No s'ha pogut carregar l'entorn d'execució d'IA. Les eines que el fan servir no estan disponibles; altres eines poden continuar funcionant. Torna a instal·lar Rawtonic i, si el problema persisteix, tria «Informa d’un problema» a Ajuda o al menú ….",
       "skyMaskFailed": "No s'ha pogut calcular la màscara del cel.",
       "subjectMaskFailed": "No s'ha pogut calcular la màscara del subjecte."
     },
@@ -1274,7 +1274,7 @@
       "groups": {
         "blackAndWhite": "Blanc i negre",
         "chromaticAberration": "Aberració cromàtica",
-        "clarityDehaze": "Claredat i Eliminar boira",
+        "clarityDehaze": "Presència: claredat, estructura i eliminar boira",
         "colorCalibration": "Calibratge de color",
         "colorGrading": "Gradació de color",
         "colorMixer": "Mesclador de colors",
@@ -1282,14 +1282,14 @@
         "curves": "Corbes",
         "grain": "Gra",
         "guidedPerspective": "Perspectiva guiada",
-        "halationGlow": "Halació i Resplendor",
+        "halationGlow": "Efectes de llum",
         "hueShift": "Canvi de to global",
         "lensCorrection": "Correcció de l'objectiu",
         "lut": "LUT",
         "masks": "Màscares",
         "negative": "Negatiu",
         "noiseReduction": "Reducció de soroll",
-        "presence": "Presència",
+        "presence": "Presència: saturació i intensitat",
         "sharpness": "Nitidesa",
         "tone": "Rang dinàmic",
         "transformRotation": "Transformació i Rotació",
@@ -1923,7 +1923,7 @@
       "catalogPlaceholder": "Biblioteca de fotos",
       "chooseParent": "Tria una carpeta principal…",
       "chooseParentTitle": "Tria on es crea la nova biblioteca",
-      "createCatalog": "Creal catàleg",
+      "createCatalog": "Crea el catàleg",
       "createSession": "Crea la sessió",
       "importSubtitle": "Un catàleg nou per a la teva biblioteca de Lightroom o Capture One. Després ve la importació.",
       "importTitle": "Un catàleg per a la teva biblioteca",
@@ -1936,8 +1936,8 @@
       "session": "Sessió",
       "sessionDescription": "Fotos, edicions i exportacions es mantenen juntes en una carpeta de sessió portàtil.",
       "sessionHint": "Una carpeta portàtil per feina",
-      "subtitle": "Una sessió és una sola carpeta que pots portar a qualsevol lloc.",
-      "title": "Comença un encàrrec nou"
+      "subtitle": "Tria com organitzar les fotos. Totes dues opcions fan servir les mateixes eines d'edició.",
+      "title": "Crea una sessió o un catàleg"
     },
     "dialogs": {
       "close": "Tanca",
@@ -1948,7 +1948,7 @@
     "driveFull": "La unitat d’aquesta biblioteca és plena ({{path}}). Allibera espai i torna a obrir la biblioteca.",
     "drop": {
       "importing": "Hi ha una importació en curs; deixa anar més fotografies quan acabi.",
-      "noLibrary": "Primer obre o crea una sessió i després deixa-hi anar fotografies per importar-les.",
+      "noLibrary": "Primer obre o crea una sessió o un catàleg i després deixa-hi anar fotografies per importar-les.",
       "overlay": "Deixa anar per importar a {{name}}"
     },
     "fields": {
@@ -1967,7 +1967,7 @@
       "inside": "Dins de la sessió",
       "intro": "On desa aquesta sessió les captures i importacions (Capture), les fotos mogudes a Selects (Selects) i les exportacions (Output). Una carpeta dins de la sessió es mou amb ella; una carpeta fora, per exemple en un altre disc, es queda on és.",
       "madeAgainUse": {
-        "capture": "La carpeta es torna a crear quan hi entren captures o imports; no s’hi escriu res més.",
+        "capture": "La carpeta es torna a crear quan hi entren captures o importacions; no s’hi escriu res més.",
         "output": "La carpeta es torna a crear quan hi entra una exportació; no s’hi escriu res més.",
         "selects": "La carpeta es torna a crear quan s’hi mou una foto a Selects; no s’hi escriu res més."
       },
@@ -2096,7 +2096,7 @@
       "addFiles": "Afegeix fotografies…",
       "addFolder": "Afegeix una carpeta…",
       "addFromCard": "Les fotografies d’una targeta de memòria s’han de copiar: la targeta s’esborrarà i es reutilitzarà.",
-      "addNote": "Les fotografies es queden on són i s’afegeixen al catàleg; no es copia, reanomena ni escriu res al costat.",
+      "addNote": "Les fotografies es queden on són. No viatjaran amb la carpeta del catàleg; fes servir «Crea una còpia portàtil» o una còpia de seguretat completa per incloure-les.",
       "addToAlbum": "Afegeix a l’àlbum «{{name}}» després d’importar",
       "backToGrid": "Torna a la graella (Espai)",
       "capturedAt": "Capturada {{time}}",
@@ -2112,7 +2112,7 @@
       "dayFileDates": "inclou dates de fitxer",
       "dayFileDatesHint": "Algunes fotos no tenen hora de captura al fitxer; s’utilitza la data del fitxer.",
       "dayPhotos_one": "{{count}} foto",
-      "dayPhotos_many": "{{count}} de fotos",
+      "dayPhotos_many": "{{count}} fotos",
       "dayPhotos_other": "{{count}} fotos",
       "dropHint": "Deixa anar aquí fotografies o carpetes, o afegeix-les amb els botons de dalt.",
       "duplicates_one": "{{count}} ja és a la biblioteca",
@@ -2305,7 +2305,7 @@
       "incomplete": "Una baixada interrompuda s’ha desat a {{path}}; no s’ha afegit.",
       "lastFailed": "No s’ha pogut afegir {{file}}",
       "lastIn": "{{file}} és a la biblioteca",
-      "lastTiming": "{{file}} a la biblioteca {{ms}} ms després del tret",
+      "lastTiming": "{{file}} a la biblioteca {{ms}} ms després del dispar",
       "level": {
         "experimental": "Experimental — es busquen provadors. Encara no provat amb Rawtonic: pot ser que una foto no aparegui aquí i llavors només és a la targeta de memòria.",
         "notSupported": "Aquesta càmera encara no és compatible.",
@@ -2322,7 +2322,7 @@
       "refresh": "Torna a cercar càmeres",
       "setOnBody": "Es configura a la càmera",
       "test": {
-        "bursting": "{{shots}} trets seguits…",
+        "bursting": "{{shots}} dispars seguits…",
         "button": "Prova de càmera…",
         "buttonTitle": "Prova aquesta càmera pas a pas i crea un informe anònim",
         "canonGuide": {
@@ -2337,12 +2337,12 @@
         "how": {
           "autofocus": "Enfoca una vegada. Omet-ho amb un objectiu manual o amb MF a la càmera.",
           "bodyShot": "Executa i prem el disparador de la càmera en 30 segons.",
-          "burst": "Dispara {{shots}} trets tan ràpid com la càmera els accepti.",
+          "burst": "Fes {{shots}} dispars tan ràpid com la càmera els accepti.",
           "release": "Comprova que cada foto s'ha alliberat a la càmera només després de verificar-la a la biblioteca (càmeres amb cua de transferència).",
           "replug": "Executa, desconnecta el cable USB i torna'l a connectar. Rawtonic s'hauria de tornar a connectar sol.",
           "setSetting": "Canvia un ajust (com l'ISO) al valor següent, el torna a llegir i el restableix.",
           "settings": "Llegeix els ajustos de la càmera.",
-          "shots": "Dispara el nombre de trets triat, cadascun quan ha arribat l'anterior."
+          "shots": "Fes el nombre de dispars triat, cadascun quan ha arribat l'anterior."
         },
         "intro": "Fes cada pas amb la càmera; Rawtonic el mesura. Obre abans una foto a Revela: les fotos noves hi apareixen, cosa que mesura el temps fins a la foto a la pantalla. No s'envia res si no ho tries: al final pots enviar l'informe de sota, copiar-lo o obrir-lo a GitHub.",
         "plugBack": "Torna a connectar el cable (torna a engegar la càmera si s'ha apagat).",
@@ -2355,9 +2355,9 @@
         "sendIntro": "L'informe de sota només conté el model i el microprogramari de la càmera, el teu sistema, la versió de Rawtonic, el controlador de la càmera i el resultat de cada pas. Si l'envies, va al relé de Rawtonic, que l'arxiva en privat per als creadors de Rawtonic per mantenir correcta la llista de càmeres.",
         "sendTitle": "Resultat de la prova de càmera",
         "share": "Comparteix el resultat…",
-        "shotAfterReplug": "Connectada de nou; un tret més…",
-        "shotCount": "Nombre de trets",
-        "shotOf": "Tret {{n}} de {{total}}…",
+        "shotAfterReplug": "Connectada de nou; un dispar més…",
+        "shotCount": "Nombre de dispars",
+        "shotOf": "Dispar {{n}} de {{total}}…",
         "skip": "Omet",
         "state": {
           "failed": "Fallat",
@@ -2367,14 +2367,14 @@
         },
         "steps": {
           "autofocus": "Enfocament automàtic",
-          "bodyShot": "Tret a la càmera",
+          "bodyShot": "Dispar a la càmera",
           "burst": "Ràfega",
           "connect": "Connexió",
           "release": "Cua de transferència",
           "replug": "Cable fora i dins",
           "setSetting": "Canvia un ajust",
           "settings": "Llegeix els ajustos",
-          "shots": "Trets"
+          "shots": "Dispars"
         },
         "title": "Prova de càmera"
       },
@@ -2503,7 +2503,7 @@
       "title": "Canvis no desats"
     },
     "welcome": {
-      "body": "Crea una sessió portàtil per a la teva propera sessió de fotos. Mantén juntes les preses, els ajustaments i els lliuraments, des de la primera imatge fins a la selecció final.",
+      "body": "Una sola sessió de fotos o tota la col·lecció? Tria com organitzar les fotos: les eines d'edició són les mateixes.",
       "create": "Crea una sessió",
       "createCatalog": "Crea un catàleg",
       "importFrom": "Comença des de Lightroom o Capture One",
@@ -2575,72 +2575,72 @@
   },
   "settings": {
     "about": {
-      "build": "this build",
+      "build": "aquesta compilació",
       "copyright": "Copyright © 2026 Rawtonic contributors. Portions copyright Timon Käch and the RapidRAW contributors.",
       "creditDescriptions": {
-        "2xBHI_small_compact_pretrain": "Super Resolution at export (Philip Hofmann). Changed: converted to ONNX and Core ML, averaging four rotations of each tile (sequentially in the CPU conversion, a single pass without the average in the Fast conversions; fp16 weights and computation in the GPU conversion).",
-        "avif-parse": "Reads the AVIF container.",
-        "BiRefNet": "Subject and background masks (Peng Zheng et al.).",
-        "ConvNeXt UperNet": "Sky and Landscape masks (Meta, ADE20K).",
-        "cyrb53": "String hash by bryc that names a mask bitmap's content between the editor and the renderer.",
-        "darktable": "Reference implementations that guided parts of the inherited editor.",
-        "DAViD": "Surface normals of people for Relight (Microsoft).",
-        "Dawn": "WebGPU for the AI models on Windows and Linux, inside ONNX Runtime's WebGPU plugin (Google).",
-        "Depth Anything 3 Base": "Relative scene geometry and camera estimation for Relight (ByteDance Seed).",
-        "Depth Anything V2 Small": "Depth masks.",
-        "DirectX Shader Compiler": "On Windows, Microsoft's shader compiler (dxcompiler.dll, dxil.dll), with which ONNX Runtime's WebGPU plugin runs the AI models on the GPU (Microsoft).",
+        "2xBHI_small_compact_pretrain": "Superresolució en l'exportació (Philip Hofmann). Modificat: convertit a ONNX i Core ML, fent la mitjana de quatre rotacions de cada tessel·la (seqüencialment en la conversió per a CPU, una sola passada sense mitjana en les conversions Ràpides; pesos i càlcul en fp16 en la conversió per a GPU).",
+        "avif-parse": "Llegeix el contenidor AVIF.",
+        "BiRefNet": "Màscares de subjecte i fons (Peng Zheng et al.).",
+        "ConvNeXt UperNet": "Màscares de cel i paisatge (Meta, ADE20K).",
+        "cyrb53": "Funció resum de cadenes de bryc que identifica el contingut d'un mapa de bits de màscara entre l'editor i el renderitzador.",
+        "darktable": "Implementacions de referència que van guiar parts de l'editor heretat.",
+        "DAViD": "Normals de superfície de persones per a Reil·luminació (Microsoft).",
+        "Dawn": "WebGPU per als models d'IA a Windows i Linux, dins del connector WebGPU d'ONNX Runtime (Google).",
+        "Depth Anything 3 Base": "Geometria relativa de l'escena i estimació de càmera per a Reil·luminació (ByteDance Seed).",
+        "Depth Anything V2 Small": "Màscares de profunditat.",
+        "DirectX Shader Compiler": "A Windows, el compilador de shaders de Microsoft (dxcompiler.dll, dxil.dll), amb el qual el connector WebGPU d'ONNX Runtime executa els models d'IA a la GPU (Microsoft).",
         "EasyPortrait face parsing (FPN + ResNet-50)": "Obertures dels ulls i dents per al retoc facial (SberDevices: A. Kapitanov, K. Kvanchiani, E. Petrova, K. Efremyan, A. Sautin). Modificat: convertit a ONNX i Core ML, publicat sota CC BY-SA 4.0.",
-        "FLIP (flip-evaluator)": "Development tool only, not in the app: image difference column of the real-photo test gate (NVIDIA).",
+        "FLIP (flip-evaluator)": "Només eina de desenvolupament, no inclosa a l'aplicació: columna de diferència d'imatge de la porta de proves amb fotos reals (NVIDIA).",
         "Jiff / Unicode CLDR": "Correspondència entre els noms de zones horàries de Windows i els identificadors IANA.",
-        "jxl-oxide": "Opens JPEG XL files (Wonwoo Choi), with a Rawtonic correction for empty Modular streams.",
+        "jxl-oxide": "Obre fitxers JPEG XL (Wonwoo Choi), amb una correcció de Rawtonic per a fluxos Modular buits.",
         "kamadak-exif": "Lectura d'EXIF, amb una correcció de Rawtonic que accepta blocs EXIF de HEIF de més de 64 KiB.",
-        "Lensfun database": "Lens profiles for automatic lens correction (data only; no Lensfun code).",
-        "libgphoto2": "Tethered shooting: talks to the camera over USB, in a separate helper process (with libltdl, and libusb on Linux; linked dynamically). On macOS through ImageCaptureCore.",
-        "libgphoto2 Rust bindings": "The tether helper's bindings to libgphoto2 (RapidRAW's fork of vibe-libgphoto2-rs).",
-        "libjpeg-turbo": "JPEG export.",
-        "MediaPipe Face Mesh V2 and selfie segmentation": "Face landmarks, Relight mesh topology, and skin, hair and clothes for People masks (Google).",
-        "MI-GAN": "Object removal (Picsart AI Research).",
-        "Microsoft Visual C++ runtime": "On Windows, the C++ runtime libraries ONNX Runtime needs, bundled beside it (Microsoft).",
-        "Moebius": "Removal of large objects (Huazhong University of Science and Technology, vivo AI Lab).",
-        "moxcms": "Reads the ICC profiles embedded in JPEG, PNG, TIFF, WebP and AVIF sources.",
+        "Lensfun database": "Perfils d'objectiu per a la correcció automàtica d'objectiu (només dades; sense codi de Lensfun).",
+        "libgphoto2": "Captura connectada: es comunica amb la càmera per USB en un procés auxiliar separat (amb libltdl, i libusb a Linux; enllaçat dinàmicament). A macOS mitjançant ImageCaptureCore.",
+        "libgphoto2 Rust bindings": "Enllaços del procés auxiliar de captura connectada amb libgphoto2 (bifurcació de RapidRAW de vibe-libgphoto2-rs).",
+        "libjpeg-turbo": "Exportació JPEG.",
+        "MediaPipe Face Mesh V2 and selfie segmentation": "Punts de referència facials, topologia de malla per a Reil·luminació, i pell, cabells i roba per a les màscares de Persones (Google).",
+        "MI-GAN": "Eliminació d'objectes (Picsart AI Research).",
+        "Microsoft Visual C++ runtime": "A Windows, les biblioteques d'execució de C++ que necessita ONNX Runtime, incloses al costat (Microsoft).",
+        "Moebius": "Eliminació d'objectes grans (Huazhong University of Science and Technology, vivo AI Lab).",
+        "moxcms": "Llegeix els perfils ICC incrustats als fitxers JPEG, PNG, TIFF, WebP i AVIF.",
         "naga": "Traductor de shaders de wgpu, amb una correcció de Rawtonic perquè el compilador de shaders de Direct3D 12 accepti el seu HLSL.",
-        "NegPy": "Inspiration for the negative conversion.",
+        "NegPy": "Inspiració per a la conversió de negatius.",
         "NIST skin reflectance data": "La gamma de pell del vectorscopi: dos angles de to i un límit de saturació que Rawtonic ha calculat a partir de la pell mesurada de 100 persones (Cooksey, Allen i Tsai, NIST); les dades no s'inclouen.",
-        "Nonlocal MatchFilter": "AI Denoise on the RAW mosaic.",
-        "NumPy": "Development tool only, not in the app: array maths of the real-photo test gate (scripts/photo-gate.sh).",
-        "ONNX Runtime": "Runs the AI models, on Windows and Linux also on the GPU through its WebGPU plugin (Microsoft). Changed: on Apple silicon Macs, Linux and Windows x64 built by Rawtonic from its source without Microsoft's telemetry.",
-        "OpenCV (opencv-python-headless)": "Development tool only, not in the app: image registration and resizing of the real-photo test gate.",
+        "Nonlocal MatchFilter": "Reducció de soroll amb IA sobre el mosaic RAW.",
+        "NumPy": "Només eina de desenvolupament, no inclosa a l'aplicació: càlcul matricial de la porta de proves amb fotos reals (scripts/photo-gate.sh).",
+        "ONNX Runtime": "Executa els models d'IA, a Windows i Linux també a la GPU mitjançant el seu connector WebGPU (Microsoft). Modificat: als Mac amb Apple silicon, Linux i Windows x64 compilat per Rawtonic des del codi font sense la telemetria de Microsoft.",
+        "OpenCV (opencv-python-headless)": "Només eina de desenvolupament, no inclosa a l'aplicació: registre i redimensionament d'imatges de la porta de proves amb fotos reals.",
         "p12-keystore / RustCrypto": "Obertura del fitxer de certificat PKCS#12 del qual s'importa un certificat de signatura.",
-        "RapidRAW": "The open-source RAW editor by Timon Käch that Rawtonic's editor derives from (commit a82251f); the hot and dead photosite test of new edits and parts of the photo merges (panorama point search, HDR ghost test) are ported from RapidRAW v1.7.1.",
-        "rav1d": "Decodes AVIF sources (the Rust port of dav1d).",
-        "rawler": "RAW decoding (dnglab, via RapidRAW-DngLab), with Rawtonic patches; Sony ARW 6 ported from LibRaw.",
-        "RawNIND (Raw Natural Image Noise Dataset)": "Training images of the Fast AI Denoise network, which Rawtonic trained from MatchFilter, and of the X-Trans AI Denoise network, which Rawtonic trained on its X-Trans pairs (B. Brummer, C. De Vleeschouwer, UCLouvain). Both networks are published under CC BY-SA 4.0.",
+        "RapidRAW": "L'editor RAW de codi obert de Timon Käch del qual deriva l'editor de Rawtonic (commit a82251f); la prova de píxels calents i morts de les edicions noves i parts de les combinacions de fotos (cerca de punts de panoràmica, prova de fantasmes HDR) s'han portat de RapidRAW v1.7.1.",
+        "rav1d": "Descodifica fitxers AVIF (l'adaptació a Rust de dav1d).",
+        "rawler": "Descodificació RAW (dnglab, via RapidRAW-DngLab), amb pedaços de Rawtonic; Sony ARW 6 portat de LibRaw.",
+        "RawNIND (Raw Natural Image Noise Dataset)": "Imatges d'entrenament de la xarxa ràpida de reducció de soroll amb IA, que Rawtonic va entrenar a partir de MatchFilter, i de la xarxa X-Trans de reducció de soroll amb IA, que Rawtonic va entrenar amb els seus parells X-Trans (B. Brummer, C. De Vleeschouwer, UCLouvain). Totes dues xarxes es publiquen sota CC BY-SA 4.0.",
         "ring": "Signatura dels manifests de procedència (C2PA) a les exportacions: signatures ECDSA, RSA-PSS i Ed25519, SHA-256.",
-        "SAM 2": "Click and box masks (SAM 2.1 Hiera-T, Meta).",
-        "SDXL-VAE-FP16-Fix": "Image encoder and decoder of Moebius (madebyollin, from Stability AI's SDXL VAE).",
-        "SigLIP 2": "Automatic keywords (Google).",
-        "spektrafilm": "Film emulation LUTs by Andrea Volpato (renamed, contents unchanged).",
+        "SAM 2": "Màscares de clic i requadre (SAM 2.1 Hiera-T, Meta).",
+        "SDXL-VAE-FP16-Fix": "Codificador i descodificador d'imatges de Moebius (madebyollin, a partir de l'SDXL VAE de Stability AI).",
+        "SigLIP 2": "Paraules clau automàtiques (Google).",
+        "spektrafilm": "LUT d'emulació de pel·lícula d'Andrea Volpato (reanomenades, contingut sense canvis).",
         "SQLite / rusqlite": "Base de dades de la biblioteca, amb una correcció de Rawtonic al bloqueig WAL de Windows.",
         "Tauri bundler": "Plantilla de l’instal·lador NSIS per a Windows, adaptada perquè una instal·lació individual pugui coexistir amb una per a tots els usuaris.",
         "Tauri updater plugin": "«Instal·la l’actualització»: obté el manifest i el paquet de la versió, en comprova la signatura i substitueix l’app de macOS.",
         "trash": "Paperera del sistema a Windows i Linux, amb un canvi de Rawtonic perquè la paperera de Linux només mogui un fitxer dins de la seva unitat i mai no el copiï a una altra.",
         "wgpu-hal": "Backends gràfics de wgpu, amb un canvi de Rawtonic perquè OpenGL ofereixi tantes textures per shader com té el controlador i esperi les compilacions llargues de shaders. A Metal registra el treball de GPU que el controlador interromp.",
         "x509-parser": "Lectura de certificats de signatura (signant, validesa, usos permesos).",
-        "YuNet": "Finds faces for People masks (Shiqi Yu et al.).",
-        "zune-jpegxl": "Lossless JPEG XL export (Caleb Etemesi)."
+        "YuNet": "Troba cares per a les màscares de Persones (Shiqi Yu et al.).",
+        "zune-jpegxl": "Exportació JPEG XL sense pèrdua (Caleb Etemesi)."
       },
-      "credits": "Credits",
-      "creditsIntro": "Rawtonic builds on these projects, data and models. The license texts of included third-party packages and downloaded AI models are below.",
+      "credits": "Crèdits",
+      "creditsIntro": "Rawtonic es basa en aquests projectes, dades i models. Els textos de llicència dels paquets de tercers inclosos i dels models d'IA baixats es troben a continuació.",
       "jpeg": "This software is based in part on the work of the Independent JPEG Group.",
       "licenseAfter": "; without even the implied warranty of merchantability or fitness for a particular purpose. See the",
       "licenseEnd": "for details; a copy ships with the app.",
       "licenseIntro": "This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed in the hope that it will be useful, but",
-      "licenses": "Third-party licenses",
-      "licenseTexts": "Third-party license texts",
+      "licenses": "Llicències de tercers",
+      "licenseTexts": "Textos de llicències de tercers",
       "noWarranty": "without any warranty",
-      "privacy": "Photos, catalogs, projects and edits stay on your computer and in the folders you choose. The optional startup update check contacts GitHub at most once every 24 hours. AI models download from GitHub when needed and run locally; showing a photo on a map sends its location and your IP address to OpenStreetMap. Problem, crash and camera-test reports are sent only when you review what will be sent and click Send. Copy report sends nothing; Open on GitHub first shows the title and text, which GitHub receives when the page loads. Anonymous usage statistics are off by default; if enabled, weekly counters are sent to Rawtonic's relay. Rawtonic has no accounts or other telemetry. See PRIVACY.md for details.",
-      "showLicenses": "Show the license texts",
-      "source": "Source code:",
+      "privacy": "Les fotos, els catàlegs, les sessions i les edicions es queden al teu ordinador i a les carpetes que triïs. La comprovació opcional d'actualitzacions en iniciar contacta amb GitHub com a màxim un cop cada 24 hores. Els models d'IA es baixen de GitHub quan calen i s'executen localment; mostrar una foto en un mapa envia la seva ubicació i la teva adreça IP a OpenStreetMap. Els informes de problemes, d'errors i de prova de càmera només s'envien quan revises què s'enviarà i fas clic a Envia. Copia l'informe no envia res; Obre a GitHub mostra primer el títol i el text, que GitHub rep en carregar la pàgina. Les estadístiques d'ús anònimes estan desactivades per defecte; si s'activen, s'envien comptadors setmanals al relé de Rawtonic. Rawtonic no té comptes ni altra telemetria. Consulta PRIVACY.md per a més detalls.",
+      "showLicenses": "Mostra els textos de llicència",
+      "source": "Codi font:",
       "trademarks": "Rawtonic is an independent project. It is not affiliated with, endorsed or sponsored by Adobe, Capture One, Fujifilm or any camera or software maker. Product names are trademarks of their owners and are used only to identify their products, for example the catalogs and presets Rawtonic can import."
     },
     "categories": {
@@ -2959,7 +2959,7 @@
         "applyPreprocessing": "Aplicar preprocessament als No-RAW",
         "applyPreprocessingDesc": "Si està activat, la reducció del soroll de color base i la pre-nitidesa esmentades abans també s'aplicaran als formats estàndard.",
         "colorNr": "Reducció de soroll de color base",
-        "colorNrDesc": "Aplica un filtre bilateral creuat d'hora a la canonada per eliminar el soroll de croma. Valor més alt = Més reducció.",
+        "colorNrDesc": "Aplica un filtre bilateral creuat a l'inici del processament per eliminar el soroll de croma. Valor més alt = Més reducció.",
         "defaultNonRawTonemapper": "Mapejador de tons predeterminat No-RAW",
         "defaultNonRawTonemapperDesc": "El mapejador de tons a aplicar a les imatges que no són RAW (p. ex., JPEG, PNG).",
         "defaultRawTonemapper": "Mapejador de tons predeterminat RAW",
@@ -2998,7 +2998,7 @@
       "renderScaleDesc": "Escala la resolució de renderització respecte a la vostra pantalla. Valors més baixos milloren el rendiment en pantalles d'alta resolució a canvi d'una mica de pèrdua de nitidesa.",
       "restartRequired": "Els canvis al motor de processament requereixen reiniciar l'aplicació per fer efecte.",
       "saveRelaunch": "Desar i Reiniciar",
-      "saveRelaunchFailed": "No s'han pogut desar les configuració, així que Rawtonic no s'ha reiniciat. Comproveu que hi hagi espai al disc i torneu-ho a provar.",
+      "saveRelaunchFailed": "No s'ha pogut desar la configuració, així que Rawtonic no s'ha reiniciat. Comproveu que hi hagi espai al disc i torneu-ho a provar.",
       "smallThumbnailRes": "Resolució de les miniatures de la quadrícula",
       "smallThumbnailResDesc": "Resolució de les miniatures que es mostren a la quadrícula de la biblioteca.",
       "staticDesc": "Per sota del 100 % de zoom, la previsualització fa servir una resolució fixa per estalviar recursos. A partir del 100 %, mostra tots els detalls quan deixes anar el control lliscant.",
@@ -3164,9 +3164,9 @@
       "interval": "Temps entre fotos",
       "intro": "Les fotos fetes com a molt aquest temps després de l’anterior comparteixen pila; amb «Només fotos que s’assemblen» també han de mostrar la mateixa escena. Les fotos que ja són en una pila no canvien.",
       "kind": {
-        "bracket_one": "{{count}} horquillat",
-        "bracket_many": "{{count}} horquillats",
-        "bracket_other": "{{count}} horquillats",
+        "bracket_one": "{{count}} bràqueting",
+        "bracket_many": "{{count}} bràquetings",
+        "bracket_other": "{{count}} bràquetings",
         "burst_one": "{{count}} ràfega",
         "burst_many": "{{count}} ràfegues",
         "burst_other": "{{count}} ràfegues"
@@ -3194,7 +3194,7 @@
       "unread_one": "{{count}} foto encara no llegida s’agrupa només per l’hora",
       "unread_many": "{{count}} fotos encara no llegides s’agrupen només per l’hora",
       "unread_other": "{{count}} fotos encara no llegides s’agrupen només per l’hora",
-      "useCameraData": "Fes servir les dades de ràfega i horquillat de la càmera si n’hi ha"
+      "useCameraData": "Fes servir les dades de ràfega i bràqueting de la càmera si n’hi ha"
     },
     "badge": {
       "collapse_one": "Pila d’{{count}} foto – replega",
@@ -3211,72 +3211,72 @@
     "trashTop_other": "Només es mouen les fotos de dalt de {{count}} piles; la següent de cada pila passa a dalt."
   },
   "storage": {
-    "aiLimit": "AI result limit",
-    "atLeast": "At least {{size}} (scan limit reached)",
-    "cancel": "Cancel scan",
+    "aiLimit": "Límit de resultats d'IA",
+    "atLeast": "Com a mínim {{size}} (límit d'anàlisi assolit)",
+    "cancel": "Cancel·la l'anàlisi",
     "categories": {
       "aiResults": {
-        "description": "Rebuildable denoised mosaics on disk. Subject masks, depth maps and face analyses are cached in memory; saved mask rasters and edits are kept with photographs and are never cleared here.",
-        "title": "AI results"
+        "description": "Mosaics amb reducció de soroll reconstruïbles al disc. Les màscares de subjecte, els mapes de profunditat i les anàlisis facials es desen a la memòria cau en RAM; les màscares ràster i les edicions desades es conserven amb les fotos i no s'esborren mai aquí.",
+        "title": "Resultats d'IA"
       },
       "compiledModels": {
-        "description": "Model preparation: first-run markers and the optimized AI graphs that make later AI masks start faster (about 1 GB for Subject; kept within the AI result limit, as a separate allowance beside the AI results). Clearing makes preparation run again on the next use; compiled weights inside downloaded models are included in their size.",
-        "title": "Prepared AI models"
+        "description": "Preparació de models: marcadors de primer ús i grafs d'IA optimitzats que fan que les màscares d'IA posteriors comencin més ràpid (aprox. 1 GB per a Subjecte; dins del límit de resultats d'IA, com una quota separada al costat dels resultats d'IA). Esborrar-ho fa que la preparació es torni a executar en el proper ús; els pesos compilats dins dels models baixats s'inclouen en la seva mida.",
+        "title": "Models d'IA preparats"
       },
       "decoded": {
-        "description": "Decoded pixel data retained in RAM, not on disk. Clearing releases cache references; pixels used by the viewer or exports stay in memory.",
-        "title": "Decoded images (memory)"
+        "description": "Dades de píxels descodificades retingudes a la RAM, no al disc. Esborrar-ho allibera les referències de la memòria cau; els píxels utilitzats pel visor o les exportacions es mantenen a la memòria.",
+        "title": "Fotos descodificades (memòria)"
       },
       "exif": {
-        "description": "Disposable copies of metadata read from photographs; originals and sidecars are kept.",
-        "title": "Metadata read cache"
+        "description": "Còpies descartables de metadades llegides de les fotos; els originals i els fitxers complementaris es conserven.",
+        "title": "Memòria cau de lectura de metadades"
       },
       "logs": {
-        "description": "Diagnostic logs. Clear removes rotated logs only; the current app.log remains open and is kept.",
-        "title": "Logs"
+        "description": "Registres de diagnòstic. Esborra només elimina els registres rotats; l'app.log actual continua obert i es conserva.",
+        "title": "Registres"
       },
       "models": {
-        "description": "Model weights needed by local AI tools. Removing them requires a new download on next use. Installed GPU provider plug-ins are kept.",
-        "title": "Downloaded AI models"
+        "description": "Pesos de models necessaris per a les eines d'IA locals. Eliminar-los requerirà baixar-los de nou en el proper ús. Els connectors de proveïdor de GPU instal·lats es conserven.",
+        "title": "Models d'IA baixats"
       },
       "previews": {
-        "description": "Standard and 1:1 previews for photographs outside managed libraries. Clearing removes offline viewing until the originals are available again.",
-        "title": "Previews outside libraries"
+        "description": "Previsualitzacions estàndard i 1:1 per a fotos fora de biblioteques gestionades. Esborrar-ho elimina la visualització fora de línia fins que els originals tornin a estar disponibles.",
+        "title": "Previsualitzacions fora de biblioteques"
       },
       "session": {
-        "description": "Only the open library’s .cache directory. Previews rebuild when originals are available; clearing removes offline viewing. Catalogs, photographs, masks, edits, Output and Trash are kept.",
-        "title": "Current library cache"
+        "description": "Només el directori .cache de la biblioteca oberta. Les previsualitzacions es tornen a crear quan els originals estan disponibles; esborrar-ho elimina la visualització fora de línia. Els catàlegs, les fotos, les màscares, les edicions, Output i Trash es conserven.",
+        "title": "Memòria cau de la biblioteca actual"
       },
       "systemModels": {
-        "description": "Compiled model data managed by the operating system. Read-only; Rawtonic does not remove it.",
-        "title": "System compiled-model cache"
+        "description": "Dades de models compilats gestionades pel sistema operatiu. Només de lectura; Rawtonic no les elimina.",
+        "title": "Memòria cau del sistema per a models compilats"
       },
       "thumbnails": {
-        "description": "Small and medium Library images, rebuilt from photographs or available previews.",
-        "title": "Thumbnails"
+        "description": "Miniatures petites i mitjanes de la biblioteca, reconstruïdes a partir de les fotos o de les previsualitzacions disponibles.",
+        "title": "Miniatures"
       }
     },
-    "clear": "Clear",
-    "cleared": "Cache cleared. Files in use or used within the last minute were kept.",
-    "confirmRemove": "Remove on next launch",
-    "description": "Rebuildable app data and the current library cache. Clearing these leaves photographs, catalogs, edits, sidecars, Output and Trash untouched.",
-    "failed": "Storage could not be updated. Check that the drive is available and try again.",
-    "fullPreviewsConfirm": "1:1 previews will be removed. Full-resolution offline viewing will need the originals again. Existing Standard previews are kept.",
-    "images_one": "{{count}} image",
-    "images_many": "{{count}} images",
-    "images_other": "{{count}} images",
-    "limitsDescription": "Least recently used files are removed automatically within a minute. Files in use, staging files and entries used in the last minute are kept, so a cache may temporarily exceed its limit. Standard previews also keep offline photographs; 1:1 preview expiry is set in Previews.",
-    "manage": "Manage storage…",
-    "modelsConfirm": "Downloaded AI models will be removed when Rawtonic next starts, before any model loads. AI tools will download them again when needed (internet required). Your edits and AI masks saved with photographs are kept.",
-    "modelsPending": "Model removal is scheduled for the next launch. AI tools will download models again when needed.",
-    "previewsConfirm": "Saved previews will be removed. Offline photographs can only be viewed again when their originals are available. Originals, edits and catalogs are kept.",
-    "previewSettings": "Preview size and expiry…",
-    "refresh": "Refresh sizes",
-    "removeModels": "Remove downloaded models…",
-    "scanning": "Calculating sizes…",
-    "thumbnailLimit": "Thumbnail limit",
-    "title": "Storage",
-    "unavailable": "Size unavailable"
+    "clear": "Esborra",
+    "cleared": "Memòria cau esborrada. S'han conservat els fitxers en ús o utilitzats durant l'últim minut.",
+    "confirmRemove": "Elimina en el proper inici",
+    "description": "Dades reconstruïbles de l'aplicació i memòria cau de la biblioteca actual. Esborrar-les deixa intactes les fotos, els catàlegs, les edicions, els fitxers complementaris, Output i Trash.",
+    "failed": "No s'ha pogut actualitzar l'emmagatzematge. Comprova que la unitat estigui disponible i torna-ho a provar.",
+    "fullPreviewsConfirm": "S'eliminaran les previsualitzacions 1:1. Per veure les fotos fora de línia a resolució completa tornaran a caldre els originals. Les previsualitzacions estàndard existents es conserven.",
+    "images_one": "{{count}} foto",
+    "images_many": "{{count}} fotos",
+    "images_other": "{{count}} fotos",
+    "limitsDescription": "Els fitxers usats fa més temps s'eliminen automàticament en un minut. Els fitxers en ús, els temporals i les entrades usades l'últim minut es conserven, així que una memòria cau pot superar temporalment el seu límit. Les previsualitzacions estàndard també conserven les fotos fora de línia; la caducitat de les previsualitzacions 1:1 es defineix a Previsualitzacions.",
+    "manage": "Gestiona l'emmagatzematge…",
+    "modelsConfirm": "Els models d'IA baixats s'eliminaran en el proper inici de Rawtonic, abans que es carregui cap model. Les eines d'IA els tornaran a baixar quan calguin (requereix internet). Les edicions i les màscares d'IA desades amb les fotos es conserven.",
+    "modelsPending": "L'eliminació dels models està programada per al proper inici. Les eines d'IA tornaran a baixar els models quan calguin.",
+    "previewsConfirm": "S'eliminaran les previsualitzacions desades. Les fotos fora de línia només es podran tornar a veure quan els originals estiguin disponibles. Els originals, les edicions i els catàlegs es conserven.",
+    "previewSettings": "Mida i caducitat de les previsualitzacions…",
+    "refresh": "Actualitza les mides",
+    "removeModels": "Elimina els models baixats…",
+    "scanning": "S'estan calculant les mides…",
+    "thumbnailLimit": "Límit de miniatures",
+    "title": "Emmagatzematge",
+    "unavailable": "Mida no disponible"
   },
   "studio": {
     "adjustment": {
@@ -3577,8 +3577,8 @@
       "turnOverlay": "Gira la superposició"
     },
     "culling": {
-      "analyse": "Troba trets fallits i documents",
-      "analyseDownload": "Troba trets fallits i documents (baixa {{size}})",
+      "analyse": "Troba dispars fallits i documents",
+      "analyseDownload": "Troba dispars fallits i documents (baixa {{size}})",
       "autoStack": "Apila automàticament…",
       "badge": "Suggerit: {{names}}",
       "checkEyes": "Comprova els ulls…",
@@ -3586,7 +3586,7 @@
       "criteria": {
         "document": "Documents",
         "eyesClosed": "Ulls tancats",
-        "misfire": "Trets fallits"
+        "misfire": "Dispars fallits"
       },
       "criteriaLabel": "Suggeriments",
       "dismiss_one": "No és cap problema ({{n}} seleccionada)",
@@ -3595,7 +3595,7 @@
       "dismissTitle": "Els suggeriments marcats de les fotos seleccionades no es tornen a mostrar",
       "failed": "Suggeriments de descart no desats: {{error}}",
       "gridOnly": "Rebutja actua sobre les fotos que mostra la quadrícula: G mostra la quadrícula.",
-      "needsModel": "Per trobar trets fallits i documents, el model de cerca llegeix cada foto.",
+      "needsModel": "Per trobar dispars fallits i documents, el model de cerca llegeix cada foto.",
       "reading": "{{scored}} de {{total}} fotos llegides",
       "reject_one": "Rebutja {{n}} foto suggerida",
       "reject_many": "Rebutja {{n}} fotos suggerides",
@@ -4492,7 +4492,7 @@
         "clear": "Treu la protecció",
         "feather": "Difuminat",
         "featherAria": "Difuminat del pinzell de protecció",
-        "hint": "Pinta sobre pigues, lunars i marques de bellesa que el retoc ha de deixar com són. Mantén Alt (Opció) per esborrar; {{smaller}} i {{larger}} canvien la mida.",
+        "hint": "Pinta sobre pigues, nevus i marques de bellesa que el retoc ha de deixar com són. Mantén Alt (Opció) per esborrar; {{smaller}} i {{larger}} canvien la mida.",
         "modes": {
           "erase": "Esborra",
           "off": "Desactivat",
@@ -5128,7 +5128,7 @@
           "suggestion": {
             "document": "Document",
             "eyesClosed": "Ulls tancats",
-            "misfire": "Tret fallit"
+            "misfire": "Dispar fallit"
           }
         },
         "combine": {
@@ -5385,7 +5385,7 @@
       "eyeTitle": "Mostra o amaga; {{alt}}-clic mostra només aquesta màscara",
       "hints": {
         "color": "Fes clic al color que vols seleccionar.",
-        "object": "Arrossega un requadre al voltant de l'objecte.",
+        "object": "Fes clic a l'objecte o arrossega un requadre al seu voltant.",
         "objectMore": "{{shift}}-clic o -arrossegar afegeix un altre objecte, {{alt}}-clic o -arrossegar n'exclou una part, {{undo}} desfà l'últim."
       },
       "intersectTitle": "Conserva només on coincideixen aquest component i la màscara",
@@ -5750,7 +5750,7 @@
       "mixed": "Diversos",
       "notInSession": "Algunes fotos seleccionades no formen part d’aquesta sessió.",
       "notInSession_catalog": "Algunes fotos seleccionades no formen part d’aquest catàleg.",
-      "outsideSessions": "Fora de sessions i catàlegs, la descripció, l'autor, el copyright i el comentari es desen amb les edicions de cada foto; el títol i els camps IPTC es desen als sessions.",
+      "outsideSessions": "Fora de sessions i catàlegs, la descripció, l'autor, el copyright i el comentari es desen amb les edicions de cada foto; el títol i els camps IPTC es desen en una sessió o un catàleg.",
       "selectToSee": "Selecciona fotos per veure les seves metadades.",
       "shiftCaptureTime": "Desplaça l'hora de captura…",
       "title": "Metadades",
@@ -5873,7 +5873,7 @@
       "delete": "Suprimeix",
       "deleteConfirm": "Vols suprimir «{{name}}»?",
       "deleteFolder": "Suprimeix la carpeta",
-      "deleteFolderWithPresets_one": "Vols suprimir «{{name}}» i el seu preajust?",
+      "deleteFolderWithPresets_one": "Vols suprimir «{{name}}» i {{count}} preajust?",
       "deleteFolderWithPresets_many": "Vols suprimir «{{name}}» i els seus {{count}} preajusts?",
       "deleteFolderWithPresets_other": "Vols suprimir «{{name}}» i els seus {{count}} preajusts?",
       "deletePreset": "Suprimeix el preajust",
@@ -6152,8 +6152,8 @@
       "luma": "Luma",
       "lumaAria": "Forma d'ona de luma de la foto mostrada",
       "mode": "Vista",
-      "parade": "Desfilada",
-      "paradeAria": "Desfilada RGB de la foto mostrada",
+      "parade": "Parade",
+      "paradeAria": "Parade RGB de la foto mostrada",
       "reference": "Referència",
       "referenceActiveTitle": "Referència: {{name}} (s'actualitza quan canvia la recepta)",
       "referenceClear": "Esborra la referència",

@@ -333,7 +333,7 @@
       "import_photos": "Importer des photos…",
       "keyboard_shortcuts": "Raccourcis clavier",
       "match_light": "Harmoniser la lumière…",
-      "move_to_selects": "Déplacer vers Sélections",
+      "move_to_selects": "Déplacer vers Selects",
       "new_session": "Nouvelle session ou nouveau catalogue…",
       "new_snapshot": "Nouvel instantané",
       "open_session": "Ouvrir une session ou un catalogue…",
@@ -568,7 +568,7 @@
       "noLabel": "Aucune étiquette",
       "noRating": "Aucune note",
       "pasteAdjustments": "Coller les ajustements",
-      "productivity": "Productivité",
+      "productivity": "Outils",
       "rating": "Note",
       "ratingLabel_one": "{{count}} Étoile",
       "ratingLabel_many": "{{count}} Étoiles",
@@ -582,7 +582,7 @@
     },
     "editWith": {
       "cancel": "Annuler",
-      "cancelled": "{{cancelled}} cancelled, {{rendered}} rendered.",
+      "cancelled": "{{cancelled}} annulée(s), {{rendered}} rendue(s).",
       "closeLibraryFirst": "Fermez la session ou le catalogue ouvert pour réessayer : ces photos ont été retouchées hors bibliothèque.",
       "defaultRecipe": "Recette par défaut",
       "failed": "Échec de Modifier avec : {{error}}",
@@ -641,16 +641,16 @@
       "collage_one": "Encadrer l'image",
       "collage_many": "Créer un collage",
       "collage_other": "Créer un collage",
-      "confirmDelete": "Confirmer la suppression",
-      "confirmDeleteVc": "Confirmer la suppression + Copies virtuelles",
+      "confirmDelete": "Placer dans la corbeille",
+      "confirmDeleteVc": "Placer la photo et les copies virtuelles dans la corbeille",
       "copyImage_one": "Copier l'image",
       "copyImage_many": "Copier {{count}} images",
       "copyImage_other": "Copier {{count}} images",
-      "deleteAssociated": "Supprimer + Associés",
-      "deleteImage_one": "Supprimer l'image",
-      "deleteImage_many": "Supprimer {{count}} images",
-      "deleteImage_other": "Supprimer {{count}} images",
-      "deleteSelected": "Supprimer la sélection uniquement",
+      "deleteAssociated": "Déplacer aussi les fichiers associés",
+      "deleteImage_one": "Placer la photo dans la corbeille",
+      "deleteImage_many": "Placer {{count}} photos dans la corbeille",
+      "deleteImage_other": "Placer {{count}} photos dans la corbeille",
+      "deleteSelected": "Déplacer uniquement les photos sélectionnées",
       "duplicateImage": "Dupliquer l'image",
       "exportImage_one": "Exporter l'image",
       "exportImage_many": "Exporter {{count}} images",
@@ -811,7 +811,7 @@
         "basic": "Réglages de base",
         "batchExport": "Export par lots",
         "color": "Couleur",
-        "colorGrading": "Étalonnage des couleurs",
+        "colorGrading": "Colorimétrie",
         "copySettings": "Copier les ajustements",
         "crop": "Recadrage",
         "culling": "Tri",
@@ -976,7 +976,7 @@
         "pressure": "Pression"
       },
       "peopleMaskFailed": "Le masque des personnes n’a pas pu être calculé.",
-      "runtimeUnavailable": "Impossible de charger l’environnement d’exécution de l’IA : les outils d’IA ne sont pas disponibles. Tout le reste fonctionne normalement.",
+      "runtimeUnavailable": "Impossible de charger l’environnement d’exécution de l’IA. Les outils qui l’utilisent ne sont pas disponibles ; les autres outils peuvent encore fonctionner. Réinstallez Rawtonic et, si le problème persiste, choisissez Signaler un problème dans Aide ou le menu ….",
       "skyMaskFailed": "Le masque du ciel n’a pas pu être calculé.",
       "subjectMaskFailed": "Le masque du sujet n’a pas pu être calculé."
     },
@@ -1060,7 +1060,7 @@
         "maskName": "Masque {{count}}",
         "maskName_one": "Masque {{count}}",
         "maskName_many": "Masque {{count}}",
-        "maskName_other": "Masques {{count}}"
+        "maskName_other": "Masque {{count}}"
       },
       "rangeTitle": "Plages & Global",
       "recomputedFullFrame_one": "Les masques IA de {{count}} calque ont été recalculés pour l’image en pleine résolution. Annuler rétablit les précédents.",
@@ -1274,7 +1274,7 @@
       "groups": {
         "blackAndWhite": "Noir et blanc",
         "chromaticAberration": "Aberration chromatique",
-        "clarityDehaze": "Clarté & Correction du voile",
+        "clarityDehaze": "Présence : clarté, structure et correction du voile",
         "colorCalibration": "Étalonnage des couleurs",
         "colorGrading": "Colorimétrie",
         "colorMixer": "Mélangeur de couleurs",
@@ -1289,7 +1289,7 @@
         "masks": "Masques",
         "negative": "Négatif",
         "noiseReduction": "Réduction du bruit",
-        "presence": "Présence",
+        "presence": "Présence : saturation et vibrance",
         "sharpness": "Netteté",
         "tone": "Plage dynamique",
         "transformRotation": "Transformation & Rotation",
@@ -1936,8 +1936,8 @@
       "session": "Session",
       "sessionDescription": "Photos, retouches et exports restent ensemble dans un dossier de session portable.",
       "sessionHint": "Un dossier portable par session",
-      "subtitle": "Une session est un seul dossier que vous pouvez emporter partout.",
-      "title": "Commencer une nouvelle mission"
+      "subtitle": "Choisissez comment organiser vos photos. Les deux utilisent les mêmes outils de retouche.",
+      "title": "Créer une session ou un catalogue"
     },
     "dialogs": {
       "close": "Fermer",
@@ -1948,7 +1948,7 @@
     "driveFull": "Le disque de cette bibliothèque est plein ({{path}}). Libérez de l’espace, puis rouvrez la bibliothèque.",
     "drop": {
       "importing": "Un import est en cours ; déposez d’autres photos une fois terminé.",
-      "noLibrary": "Ouvrez ou créez d’abord une session, puis déposez des photos pour les importer.",
+      "noLibrary": "Ouvrez ou créez d’abord une session ou un catalogue, puis déposez des photos pour les importer.",
       "overlay": "Déposer pour importer dans {{name}}"
     },
     "fields": {
@@ -2096,7 +2096,7 @@
       "addFiles": "Ajouter des photos…",
       "addFolder": "Ajouter un dossier…",
       "addFromCard": "Les photos d’une carte mémoire doivent en être copiées : la carte sera effacée et réutilisée.",
-      "addNote": "Les photos restent où elles sont et sont ajoutées au catalogue ; rien n’est copié, renommé ni écrit à côté.",
+      "addNote": "Les photos restent où elles sont. Elles ne suivent pas le dossier du catalogue ; utilisez Créer une copie portable ou une sauvegarde complète pour les inclure.",
       "addToAlbum": "Ajouter à l’album « {{name}} » après l’import",
       "backToGrid": "Retour à la grille (Espace)",
       "capturedAt": "Prise de vue {{time}}",
@@ -2112,7 +2112,7 @@
       "dayFileDates": "dont dates de fichier",
       "dayFileDatesHint": "Certaines photos n’ont pas d’heure de prise de vue dans le fichier ; leur date de fichier est utilisée.",
       "dayPhotos_one": "{{count}} photo",
-      "dayPhotos_many": "{{count}} de photos",
+      "dayPhotos_many": "{{count}} photos",
       "dayPhotos_other": "{{count}} photos",
       "dropHint": "Déposez ici des photos ou des dossiers, ou ajoutez-les avec les boutons ci-dessus.",
       "duplicates_one": "{{count}} déjà dans la bibliothèque",
@@ -2503,7 +2503,7 @@
       "title": "Modifications non enregistrées"
     },
     "welcome": {
-      "body": "Créez une session portable pour votre prochaine prise de vue. Gardez ensemble prises de vue, retouches et livrables, de la première image à la sélection finale.",
+      "body": "Une séance ou toute votre collection ? Choisissez comment organiser vos photos — les outils de retouche sont les mêmes.",
       "create": "Créer une session",
       "createCatalog": "Créer un catalogue",
       "importFrom": "Commencer depuis Lightroom ou Capture One",
@@ -2575,73 +2575,73 @@
   },
   "settings": {
     "about": {
-      "build": "this build",
-      "copyright": "Copyright © 2026 Rawtonic contributors. Portions copyright Timon Käch and the RapidRAW contributors.",
+      "build": "cette compilation",
+      "copyright": "Copyright © 2026 les contributeurs de Rawtonic. Certaines parties sont sous copyright de Timon Käch et des contributeurs de RapidRAW.",
       "creditDescriptions": {
-        "2xBHI_small_compact_pretrain": "Super Resolution at export (Philip Hofmann). Changed: converted to ONNX and Core ML, averaging four rotations of each tile (sequentially in the CPU conversion, a single pass without the average in the Fast conversions; fp16 weights and computation in the GPU conversion).",
-        "avif-parse": "Reads the AVIF container.",
-        "BiRefNet": "Subject and background masks (Peng Zheng et al.).",
-        "ConvNeXt UperNet": "Sky and Landscape masks (Meta, ADE20K).",
-        "cyrb53": "String hash by bryc that names a mask bitmap's content between the editor and the renderer.",
-        "darktable": "Reference implementations that guided parts of the inherited editor.",
-        "DAViD": "Surface normals of people for Relight (Microsoft).",
-        "Dawn": "WebGPU for the AI models on Windows and Linux, inside ONNX Runtime's WebGPU plugin (Google).",
-        "Depth Anything 3 Base": "Relative scene geometry and camera estimation for Relight (ByteDance Seed).",
-        "Depth Anything V2 Small": "Depth masks.",
-        "DirectX Shader Compiler": "On Windows, Microsoft's shader compiler (dxcompiler.dll, dxil.dll), with which ONNX Runtime's WebGPU plugin runs the AI models on the GPU (Microsoft).",
+        "2xBHI_small_compact_pretrain": "Super résolution à l’exportation (Philip Hofmann). Modifié : converti en ONNX et Core ML, en moyennant quatre rotations de chaque tuile (séquentiellement dans la conversion CPU, en une seule passe sans moyenne dans les conversions Rapide ; poids et calculs en fp16 dans la conversion GPU).",
+        "avif-parse": "Lit le conteneur AVIF.",
+        "BiRefNet": "Masques de sujet et d’arrière-plan (Peng Zheng et al.).",
+        "ConvNeXt UperNet": "Masques de ciel et de paysage (Meta, ADE20K).",
+        "cyrb53": "Hachage de chaîne par bryc identifiant le contenu d’un masque bitmap entre l’éditeur et le moteur de rendu.",
+        "darktable": "Implémentations de référence ayant guidé certaines parties de l’éditeur hérité.",
+        "DAViD": "Normales de surface des personnes pour Rééclairage (Microsoft).",
+        "Dawn": "WebGPU pour les modèles d’IA sous Windows et Linux, dans le greffon WebGPU d’ONNX Runtime (Google).",
+        "Depth Anything 3 Base": "Géométrie relative de la scène et estimation de l’appareil pour Rééclairage (ByteDance Seed).",
+        "Depth Anything V2 Small": "Masques de profondeur.",
+        "DirectX Shader Compiler": "Sous Windows, le compilateur de shaders de Microsoft (dxcompiler.dll, dxil.dll), utilisé par le greffon WebGPU d’ONNX Runtime pour exécuter les modèles d’IA sur le GPU (Microsoft).",
         "EasyPortrait face parsing (FPN + ResNet-50)": "Ouvertures des yeux et dents pour la retouche du visage (SberDevices: A. Kapitanov, K. Kvanchiani, E. Petrova, K. Efremyan, A. Sautin). Modifié : converti en ONNX et Core ML, publié sous CC BY-SA 4.0.",
-        "FLIP (flip-evaluator)": "Development tool only, not in the app: image difference column of the real-photo test gate (NVIDIA).",
+        "FLIP (flip-evaluator)": "Outil de développement uniquement, absent de l’application : colonne de différence d’image des tests sur photos réelles (NVIDIA).",
         "Jiff / Unicode CLDR": "Correspondance entre les noms de fuseaux horaires Windows et les identifiants IANA.",
-        "jxl-oxide": "Opens JPEG XL files (Wonwoo Choi), with a Rawtonic correction for empty Modular streams.",
+        "jxl-oxide": "Ouvre les fichiers JPEG XL (Wonwoo Choi), avec une correction Rawtonic pour les flux Modular vides.",
         "kamadak-exif": "Lecture EXIF, avec une correction Rawtonic qui accepte les blocs EXIF HEIF de plus de 64 Kio.",
-        "Lensfun database": "Lens profiles for automatic lens correction (data only; no Lensfun code).",
-        "libgphoto2": "Tethered shooting: talks to the camera over USB, in a separate helper process (with libltdl, and libusb on Linux; linked dynamically). On macOS through ImageCaptureCore.",
-        "libgphoto2 Rust bindings": "The tether helper's bindings to libgphoto2 (RapidRAW's fork of vibe-libgphoto2-rs).",
-        "libjpeg-turbo": "JPEG export.",
-        "MediaPipe Face Mesh V2 and selfie segmentation": "Face landmarks, Relight mesh topology, and skin, hair and clothes for People masks (Google).",
-        "MI-GAN": "Object removal (Picsart AI Research).",
-        "Microsoft Visual C++ runtime": "On Windows, the C++ runtime libraries ONNX Runtime needs, bundled beside it (Microsoft).",
-        "Moebius": "Removal of large objects (Huazhong University of Science and Technology, vivo AI Lab).",
-        "moxcms": "Reads the ICC profiles embedded in JPEG, PNG, TIFF, WebP and AVIF sources.",
+        "Lensfun database": "Profils d’objectifs pour la correction automatique d’objectif (données uniquement ; aucun code Lensfun).",
+        "libgphoto2": "Prise de vue connectée : communique avec l’appareil par USB dans un processus auxiliaire séparé (avec libltdl, et libusb sous Linux ; liaison dynamique). Sous macOS via ImageCaptureCore.",
+        "libgphoto2 Rust bindings": "Liaisons du processus auxiliaire de prise de vue connectée vers libgphoto2 (fork RapidRAW de vibe-libgphoto2-rs).",
+        "libjpeg-turbo": "Exportation JPEG.",
+        "MediaPipe Face Mesh V2 and selfie segmentation": "Repères du visage, topologie du maillage de Rééclairage, ainsi que peau, cheveux et vêtements pour les masques Personnes (Google).",
+        "MI-GAN": "Suppression d’objets (Picsart AI Research).",
+        "Microsoft Visual C++ runtime": "Sous Windows, les bibliothèques d’exécution C++ nécessaires à ONNX Runtime, fournies avec celui-ci (Microsoft).",
+        "Moebius": "Suppression de grands objets (Huazhong University of Science and Technology, vivo AI Lab).",
+        "moxcms": "Lit les profils ICC intégrés dans les sources JPEG, PNG, TIFF, WebP et AVIF.",
         "naga": "Traducteur de shaders de wgpu, avec une correction Rawtonic pour que le compilateur de shaders de Direct3D 12 accepte son HLSL.",
-        "NegPy": "Inspiration for the negative conversion.",
+        "NegPy": "Inspiration pour la conversion de négatifs.",
         "NIST skin reflectance data": "La plage de peau du vectorscope : deux angles de teinte et une limite de saturation que Rawtonic a calculés à partir de la peau mesurée de 100 personnes (Cooksey, Allen et Tsai, NIST) ; les données elles-mêmes ne sont pas incluses.",
-        "Nonlocal MatchFilter": "AI Denoise on the RAW mosaic.",
-        "NumPy": "Development tool only, not in the app: array maths of the real-photo test gate (scripts/photo-gate.sh).",
-        "ONNX Runtime": "Runs the AI models, on Windows and Linux also on the GPU through its WebGPU plugin (Microsoft). Changed: on Apple silicon Macs, Linux and Windows x64 built by Rawtonic from its source without Microsoft's telemetry.",
-        "OpenCV (opencv-python-headless)": "Development tool only, not in the app: image registration and resizing of the real-photo test gate.",
+        "Nonlocal MatchFilter": "Débruitage IA sur la mosaïque RAW.",
+        "NumPy": "Outil de développement uniquement, absent de l’application : calculs matriciels des tests sur photos réelles (scripts/photo-gate.sh).",
+        "ONNX Runtime": "Exécute les modèles d’IA, et sous Windows et Linux également sur le GPU via son greffon WebGPU (Microsoft). Modifié : compilé par Rawtonic depuis les sources sans la télémétrie de Microsoft sur Mac Apple Silicon, Linux et Windows x64.",
+        "OpenCV (opencv-python-headless)": "Outil de développement uniquement, absent de l’application : recalage et redimensionnement d’images des tests sur photos réelles.",
         "p12-keystore / RustCrypto": "Ouverture du fichier de certificat PKCS#12 dont un certificat de signature est importé.",
-        "RapidRAW": "The open-source RAW editor by Timon Käch that Rawtonic's editor derives from (commit a82251f); the hot and dead photosite test of new edits and parts of the photo merges (panorama point search, HDR ghost test) are ported from RapidRAW v1.7.1.",
-        "rav1d": "Decodes AVIF sources (the Rust port of dav1d).",
-        "rawler": "RAW decoding (dnglab, via RapidRAW-DngLab), with Rawtonic patches; Sony ARW 6 ported from LibRaw.",
-        "RawNIND (Raw Natural Image Noise Dataset)": "Training images of the Fast AI Denoise network, which Rawtonic trained from MatchFilter, and of the X-Trans AI Denoise network, which Rawtonic trained on its X-Trans pairs (B. Brummer, C. De Vleeschouwer, UCLouvain). Both networks are published under CC BY-SA 4.0.",
+        "RapidRAW": "L’éditeur RAW open source de Timon Käch dont dérive l’éditeur de Rawtonic (commit a82251f) ; le test des photosites chauds et morts des nouvelles retouches et certaines parties des fusions photo (recherche de points de panorama, test des fantômes HDR) sont portés de RapidRAW v1.7.1.",
+        "rav1d": "Décode les sources AVIF (portage Rust de dav1d).",
+        "rawler": "Décodage RAW (dnglab, via RapidRAW-DngLab), avec des correctifs Rawtonic ; Sony ARW 6 porté depuis LibRaw.",
+        "RawNIND (Raw Natural Image Noise Dataset)": "Images d’entraînement du réseau de débruitage IA Rapide, entraîné par Rawtonic à partir de MatchFilter, et du réseau de débruitage IA X-Trans, entraîné par Rawtonic sur ses paires X-Trans (B. Brummer, C. De Vleeschouwer, UCLouvain). Les deux réseaux sont publiés sous licence CC BY-SA 4.0.",
         "ring": "Signature des manifestes de provenance (C2PA) des exports : signatures ECDSA, RSA-PSS et Ed25519, SHA-256.",
-        "SAM 2": "Click and box masks (SAM 2.1 Hiera-T, Meta).",
-        "SDXL-VAE-FP16-Fix": "Image encoder and decoder of Moebius (madebyollin, from Stability AI's SDXL VAE).",
-        "SigLIP 2": "Automatic keywords (Google).",
-        "spektrafilm": "Film emulation LUTs by Andrea Volpato (renamed, contents unchanged).",
+        "SAM 2": "Masques par clic et par cadre (SAM 2.1 Hiera-T, Meta).",
+        "SDXL-VAE-FP16-Fix": "Encodeur et décodeur d’image de Moebius (madebyollin, issus du SDXL VAE de Stability AI).",
+        "SigLIP 2": "Mots-clés automatiques (Google).",
+        "spektrafilm": "LUT d’émulation argentique par Andrea Volpato (renommées, contenu inchangé).",
         "SQLite / rusqlite": "Base de données de la photothèque, avec un correctif Rawtonic du verrouillage WAL sous Windows.",
         "Tauri bundler": "Modèle de programme d’installation NSIS pour Windows, adapté pour permettre une installation individuelle en parallèle d’une installation pour tous les utilisateurs.",
         "Tauri updater plugin": "« Installer la mise à jour » : récupère le manifeste et le paquet de la version, vérifie sa signature et remplace l’app macOS.",
         "trash": "Corbeille du système sous Windows et Linux, avec une modification Rawtonic pour que la corbeille de Linux ne déplace un fichier que sur son propre disque et ne le copie jamais sur un autre.",
         "wgpu-hal": "Backends graphiques de wgpu, avec une modification Rawtonic pour qu'OpenGL offre autant de textures par shader que le pilote en possède et attende les longues compilations de shaders. Sur Metal, elle consigne le travail GPU que le pilote interrompt.",
         "x509-parser": "Lecture des certificats de signature (signataire, validité, usages autorisés).",
-        "YuNet": "Finds faces for People masks (Shiqi Yu et al.).",
-        "zune-jpegxl": "Lossless JPEG XL export (Caleb Etemesi)."
+        "YuNet": "Détecte les visages pour les masques Personnes (Shiqi Yu et al.).",
+        "zune-jpegxl": "Exportation JPEG XL sans perte (Caleb Etemesi)."
       },
-      "credits": "Credits",
-      "creditsIntro": "Rawtonic builds on these projects, data and models. The license texts of included third-party packages and downloaded AI models are below.",
-      "jpeg": "This software is based in part on the work of the Independent JPEG Group.",
-      "licenseAfter": "; without even the implied warranty of merchantability or fitness for a particular purpose. See the",
-      "licenseEnd": "for details; a copy ships with the app.",
-      "licenseIntro": "This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed in the hope that it will be useful, but",
-      "licenses": "Third-party licenses",
-      "licenseTexts": "Third-party license texts",
-      "noWarranty": "without any warranty",
-      "privacy": "Photos, catalogs, projects and edits stay on your computer and in the folders you choose. The optional startup update check contacts GitHub at most once every 24 hours. AI models download from GitHub when needed and run locally; showing a photo on a map sends its location and your IP address to OpenStreetMap. Problem, crash and camera-test reports are sent only when you review what will be sent and click Send. Copy report sends nothing; Open on GitHub first shows the title and text, which GitHub receives when the page loads. Anonymous usage statistics are off by default; if enabled, weekly counters are sent to Rawtonic's relay. Rawtonic has no accounts or other telemetry. See PRIVACY.md for details.",
-      "showLicenses": "Show the license texts",
-      "source": "Source code:",
-      "trademarks": "Rawtonic is an independent project. It is not affiliated with, endorsed or sponsored by Adobe, Capture One, Fujifilm or any camera or software maker. Product names are trademarks of their owners and are used only to identify their products, for example the catalogs and presets Rawtonic can import."
+      "credits": "Crédits",
+      "creditsIntro": "Rawtonic s’appuie sur ces projets, données et modèles. Les textes de licence des composants tiers inclus et des modèles d’IA téléchargés figurent ci-dessous.",
+      "jpeg": "Ce logiciel repose en partie sur les travaux de l’Independent JPEG Group.",
+      "licenseAfter": ", sans même la garantie implicite de qualité marchande ou d’adéquation à un usage particulier. Consultez la",
+      "licenseEnd": "pour plus de détails ; une copie est fournie avec l’application.",
+      "licenseIntro": "Ce programme est un logiciel libre : vous pouvez le redistribuer et/ou le modifier selon les termes de la licence publique générale GNU Affero publiée par la Free Software Foundation, version 3 ou (selon votre choix) toute version ultérieure. Il est distribué dans l’espoir qu’il sera utile, mais",
+      "licenses": "Licences tierces",
+      "licenseTexts": "Textes des licences tierces",
+      "noWarranty": "sans aucune garantie",
+      "privacy": "Les photos, catalogues, sessions et retouches restent sur votre ordinateur et dans les dossiers de votre choix. La vérification facultative des mises à jour au démarrage contacte GitHub au plus une fois toutes les 24 heures. Les modèles d’IA sont téléchargés depuis GitHub au besoin et s’exécutent localement ; afficher une photo sur une carte envoie sa position et votre adresse IP à OpenStreetMap. Les rapports de problème, de plantage et de test d’appareil ne sont envoyés qu’après vérification de leur contenu et clic sur Envoyer. Copier le rapport n’envoie rien ; Ouvrir sur GitHub affiche d’abord le titre et le texte, que GitHub reçoit au chargement de la page. Les statistiques d’utilisation anonymes sont désactivées par défaut ; si elles sont activées, des compteurs hebdomadaires sont envoyés au relais de Rawtonic. Rawtonic n’a ni comptes ni autre télémétrie. Voir PRIVACY.md pour les détails.",
+      "showLicenses": "Afficher les textes de licence",
+      "source": "Code source :",
+      "trademarks": "Rawtonic est un projet indépendant. Il n’est affilié, approuvé ni parrainé par Adobe, Capture One, Fujifilm ou tout autre fabricant d’appareils photo ou éditeur de logiciels. Les noms de produits sont des marques déposées de leurs propriétaires respectifs et ne sont utilisés que pour identifier leurs produits, par exemple les catalogues et préréglages que Rawtonic peut importer."
     },
     "categories": {
       "about": "À propos",
@@ -2940,7 +2940,7 @@
       "imageCache": "Cache des images décodées",
       "images": "Images",
       "linuxCompat": "Mode de compatibilité Linux",
-      "linuxCompatDesc": "Active des solutions de contournement pour les problèmes courants des pilotes GPU et des serveurs d'affichage. Désactivez ceci pour activer l'accélération GPU complète.",
+      "linuxCompatDesc": "Force la composition logicielle pour contourner les plantages du pilote graphique. Les GPU Nvidia bénéficient déjà d’un contournement automatique plus léger ; n’activez cette option que si vous rencontrez encore des plantages au démarrage ou à l’ouverture de photos.",
       "linuxCompatLabel": "Activer le mode de compatibilité",
       "livePreviewQuality": "Qualité de l'aperçu en direct",
       "livePreviewQualityDesc": "Contrôle la résolution et la compression de l'image lorsque vous glissez les curseurs. Une qualité inférieure améliore considérablement la réactivité.",
@@ -3211,72 +3211,72 @@
     "trashTop_other": "Seules les photos du haut de {{count}} piles sont déplacées ; la suivante de chaque pile passe en haut."
   },
   "storage": {
-    "aiLimit": "AI result limit",
-    "atLeast": "At least {{size}} (scan limit reached)",
-    "cancel": "Cancel scan",
+    "aiLimit": "Limite des résultats IA",
+    "atLeast": "Au moins {{size}} (limite d’analyse atteinte)",
+    "cancel": "Annuler l’analyse",
     "categories": {
       "aiResults": {
-        "description": "Rebuildable denoised mosaics on disk. Subject masks, depth maps and face analyses are cached in memory; saved mask rasters and edits are kept with photographs and are never cleared here.",
-        "title": "AI results"
+        "description": "Mosaïques débruitées reconstructibles sur disque. Les masques de sujet, cartes de profondeur et analyses de visages sont mis en cache en mémoire ; les masques raster enregistrés et les retouches sont conservés avec les photos et ne sont jamais effacés ici.",
+        "title": "Résultats IA"
       },
       "compiledModels": {
-        "description": "Model preparation: first-run markers and the optimized AI graphs that make later AI masks start faster (about 1 GB for Subject; kept within the AI result limit, as a separate allowance beside the AI results). Clearing makes preparation run again on the next use; compiled weights inside downloaded models are included in their size.",
-        "title": "Prepared AI models"
+        "description": "Préparation des modèles : marqueurs de première exécution et graphes IA optimisés qui accélèrent le démarrage des masques IA suivants (environ 1 Go pour Sujet ; conservés dans la limite des résultats IA, en quota séparé à côté des résultats IA). Effacer relance la préparation à la prochaine utilisation ; les poids compilés dans les modèles téléchargés sont inclus dans leur taille.",
+        "title": "Modèles IA préparés"
       },
       "decoded": {
-        "description": "Decoded pixel data retained in RAM, not on disk. Clearing releases cache references; pixels used by the viewer or exports stay in memory.",
-        "title": "Decoded images (memory)"
+        "description": "Données de pixels décodées conservées en RAM, pas sur disque. Effacer libère les références du cache ; les pixels utilisés par la visionneuse ou les exports restent en mémoire.",
+        "title": "Photos décodées (mémoire)"
       },
       "exif": {
-        "description": "Disposable copies of metadata read from photographs; originals and sidecars are kept.",
-        "title": "Metadata read cache"
+        "description": "Copies temporaires des métadonnées lues dans les photos ; les originaux et fichiers annexes sont conservés.",
+        "title": "Cache de lecture des métadonnées"
       },
       "logs": {
-        "description": "Diagnostic logs. Clear removes rotated logs only; the current app.log remains open and is kept.",
-        "title": "Logs"
+        "description": "Journaux de diagnostic. Effacer supprime uniquement les journaux archivés ; le fichier app.log actuel reste ouvert et conservé.",
+        "title": "Journaux"
       },
       "models": {
-        "description": "Model weights needed by local AI tools. Removing them requires a new download on next use. Installed GPU provider plug-ins are kept.",
-        "title": "Downloaded AI models"
+        "description": "Poids des modèles nécessaires aux outils d’IA locaux. Les supprimer nécessitera un nouveau téléchargement à la prochaine utilisation. Les greffons GPU installés sont conservés.",
+        "title": "Modèles IA téléchargés"
       },
       "previews": {
-        "description": "Standard and 1:1 previews for photographs outside managed libraries. Clearing removes offline viewing until the originals are available again.",
-        "title": "Previews outside libraries"
+        "description": "Aperçus standard et 1:1 des photos hors bibliothèques gérées. Effacer supprime l’affichage hors ligne jusqu’à ce que les originaux soient de nouveau disponibles.",
+        "title": "Aperçus hors bibliothèques"
       },
       "session": {
-        "description": "Only the open library’s .cache directory. Previews rebuild when originals are available; clearing removes offline viewing. Catalogs, photographs, masks, edits, Output and Trash are kept.",
-        "title": "Current library cache"
+        "description": "Uniquement le dossier .cache de la bibliothèque ouverte. Les aperçus sont recréés lorsque les originaux sont disponibles ; effacer supprime l’affichage hors ligne. Les catalogues, photos, masques, retouches, Output et Trash sont conservés.",
+        "title": "Cache de la bibliothèque actuelle"
       },
       "systemModels": {
-        "description": "Compiled model data managed by the operating system. Read-only; Rawtonic does not remove it.",
-        "title": "System compiled-model cache"
+        "description": "Données de modèles compilés gérées par le système d’exploitation. Lecture seule ; Rawtonic ne les supprime pas.",
+        "title": "Cache système des modèles compilés"
       },
       "thumbnails": {
-        "description": "Small and medium Library images, rebuilt from photographs or available previews.",
-        "title": "Thumbnails"
+        "description": "Vignettes petites et moyennes de la bibliothèque, recréées à partir des photos ou des aperçus disponibles.",
+        "title": "Vignettes"
       }
     },
-    "clear": "Clear",
-    "cleared": "Cache cleared. Files in use or used within the last minute were kept.",
-    "confirmRemove": "Remove on next launch",
-    "description": "Rebuildable app data and the current library cache. Clearing these leaves photographs, catalogs, edits, sidecars, Output and Trash untouched.",
-    "failed": "Storage could not be updated. Check that the drive is available and try again.",
-    "fullPreviewsConfirm": "1:1 previews will be removed. Full-resolution offline viewing will need the originals again. Existing Standard previews are kept.",
-    "images_one": "{{count}} image",
-    "images_many": "{{count}} images",
-    "images_other": "{{count}} images",
-    "limitsDescription": "Least recently used files are removed automatically within a minute. Files in use, staging files and entries used in the last minute are kept, so a cache may temporarily exceed its limit. Standard previews also keep offline photographs; 1:1 preview expiry is set in Previews.",
-    "manage": "Manage storage…",
-    "modelsConfirm": "Downloaded AI models will be removed when Rawtonic next starts, before any model loads. AI tools will download them again when needed (internet required). Your edits and AI masks saved with photographs are kept.",
-    "modelsPending": "Model removal is scheduled for the next launch. AI tools will download models again when needed.",
-    "previewsConfirm": "Saved previews will be removed. Offline photographs can only be viewed again when their originals are available. Originals, edits and catalogs are kept.",
-    "previewSettings": "Preview size and expiry…",
-    "refresh": "Refresh sizes",
-    "removeModels": "Remove downloaded models…",
-    "scanning": "Calculating sizes…",
-    "thumbnailLimit": "Thumbnail limit",
-    "title": "Storage",
-    "unavailable": "Size unavailable"
+    "clear": "Effacer",
+    "cleared": "Cache effacé. Les fichiers en cours d’utilisation ou utilisés au cours de la dernière minute ont été conservés.",
+    "confirmRemove": "Supprimer au prochain démarrage",
+    "description": "Données reconstructibles de l’application et cache de la bibliothèque actuelle. Les effacer laisse intacts les photos, catalogues, retouches, fichiers annexes, Output et Trash.",
+    "failed": "Impossible de mettre à jour le stockage. Vérifiez que le disque est disponible et réessayez.",
+    "fullPreviewsConfirm": "Les aperçus 1:1 seront supprimés. L’affichage hors ligne en pleine résolution nécessitera à nouveau les originaux. Les aperçus standard existants sont conservés.",
+    "images_one": "{{count}} photo",
+    "images_many": "{{count}} photos",
+    "images_other": "{{count}} photos",
+    "limitsDescription": "Les fichiers utilisés le moins récemment sont supprimés automatiquement dans la minute. Les fichiers en cours d’utilisation, les fichiers temporaires et les entrées utilisées dans la dernière minute sont conservés : un cache peut donc dépasser temporairement sa limite. Les aperçus standard conservent aussi les photos hors ligne ; l’expiration des aperçus 1:1 se règle dans Aperçus.",
+    "manage": "Gérer le stockage…",
+    "modelsConfirm": "Les modèles d’IA téléchargés seront supprimés au prochain démarrage de Rawtonic, avant le chargement de tout modèle. Les outils d’IA les téléchargeront à nouveau au besoin (connexion Internet requise). Vos retouches et masques IA enregistrés avec les photos sont conservés.",
+    "modelsPending": "La suppression des modèles est prévue au prochain démarrage. Les outils d’IA téléchargeront à nouveau les modèles au besoin.",
+    "previewsConfirm": "Les aperçus enregistrés seront supprimés. Les photos hors ligne ne pourront être revues que lorsque leurs originaux seront disponibles. Les originaux, retouches et catalogues sont conservés.",
+    "previewSettings": "Taille et expiration des aperçus…",
+    "refresh": "Actualiser les tailles",
+    "removeModels": "Supprimer les modèles téléchargés…",
+    "scanning": "Calcul des tailles…",
+    "thumbnailLimit": "Limite des vignettes",
+    "title": "Stockage",
+    "unavailable": "Taille indisponible"
   },
   "studio": {
     "adjustment": {
@@ -3885,7 +3885,7 @@
         "bwToning": "Virage N&B",
         "calibration": "Étalonnage des couleurs",
         "colorDetail": "Détail de couleur",
-        "colorGrading": "Étalonnage",
+        "colorGrading": "Colorimétrie",
         "colorRanges": "Plages de couleurs",
         "colorSmoothness": "Lissage de couleur",
         "curves": "Courbes",
@@ -4635,7 +4635,7 @@
     },
     "library": {
       "albumMenu": {
-        "added_one": "{{n}} photo ajoutée à {{album}}",
+        "added_one": "Photo ajoutée à {{album}}",
         "added_many": "{{n}} photos ajoutées à {{album}}",
         "added_other": "{{n}} photos ajoutées à {{album}}",
         "addFailed": "Impossible d'ajouter à {{album}} : {{error}}",
@@ -5385,7 +5385,7 @@
       "eyeTitle": "Afficher ou masquer ; {{alt}}-clic n'affiche que ce masque",
       "hints": {
         "color": "Cliquez sur la couleur à sélectionner.",
-        "object": "Tracez un cadre autour de l'objet.",
+        "object": "Cliquez sur l'objet ou tracez un cadre autour.",
         "objectMore": "{{shift}}-clic ou -glisser ajoute un autre objet, {{alt}}-clic ou -glisser en exclut une partie, {{undo}} annule le dernier."
       },
       "intersectTitle": "Ne garder que la zone commune à ce composant et au masque",
@@ -6386,7 +6386,7 @@
       "editGuides": "Modifier les repères",
       "failed": "Échec du redressement : {{error}}",
       "finding": "Recherche des lignes droites dans la photo…",
-      "guideCount": "{{vertical}} vertical(s) · {{horizontal}} horizontal(s)",
+      "guideCount": "Vertical : {{vertical}} · Horizontal : {{horizontal}}",
       "imported": "Importé : {{mode}}",
       "modes": {
         "auto": {

@@ -319,7 +319,7 @@
       "copy_adjustments": "Copiar ajustes",
       "copy_image_path": "Copiar caminho",
       "cycle_surroundings": "Escurecer o entorno",
-      "delete_selected": "Mover para o Lixo",
+      "delete_selected": "Mover para a lixeira",
       "dock_filmstrip_bottom": "Tira de fotos abaixo da foto",
       "dock_filmstrip_left": "Tira de fotos à esquerda da foto",
       "dock_filmstrip_right": "Tira de fotos à direita da foto",
@@ -568,7 +568,7 @@
       "noLabel": "Sem Rótulo",
       "noRating": "Sem Avaliação",
       "pasteAdjustments": "Colar Ajustes",
-      "productivity": "Produtividade",
+      "productivity": "Ferramentas",
       "rating": "Avaliação",
       "ratingLabel_one": "{{count}} Estrela",
       "ratingLabel_many": "{{count}} Estrelas",
@@ -582,7 +582,7 @@
     },
     "editWith": {
       "cancel": "Cancelar",
-      "cancelled": "{{cancelled}} cancelled, {{rendered}} rendered.",
+      "cancelled": "{{cancelled}} canceladas, {{rendered}} renderizadas.",
       "closeLibraryFirst": "Feche a sessão ou o catálogo aberto para tentar de novo: estas fotos foram editadas fora de uma biblioteca.",
       "defaultRecipe": "Receita padrão",
       "failed": "Editar com falhou: {{error}}",
@@ -641,16 +641,16 @@
       "collage_one": "Emoldurar Imagem",
       "collage_many": "Criar Colagem",
       "collage_other": "Criar Colagem",
-      "confirmDelete": "Confirmar Exclusão",
-      "confirmDeleteVc": "Confirmar Exclusão + Cópias Virtuais",
+      "confirmDelete": "Mover para a lixeira",
+      "confirmDeleteVc": "Mover foto e cópias virtuais para a lixeira",
       "copyImage_one": "Copiar Imagem",
       "copyImage_many": "Copiar {{count}} Imagens",
       "copyImage_other": "Copiar {{count}} Imagens",
-      "deleteAssociated": "Excluir + Associados",
-      "deleteImage_one": "Excluir Imagem",
-      "deleteImage_many": "Excluir {{count}} Imagens",
-      "deleteImage_other": "Excluir {{count}} Imagens",
-      "deleteSelected": "Excluir Apenas Selecionados",
+      "deleteAssociated": "Mover arquivos associados também",
+      "deleteImage_one": "Mover foto para a lixeira",
+      "deleteImage_many": "Mover {{count}} fotos para a lixeira",
+      "deleteImage_other": "Mover {{count}} fotos para a lixeira",
+      "deleteSelected": "Mover apenas as fotos selecionadas",
       "duplicateImage": "Duplicar Imagem",
       "exportImage_one": "Exportar Imagem",
       "exportImage_many": "Exportar {{count}} Imagens",
@@ -904,21 +904,21 @@
     "imported": "Importada {{date}}",
     "intro": "Encontra fotos cujos ficheiros contêm dados de imagem idênticos, mesmo com outros nomes, pastas, metadados ou edições. Fotos visualmente semelhantes não são comparadas.",
     "keepOne": "Mantenha pelo menos uma foto deste grupo.",
-    "markTrash": "Mover para o lixo",
-    "moveToTrash_one": "Mover {{count}} foto para o lixo",
-    "moveToTrash_many": "Mover {{count}} fotos para o lixo",
-    "moveToTrash_other": "Mover {{count}} fotos para o lixo",
+    "markTrash": "Mover para a lixeira",
+    "moveToTrash_one": "Mover {{count}} foto para a lixeira",
+    "moveToTrash_many": "Mover {{count}} fotos para a lixeira",
+    "moveToTrash_other": "Mover {{count}} fotos para a lixeira",
     "noLibrary": "Abra uma sessão ou um catálogo para encontrar duplicados.",
     "none": "Sem duplicados: não há duas fotos com dados de imagem idênticos.",
     "ownedBy": "Pertence a {{name}}: remova-a lá.",
-    "ownedKept_one": "{{count}} foto fica: pertence a outro sessão ou catálogo, por isso nada foi movido.",
-    "ownedKept_many": "{{count}} fotos ficam: pertencem a outro sessão ou catálogo, por isso nada foi movido.",
-    "ownedKept_other": "{{count}} fotos ficam: pertencem a outro sessão ou catálogo, por isso nada foi movido.",
+    "ownedKept_one": "{{count}} foto fica: pertence a outra sessão ou catálogo, por isso nada foi movido.",
+    "ownedKept_many": "{{count}} fotos ficam: pertencem a outra sessão ou catálogo, por isso nada foi movido.",
+    "ownedKept_other": "{{count}} fotos ficam: pertencem a outra sessão ou catálogo, por isso nada foi movido.",
     "reading": "A comparar dados de imagem: {{done}} de {{total}} fotos",
     "readingStart": "A comparar dados de imagem…",
     "stop": "Parar",
     "stopped": "Parado: só as fotos comparadas até agora estão agrupadas.",
-    "suggestion": "Sugeridas para o lixo: em cada grupo fica a foto com mais trabalho (edições, classificação, sinalizador, etiqueta, palavras-chave, álbuns, título ou legenda, cópias virtuais); em empate, a importação mais antiga. Só são sugeridas cópias dentro da pasta desta biblioteca; fotos nas suas próprias pastas são listadas mas nunca marcadas, e uma foto de outro sessão ou catálogo não pode ser movida daqui. Nada é mesclado.",
+    "suggestion": "Sugeridas para a lixeira: em cada grupo fica a foto com mais trabalho (edições, classificação, sinalizador, etiqueta, palavras-chave, álbuns, título ou legenda, cópias virtuais); em empate, a importação mais antiga. Só são sugeridas cópias dentro da pasta desta biblioteca; fotos nas suas próprias pastas são listadas mas nunca marcadas, e uma foto de outra sessão ou catálogo não pode ser movida daqui. Nada é mesclado.",
     "summary_one": "{{count}} grupo de duplicados ({{photos}} fotos)",
     "summary_many": "{{count}} grupos de duplicados ({{photos}} fotos)",
     "summary_other": "{{count}} grupos de duplicados ({{photos}} fotos)",
@@ -927,7 +927,7 @@
     "unreadable_one": "Não foi possível ler {{count}} foto e não está agrupada.",
     "unreadable_many": "Não foi possível ler {{count}} fotos e não estão agrupadas.",
     "unreadable_other": "Não foi possível ler {{count}} fotos e não estão agrupadas.",
-    "workWarning": "Uma foto marcada para o lixo tem edições, metadados ou cópias virtuais próprias. Desfazer recupera-a com eles."
+    "workWarning": "Uma foto marcada para a lixeira tem edições, metadados ou cópias virtuais próprias. Desfazer recupera-a com eles."
   },
   "editor": {
     "adjustments": {
@@ -976,7 +976,7 @@
         "pressure": "Pressão"
       },
       "peopleMaskFailed": "Não foi possível calcular a máscara de pessoas.",
-      "runtimeUnavailable": "Não foi possível carregar o ambiente de execução de IA, pelo que as ferramentas de IA não estão disponíveis. Tudo o resto funciona normalmente.",
+      "runtimeUnavailable": "Não foi possível carregar o ambiente de execução de IA. As ferramentas que o utilizam não estão disponíveis; as outras ferramentas podem continuar a funcionar. Reinstale o Rawtonic e, se o problema persistir, escolha Comunicar um problema em Ajuda ou no menu ….",
       "skyMaskFailed": "Não foi possível calcular a máscara do céu.",
       "subjectMaskFailed": "Não foi possível calcular a máscara do motivo."
     },
@@ -1140,7 +1140,7 @@
       "copy_one": "A cópia de {{count}} foto para {{name}} foi interrompida.",
       "copy_many": "A cópia de {{count}} fotos para {{name}} foi interrompida.",
       "copy_other": "A cópia de {{count}} fotos para {{name}} foi interrompida.",
-      "emptyTrash": "O esvaziamento do lixo foi interrompido.",
+      "emptyTrash": "O esvaziamento da lixeira foi interrompido.",
       "move_one": "A movimentação de {{count}} foto para {{name}} foi interrompida.",
       "move_many": "A movimentação de {{count}} fotos para {{name}} foi interrompida.",
       "move_other": "A movimentação de {{count}} fotos para {{name}} foi interrompida.",
@@ -1148,7 +1148,7 @@
       "moveFolder": "A movimentação da pasta {{name}} foi interrompida.",
       "redo": "A ação de refazer foi interrompida.",
       "rename": "A renomeação foi interrompida.",
-      "trash": "O envio para o lixo foi interrompido.",
+      "trash": "O envio para a lixeira foi interrompido.",
       "undo": "A ação de desfazer foi interrompida."
     },
     "where": {
@@ -1178,7 +1178,7 @@
       "problems": "Não foi possível devolver tudo ao lugar. Verifique {{folder}}.",
       "problemsNoFolder": "Não foi possível devolver tudo ao lugar.",
       "restored": "Tudo está onde estava antes.",
-      "stillInTrash": "{{name}} ainda está no lixo da biblioteca. O que já estava no lixo do sistema permanece lá.",
+      "stillInTrash": "{{name}} ainda está na lixeira da biblioteca. O que já estava na lixeira do sistema permanece lá.",
       "undone": "A ação de desfazer foi concluída agora. Tudo voltou ao lugar."
     }
   },
@@ -1274,7 +1274,7 @@
       "groups": {
         "blackAndWhite": "Preto e branco",
         "chromaticAberration": "Aberração Cromática",
-        "clarityDehaze": "Claridade e Desembaçar",
+        "clarityDehaze": "Presença: claridade, estrutura e desembaçar",
         "colorCalibration": "Calibração de Cores",
         "colorGrading": "Gradação de Cores",
         "colorMixer": "Misturador de Cores",
@@ -1289,7 +1289,7 @@
         "masks": "Máscaras",
         "negative": "Negativo",
         "noiseReduction": "Redução de Ruído",
-        "presence": "Presença",
+        "presence": "Presença: saturação e vibração",
         "sharpness": "Nitidez",
         "tone": "Alcance dinâmico",
         "transformRotation": "Transformação e Rotação",
@@ -1572,7 +1572,7 @@
       "full": "Offline · pré-visualização 1:1",
       "fullTitle": "Não é possível ler o ficheiro RAW. Vê e edita a sua pré-visualização 1:1 em resolução total; exportar requer o ficheiro RAW.",
       "standard": "Offline · pré-visualização padrão",
-      "standardTitle": "Não é possível ler o ficheiro RAW. Vê e edita a sua pré-visualização padrão; ampliar aumenta-a, e exportar requer o ficheiro RAW. Crie pré-visualizações 1:1 para ampliar fotos offline a 100 %. O retoque e o desfoque de lente são mostrados ao seu tamanho; máscaras de IA, Remover e Endireitar requerem o ficheiro RAW ou uma pré-visualização 1:1."
+      "standardTitle": "Não é possível ler o ficheiro RAW. Vê e edita a sua pré-visualização padrão; ampliar aumenta-a, e exportar requer o ficheiro RAW. Crie pré-visualizações 1:1 para ampliar fotos offline a 100 %. O retoque e o desfoque de lente são mostrados ao seu tamanho; máscaras de IA, Remover e Correção de perspectiva requerem o ficheiro RAW ou uma pré-visualização 1:1."
     },
     "settings": {
       "after30Days": "Após 30 dias",
@@ -1588,7 +1588,7 @@
       "outsideUsage": "Pré-visualizações de fotos fora de sessões e catálogos",
       "sessionUsage": "Pré-visualizações desta sessão ou catálogo",
       "standardLimit": "Limite de tamanho das pré-visualizações padrão",
-      "standardLimitDesc": "Por pasta de pré-visualizações (uma sessão, ou fotos fora de sessões e catálogos). Acima dele, as pré-visualizações padrão usadas há mais tempo são descartadas e recriadas ao abrir a foto. As de fotos offline são mantidas.",
+      "standardLimitDesc": "Por pasta de pré-visualizações (uma sessão ou catálogo, ou fotos fora de sessões e catálogos). Acima dele, as pré-visualizações padrão usadas há mais tempo são descartadas e recriadas ao abrir a foto. As de fotos offline são mantidas.",
       "standardSize": "Tamanho da pré-visualização padrão",
       "standardSizeDesc": "Lado maior das pré-visualizações com que Revelar abre enquanto um ficheiro RAW é descodificado, e que as fotos offline mostram. Auto segue o tamanho da vista Revelar.",
       "title": "Pré-visualizações",
@@ -1782,9 +1782,9 @@
       "includeOriginals": "Incluir arquivos originais",
       "includePreviews": "Incluir pré-visualizações",
       "includes": "Inclui as edições com histórico, cópias virtuais, instantâneos, classificações, rótulos, sinalizações, palavras-chave, IPTC, verificações de olhos, máscaras e os álbuns destas fotos. LUTs e perfis usados são copiados.",
-      "leftOut_one": "{{count}} foto deixada de fora: pertence a outro sessão ou catálogo",
-      "leftOut_many": "{{count}} fotos deixadas de fora: pertencem a outro sessão ou catálogo",
-      "leftOut_other": "{{count}} fotos deixadas de fora: pertencem a outro sessão ou catálogo",
+      "leftOut_one": "{{count}} foto deixada de fora: pertence a outra sessão ou catálogo",
+      "leftOut_many": "{{count}} fotos deixadas de fora: pertencem a outra sessão ou catálogo",
+      "leftOut_other": "{{count}} fotos deixadas de fora: pertencem a outra sessão ou catálogo",
       "menu": "Exportar como catálogo…",
       "name": "Nome da pasta do novo catálogo",
       "offline_one": "{{count}} foto está offline: o original não estava disponível",
@@ -1798,9 +1798,9 @@
       "originalsSize": "Originais: {{size}}.",
       "ownedAll": "Estas fotos pertencem a {{libraries}}: as edições mais recentes estão lá. Exporte-as de lá.",
       "ownedHint": "As edições mais recentes delas estão em {{libraries}}, não aqui, por isso não são exportadas. Exporte-as de lá.",
-      "ownedTitle_one": "{{count}} foto pertence a outro sessão ou catálogo",
-      "ownedTitle_many": "{{count}} fotos pertencem a outro sessão ou catálogo",
-      "ownedTitle_other": "{{count}} fotos pertencem a outro sessão ou catálogo",
+      "ownedTitle_one": "{{count}} foto pertence a outra sessão ou catálogo",
+      "ownedTitle_many": "{{count}} fotos pertencem a outra sessão ou catálogo",
+      "ownedTitle_other": "{{count}} fotos pertencem a outra sessão ou catálogo",
       "photos": "Fotos",
       "previews_one": "{{count}} pré-visualização incluída",
       "previews_many": "{{count}} pré-visualizações incluídas",
@@ -1936,7 +1936,7 @@
       "session": "Sessão",
       "sessionDescription": "Fotos, edições e exportações ficam juntas em uma pasta de sessão portátil.",
       "sessionHint": "Uma pasta portátil por trabalho",
-      "subtitle": "Uma sessão é uma única pasta que você pode levar para qualquer lugar.",
+      "subtitle": "Escolha como organizar suas fotos. Ambos usam as mesmas ferramentas de edição.",
       "title": "Começar um novo trabalho"
     },
     "dialogs": {
@@ -1948,7 +1948,7 @@
     "driveFull": "A unidade desta biblioteca está cheia ({{path}}). Liberte espaço e abra a biblioteca novamente.",
     "drop": {
       "importing": "Está a decorrer uma importação; largue mais fotografias quando terminar.",
-      "noLibrary": "Abra ou crie primeiro uma sessão e depois largue fotografias para as importar.",
+      "noLibrary": "Abra ou crie primeiro uma sessão ou catálogo e depois largue fotografias para as importar.",
       "overlay": "Largue para importar para {{name}}"
     },
     "fields": {
@@ -2096,7 +2096,7 @@
       "addFiles": "Adicionar fotografias…",
       "addFolder": "Adicionar pasta…",
       "addFromCard": "As fotografias de um cartão de memória têm de ser copiadas: o cartão será apagado e reutilizado.",
-      "addNote": "As fotografias ficam onde estão e são adicionadas ao catálogo; nada é copiado, renomeado nem escrito ao lado.",
+      "addNote": "As fotografias ficam onde estão. Elas não viajam com a pasta do catálogo; use Criar cópia portátil ou um backup completo para incluí-las.",
       "addToAlbum": "Adicionar ao álbum «{{name}}» depois de importar",
       "backToGrid": "Voltar à grade (Espaço)",
       "capturedAt": "Capturada {{time}}",
@@ -2112,7 +2112,7 @@
       "dayFileDates": "inclui datas de arquivo",
       "dayFileDatesHint": "Algumas fotos não têm hora de captura no arquivo; usa-se a data do arquivo.",
       "dayPhotos_one": "{{count}} foto",
-      "dayPhotos_many": "{{count}} de fotos",
+      "dayPhotos_many": "{{count}} fotos",
       "dayPhotos_other": "{{count}} fotos",
       "dropHint": "Largue aqui fotografias ou pastas, ou adicione-as com os botões acima.",
       "duplicates_one": "{{count}} já está na biblioteca",
@@ -2503,7 +2503,7 @@
       "title": "Alterações não guardadas"
     },
     "welcome": {
-      "body": "Crie uma sessão portátil para o seu próximo ensaio. Mantenha capturas, ajustes e entregas juntos, do primeiro quadro à seleção final.",
+      "body": "Um ensaio ou toda a sua coleção? Escolha como organizar suas fotos — as ferramentas de edição são as mesmas.",
       "create": "Criar uma sessão",
       "createCatalog": "Criar um catálogo",
       "importFrom": "Começar pelo Lightroom ou Capture One",
@@ -2575,7 +2575,7 @@
   },
   "settings": {
     "about": {
-      "build": "this build",
+      "build": "esta compilação",
       "copyright": "Copyright © 2026 Rawtonic contributors. Portions copyright Timon Käch and the RapidRAW contributors.",
       "creditDescriptions": {
         "2xBHI_small_compact_pretrain": "Super Resolution at export (Philip Hofmann). Changed: converted to ONNX and Core ML, averaging four rotations of each tile (sequentially in the CPU conversion, a single pass without the average in the Fast conversions; fp16 weights and computation in the GPU conversion).",
@@ -2629,18 +2629,18 @@
         "YuNet": "Finds faces for People masks (Shiqi Yu et al.).",
         "zune-jpegxl": "Lossless JPEG XL export (Caleb Etemesi)."
       },
-      "credits": "Credits",
-      "creditsIntro": "Rawtonic builds on these projects, data and models. The license texts of included third-party packages and downloaded AI models are below.",
+      "credits": "Créditos",
+      "creditsIntro": "O Rawtonic baseia-se nestes projetos, dados e modelos. Os textos de licença dos pacotes de terceiros incluídos e dos modelos de IA baixados estão abaixo.",
       "jpeg": "This software is based in part on the work of the Independent JPEG Group.",
       "licenseAfter": "; without even the implied warranty of merchantability or fitness for a particular purpose. See the",
       "licenseEnd": "for details; a copy ships with the app.",
       "licenseIntro": "This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed in the hope that it will be useful, but",
-      "licenses": "Third-party licenses",
-      "licenseTexts": "Third-party license texts",
+      "licenses": "Licenças de terceiros",
+      "licenseTexts": "Textos de licenças de terceiros",
       "noWarranty": "without any warranty",
-      "privacy": "Photos, catalogs, sessions and edits stay on your computer and in the folders you choose. The optional startup update check contacts GitHub at most once every 24 hours. AI models download from GitHub when needed and run locally; showing a photo on a map sends its location and your IP address to OpenStreetMap. Problem, crash and camera-test reports are sent only when you review what will be sent and click Send. Copy report sends nothing; Open on GitHub first shows the title and text, which GitHub receives when the page loads. Anonymous usage statistics are off by default; if enabled, weekly counters are sent to Rawtonic's relay. Rawtonic has no accounts or other telemetry. See PRIVACY.md for details.",
-      "showLicenses": "Show the license texts",
-      "source": "Source code:",
+      "privacy": "Fotos, catálogos, sessões e edições permanecem no seu computador e nas pastas que você escolher. A verificação opcional de atualizações ao iniciar consulta o GitHub no máximo uma vez a cada 24 horas. Os modelos de IA são baixados do GitHub quando necessário e executados localmente; mostrar uma foto em um mapa envia a localização dela e o seu endereço IP ao OpenStreetMap. Relatórios de problema, falha e teste de câmera só são enviados depois que você revisa o conteúdo e clica em Enviar. Copiar relatório não envia nada; Abrir no GitHub mostra primeiro o título e o texto, que o GitHub recebe quando a página carrega. As estatísticas de uso anônimas vêm desativadas por padrão; se ativadas, contadores semanais são enviados ao relay do Rawtonic. O Rawtonic não tem contas nem outra telemetria. Veja PRIVACY.md para mais detalhes.",
+      "showLicenses": "Mostrar os textos das licenças",
+      "source": "Código-fonte:",
       "trademarks": "Rawtonic is an independent project. It is not affiliated with, endorsed or sponsored by Adobe, Capture One, Fujifilm or any camera or software maker. Product names are trademarks of their owners and are used only to identify their products, for example the catalogs and presets Rawtonic can import."
     },
     "categories": {
@@ -2940,7 +2940,7 @@
       "imageCache": "Cache de Imagem Decodificada",
       "images": "Imagens",
       "linuxCompat": "Modo de Compatibilidade Linux",
-      "linuxCompatDesc": "Ative soluções alternativas para problemas comuns de drivers de GPU e servidores de exibição. Desative isso para habilitar aceleração total de GPU.",
+      "linuxCompatDesc": "Força a composição por software para contornar travamentos do driver de GPU. GPUs Nvidia já recebem uma solução automática mais leve, portanto ative esta opção apenas se ainda tiver travamentos ao iniciar ou ao abrir fotos.",
       "linuxCompatLabel": "Ativar Modo de Compatibilidade",
       "livePreviewQuality": "Qualidade da Visualização ao Vivo",
       "livePreviewQualityDesc": "Controla a resolução e a compressão da imagem ao arrastar controles deslizantes. Qualidade mais baixa melhora significativamente a capacidade de resposta.",
@@ -3211,72 +3211,72 @@
     "trashTop_other": "Só as fotos do topo de {{count}} pilhas são movidas; a seguinte de cada uma passa a ser o topo."
   },
   "storage": {
-    "aiLimit": "AI result limit",
-    "atLeast": "At least {{size}} (scan limit reached)",
-    "cancel": "Cancel scan",
+    "aiLimit": "Limite de resultados de IA",
+    "atLeast": "Pelo menos {{size}} (limite de verificação atingido)",
+    "cancel": "Cancelar verificação",
     "categories": {
       "aiResults": {
-        "description": "Rebuildable denoised mosaics on disk. Subject masks, depth maps and face analyses are cached in memory; saved mask rasters and edits are kept with photographs and are never cleared here.",
-        "title": "AI results"
+        "description": "Mosaicos com ruído reduzido reconstruíveis em disco. Máscaras de motivo, mapas de profundidade e análises faciais ficam em cache na memória; rasters de máscara salvos e edições ficam com as fotos e nunca são limpos aqui.",
+        "title": "Resultados de IA"
       },
       "compiledModels": {
-        "description": "Model preparation: first-run markers and the optimized AI graphs that make later AI masks start faster (about 1 GB for Subject; kept within the AI result limit, as a separate allowance beside the AI results). Clearing makes preparation run again on the next use; compiled weights inside downloaded models are included in their size.",
-        "title": "Prepared AI models"
+        "description": "Preparação de modelos: marcadores de primeira execução e grafos de IA otimizados que fazem as máscaras de IA iniciarem mais rápido depois (cerca de 1 GB para Motivo; mantidos dentro do limite de resultados de IA, como cota separada ao lado dos resultados de IA). Limpar faz a preparação rodar novamente no próximo uso; pesos compilados dentro dos modelos baixados estão incluídos no tamanho deles.",
+        "title": "Modelos de IA preparados"
       },
       "decoded": {
-        "description": "Decoded pixel data retained in RAM, not on disk. Clearing releases cache references; pixels used by the viewer or exports stay in memory.",
-        "title": "Decoded images (memory)"
+        "description": "Dados de pixels decodificados mantidos na RAM, não em disco. Limpar libera as referências do cache; pixels usados pelo visualizador ou por exportações permanecem na memória.",
+        "title": "Fotos decodificadas (memória)"
       },
       "exif": {
-        "description": "Disposable copies of metadata read from photographs; originals and sidecars are kept.",
-        "title": "Metadata read cache"
+        "description": "Cópias descartáveis de metadados lidos das fotos; originais e arquivos sidecar são mantidos.",
+        "title": "Cache de leitura de metadados"
       },
       "logs": {
-        "description": "Diagnostic logs. Clear removes rotated logs only; the current app.log remains open and is kept.",
+        "description": "Logs de diagnóstico. Limpar remove apenas os logs rotacionados; o app.log atual permanece aberto e é mantido.",
         "title": "Logs"
       },
       "models": {
-        "description": "Model weights needed by local AI tools. Removing them requires a new download on next use. Installed GPU provider plug-ins are kept.",
-        "title": "Downloaded AI models"
+        "description": "Pesos de modelo necessários para ferramentas locais de IA. Removê-los exige um novo download no próximo uso. Plug-ins de provedor GPU instalados são mantidos.",
+        "title": "Modelos de IA baixados"
       },
       "previews": {
-        "description": "Standard and 1:1 previews for photographs outside managed libraries. Clearing removes offline viewing until the originals are available again.",
-        "title": "Previews outside libraries"
+        "description": "Pré-visualizações padrão e 1:1 de fotos fora de bibliotecas gerenciadas. Limpar remove a visualização offline até os originais ficarem disponíveis novamente.",
+        "title": "Pré-visualizações fora de bibliotecas"
       },
       "session": {
-        "description": "Only the open library’s .cache directory. Previews rebuild when originals are available; clearing removes offline viewing. Catalogs, photographs, masks, edits, Output and Trash are kept.",
-        "title": "Current library cache"
+        "description": "Apenas a pasta .cache da biblioteca aberta. As pré-visualizações são reconstruídas quando os originais estão disponíveis; limpar remove a visualização offline. Catálogos, fotos, máscaras, edições, Output e Trash são mantidos.",
+        "title": "Cache da biblioteca atual"
       },
       "systemModels": {
-        "description": "Compiled model data managed by the operating system. Read-only; Rawtonic does not remove it.",
-        "title": "System compiled-model cache"
+        "description": "Dados de modelos compilados gerenciados pelo sistema operacional. Somente leitura; o Rawtonic não os remove.",
+        "title": "Cache do sistema de modelos compilados"
       },
       "thumbnails": {
-        "description": "Small and medium Library images, rebuilt from photographs or available previews.",
-        "title": "Thumbnails"
+        "description": "Miniaturas pequenas e médias da Biblioteca, reconstruídas a partir das fotos ou pré-visualizações disponíveis.",
+        "title": "Miniaturas"
       }
     },
-    "clear": "Clear",
-    "cleared": "Cache cleared. Files in use or used within the last minute were kept.",
-    "confirmRemove": "Remove on next launch",
-    "description": "Rebuildable app data and the current library cache. Clearing these leaves photographs, catalogs, edits, sidecars, Output and Trash untouched.",
-    "failed": "Storage could not be updated. Check that the drive is available and try again.",
-    "fullPreviewsConfirm": "1:1 previews will be removed. Full-resolution offline viewing will need the originals again. Existing Standard previews are kept.",
-    "images_one": "{{count}} image",
-    "images_many": "{{count}} images",
-    "images_other": "{{count}} images",
-    "limitsDescription": "Least recently used files are removed automatically within a minute. Files in use, staging files and entries used in the last minute are kept, so a cache may temporarily exceed its limit. Standard previews also keep offline photographs; 1:1 preview expiry is set in Previews.",
-    "manage": "Manage storage…",
-    "modelsConfirm": "Downloaded AI models will be removed when Rawtonic next starts, before any model loads. AI tools will download them again when needed (internet required). Your edits and AI masks saved with photographs are kept.",
-    "modelsPending": "Model removal is scheduled for the next launch. AI tools will download models again when needed.",
-    "previewsConfirm": "Saved previews will be removed. Offline photographs can only be viewed again when their originals are available. Originals, edits and catalogs are kept.",
-    "previewSettings": "Preview size and expiry…",
-    "refresh": "Refresh sizes",
-    "removeModels": "Remove downloaded models…",
-    "scanning": "Calculating sizes…",
-    "thumbnailLimit": "Thumbnail limit",
-    "title": "Storage",
-    "unavailable": "Size unavailable"
+    "clear": "Limpar",
+    "cleared": "Cache limpo. Arquivos em uso ou usados no último minuto foram mantidos.",
+    "confirmRemove": "Remover na próxima inicialização",
+    "description": "Dados reconstruíveis do aplicativo e o cache da biblioteca atual. Limpá-los mantém intactos fotos, catálogos, edições, sidecars, Output e Trash.",
+    "failed": "Não foi possível atualizar o armazenamento. Verifique se a unidade está disponível e tente novamente.",
+    "fullPreviewsConfirm": "As pré-visualizações 1:1 serão removidas. A visualização offline em resolução total precisará dos originais novamente. As pré-visualizações padrão existentes são mantidas.",
+    "images_one": "{{count}} foto",
+    "images_many": "{{count}} fotos",
+    "images_other": "{{count}} fotos",
+    "limitsDescription": "Os arquivos usados há mais tempo são removidos automaticamente em até um minuto. Arquivos em uso, arquivos temporários e itens usados no último minuto são mantidos, então um cache pode exceder temporariamente seu limite. As pré-visualizações padrão também mantêm fotos offline; a expiração de pré-visualizações 1:1 é definida em Pré-visualizações.",
+    "manage": "Gerenciar armazenamento…",
+    "modelsConfirm": "Os modelos de IA baixados serão removidos na próxima vez que o Rawtonic iniciar, antes de carregar qualquer modelo. As ferramentas de IA os baixarão novamente quando necessário (requer internet). Suas edições e máscaras de IA salvas com as fotos são mantidas.",
+    "modelsPending": "A remoção de modelos está agendada para a próxima inicialização. As ferramentas de IA baixarão os modelos novamente quando necessário.",
+    "previewsConfirm": "As pré-visualizações salvas serão removidas. Fotos offline só poderão ser visualizadas novamente quando seus originais estiverem disponíveis. Originais, edições e catálogos são mantidos.",
+    "previewSettings": "Tamanho e expiração das pré-visualizações…",
+    "refresh": "Atualizar tamanhos",
+    "removeModels": "Remover modelos baixados…",
+    "scanning": "Calculando tamanhos…",
+    "thumbnailLimit": "Limite de miniaturas",
+    "title": "Armazenamento",
+    "unavailable": "Tamanho indisponível"
   },
   "studio": {
     "adjustment": {
@@ -3302,7 +3302,7 @@
         "autoFailed": "Falha no preto e branco automático: {{error}}",
         "autoTitle": "Mistura automática de preto e branco",
         "channels": {
-          "aqua": "Água",
+          "aqua": "Água-marinha",
           "blue": "Azul",
           "green": "Verde",
           "magenta": "Magenta",
@@ -3634,7 +3634,7 @@
       },
       "colorMixer": {
         "select": {
-          "aquas": "Selecionar águas",
+          "aquas": "Selecionar água-marinha",
           "blues": "Selecionar azuis",
           "greens": "Selecionar verdes",
           "magentas": "Selecionar magentas",
@@ -4635,7 +4635,7 @@
     },
     "library": {
       "albumMenu": {
-        "added_one": "{{n}} foto adicionada a {{album}}",
+        "added_one": "Foto adicionada a {{album}}",
         "added_many": "{{n}} fotos adicionadas a {{album}}",
         "added_other": "{{n}} fotos adicionadas a {{album}}",
         "addFailed": "Não foi possível adicionar a {{album}}: {{error}}",
@@ -4744,8 +4744,8 @@
         "keptCopies_many": "{{count}} cópias ficam na outra unidade; os originais não foram tocados:",
         "keptCopies_other": "{{count}} cópias ficam na outra unidade; os originais não foram tocados:",
         "keptCopyIncomplete": "{{name}} (talvez incompleta)",
-        "keptCopyTrashed": "{{name}} está no Lixo da sua unidade; arraste-o para fora do Lixo para o recuperar.",
-        "keptCopyTrashFailed": "Não foi possível mover {{name}} para o Lixo: {{error}}",
+        "keptCopyTrashed": "{{name}} está na lixeira da sua unidade; arraste-o para fora da lixeira para o recuperar.",
+        "keptCopyTrashFailed": "Não foi possível mover {{name}} para a lixeira: {{error}}",
         "movedTo_one": "{{count}} foto movida para {{folder}}.",
         "movedTo_many": "{{count}} fotos movidas para {{folder}}.",
         "movedTo_other": "{{count}} fotos movidas para {{folder}}.",
@@ -4759,17 +4759,17 @@
         "noTrashOnDrive": "“{{name}}” não pode ir para a lixeira: a sua unidade não tem uma lixeira que o Rawtonic possa usar, e o Rawtonic não copia ficheiros para a lixeira de outra unidade (uma cópia separaria as ligações físicas e não poderia ser desfeita). Nada foi movido.",
         "openExportQueue": "Abrir a fila de exportação",
         "otherDriveConfirm": "Copiar e mover",
-        "otherDriveFolderMessage_one": "A pasta «{{name}}» com tudo o que contém ({{count}} foto, {{files}} ficheiros, {{size}}) é copiada para {{drive}}, que tem {{free}} livres, e verificada byte a byte. Depois, a pasta original vai para o Lixo de {{sources}}; se algo nela tiver mudado entretanto, ou se a sua unidade não tiver Lixo, fica onde está. Desfazer copia-a de volta.",
-        "otherDriveFolderMessage_many": "A pasta «{{name}}» com tudo o que contém ({{count}} fotos, {{files}} ficheiros, {{size}}) é copiada para {{drive}}, que tem {{free}} livres, e verificada byte a byte. Depois, a pasta original vai para o Lixo de {{sources}}; se algo nela tiver mudado entretanto, ou se a sua unidade não tiver Lixo, fica onde está. Desfazer copia-a de volta.",
-        "otherDriveFolderMessage_other": "A pasta «{{name}}» com tudo o que contém ({{count}} fotos, {{files}} ficheiros, {{size}}) é copiada para {{drive}}, que tem {{free}} livres, e verificada byte a byte. Depois, a pasta original vai para o Lixo de {{sources}}; se algo nela tiver mudado entretanto, ou se a sua unidade não tiver Lixo, fica onde está. Desfazer copia-a de volta.",
-        "otherDriveMessage_one": "{{count}} foto ({{files}} ficheiros, {{size}}) é copiada para {{drive}}, que tem {{free}} livres, e verificada byte a byte. Depois, os originais vão para o Lixo de {{sources}}; um original que tenha mudado entretanto, ou cuja unidade não tenha Lixo, fica onde está. Desfazer copia-os de volta.",
-        "otherDriveMessage_many": "{{count}} fotos ({{files}} ficheiros, {{size}}) são copiadas para {{drive}}, que tem {{free}} livres, e verificadas byte a byte. Depois, os originais vão para o Lixo de {{sources}}; um original que tenha mudado entretanto, ou cuja unidade não tenha Lixo, fica onde está. Desfazer copia-os de volta.",
-        "otherDriveMessage_other": "{{count}} fotos ({{files}} ficheiros, {{size}}) são copiadas para {{drive}}, que tem {{free}} livres, e verificadas byte a byte. Depois, os originais vão para o Lixo de {{sources}}; um original que tenha mudado entretanto, ou cuja unidade não tenha Lixo, fica onde está. Desfazer copia-os de volta.",
+        "otherDriveFolderMessage_one": "A pasta «{{name}}» com tudo o que contém ({{count}} foto, {{files}} ficheiros, {{size}}) é copiada para {{drive}}, que tem {{free}} livres, e verificada byte a byte. Depois, a pasta original vai para a lixeira de {{sources}}; se algo nela tiver mudado entretanto, ou se a sua unidade não tiver lixeira, fica onde está. Desfazer copia-a de volta.",
+        "otherDriveFolderMessage_many": "A pasta «{{name}}» com tudo o que contém ({{count}} fotos, {{files}} ficheiros, {{size}}) é copiada para {{drive}}, que tem {{free}} livres, e verificada byte a byte. Depois, a pasta original vai para a lixeira de {{sources}}; se algo nela tiver mudado entretanto, ou se a sua unidade não tiver lixeira, fica onde está. Desfazer copia-a de volta.",
+        "otherDriveFolderMessage_other": "A pasta «{{name}}» com tudo o que contém ({{count}} fotos, {{files}} ficheiros, {{size}}) é copiada para {{drive}}, que tem {{free}} livres, e verificada byte a byte. Depois, a pasta original vai para a lixeira de {{sources}}; se algo nela tiver mudado entretanto, ou se a sua unidade não tiver lixeira, fica onde está. Desfazer copia-a de volta.",
+        "otherDriveMessage_one": "{{count}} foto ({{files}} ficheiros, {{size}}) é copiada para {{drive}}, que tem {{free}} livres, e verificada byte a byte. Depois, os originais vão para a lixeira de {{sources}}; um original que tenha mudado entretanto, ou cuja unidade não tenha lixeira, fica onde está. Desfazer copia-os de volta.",
+        "otherDriveMessage_many": "{{count}} fotos ({{files}} ficheiros, {{size}}) são copiadas para {{drive}}, que tem {{free}} livres, e verificadas byte a byte. Depois, os originais vão para a lixeira de {{sources}}; um original que tenha mudado entretanto, ou cuja unidade não tenha lixeira, fica onde está. Desfazer copia-os de volta.",
+        "otherDriveMessage_other": "{{count}} fotos ({{files}} ficheiros, {{size}}) são copiadas para {{drive}}, que tem {{free}} livres, e verificadas byte a byte. Depois, os originais vão para a lixeira de {{sources}}; um original que tenha mudado entretanto, ou cuja unidade não tenha lixeira, fica onde está. Desfazer copia-os de volta.",
         "otherDriveTitle": "Mover para {{drive}}?",
         "redoFailed": "Não foi possível refazer: {{error}}",
         "redone": "Refeito: {{label}}. {{key}} desfaz.",
         "removeConfirm": "Remover da biblioteca",
-        "removeCopiesOnly": "Uma cópia virtual não tem arquivo próprio: exclua-a com Mover para o Lixo. Remover da biblioteca vale para fotos originais.",
+        "removeCopiesOnly": "Uma cópia virtual não tem arquivo próprio: exclua-a com Mover para a lixeira. Remover da biblioteca vale para fotos originais.",
         "removedFromLibrary_one": "{{count}} foto removida da biblioteca; o arquivo continua no disco.",
         "removedFromLibrary_many": "{{count}} fotos removidas da biblioteca; os arquivos continuam no disco.",
         "removedFromLibrary_other": "{{count}} fotos removidas da biblioteca; os arquivos continuam no disco.",
@@ -5385,7 +5385,7 @@
       "eyeTitle": "Mostrar ou ocultar; {{alt}}-clique mostra apenas esta máscara",
       "hints": {
         "color": "Clique na cor que deseja selecionar.",
-        "object": "Arraste um retângulo em volta do objeto.",
+        "object": "Clique no objeto ou arraste um retângulo em volta dele.",
         "objectMore": "{{shift}}-clique ou -arrastar adiciona outro objeto, {{alt}}-clique ou -arrastar exclui uma parte, {{undo}} desfaz o último."
       },
       "intersectTitle": "Manter só onde este componente e a máscara se sobrepõem",
@@ -5750,7 +5750,7 @@
       "mixed": "Diversos",
       "notInSession": "Algumas fotos selecionadas não fazem parte desta sessão.",
       "notInSession_catalog": "Algumas fotos selecionadas não fazem parte deste catálogo.",
-      "outsideSessions": "Fora de sessões e catálogos, descrição, autor, copyright e comentário são salvos com as edições de cada foto; o título e os campos IPTC são salvos nas sessões.",
+      "outsideSessions": "Fora de sessões e catálogos, descrição, autor, copyright e comentário são salvos com as edições de cada foto; o título e os campos IPTC são salvos em uma sessão ou catálogo.",
       "selectToSee": "Selecione fotos para ver os metadados.",
       "shiftCaptureTime": "Deslocar hora de captura…",
       "title": "Metadados",
@@ -6219,7 +6219,7 @@
       "title_many": "Igualar a luz de {{count}} fotos",
       "title_other": "Igualar a luz de {{count}} fotos",
       "whiteBalance": "Balanço de brancos",
-      "whiteBalanceChange": "{{from}} K → {{to}} K, matiz {{tint}}",
+      "whiteBalanceChange": "{{from}} K → {{to}} K, tonalidade {{tint}}",
       "whiteBalanceTo": "Balanço de brancos {{to}} K"
     },
     "spot": {
@@ -6384,7 +6384,7 @@
       "drawHelp": "Desenhe ao longo de bordas que devem ficar <v>verticais</v> ou <h>horizontais</h>; a correção começa com a segunda guia. Arraste uma ponta para ajustar; clique em uma guia e pressione Delete para removê-la.",
       "drawTwo": "Desenhe pelo menos duas guias para corrigir a perspectiva.",
       "editGuides": "Editar guias",
-      "failed": "Falha ao endireitar: {{error}}",
+      "failed": "Falha na correção de perspectiva: {{error}}",
       "finding": "Procurando linhas retas na foto…",
       "guideCount": "{{vertical}} vertical · {{horizontal}} horizontal",
       "imported": "Importado: {{mode}}",
@@ -6416,7 +6416,7 @@
       },
       "noLines": "Nenhuma linha reta encontrada para nivelar.",
       "notEnoughLines": "Linhas convergentes insuficientes; tente Nível ou Guiado.",
-      "title": "Endireitar"
+      "title": "Correção de perspectiva"
     },
     "whiteBalance": {
       "aria": {
@@ -6683,7 +6683,7 @@
     "stacks": "Empilhamento",
     "style": "Aplicar estilo",
     "sync": "Sincronizar ajustes",
-    "trash": "Mover para o lixo",
+    "trash": "Mover para a lixeira",
     "undoAction": "Desfazer: {{action}}",
     "useXmp": "Usar XMP"
   },

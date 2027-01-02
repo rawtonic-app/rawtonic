@@ -97,9 +97,9 @@ expect() {
   [ -z "$(ls "$T/tmp")" ] || { fail "$name: left files behind"; rm -rf "$T/tmp"; mkdir "$T/tmp"; }
 }
 
-ok="*repos/rawtonic-app/rawtonic/statuses/$NEW -f state=success -f context=rawtonic/macos-ci -f description=Workspace and 8 Metal tests passed in * min --silent"
+ok="*repos/rawtonic-app/rawtonic/statuses/$NEW -f state=success -f context=rawtonic/macos-ci -f description=Workspace and 10 Metal tests passed in * min --silent"
 expect "newest commit" 0 "$ok"
-grep -qx "metal 1 8" "$T/steps" || fail "missing serial Metal tests"
+grep -qx "metal 1 10" "$T/steps" || fail "missing serial Metal tests"
 touch "$T/fail-metal"
 expect "failed Metal test" 1 "*state=failure*description=Metal regression tests failed --silent"
 mv "$T/fail-metal" "$T/missing-metal"
