@@ -38,7 +38,7 @@ For macOS export timings, leave `NSAppSleepDisabled` unset for the QA bundle. Wa
 
 ## GPU
 
-The macOS check runs nine ignored Metal regressions serially after the workspace tests (the `METAL` list in `scripts/macos_ci.sh`). Keep the list in sync when renaming tests. For compile-limited exports set the limit before creating the processor in an isolated process: forcing display output alone leaves tone probes on the export path. In cache equivalence tests wait for the recipe's detail slot and budget for the Shadows field as well as its tiles.
+The macOS check runs ten ignored Metal regressions serially after the workspace tests (the `METAL` list in `scripts/macos_ci.sh`). Keep the list in sync when renaming tests. For compile-limited exports set the limit before creating the processor in an isolated process: forcing display output alone leaves tone probes on the export path. In cache equivalence tests wait for the recipe's detail slot and budget for the Shadows field as well as its tiles.
 
 Above Radius 1, measure the fine response and the extra band separately. The fine kernel stays at Radius 1. On Metal, combining both deltas before the tone weight changed even Radius 1 exports under relaxed math. Check full 16-bit output bytes at and below 1, including a positive Amount, after changing that order. Use fixed texture and flat areas against the same unsharpened export. Report grain at Radius 1 on each set too, since keeping that response also keeps its noise. Even with `sharpenVersion` 9, a RAW without a positive noise estimate skips `apply_sharpen_v9`.
 

@@ -364,6 +364,32 @@ pub(crate) fn compute_thumbnail_cache_hash(
     path_str: &str,
     adjustments_bytes: &[u8],
 ) -> Option<String> {
+    let key = thumbnail_hash_before_bright_colour(path_str, adjustments_bytes)?;
+    // Very bright coloured light keeps its colour since 2027-01-02, in saved
+    // edits too: developed RAW tiles are made again once.
+    if develops_raw_tile(path_str, adjustments_bytes) {
+        return Some(tile_key_with_tag(&key, b"\0bright-colour-v1"));
+    }
+    Some(key)
+}
+
+/// Whether the tile of `path_str` is developed from a RAW: with an edit, the
+/// user's develop defaults or a preview proxy. Any other RAW shows the
+/// camera's preview.
+fn develops_raw_tile(path_str: &str, adjustments_bytes: &[u8]) -> bool {
+    use rawtonic_engine::develop_defaults;
+    let (source, _) = parse_virtual_path(path_str);
+    let recipe = serde_json::from_slice::<serde_json::Value>(adjustments_bytes).unwrap_or_default();
+    is_raw_file(&source)
+        && (!recipe.is_null()
+            || (develop_defaults::fingerprint().is_some()
+                && develop_defaults::follows_defaults(&recipe))
+            || crate::preview_proxy::proxy_path(&source).is_some_and(|proxy| proxy.is_file()))
+}
+
+/// The key a tile was cached under before very bright coloured light kept its
+/// colour (`bright-colour-v1`), for an original that is unavailable.
+fn thumbnail_hash_before_bright_colour(path_str: &str, adjustments_bytes: &[u8]) -> Option<String> {
     let key = thumbnail_hash_for_engine(
         path_str,
         adjustments_bytes,
@@ -3273,7 +3299,7 @@ fn preferred_thumbnail_hash<'a>(
 }
 
 /// The keys a tile of `path_str` may have been cached under, newest
-/// first: before renderVersion 25's path to white, before colorNoiseVersion 12, before renderVersion 22's base colour, before renderVersion 21's source gamut, before the PQ/HLG roll-off, before ORF maker-note previews, before camera identities, with its display copy renewed (the lookup cannot tell), while its proxy still clamped, then before any.
+/// first: before bright light kept its colour, before renderVersion 25's path to white, before colorNoiseVersion 12, before renderVersion 22's base colour, before renderVersion 21's source gamut, before the PQ/HLG roll-off, before ORF maker-note previews, before camera identities, with its display copy renewed (the lookup cannot tell), while its proxy still clamped, then before any.
 fn older_tile_keys(path_str: &str, adjustments_bytes: &[u8]) -> Vec<String> {
     let engine = crate::preview_proxy::ENGINE_VERSION;
     let mut keys = older_tile_keys_of_engine(path_str, adjustments_bytes, engine);
@@ -3290,6 +3316,11 @@ fn older_tile_keys(path_str: &str, adjustments_bytes: &[u8]) -> Vec<String> {
         if translated_tile(&recipe) {
             keys.insert(0, before);
         }
+    }
+    if develops_raw_tile(path_str, adjustments_bytes)
+        && let Some(key) = thumbnail_hash_before_bright_colour(path_str, adjustments_bytes)
+    {
+        keys.insert(0, key);
     }
     keys
 }
@@ -4949,7 +4980,8 @@ mod share_lookup_tests {
         let new = super::compute_thumbnail_cache_hash(&path, reset).unwrap();
         let before = super::thumbnail_hash_before_wide_black(&path, reset, engine).unwrap();
         assert_ne!(new, before);
-        assert_eq!(super::older_tile_keys(&path, reset).first(), Some(&before));
+        // After the key from before the bright colour, which comes first.
+        assert_eq!(super::older_tile_keys(&path, reset).get(1), Some(&before));
         // The previous release's tiles, cached under that key, are found
         // while the original is unavailable (an evicted cloud file).
         for size in ["small", "medium"] {
@@ -4991,8 +5023,8 @@ mod share_lookup_tests {
         let new = super::compute_thumbnail_cache_hash(&path, reset).unwrap();
         let before = super::thumbnail_hash_before_path_to_white(&path, reset, engine).unwrap();
         assert_ne!(new, before);
-        // After the renderVersion 26 key, which comes first.
-        assert_eq!(super::older_tile_keys(&path, reset).get(1), Some(&before));
+        // After the keys from before the bright colour and renderVersion 26.
+        assert_eq!(super::older_tile_keys(&path, reset).get(2), Some(&before));
         let lens_set = br#"{"renderVersion":24,"exposure":1,"lensCorrectionMode":"auto"}"#;
         assert_eq!(
             super::thumbnail_hash_before_path_to_white(&path, lens_set, engine),
@@ -5163,9 +5195,9 @@ mod share_lookup_tests {
             )
             .unwrap();
             assert_ne!(new, before);
-            // Third: renderVersion 25's path to white and 26's wide shadow
-            // means came after it.
-            assert_eq!(super::older_tile_keys(&path, recipe).get(2), Some(&before));
+            // Fourth: renderVersion 25's path to white, 26's wide shadow
+            // means and the bright colour came after it.
+            assert_eq!(super::older_tile_keys(&path, recipe).get(3), Some(&before));
         }
         for kept in [
             &b"null"[..],
@@ -7171,6 +7203,41 @@ mod thumbnail_queue_tests {
         assert!(find().is_none(), "other systems never had that spelling");
     }
 
+    /// Library tiles of edited RAWs follow the new rendering of very bright
+    /// coloured light; the old tile stays while the original is away. Other
+    /// files and a RAW that shows the camera's preview keep their keys.
+    #[test]
+    fn edited_raw_tiles_are_made_again_for_bright_coloured_light() {
+        let temp = tempfile::tempdir().unwrap();
+        let edits: [&[u8]; 3] = [
+            b"{}",
+            br#"{"lensCorrectionMode":"manual","toneVersion":30,"saturation":40}"#,
+            br#"{"lensCorrectionMode":"manual","toneVersion":29,"exposure":1}"#,
+        ];
+        for (name, recipes, refresh) in [
+            ("edited.ARW", &edits[..], true),
+            ("edited.jpg", &edits[..], false),
+            ("untouched.ARW", &[b"null".as_slice()][..], false),
+        ] {
+            let source = temp.path().join(name);
+            rawtonic_fs::atomic_write(&source, b"tile key fixture").unwrap();
+            let path = source.to_str().unwrap();
+            for recipe in recipes {
+                let before = thumbnail_hash_before_bright_colour(path, recipe).unwrap();
+                let now = compute_thumbnail_cache_hash(path, recipe).unwrap();
+                let recipe_text = String::from_utf8_lossy(recipe);
+                assert_eq!(now != before, refresh, "{name} {recipe_text}");
+                if refresh {
+                    assert_eq!(
+                        older_tile_keys(path, recipe).first(),
+                        Some(&before),
+                        "{name} {recipe_text}: offline the last tile comes first"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn saved_edits_refresh_tiles_when_the_tone_response_changes() {
         let temp = tempfile::tempdir().unwrap();
@@ -7193,7 +7260,7 @@ mod thumbnail_queue_tests {
                 let before =
                     thumbnail_hash_for_engine(path, recipe, crate::preview_proxy::ENGINE_VERSION)
                         .unwrap();
-                let now = compute_thumbnail_cache_hash(path, recipe).unwrap();
+                let now = thumbnail_hash_before_bright_colour(path, recipe).unwrap();
                 assert_eq!(
                     now != before,
                     refresh,
@@ -7240,9 +7307,9 @@ mod thumbnail_queue_tests {
             br#"{"toneVersion":30,"lensCorrectionMode":"manual","contrast":0,"shadows":0,"whites":0,"blacks":0,"highlights":-40}"#,
         ] {
             assert_eq!(
-                compute_thumbnail_cache_hash(path_str, adjustments).unwrap(),
+                thumbnail_hash_before_bright_colour(path_str, adjustments).unwrap(),
                 previous_hash(adjustments),
-                "thumbnails without the tone sliders stay cached"
+                "the tone sliders' tag is only for recipes that use them"
             );
         }
         // Never-edited RAWs (no lens mode) render with the current defaults
@@ -7879,10 +7946,10 @@ mod face_retouch_thumbnail_tests {
             orf_tile_while_offline(&cache, &orf, new.clone(), || Some(before.clone())),
             new
         );
-        // An edited ORF with a saved lens mode and other RAWs keep their keys.
+        // An edited ORF with a saved lens mode and other RAWs do not get this tag.
         let edited = br#"{"toneVersion":30,"exposure":0.5,"lensCorrectionMode":"manual"}"#;
         assert_eq!(
-            compute_thumbnail_cache_hash(path, edited),
+            thumbnail_hash_before_bright_colour(path, edited),
             thumbnail_hash_before_orf_preview(path, edited, crate::preview_proxy::ENGINE_VERSION)
         );
         let cr2 = temp.path().join("IMG_0001.CR2");
@@ -8042,7 +8109,7 @@ mod face_retouch_thumbnail_tests {
         );
         // These frame facts say every recipe version develops frame 0.
         assert_eq!(
-            compute_thumbnail_cache_hash(path, new_edit),
+            thumbnail_hash_before_bright_colour(path, new_edit),
             thumbnail_hash_before_refreshes(path, new_edit, crate::preview_proxy::ENGINE_VERSION)
         );
         // The proxy is the master's: it holds the key of every recipe of the
@@ -8053,7 +8120,7 @@ mod face_retouch_thumbnail_tests {
         )
         .unwrap();
         assert_eq!(
-            compute_thumbnail_cache_hash(path, &bytes),
+            thumbnail_hash_before_bright_colour(path, &bytes),
             thumbnail_hash_before_refreshes(path, &bytes, crate::preview_proxy::ENGINE_VERSION),
             "a stale proxy holds the key of every recipe of its variant until it is renewed"
         );
@@ -8094,7 +8161,7 @@ mod face_retouch_thumbnail_tests {
         let master_path = source.to_str().unwrap();
         // The master's tile is developed from its stale proxy: old key.
         assert_eq!(
-            compute_thumbnail_cache_hash(master_path, &master),
+            thumbnail_hash_before_bright_colour(master_path, &master),
             thumbnail_hash_before_refreshes(
                 master_path,
                 &master,
