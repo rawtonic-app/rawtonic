@@ -647,6 +647,15 @@ impl ExportQueue {
     ) -> Result<()> {
         let output = family.first().context("Missing main export")?;
         let tx = self.conn.unchecked_transaction()?;
+        // An attempt stopped before the first receipt only reserved names
+        // for cleanup. Replace that entire plan atomically, never a single
+        // row of a family with a receipt or replacement approval.
+        tx.execute(
+            "DELETE FROM output_parts WHERE job_id=?1 AND idx=?2
+             AND NOT EXISTS (SELECT 1 FROM output_parts WHERE job_id=?1 AND idx=?2
+                             AND (digest<>'' OR previous IS NOT NULL))",
+            params![job, index as i64],
+        )?;
         for file in family {
             let approval = previous
                 .filter(|_| file == output)
@@ -688,7 +697,15 @@ impl ExportQueue {
         Ok(())
     }
 
+    /// Only an approval or a receipt binds a retry to the old output name.
     pub fn partial_export(&self, job: &str, index: usize) -> Result<Option<PartialExport>> {
+        Ok(self.recorded_family(job, index)?.filter(|plan| {
+            plan.previous.is_some() || plan.files.values().any(|digest| !digest.is_empty())
+        }))
+    }
+
+    // Recovery needs the temporary names even before the first receipt.
+    fn recorded_family(&self, job: &str, index: usize) -> Result<Option<PartialExport>> {
         let mut query = self.conn.prepare(
             "SELECT output,slot,outcome,file,digest,previous FROM output_parts WHERE job_id=? AND idx=?",
         )?;
@@ -802,7 +819,7 @@ impl ExportQueue {
                 if item.state != ItemState::Running {
                     continue;
                 }
-                let partial = self.partial_export(id, item.index)?;
+                let partial = self.recorded_family(id, item.index)?;
                 let mut outputs = std::collections::BTreeSet::new();
                 outputs.extend(item.output.as_deref());
                 if let Some(parts) = &partial {
@@ -1678,6 +1695,35 @@ mod tests {
         let prior = q.partial_export(&job, 0).unwrap().unwrap();
         assert!(prior.previous.is_none());
         assert_eq!(prior.files[&path], "receipt");
+    }
+
+    #[test]
+    fn one_mask_receipt_keeps_the_whole_family_on_retry() {
+        use crate::existing_files::Outcome;
+        let (dir, q) = queue();
+        let job = q
+            .enqueue(
+                "Masks",
+                &json!({"exportSettings":{"exportMasks":true}}),
+                &paths(1),
+            )
+            .unwrap();
+        let main = dir.path().join("photo.tif");
+        let mask = dir.path().join("photo_mask_0_alpha.png");
+        let family = [main.clone(), mask.clone()];
+        let plan = || {
+            q.plan_family(&job, 0, &family, &main, Outcome::Written, None)
+                .unwrap()
+        };
+        plan();
+        let digest = rawtonic_fs::sha256_hex(b"alpha");
+        q.note_part(&job, 0, &main, &main, Outcome::Written, &mask, &digest)
+            .unwrap();
+        plan();
+        let prior = q.partial_export(&job, 0).unwrap().unwrap();
+        assert_eq!(prior.output, main);
+        assert_eq!(prior.files[&mask], digest);
+        assert_eq!(prior.files[&main], "");
     }
 
     #[test]

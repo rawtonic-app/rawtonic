@@ -5946,6 +5946,135 @@ mod tests {
     }
 
     #[test]
+    fn keep_both_replans_an_unwritten_family_then_keeps_its_first_receipt() {
+        use super::{Outcome, output_family, resume_family};
+        use rawtonic_export::output::write_new_output;
+        use rawtonic_export::queue::{ExportQueue, RunEnd};
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("queue.sqlite");
+        let source = dir.path().join("photo.NEF");
+        let main = dir.path().join("photo.tif");
+        let numbered = dir.path().join("photo_1.tif");
+        let request = serde_json::json!({"exportSettings":{
+            "exportMasks":true, "jpegQuality":90, "keepMetadata":false, "stripGps":false,
+            "nameTemplate":"{orig_base}", "destinationType":"originalFolder","existingFiles":"keepBoth"
+        }});
+        let target = ExportTarget {
+            output_folder_or_file: dir.path().to_string_lossy().into_owned(),
+            output_format: "tif".into(),
+            export_settings: serde_json::from_value(request["exportSettings"].clone()).unwrap(),
+            is_explicit_file_path: false,
+            confirmed: None,
+            base_origin_folders: Vec::new(),
+            tracking: None,
+        };
+        let item = PhotoItem {
+            global_index: 0,
+            image_path_str: source.to_str().unwrap(),
+            appearance_count: 1,
+            explicit_vc: None,
+            total_paths: 1,
+        };
+        let plan = |q: &ExportQueue, id: &str| {
+            let used = Default::default();
+            if let Some(parts) = q.partial_export(id, 0).unwrap() {
+                resume_family(&parts, &target, 1, &used, true, &[])
+                    .unwrap()
+                    .path()
+                    .to_owned()
+            } else {
+                plan_output_path(
+                    &target,
+                    &item,
+                    &source,
+                    &jiff::Timestamp::now(),
+                    None,
+                    1,
+                    &used,
+                )
+                .unwrap()
+            }
+        };
+        let q = ExportQueue::open(&db).unwrap();
+        let enqueue = |name| {
+            q.enqueue(name, &request, &[item.image_path_str.into()])
+                .unwrap()
+        };
+        let a = enqueue("A");
+        q.start_next().unwrap();
+        assert_eq!(plan(&q, &a), main);
+        q.item_started(&a, 0, &main).unwrap();
+        q.plan_family(
+            &a,
+            0,
+            &output_family(&target, 1, &main),
+            &main,
+            Outcome::Written,
+            None,
+        )
+        .unwrap();
+        let temp =
+            |path: &std::path::Path| rawtonic_fs::temp::file_for(path).unwrap().keep().unwrap().1;
+        let unfinished = temp(&output_family(&target, 1, &main)[1]);
+        let other = temp(&output_family(&target, 1, &numbered)[1]);
+        q.recover().unwrap();
+        assert!(!unfinished.exists() && other.exists());
+        let b = enqueue("B");
+        q.start_next().unwrap();
+        assert_eq!(plan(&q, &b), main);
+        q.item_started(&b, 0, &main).unwrap();
+        write_new_output(&main, b"B").unwrap();
+        q.item_done(&b, 0).unwrap();
+        q.finish(&b, RunEnd::Completed).unwrap();
+        q.retry(&a).unwrap();
+        q.start_next().unwrap();
+        q.item_began(&a, 0).unwrap();
+        let path = plan(&q, &a);
+        assert_eq!(path, numbered);
+        q.item_started(&a, 0, &path).unwrap();
+        let family = output_family(&target, 1, &path);
+        q.plan_family(&a, 0, &family, &main, Outcome::Written, None)
+            .unwrap();
+        q.note_part(
+            &a,
+            0,
+            &path,
+            &main,
+            Outcome::Written,
+            &path,
+            &rawtonic_fs::sha256_hex(b"A"),
+        )
+        .unwrap();
+        write_new_output(&path, b"A").unwrap();
+        drop(q);
+        let q = ExportQueue::open(&db).unwrap();
+        q.recover().unwrap();
+        q.retry(&a).unwrap();
+        q.start_next().unwrap();
+        q.item_began(&a, 0).unwrap();
+        assert_eq!(plan(&q, &a), numbered);
+        let prior = q.partial_export(&a, 0).unwrap().unwrap();
+        assert!(prior.published(&path).unwrap().is_some());
+        for mask in &family[1..] {
+            q.note_part(
+                &a,
+                0,
+                &path,
+                &main,
+                Outcome::Written,
+                mask,
+                &rawtonic_fs::sha256_hex(b"mask"),
+            )
+            .unwrap();
+            write_new_output(mask, b"mask").unwrap();
+        }
+        q.item_done(&a, 0).unwrap();
+        q.finish(&a, RunEnd::Completed).unwrap();
+        assert_eq!(std::fs::read(main).unwrap(), b"B");
+        assert_eq!(std::fs::read(numbered).unwrap(), b"A");
+    }
+
+    #[test]
     fn resume_writes_only_missing_mask_files_at_the_original_export_name() {
         use super::*;
         use rawtonic_export::queue::{ExportQueue, JobState, RunEnd};
