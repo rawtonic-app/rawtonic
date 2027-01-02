@@ -319,7 +319,7 @@
       "copy_adjustments": "Copiar ajustes",
       "copy_image_path": "Copiar caminho",
       "cycle_surroundings": "Escurecer o entorno",
-      "delete_selected": "Mover para o Lixo",
+      "delete_selected": "Mover para a lixeira",
       "dock_filmstrip_bottom": "Tira de fotos abaixo da foto",
       "dock_filmstrip_left": "Tira de fotos à esquerda da foto",
       "dock_filmstrip_right": "Tira de fotos à direita da foto",
@@ -904,10 +904,10 @@
     "imported": "Importada {{date}}",
     "intro": "Encontra fotos cujos ficheiros contêm dados de imagem idênticos, mesmo com outros nomes, pastas, metadados ou edições. Fotos visualmente semelhantes não são comparadas.",
     "keepOne": "Mantenha pelo menos uma foto deste grupo.",
-    "markTrash": "Mover para o lixo",
-    "moveToTrash_one": "Mover {{count}} foto para o lixo",
-    "moveToTrash_many": "Mover {{count}} fotos para o lixo",
-    "moveToTrash_other": "Mover {{count}} fotos para o lixo",
+    "markTrash": "Mover para a lixeira",
+    "moveToTrash_one": "Mover {{count}} foto para a lixeira",
+    "moveToTrash_many": "Mover {{count}} fotos para a lixeira",
+    "moveToTrash_other": "Mover {{count}} fotos para a lixeira",
     "noLibrary": "Abra uma sessão ou um catálogo para encontrar duplicados.",
     "none": "Sem duplicados: não há duas fotos com dados de imagem idênticos.",
     "ownedBy": "Pertence a {{name}}: remova-a lá.",
@@ -918,7 +918,7 @@
     "readingStart": "A comparar dados de imagem…",
     "stop": "Parar",
     "stopped": "Parado: só as fotos comparadas até agora estão agrupadas.",
-    "suggestion": "Sugeridas para o lixo: em cada grupo fica a foto com mais trabalho (edições, classificação, sinalizador, etiqueta, palavras-chave, álbuns, título ou legenda, cópias virtuais); em empate, a importação mais antiga. Só são sugeridas cópias dentro da pasta desta biblioteca; fotos nas suas próprias pastas são listadas mas nunca marcadas, e uma foto de outra sessão ou catálogo não pode ser movida daqui. Nada é mesclado.",
+    "suggestion": "Sugeridas para a lixeira: em cada grupo fica a foto com mais trabalho (edições, classificação, sinalizador, etiqueta, palavras-chave, álbuns, título ou legenda, cópias virtuais); em empate, a importação mais antiga. Só são sugeridas cópias dentro da pasta desta biblioteca; fotos nas suas próprias pastas são listadas mas nunca marcadas, e uma foto de outra sessão ou catálogo não pode ser movida daqui. Nada é mesclado.",
     "summary_one": "{{count}} grupo de duplicados ({{photos}} fotos)",
     "summary_many": "{{count}} grupos de duplicados ({{photos}} fotos)",
     "summary_other": "{{count}} grupos de duplicados ({{photos}} fotos)",
@@ -927,7 +927,7 @@
     "unreadable_one": "Não foi possível ler {{count}} foto e não está agrupada.",
     "unreadable_many": "Não foi possível ler {{count}} fotos e não estão agrupadas.",
     "unreadable_other": "Não foi possível ler {{count}} fotos e não estão agrupadas.",
-    "workWarning": "Uma foto marcada para o lixo tem edições, metadados ou cópias virtuais próprias. Desfazer recupera-a com eles."
+    "workWarning": "Uma foto marcada para a lixeira tem edições, metadados ou cópias virtuais próprias. Desfazer recupera-a com eles."
   },
   "editor": {
     "adjustments": {
@@ -1140,7 +1140,7 @@
       "copy_one": "A cópia de {{count}} foto para {{name}} foi interrompida.",
       "copy_many": "A cópia de {{count}} fotos para {{name}} foi interrompida.",
       "copy_other": "A cópia de {{count}} fotos para {{name}} foi interrompida.",
-      "emptyTrash": "O esvaziamento do lixo foi interrompido.",
+      "emptyTrash": "O esvaziamento da lixeira foi interrompido.",
       "move_one": "A movimentação de {{count}} foto para {{name}} foi interrompida.",
       "move_many": "A movimentação de {{count}} fotos para {{name}} foi interrompida.",
       "move_other": "A movimentação de {{count}} fotos para {{name}} foi interrompida.",
@@ -1148,7 +1148,7 @@
       "moveFolder": "A movimentação da pasta {{name}} foi interrompida.",
       "redo": "A ação de refazer foi interrompida.",
       "rename": "A renomeação foi interrompida.",
-      "trash": "O envio para o lixo foi interrompido.",
+      "trash": "O envio para a lixeira foi interrompido.",
       "undo": "A ação de desfazer foi interrompida."
     },
     "where": {
@@ -1178,7 +1178,7 @@
       "problems": "Não foi possível devolver tudo ao lugar. Verifique {{folder}}.",
       "problemsNoFolder": "Não foi possível devolver tudo ao lugar.",
       "restored": "Tudo está onde estava antes.",
-      "stillInTrash": "{{name}} ainda está no lixo da biblioteca. O que já estava no lixo do sistema permanece lá.",
+      "stillInTrash": "{{name}} ainda está na lixeira da biblioteca. O que já estava na lixeira do sistema permanece lá.",
       "undone": "A ação de desfazer foi concluída agora. Tudo voltou ao lugar."
     }
   },
@@ -3244,7 +3244,7 @@
         "title": "Pré-visualizações fora de bibliotecas"
       },
       "session": {
-        "description": "Apenas a pasta .cache da biblioteca aberta. As pré-visualizações são reconstruídas quando os originais estão disponíveis; limpar remove a visualização offline. Catálogos, fotos, máscaras, edições, Output e Lixeira são mantidos.",
+        "description": "Apenas a pasta .cache da biblioteca aberta. As pré-visualizações são reconstruídas quando os originais estão disponíveis; limpar remove a visualização offline. Catálogos, fotos, máscaras, edições, Output e Trash são mantidos.",
         "title": "Cache da biblioteca atual"
       },
       "systemModels": {
@@ -4744,8 +4744,8 @@
         "keptCopies_many": "{{count}} cópias ficam na outra unidade; os originais não foram tocados:",
         "keptCopies_other": "{{count}} cópias ficam na outra unidade; os originais não foram tocados:",
         "keptCopyIncomplete": "{{name}} (talvez incompleta)",
-        "keptCopyTrashed": "{{name}} está no Lixo da sua unidade; arraste-o para fora do Lixo para o recuperar.",
-        "keptCopyTrashFailed": "Não foi possível mover {{name}} para o Lixo: {{error}}",
+        "keptCopyTrashed": "{{name}} está na lixeira da sua unidade; arraste-o para fora da lixeira para o recuperar.",
+        "keptCopyTrashFailed": "Não foi possível mover {{name}} para a lixeira: {{error}}",
         "movedTo_one": "{{count}} foto movida para {{folder}}.",
         "movedTo_many": "{{count}} fotos movidas para {{folder}}.",
         "movedTo_other": "{{count}} fotos movidas para {{folder}}.",
@@ -4759,17 +4759,17 @@
         "noTrashOnDrive": "“{{name}}” não pode ir para a lixeira: a sua unidade não tem uma lixeira que o Rawtonic possa usar, e o Rawtonic não copia ficheiros para a lixeira de outra unidade (uma cópia separaria as ligações físicas e não poderia ser desfeita). Nada foi movido.",
         "openExportQueue": "Abrir a fila de exportação",
         "otherDriveConfirm": "Copiar e mover",
-        "otherDriveFolderMessage_one": "A pasta «{{name}}» com tudo o que contém ({{count}} foto, {{files}} ficheiros, {{size}}) é copiada para {{drive}}, que tem {{free}} livres, e verificada byte a byte. Depois, a pasta original vai para o Lixo de {{sources}}; se algo nela tiver mudado entretanto, ou se a sua unidade não tiver Lixo, fica onde está. Desfazer copia-a de volta.",
-        "otherDriveFolderMessage_many": "A pasta «{{name}}» com tudo o que contém ({{count}} fotos, {{files}} ficheiros, {{size}}) é copiada para {{drive}}, que tem {{free}} livres, e verificada byte a byte. Depois, a pasta original vai para o Lixo de {{sources}}; se algo nela tiver mudado entretanto, ou se a sua unidade não tiver Lixo, fica onde está. Desfazer copia-a de volta.",
-        "otherDriveFolderMessage_other": "A pasta «{{name}}» com tudo o que contém ({{count}} fotos, {{files}} ficheiros, {{size}}) é copiada para {{drive}}, que tem {{free}} livres, e verificada byte a byte. Depois, a pasta original vai para o Lixo de {{sources}}; se algo nela tiver mudado entretanto, ou se a sua unidade não tiver Lixo, fica onde está. Desfazer copia-a de volta.",
-        "otherDriveMessage_one": "{{count}} foto ({{files}} ficheiros, {{size}}) é copiada para {{drive}}, que tem {{free}} livres, e verificada byte a byte. Depois, os originais vão para o Lixo de {{sources}}; um original que tenha mudado entretanto, ou cuja unidade não tenha Lixo, fica onde está. Desfazer copia-os de volta.",
-        "otherDriveMessage_many": "{{count}} fotos ({{files}} ficheiros, {{size}}) são copiadas para {{drive}}, que tem {{free}} livres, e verificadas byte a byte. Depois, os originais vão para o Lixo de {{sources}}; um original que tenha mudado entretanto, ou cuja unidade não tenha Lixo, fica onde está. Desfazer copia-os de volta.",
-        "otherDriveMessage_other": "{{count}} fotos ({{files}} ficheiros, {{size}}) são copiadas para {{drive}}, que tem {{free}} livres, e verificadas byte a byte. Depois, os originais vão para o Lixo de {{sources}}; um original que tenha mudado entretanto, ou cuja unidade não tenha Lixo, fica onde está. Desfazer copia-os de volta.",
+        "otherDriveFolderMessage_one": "A pasta «{{name}}» com tudo o que contém ({{count}} foto, {{files}} ficheiros, {{size}}) é copiada para {{drive}}, que tem {{free}} livres, e verificada byte a byte. Depois, a pasta original vai para a lixeira de {{sources}}; se algo nela tiver mudado entretanto, ou se a sua unidade não tiver lixeira, fica onde está. Desfazer copia-a de volta.",
+        "otherDriveFolderMessage_many": "A pasta «{{name}}» com tudo o que contém ({{count}} fotos, {{files}} ficheiros, {{size}}) é copiada para {{drive}}, que tem {{free}} livres, e verificada byte a byte. Depois, a pasta original vai para a lixeira de {{sources}}; se algo nela tiver mudado entretanto, ou se a sua unidade não tiver lixeira, fica onde está. Desfazer copia-a de volta.",
+        "otherDriveFolderMessage_other": "A pasta «{{name}}» com tudo o que contém ({{count}} fotos, {{files}} ficheiros, {{size}}) é copiada para {{drive}}, que tem {{free}} livres, e verificada byte a byte. Depois, a pasta original vai para a lixeira de {{sources}}; se algo nela tiver mudado entretanto, ou se a sua unidade não tiver lixeira, fica onde está. Desfazer copia-a de volta.",
+        "otherDriveMessage_one": "{{count}} foto ({{files}} ficheiros, {{size}}) é copiada para {{drive}}, que tem {{free}} livres, e verificada byte a byte. Depois, os originais vão para a lixeira de {{sources}}; um original que tenha mudado entretanto, ou cuja unidade não tenha lixeira, fica onde está. Desfazer copia-os de volta.",
+        "otherDriveMessage_many": "{{count}} fotos ({{files}} ficheiros, {{size}}) são copiadas para {{drive}}, que tem {{free}} livres, e verificadas byte a byte. Depois, os originais vão para a lixeira de {{sources}}; um original que tenha mudado entretanto, ou cuja unidade não tenha lixeira, fica onde está. Desfazer copia-os de volta.",
+        "otherDriveMessage_other": "{{count}} fotos ({{files}} ficheiros, {{size}}) são copiadas para {{drive}}, que tem {{free}} livres, e verificadas byte a byte. Depois, os originais vão para a lixeira de {{sources}}; um original que tenha mudado entretanto, ou cuja unidade não tenha lixeira, fica onde está. Desfazer copia-os de volta.",
         "otherDriveTitle": "Mover para {{drive}}?",
         "redoFailed": "Não foi possível refazer: {{error}}",
         "redone": "Refeito: {{label}}. {{key}} desfaz.",
         "removeConfirm": "Remover da biblioteca",
-        "removeCopiesOnly": "Uma cópia virtual não tem arquivo próprio: exclua-a com Mover para o Lixo. Remover da biblioteca vale para fotos originais.",
+        "removeCopiesOnly": "Uma cópia virtual não tem arquivo próprio: exclua-a com Mover para a lixeira. Remover da biblioteca vale para fotos originais.",
         "removedFromLibrary_one": "{{count}} foto removida da biblioteca; o arquivo continua no disco.",
         "removedFromLibrary_many": "{{count}} fotos removidas da biblioteca; os arquivos continuam no disco.",
         "removedFromLibrary_other": "{{count}} fotos removidas da biblioteca; os arquivos continuam no disco.",
@@ -6683,7 +6683,7 @@
     "stacks": "Empilhamento",
     "style": "Aplicar estilo",
     "sync": "Sincronizar ajustes",
-    "trash": "Mover para o lixo",
+    "trash": "Mover para a lixeira",
     "undoAction": "Desfazer: {{action}}",
     "useXmp": "Usar XMP"
   },
