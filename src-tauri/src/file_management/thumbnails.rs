@@ -364,13 +364,18 @@ pub(crate) fn compute_thumbnail_cache_hash(
     path_str: &str,
     adjustments_bytes: &[u8],
 ) -> Option<String> {
-    let key = thumbnail_hash_before_bright_colour(path_str, adjustments_bytes)?;
-    // Very bright coloured light keeps its colour since 2027-01-02, in saved
-    // edits too: developed RAW tiles are made again once.
+    thumbnail_hash_before_bright_colour(path_str, adjustments_bytes)
+        .map(|key| with_bright_colour_key(path_str, adjustments_bytes, key))
+}
+
+/// Very bright coloured light keeps its colour since 2027-01-02, in saved
+/// edits too: developed RAW tiles are made again once.
+fn with_bright_colour_key(path_str: &str, adjustments_bytes: &[u8], key: String) -> String {
     if develops_raw_tile(path_str, adjustments_bytes) {
-        return Some(tile_key_with_tag(&key, b"\0bright-colour-v1"));
+        tile_key_with_tag(&key, b"\0bright-colour-v1")
+    } else {
+        key
     }
-    Some(key)
 }
 
 /// Whether the tile of `path_str` is developed from a RAW: with an edit, the
@@ -390,21 +395,54 @@ fn develops_raw_tile(path_str: &str, adjustments_bytes: &[u8]) -> bool {
 /// The key a tile was cached under before very bright coloured light kept its
 /// colour (`bright-colour-v1`), for an original that is unavailable.
 fn thumbnail_hash_before_bright_colour(path_str: &str, adjustments_bytes: &[u8]) -> Option<String> {
-    let key = thumbnail_hash_for_engine(
+    thumbnail_hash_for_engine(
         path_str,
         adjustments_bytes,
         crate::preview_proxy::ENGINE_VERSION,
-    )?;
+    )
+    .map(|key| with_saved_recipe_keys(path_str, adjustments_bytes, key))
+}
+
+fn with_saved_recipe_keys(path_str: &str, adjustments_bytes: &[u8], key: String) -> String {
     let Ok(recipe) = serde_json::from_slice::<serde_json::Value>(adjustments_bytes) else {
-        return Some(key);
+        return key;
     };
     let key = with_preset_lens_key(path_str, &recipe, key);
     // Reading an older edit changes its response without rewriting its
     // bytes. Even an exposure-only edit can have a different white tail.
     if translated_tile(&recipe) {
-        return Some(tile_key_with_tag(&key, b"\0tone-translate-v1"));
+        return tile_key_with_tag(&key, b"\0tone-translate-v1");
     }
-    Some(key)
+    key
+}
+
+/// Today's key with the display copy renewed or still held, whatever the
+/// proxy says now: while the original and the master's sidecar are away the
+/// lookup cannot tell, and a tile made since may be under either.
+fn thumbnail_hash_for_display_copy(
+    path_str: &str,
+    adjustments_bytes: &[u8],
+    held: bool,
+) -> Option<String> {
+    thumbnail_hash_with(
+        path_str,
+        adjustments_bytes,
+        crate::preview_proxy::ENGINE_VERSION,
+        true,
+        Some(held),
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+    )
+    .map(|key| with_saved_recipe_keys(path_str, adjustments_bytes, key))
+    .map(|key| with_bright_colour_key(path_str, adjustments_bytes, key))
 }
 
 fn translated_tile(recipe: &serde_json::Value) -> bool {
@@ -3321,6 +3359,14 @@ fn older_tile_keys(path_str: &str, adjustments_bytes: &[u8]) -> Vec<String> {
         && let Some(key) = thumbnail_hash_before_bright_colour(path_str, adjustments_bytes)
     {
         keys.insert(0, key);
+        let now = compute_thumbnail_cache_hash(path_str, adjustments_bytes);
+        let of_copy = |held| {
+            thumbnail_hash_for_display_copy(path_str, adjustments_bytes, held)
+                .filter(|key| Some(key) != now.as_ref())
+        };
+        // A tile from before its proxy was renewed is the last choice.
+        keys.splice(0..0, of_copy(false));
+        keys.extend(of_copy(true));
     }
     keys
 }
@@ -7316,7 +7362,7 @@ mod thumbnail_queue_tests {
         // (lens profile, render version): made again when those change.
         for adjustments in [b"null".as_slice(), br#"{"toneVersion":30,"exposure":1}"#] {
             assert_ne!(
-                compute_thumbnail_cache_hash(path_str, adjustments).unwrap(),
+                thumbnail_hash_before_bright_colour(path_str, adjustments).unwrap(),
                 previous_hash(adjustments)
             );
         }
@@ -7327,7 +7373,7 @@ mod thumbnail_queue_tests {
             br#"{"toneVersion":30,"lensCorrectionMode":"manual","blacks":5}"#,
         ] {
             assert_ne!(
-                compute_thumbnail_cache_hash(path_str, adjustments).unwrap(),
+                thumbnail_hash_before_bright_colour(path_str, adjustments).unwrap(),
                 previous_hash(adjustments),
                 "tone-slider thumbnails are rendered again"
             );
@@ -8266,8 +8312,8 @@ mod face_retouch_thumbnail_tests {
         use std::os::unix::fs::PermissionsExt;
         let temp = tempfile::tempdir().unwrap();
         let (source, copy_path, _, copy) = session_with_a_copy_of_another_variant(temp.path());
-        let cache = temp.path().join("cache");
-        std::fs::create_dir_all(&cache).unwrap();
+        // The key of a tile made while the master's sidecar could be read.
+        let made = compute_thumbnail_cache_hash(&copy_path, &copy).unwrap();
         // Looked up with the master's sidecar evicted, as the grid does.
         crate::file_management::simulate_cloud_placeholder(
             &temp.path().join("Capture/photo.RAF.rrdata"),
@@ -8279,29 +8325,32 @@ mod face_retouch_thumbnail_tests {
             crate::preview_proxy::ENGINE_VERSION,
         )
         .unwrap();
-        for hash in [&renewed] {
+        assert!(made != new && made != renewed);
+        for (name, cached) in [("renewed", &renewed), ("made since", &made)] {
+            let cache = temp.path().join(name);
+            std::fs::create_dir_all(&cache).unwrap();
             for size in ["small", "medium"] {
-                std::fs::write(cache.join(format!("{hash}_{size}.jpg")), b"tile").unwrap();
+                std::fs::write(cache.join(format!("{cached}_{size}.jpg")), b"tile").unwrap();
             }
-        }
-        crate::file_management::simulate_cloud_placeholder(
-            &temp.path().join("Capture/photo.RAF.rrdata"),
-        );
-        std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o000)).unwrap();
-        let offline = std::fs::File::open(&source).is_err();
-        let chosen = keep_tile_of_unavailable_original(
-            &cache,
-            &source,
-            &serde_json::from_slice(&copy).unwrap(),
-            new,
-            || older_tile_keys(&copy_path, &copy),
-        );
-        std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o644)).unwrap();
-        if offline {
-            // Whether the master's proxy fits is not known without the
-            // download: a tile cached after the refresh is found; the
-            // older one stays otherwise (tested above), never a blank.
-            assert_eq!(chosen, renewed);
+            crate::file_management::simulate_cloud_placeholder(
+                &temp.path().join("Capture/photo.RAF.rrdata"),
+            );
+            std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o000)).unwrap();
+            let offline = std::fs::File::open(&source).is_err();
+            let chosen = keep_tile_of_unavailable_original(
+                &cache,
+                &source,
+                &serde_json::from_slice(&copy).unwrap(),
+                new.clone(),
+                || older_tile_keys(&copy_path, &copy),
+            );
+            std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o644)).unwrap();
+            if offline {
+                // Whether the master's proxy fits is not known without the
+                // download: a tile cached after the refresh is found; the
+                // older one stays otherwise (tested above), never a blank.
+                assert_eq!(&chosen, cached, "{name}");
+            }
         }
     }
 
