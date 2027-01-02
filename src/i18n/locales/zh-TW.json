@@ -176,7 +176,7 @@
         "shadows": "陰影"
       },
       "hue": "色相",
-      "localHue": "局部色調",
+      "localHue": "局部色相",
       "luminance": "亮度",
       "mixerColors": {
         "aquas": "青色",
@@ -215,7 +215,7 @@
         "blackLevel": "黑色色階",
         "darks": "暗部",
         "highlights": "亮部",
-        "lights": "亮部",
+        "lights": "亮色調",
         "shadows": "陰影",
         "whiteLevel": "白色色階"
       },
@@ -329,7 +329,7 @@
       "select_none": "取消選取",
       "shift_capture_time": "調整拍攝時間…",
       "show_activity": "活動…",
-      "show_in_explorer": "在檔案資源管理器中顯示",
+      "show_in_explorer": "在檔案總管中顯示",
       "show_in_file_manager": "在檔案管理員中顯示",
       "show_in_finder": "在 Finder 中顯示",
       "show_scopes": "顯示示波器",
@@ -528,7 +528,7 @@
       "noLabel": "無標籤",
       "noRating": "無評分",
       "pasteAdjustments": "貼上調整",
-      "productivity": "效率",
+      "productivity": "工具",
       "rating": "評分",
       "ratingLabel_one": "{{count}} 星",
       "ratingLabel_other": "{{count}} 星",
@@ -541,7 +541,7 @@
     },
     "editWith": {
       "cancel": "取消",
-      "cancelled": "{{cancelled}} cancelled, {{rendered}} rendered.",
+      "cancelled": "已取消 {{cancelled}} 張，已算繪 {{rendered}} 張。",
       "closeLibraryFirst": "請關閉目前開啟的工作階段或目錄後再試：這些相片是在資料庫之外編輯的。",
       "defaultRecipe": "預設配方",
       "failed": "編輯失敗：{{error}}",
@@ -597,14 +597,14 @@
       "clearScopeReference": "清除示波器參考",
       "collage_one": "裝裱影像",
       "collage_other": "建立拼貼畫",
-      "confirmDelete": "確認刪除",
-      "confirmDeleteVc": "確認刪除 + 虛擬副本",
+      "confirmDelete": "移到垃圾桶",
+      "confirmDeleteVc": "將照片與虛擬副本移到垃圾桶",
       "copyImage_one": "複製影像",
       "copyImage_other": "複製 {{count}} 張影像",
-      "deleteAssociated": "刪除 + 關聯檔案",
-      "deleteImage_one": "刪除影像",
-      "deleteImage_other": "刪除 {{count}} 張影像",
-      "deleteSelected": "僅刪除選中項",
+      "deleteAssociated": "一併移動關聯檔案",
+      "deleteImage_one": "將照片移到垃圾桶",
+      "deleteImage_other": "將 {{count}} 張照片移到垃圾桶",
+      "deleteSelected": "僅移動所選照片",
       "duplicateImage": "複製影像",
       "exportImage_one": "匯出影像",
       "exportImage_other": "匯出 {{count}} 張影像",
@@ -622,7 +622,7 @@
       "resetAdjustments_one": "重置調整",
       "resetAdjustments_other": "重置 {{count}} 張影像的調整",
       "shiftCaptureTime": "調整拍攝時間…",
-      "showExplorer": "在檔案資源管理器中顯示",
+      "showExplorer": "在檔案總管中顯示",
       "showFileManager": "在檔案管理員中顯示",
       "showFinder": "在 Finder 中顯示",
       "useAsScopeReference": "設為示波器參考",
@@ -632,7 +632,7 @@
       "xmpUseXmp": "所選照片使用 XMP"
     },
     "toasts": {
-      "couldNotShowExplorer": "無法在檔案資源管理器中顯示檔案：{{err}}",
+      "couldNotShowExplorer": "無法在檔案總管中顯示檔案：{{err}}",
       "failedAddToAlbum": "新增到相簿失敗：{{err}}",
       "failedApplyAuto": "應用自動調整失敗：{{err}}",
       "failedCreateVirtualCopy": "建立虛擬副本失敗：{{err}}",
@@ -778,7 +778,7 @@
         "search": "搜尋",
         "sharpen": "銳利化",
         "snapshots": "快照",
-        "tether": "連機拍攝",
+        "tether": "連線拍攝",
         "transform": "變形"
       }
     }
@@ -914,7 +914,7 @@
         "pressure": "壓力"
       },
       "peopleMaskFailed": "無法計算人物遮罩。",
-      "runtimeUnavailable": "無法載入 AI 執行環境，因此 AI 工具無法使用。其他功能照常運作。",
+      "runtimeUnavailable": "無法載入 AI 執行環境。使用它的工具無法使用；其他工具可能仍可運作。請重新安裝 Rawtonic，若問題仍在，請在「輔助說明」或「…」選單中選擇「回報問題」。",
       "skyMaskFailed": "無法計算天空遮罩。",
       "subjectMaskFailed": "無法計算主體的遮罩。"
     },
@@ -1193,7 +1193,7 @@
       "groups": {
         "blackAndWhite": "黑白",
         "chromaticAberration": "色差",
-        "clarityDehaze": "清晰度與去朦朧",
+        "clarityDehaze": "質感：清晰度、結構與去朦朧",
         "colorCalibration": "顏色校準",
         "colorGrading": "顏色分級",
         "colorMixer": "顏色混合器",
@@ -1201,14 +1201,14 @@
         "curves": "曲線",
         "grain": "顆粒",
         "guidedPerspective": "引導透視",
-        "halationGlow": "光暈與發光",
+        "halationGlow": "光效",
         "hueShift": "全域色相偏移",
         "lensCorrection": "鏡頭校正",
         "lut": "LUT",
         "masks": "遮色片",
         "negative": "負片",
         "noiseReduction": "降噪",
-        "presence": "質感",
+        "presence": "質感：飽和度與鮮豔度",
         "sharpness": "銳度",
         "tone": "動態範圍",
         "transformRotation": "變換與旋轉",
@@ -1474,7 +1474,7 @@
       "full": "離線 · 1:1 預覽",
       "fullTitle": "無法讀取 RAW 檔案。您正以完整解析度檢視並編輯其 1:1 預覽；輸出需要 RAW 檔案。",
       "standard": "離線 · 標準預覽",
-      "standardTitle": "無法讀取 RAW 檔案。您正檢視並編輯其標準預覽；放大時會被拉伸，輸出需要 RAW 檔案。建立 1:1 預覽即可將離線照片放大到 100 %。修飾和鏡頭模糊按其尺寸顯示；AI 遮罩、移除和 自動校正 需要 RAW 檔案或 1:1 預覽。"
+      "standardTitle": "無法讀取 RAW 檔案。您正檢視並編輯其標準預覽；放大時會被拉伸，輸出需要 RAW 檔案。建立 1:1 預覽即可將離線照片放大到 100 %。修飾和鏡頭模糊按其尺寸顯示；AI 遮罩、移除和透視校正需要 RAW 檔案或 1:1 預覽。"
     },
     "settings": {
       "after30Days": "30 天後",
@@ -1774,8 +1774,8 @@
       "session": "工作階段",
       "sessionDescription": "相片、編輯和輸出都保存在一個可攜式工作階段資料夾中。",
       "sessionHint": "每個案子一個可攜式資料夾",
-      "subtitle": "工作階段就是一個可以隨身攜帶的資料夾。",
-      "title": "開始新案子"
+      "subtitle": "選擇整理照片的方式。兩者使用相同的編輯工具。",
+      "title": "建立工作階段或目錄"
     },
     "dialogs": {
       "close": "關閉",
@@ -1786,7 +1786,7 @@
     "driveFull": "此圖庫所在的磁碟機已滿（{{path}}）。請釋出一些空間，再重新開啟圖庫。",
     "drop": {
       "importing": "正在匯入；完成後再拖放更多照片。",
-      "noLibrary": "請先開啟或建立一個工作階段，再拖放照片以匯入。",
+      "noLibrary": "請先開啟或建立工作階段或目錄，再拖放照片以匯入。",
       "overlay": "拖放以匯入到 {{name}}"
     },
     "fields": {
@@ -1914,7 +1914,7 @@
       "addFiles": "加入照片…",
       "addFolder": "加入檔案夾…",
       "addFromCard": "記憶卡上的照片必須拷貝出來：記憶卡會被清除並重複使用。",
-      "addNote": "照片保留在原位置並加入目錄；不會拷貝、重新命名或在旁邊寫入任何內容。",
+      "addNote": "照片會留在原位置。它們不會隨目錄資料夾一起移動；若要包含它們，請使用「建立可攜式副本」或完整備份。",
       "addToAlbum": "匯入後加入相簿「{{name}}」",
       "backToGrid": "返回網格（空白鍵）",
       "capturedAt": "拍攝於 {{time}}",
@@ -2263,7 +2263,7 @@
       "title": "編輯未儲存"
     },
     "welcome": {
-      "body": "為下一次拍攝建立一個可攜式工作階段。從第一張到最終精選，拍攝素材、調整與交付成果都放在一起。",
+      "body": "單次拍攝還是整個收藏？選擇整理照片的方式 — 編輯工具完全相同。",
       "create": "建立工作階段",
       "createCatalog": "建立目錄",
       "importFrom": "從 Lightroom 或 Capture One 開始",
@@ -2313,7 +2313,7 @@
   },
   "settings": {
     "about": {
-      "build": "this build",
+      "build": "此版本",
       "copyright": "Copyright © 2026 Rawtonic contributors. Portions copyright Timon Käch and the RapidRAW contributors.",
       "creditDescriptions": {
         "2xBHI_small_compact_pretrain": "Super Resolution at export (Philip Hofmann). Changed: converted to ONNX and Core ML, averaging four rotations of each tile (sequentially in the CPU conversion, a single pass without the average in the Fast conversions; fp16 weights and computation in the GPU conversion).",
@@ -2367,18 +2367,18 @@
         "YuNet": "Finds faces for People masks (Shiqi Yu et al.).",
         "zune-jpegxl": "Lossless JPEG XL export (Caleb Etemesi)."
       },
-      "credits": "Credits",
-      "creditsIntro": "Rawtonic builds on these projects, data and models. The license texts of included third-party packages and downloaded AI models are below.",
+      "credits": "致謝",
+      "creditsIntro": "Rawtonic 建構於這些專案、資料和模型之上。下方列出包含的第三方套件和已下載 AI 模型的授權條款。",
       "jpeg": "This software is based in part on the work of the Independent JPEG Group.",
       "licenseAfter": "; without even the implied warranty of merchantability or fitness for a particular purpose. See the",
       "licenseEnd": "for details; a copy ships with the app.",
       "licenseIntro": "This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed in the hope that it will be useful, but",
-      "licenses": "Third-party licenses",
-      "licenseTexts": "Third-party license texts",
+      "licenses": "第三方授權",
+      "licenseTexts": "第三方授權條款",
       "noWarranty": "without any warranty",
-      "privacy": "Photos, catalogs, projects and edits stay on your computer and in the folders you choose. The optional startup update check contacts GitHub at most once every 24 hours. AI models download from GitHub when needed and run locally; showing a photo on a map sends its location and your IP address to OpenStreetMap. Problem, crash and camera-test reports are sent only when you review what will be sent and click Send. Copy report sends nothing; Open on GitHub first shows the title and text, which GitHub receives when the page loads. Anonymous usage statistics are off by default; if enabled, weekly counters are sent to Rawtonic's relay. Rawtonic has no accounts or other telemetry. See PRIVACY.md for details.",
-      "showLicenses": "Show the license texts",
-      "source": "Source code:",
+      "privacy": "照片、目錄、工作階段和編輯都保留在您的電腦上與您選擇的資料夾中。選用的啟動時更新檢查最多每 24 小時連線 GitHub 一次。AI 模型在需要時從 GitHub 下載並在本機執行；在地圖上顯示照片會將其位置和您的 IP 位址傳送到 OpenStreetMap。問題、當機和相機測試報告只有在您檢視將傳送的內容並按一下「傳送」時才會傳送。「複製報告」不會傳送任何內容；「在 GitHub 上開啟」會先顯示標題和文字，載入頁面時 GitHub 會收到這些內容。匿名使用統計預設關閉；若啟用，每週會將計數傳送到 Rawtonic 的中繼服務。Rawtonic 沒有帳號或其他遙測。詳情請見 PRIVACY.md。",
+      "showLicenses": "顯示授權條款",
+      "source": "原始碼：",
       "trademarks": "Rawtonic is an independent project. It is not affiliated with, endorsed or sponsored by Adobe, Capture One, Fujifilm or any camera or software maker. Product names are trademarks of their owners and are used only to identify their products, for example the catalogs and presets Rawtonic can import."
     },
     "categories": {
@@ -2515,7 +2515,7 @@
         "copy_image_path": "複製所選圖片的路徑",
         "cycle_compare_mode": "切換修改前後對比模式",
         "cycle_surroundings": "調暗照片周圍區域",
-        "cycle_zoom": "迴圈縮放（適應、2倍適應、100%）",
+        "cycle_zoom": "循環切換縮放（符合、2 倍符合、100%）",
         "delete_selected": "刪除選中的檔案",
         "dock_filmstrip_bottom": "幻燈片列置於相片下方",
         "dock_filmstrip_left": "幻燈片列置於相片左側",
@@ -2552,7 +2552,7 @@
         "rotate_right": "順時針旋轉 90°",
         "select_all": "選擇所有影像",
         "select_none": "取消選取",
-        "show_in_explorer": "在檔案資源管理器中顯示",
+        "show_in_explorer": "在檔案總管中顯示",
         "show_in_file_manager": "在檔案管理員中顯示",
         "show_in_finder": "在 Finder 中顯示",
         "show_original": "按住：整張照片編輯前",
@@ -2584,7 +2584,7 @@
         "toggle_right_panel": "切換右側面板",
         "toggle_second_window": "第二視窗：在另一台顯示器上即時顯示照片",
         "toggle_side_panels": "隱藏/顯示側邊面板",
-        "toggle_soft_proof": "切換軟打樣",
+        "toggle_soft_proof": "切換螢幕校樣",
         "toggle_split_view": "前/後對比（分割檢視）",
         "toggle_window_fullscreen": "視窗全螢幕",
         "toggle_zoom_lock": "多重檢視：鎖定縮放",
@@ -2675,7 +2675,7 @@
       "imageCache": "已解碼影像快取",
       "images": "張影像",
       "linuxCompat": "Linux 相容模式",
-      "linuxCompatDesc": "啟用針對常見 GPU 驅動和顯示伺服器問題的相容方案。停用此選項以啟用完整的 GPU 加速。",
+      "linuxCompatDesc": "強制使用軟體合成以避開 GPU 驅動程式當機。Nvidia GPU 已有較輕量的自動因應措施，因此僅在啟動或開啟照片時仍發生當機時才啟用此選項。",
       "linuxCompatLabel": "啟用相容模式",
       "livePreviewQuality": "即時預覽品質",
       "livePreviewQualityDesc": "控制拖動滑桿時影像的解析度和壓縮。較低的品質可顯著提高反應速度。",
@@ -2775,7 +2775,7 @@
       "removeCustomTooltip": "移除標籤 \"{{tag}}\"",
       "removeShortcutTooltip": "移除快捷方式 \"{{shortcut}}\"",
       "shortcuts": "標籤快捷方式",
-      "shortcutsDesc": "將出現在標籤上下文選單中作為快捷方式的標籤列表。",
+      "shortcutsDesc": "將出現在標籤右鍵選單中作為快速標籤的標籤清單。",
       "title": "標籤"
     },
     "tethering": {
@@ -2931,71 +2931,71 @@
     "trashTop_other": "只移動 {{count}} 個堆疊頂端的相片；每個堆疊的下一張會成為頂端。"
   },
   "storage": {
-    "aiLimit": "AI result limit",
-    "atLeast": "At least {{size}} (scan limit reached)",
-    "cancel": "Cancel scan",
+    "aiLimit": "AI 結果上限",
+    "atLeast": "至少 {{size}}（已達掃描上限）",
+    "cancel": "取消掃描",
     "categories": {
       "aiResults": {
-        "description": "Rebuildable denoised mosaics on disk. Subject masks, depth maps and face analyses are cached in memory; saved mask rasters and edits are kept with photographs and are never cleared here.",
-        "title": "AI results"
+        "description": "磁碟上可重建的降噪馬賽克。主體遮色片、深度圖和臉部分析快取在記憶體中；已儲存的遮色片點陣圖和編輯會隨照片保留，絕不會在此清除。",
+        "title": "AI 結果"
       },
       "compiledModels": {
-        "description": "Model preparation: first-run markers and the optimized AI graphs that make later AI masks start faster (about 1 GB for Subject; kept within the AI result limit, as a separate allowance beside the AI results). Clearing makes preparation run again on the next use; compiled weights inside downloaded models are included in their size.",
-        "title": "Prepared AI models"
+        "description": "模型準備：首次執行標記和最佳化的 AI 計算圖，可讓之後的 AI 遮色片啟動更快（主體模型約 1 GB；與 AI 結果分開計算，各自受 AI 結果上限限制）。清除後下次使用時會重新準備；已下載模型內的編譯權重已計入其大小。",
+        "title": "已準備的 AI 模型"
       },
       "decoded": {
-        "description": "Decoded pixel data retained in RAM, not on disk. Clearing releases cache references; pixels used by the viewer or exports stay in memory.",
-        "title": "Decoded images (memory)"
+        "description": "保留在記憶體而非磁碟中的已解碼像素資料。清除會釋放快取參照；檢視器或匯出正在使用的像素會留在記憶體中。",
+        "title": "已解碼照片（記憶體）"
       },
       "exif": {
-        "description": "Disposable copies of metadata read from photographs; originals and sidecars are kept.",
-        "title": "Metadata read cache"
+        "description": "從照片讀取的中繼資料暫存副本；原始檔和附屬檔案會保留。",
+        "title": "中繼資料讀取快取"
       },
       "logs": {
-        "description": "Diagnostic logs. Clear removes rotated logs only; the current app.log remains open and is kept.",
-        "title": "Logs"
+        "description": "診斷記錄檔。清除只會移除已輪替的記錄檔；目前的 app.log 保持開啟並保留。",
+        "title": "記錄檔"
       },
       "models": {
-        "description": "Model weights needed by local AI tools. Removing them requires a new download on next use. Installed GPU provider plug-ins are kept.",
-        "title": "Downloaded AI models"
+        "description": "本機 AI 工具所需的模型權重。移除後下次使用時須重新下載。已安裝的 GPU 提供者外掛程式會保留。",
+        "title": "已下載的 AI 模型"
       },
       "previews": {
-        "description": "Standard and 1:1 previews for photographs outside managed libraries. Clearing removes offline viewing until the originals are available again.",
-        "title": "Previews outside libraries"
+        "description": "受管理圖庫以外照片的標準預覽與 1:1 預覽。清除後在原始檔再次可用前無法離線檢視。",
+        "title": "圖庫外的預覽"
       },
       "session": {
-        "description": "Only the open library’s .cache directory. Previews rebuild when originals are available; clearing removes offline viewing. Catalogs, photographs, masks, edits, Output and Trash are kept.",
-        "title": "Current library cache"
+        "description": "僅限目前開啟圖庫的 .cache 目錄。原始檔可用時會重建預覽；清除後無法離線檢視。目錄、照片、遮色片、編輯、Output 和 Trash 都會保留。",
+        "title": "目前圖庫快取"
       },
       "systemModels": {
-        "description": "Compiled model data managed by the operating system. Read-only; Rawtonic does not remove it.",
-        "title": "System compiled-model cache"
+        "description": "由作業系統管理的已編譯模型資料。唯讀；Rawtonic 不會移除它。",
+        "title": "系統編譯模型快取"
       },
       "thumbnails": {
-        "description": "Small and medium Library images, rebuilt from photographs or available previews.",
-        "title": "Thumbnails"
+        "description": "圖庫的小型與中型縮圖，會從照片或可用預覽重建。",
+        "title": "縮圖"
       }
     },
-    "clear": "Clear",
-    "cleared": "Cache cleared. Files in use or used within the last minute were kept.",
-    "confirmRemove": "Remove on next launch",
-    "description": "Rebuildable app data and the current library cache. Clearing these leaves photographs, catalogs, edits, sidecars, Output and Trash untouched.",
-    "failed": "Storage could not be updated. Check that the drive is available and try again.",
-    "fullPreviewsConfirm": "1:1 previews will be removed. Full-resolution offline viewing will need the originals again. Existing Standard previews are kept.",
-    "images_one": "{{count}} image",
-    "images_other": "{{count}} images",
-    "limitsDescription": "Least recently used files are removed automatically within a minute. Files in use, staging files and entries used in the last minute are kept, so a cache may temporarily exceed its limit. Standard previews also keep offline photographs; 1:1 preview expiry is set in Previews.",
-    "manage": "Manage storage…",
-    "modelsConfirm": "Downloaded AI models will be removed when Rawtonic next starts, before any model loads. AI tools will download them again when needed (internet required). Your edits and AI masks saved with photographs are kept.",
-    "modelsPending": "Model removal is scheduled for the next launch. AI tools will download models again when needed.",
-    "previewsConfirm": "Saved previews will be removed. Offline photographs can only be viewed again when their originals are available. Originals, edits and catalogs are kept.",
-    "previewSettings": "Preview size and expiry…",
-    "refresh": "Refresh sizes",
-    "removeModels": "Remove downloaded models…",
-    "scanning": "Calculating sizes…",
-    "thumbnailLimit": "Thumbnail limit",
-    "title": "Storage",
-    "unavailable": "Size unavailable"
+    "clear": "清除",
+    "cleared": "快取已清除。使用中或最近一分鐘內使用過的檔案已保留。",
+    "confirmRemove": "下次啟動時移除",
+    "description": "可重建的應用程式資料與目前圖庫快取。清除這些內容不會影響照片、目錄、編輯、附屬檔案、Output 和 Trash。",
+    "failed": "無法更新儲存空間資訊。請檢查磁碟是否可用後再試一次。",
+    "fullPreviewsConfirm": "1:1 預覽將會被移除。完整解析度的離線檢視需要重新取得原始檔。現有的標準預覽會保留。",
+    "images_one": "{{count}} 張照片",
+    "images_other": "{{count}} 張照片",
+    "limitsDescription": "最久未使用的檔案會在一分鐘內自動移除。使用中的檔案、暫存檔案以及最近一分鐘內使用過的項目會保留，因此快取可能暫時超過上限。標準預覽也會保留離線照片；1:1 預覽的到期時間在「預覽」中設定。",
+    "manage": "管理儲存空間…",
+    "modelsConfirm": "已下載的 AI 模型將在 Rawtonic 下次啟動時、載入任何模型之前移除。需要時 AI 工具會重新下載（需要網路連線）。您與照片一起儲存的編輯和 AI 遮色片會保留。",
+    "modelsPending": "已排程在下次啟動時移除模型。需要時 AI 工具會重新下載模型。",
+    "previewsConfirm": "已儲存的預覽將會被移除。離線照片必須等原始檔再次可用時才能檢視。原始檔、編輯和目錄會保留。",
+    "previewSettings": "預覽大小與到期時間…",
+    "refresh": "重新整理大小",
+    "removeModels": "移除已下載的模型…",
+    "scanning": "正在計算大小…",
+    "thumbnailLimit": "縮圖上限",
+    "title": "儲存空間",
+    "unavailable": "無法取得大小"
   },
   "studio": {
     "adjustment": {
@@ -3140,7 +3140,7 @@
           "sourceClipped": "擷取的顏色位於 sRGB 邊緣:請在照片中檢查結果。",
           "srgb": "sRGB",
           "swatchAria": "範圍結果 {{result}},目標 {{target}}",
-          "uncovered": "圖層的蒙版已不覆蓋取樣點:範圍的滑桿保持不變。",
+          "uncovered": "圖層的遮色片已不覆蓋取樣點：範圍的滑桿保持不變。",
           "unmeasured": "預測距目標 ΔE00 {{value}}；無法測量所選點的結果。",
           "useSampled": "使用來自 {{name}} 的目標",
           "useSampledTitle": "將此範圍移到在 {{name}} 中擷取的顏色"
@@ -3220,7 +3220,7 @@
       "sync": "同步（{{n}}）",
       "syncTitle": "將調整同步到其他選取的照片（{{n}}）",
       "versions": "處理版本",
-      "versionsChoice": "此照片的處理版本",
+      "versionsChoice": "一併複製此照片的處理版本",
       "versionsNote": "關閉：每張照片保留自己的版本，貼上的值依其版本算繪。開啟：採用此照片的版本，這可能改變那些照片其他設定的外觀。"
     },
     "crop": {
@@ -3343,7 +3343,7 @@
       },
       "colorMixer": {
         "select": {
-          "aquas": "選擇淺綠色",
+          "aquas": "選擇青色",
           "blues": "選擇藍色",
           "greens": "選擇綠色",
           "magentas": "選擇洋紅",
@@ -4218,7 +4218,7 @@
       "proofTitle": "螢幕校樣：依所選色彩空間匯出後的效果顯示照片（{{shortcut}}）",
       "selectPhoto": "選擇一張照片",
       "shadowClipping": "陰影警告",
-      "shadowClippingLit": "陰影警告，已壓暗",
+      "shadowClippingLit": "陰影警告，已裁切",
       "shadowClippingTitle": "陰影剪裁警告（照片中顯示為藍色；{{shortcut}} 同時切換兩側）",
       "title": "色階分佈圖"
     },
@@ -4552,7 +4552,7 @@
           "removeFromFavorites": "從收藏中移除",
           "removeFromLibrary": "從圖庫中移除",
           "renameFolder": "重新命名資料夾…",
-          "showInExplorer": "在檔案資源管理器中顯示",
+          "showInExplorer": "在檔案總管中顯示",
           "showInFileManager": "在檔案管理員中顯示",
           "showInFinder": "在 Finder 中顯示",
           "trashFolder": "將資料夾移到垃圾桶"
@@ -4560,8 +4560,8 @@
         "noMatch": "沒有資料夾名稱包含「{{filter}}」。",
         "reading": "正在讀取資料夾…",
         "roleRefused": {
-          "catalog": "目錄保留相片的原位置；角色資料夾屬於會話。",
-          "sessionRoot": "這就是會話本身。"
+          "catalog": "目錄保留相片的原位置；角色資料夾屬於工作階段。",
+          "sessionRoot": "這就是工作階段本身。"
         },
         "roleSet": "{{name}} 資料夾已設為 {{folder}}",
         "roleSetFailed": "無法設為 {{name}} 資料夾：{{error}}",
@@ -5006,7 +5006,7 @@
       "eyeTitle": "顯示或隱藏；{{alt}}-按一下僅顯示此遮色片",
       "hints": {
         "color": "按一下要選取的顏色。",
-        "object": "在物件周圍拖曳出方框。",
+        "object": "按一下物件或在物件周圍拖曳出方框。",
         "objectMore": "{{shift}}+按一下或拖曳可加入另一個物件，{{alt}}+按一下或拖曳可排除一部分，{{undo}} 復原最後一個。"
       },
       "intersectTitle": "只保留此元件與遮色片重疊的部分",
@@ -5365,7 +5365,7 @@
       "mixed": "多個值",
       "notInSession": "部分選取的照片不屬於此工作階段。",
       "notInSession_catalog": "部分選取的照片不屬於此目錄。",
-      "outsideSessions": "在工作階段之外，描述、創作者、版權和註解會隨每張照片的編輯一起儲存；標題和 IPTC 欄位儲存在工作階段中。",
+      "outsideSessions": "在工作階段和目錄之外，描述、創作者、版權和註解會隨每張照片的編輯一起儲存；標題和 IPTC 欄位儲存在工作階段或目錄中。",
       "selectToSee": "選取照片以檢視其後設資料。",
       "shiftCaptureTime": "調整拍攝時間…",
       "title": "後設資料",
@@ -5646,7 +5646,7 @@
         "weave": "編織",
         "window": "窗戶"
       },
-      "presetHelp": "按一下即可在偵測到的臉部（否則為畫面中央）放置經典布光。復原可還原。",
+      "presetHelp": "按一下即可在偵測到的臉部（否則為畫面中央）放置經典佈光。復原可還原。",
       "presetHints": {
         "blinds": "透過百葉窗的低角度暖陽。",
         "butterfly": "高位正面主光：均勻的臉部，鼻下有陰影。",
@@ -5982,7 +5982,7 @@
       "drawHelp": "沿應為<v>垂直</v>或<h>水平</h>的邊緣繪製；從第二條參考線開始校正。拖曳端點可調整；按一下參考線並按 Delete 鍵即可刪除。",
       "drawTwo": "至少繪製兩條參考線以校正透視。",
       "editGuides": "編輯參考線",
-      "failed": "自動校正失敗：{{error}}",
+      "failed": "透視校正失敗：{{error}}",
       "finding": "正在尋找照片中的直線…",
       "guideCount": "垂直 {{vertical}} · 水平 {{horizontal}}",
       "imported": "已匯入：{{mode}}",
@@ -6014,7 +6014,7 @@
       },
       "noLines": "找不到可用於校平的直線。",
       "notEnoughLines": "找不到足夠的匯聚線；請嘗試「水平」或「引導式」。",
-      "title": "自動校正"
+      "title": "透視校正"
     },
     "whiteBalance": {
       "aria": {
