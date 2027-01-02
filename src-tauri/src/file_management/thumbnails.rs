@@ -3656,15 +3656,15 @@ fn latest_index(directory: &Path, path_str: &str) -> (blake3::Hash, PathBuf) {
     )
 }
 
-/// Beside `.latest`: which state of the file that tile shows
-/// (`tile_revision`), which the tile's hashed name does not tell.
+/// Beside `.latest`: which state of the file a tile made here shows
+/// (`tile_revision`), which its hashed name does not tell. Written only where
+/// the tile is made: a copy made later cannot know it.
 fn revision_file(digest: blake3::Hash, directory: &Path) -> PathBuf {
     directory.join(format!("{}.revision.latest", digest.to_hex()))
 }
 
-fn tile_revision(path_str: &str, hash: &str) -> Option<String> {
-    let (source, _) = parse_virtual_path(path_str);
-    Some(format!("{hash} {}", source_mtime(&source)?))
+fn tile_revision(hash: &str, modified: Option<u64>) -> Option<String> {
+    Some(format!("{hash} {}", modified?))
 }
 
 /// The tile in `directory` that stays when a new one would be a stopgap: one
@@ -3683,8 +3683,9 @@ fn tile_to_keep(
         .ok()
         .filter(|hash| is_tile_hash(hash))
         .filter(|hash| {
-            fs::read_to_string(revision_file(digest, directory)).ok()
-                == tile_revision(path_str, hash)
+            let (source, _) = parse_virtual_path(path_str);
+            let now = tile_revision(hash, source_mtime(&source));
+            now.is_some() && fs::read_to_string(revision_file(digest, directory)).ok() == now
         });
     keys.iter().chain(latest.as_ref()).find_map(|hash| {
         cached_pair(
@@ -3707,9 +3708,6 @@ fn supersede_thumbnail(directory: &Path, path_str: &str, hash: &str) -> Result<(
     let _update = lock_recover(&UPDATES[usize::from(digest.as_bytes()[0])]);
     let previous = fs::read_to_string(&index).ok();
     cache_thumbnail(&index, hash.as_bytes())?;
-    if let Some(revision) = tile_revision(path_str, hash) {
-        cache_thumbnail(&revision_file(digest, directory), revision.as_bytes())?;
-    }
     if let Some(previous) = previous.filter(|old| old != hash && is_tile_hash(old)) {
         let root = directory
             .parent()
@@ -3734,6 +3732,8 @@ struct ThumbnailCacheEntry {
     is_edited: Option<bool>,
     /// The LUT the recipe names (`lutPath`).
     lut: Option<String>,
+    /// The file's modification time before the tile's pixels are read.
+    modified: Option<u64>,
     /// The tile was developed while that LUT did not load: it is saved
     /// under `lut_missing_hash`, which no lookup asks for, so the next
     /// lookup develops it again (with the LUT once it loads).
@@ -3954,6 +3954,7 @@ impl ThumbnailCacheEntry {
             embedded_thumbnail_allowed(path_str, &adjustments_bytes, settings),
         );
         Some(Self {
+            modified: source_mtime(&source_path),
             developed_hash: cache_hash.clone(),
             embedded_hash: embedded_hash.clone(),
             small: thumb_cache_dir.join(format!("{}_small.jpg", selected)),
@@ -4026,11 +4027,18 @@ impl ThumbnailCacheEntry {
             }
             Ok(())
         })?;
-        if (!embedded || backfill)
-            && apart.is_none()
-            && let Err(error) = supersede_thumbnail(&directory, path_str, &self.developed_hash)
-        {
-            log::warn!("Superseded thumbnail of {path_str} not removed: {error:#}");
+        if (!embedded || backfill) && apart.is_none() {
+            if let Err(error) = supersede_thumbnail(&directory, path_str, &self.developed_hash) {
+                log::warn!("Superseded thumbnail of {path_str} not removed: {error:#}");
+            }
+            if let Some(revision) = tile_revision(&self.developed_hash, self.modified) {
+                let (digest, _) = latest_index(&directory, path_str);
+                if let Err(error) =
+                    cache_thumbnail(&revision_file(digest, &directory), revision.as_bytes())
+                {
+                    log::warn!("Thumbnail revision of {path_str} not kept: {error:#}");
+                }
+            }
         }
         let small = directory.join(format!("{hash}_small.jpg"));
         let medium = directory.join(format!("{hash}_medium.jpg"));
@@ -5757,6 +5765,7 @@ mod source_preview_tests {
         let cache = temp.path().join("thumbnails");
         std::fs::create_dir(&cache).unwrap();
         let mut entry = super::ThumbnailCacheEntry {
+            modified: None,
             developed_hash: key(),
             embedded_hash: None,
             small: cache.join("unused"),
@@ -5812,6 +5821,7 @@ mod source_preview_tests {
         let cache = temp.path().join("thumbnails");
         std::fs::create_dir(&cache).unwrap();
         let mut entry = super::ThumbnailCacheEntry {
+            modified: None,
             developed_hash: old,
             embedded_hash: Some(camera.clone()),
             small: cache.join("unused"),
@@ -5890,6 +5900,7 @@ mod source_preview_tests {
         let cache = temp.path().join("thumbnails");
         std::fs::create_dir(&cache).unwrap();
         let mut entry = super::ThumbnailCacheEntry {
+            modified: None,
             developed_hash: "a".repeat(64),
             embedded_hash: Some(camera.clone()),
             small: cache.join("unused"),
@@ -8133,13 +8144,30 @@ mod stopgap_tile_tests {
             );
 
             // Saved over by another program: that tile shows the old picture.
-            std::fs::File::options()
-                .write(true)
-                .open(&source)
-                .unwrap()
-                .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5))
-                .unwrap();
+            let set_mtime = |seconds| {
+                std::fs::File::options()
+                    .write(true)
+                    .open(&source)
+                    .unwrap()
+                    .set_modified(
+                        std::time::SystemTime::now() + std::time::Duration::from_secs(seconds),
+                    )
+                    .unwrap();
+            };
+            set_mtime(5);
             assert!(kept(std::slice::from_ref(&second)).is_none(), "{path}");
+            // Nor once a late copy of it is indexed anew, or when the file
+            // was saved over while the tile was being made.
+            index_tile(&cache, path, Path::new(&small(&first))).unwrap();
+            assert!(kept(std::slice::from_ref(&second)).is_none(), "{path}");
+            let mut entry = lookup(path, &cache);
+            let made = entry.developed_hash.clone();
+            set_mtime(20);
+            entry
+                .save(path, &picture, TileShows::Developed, &settings, &folders)
+                .unwrap();
+            assert!(kept(&[]).is_none(), "{path}");
+            assert!(thumbnail_files_exist(&cache, &made));
         }
     }
 }
