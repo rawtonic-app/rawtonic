@@ -1,4 +1,5 @@
 """Headless folder export of the two private control sets. No photo names in reports."""
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -13,6 +14,8 @@ import session
 FIXTURE = "crates/engine/tests/fixtures/new-edit-recipe.raw.json"
 SETS = {"exp19": (7, ".nef", ("jpg", "tiff")), "sony37": (10, ".arw", ("jpg",))}
 SIDES = ("reference", "candidate")
+PAIRS_PER_SERIES = 3
+MAX_SERIES = 4
 
 
 def inputs(cell):
@@ -89,17 +92,26 @@ def launch(binary, photos, recipes, edit, home, cell):
         return elapsed * 1000
 
 
-def measure(cell, binaries, fixtures, folder, say):
-    photos, recipes, edit = inputs(cell)
+def measure(cell, binaries, fixtures, folder, say, series_host):
     times = {side: [] for side in SIDES}
-    with tempfile.TemporaryDirectory(dir=folder) as tmp:
-        for side in SIDES:
-            (Path(tmp) / side).mkdir()
-            (Path(tmp) / f"{side}.json").write_text(json.dumps(adjustments(edit, fixtures[side])))
-        for number in range(4):
-            for side in (SIDES[::-1] if number == 2 else SIDES):
-                ms = launch(binaries[side], photos, recipes, Path(tmp) / f"{side}.json", Path(tmp) / side, cell)
-                say(f"{cell} {side} {number or 'warm-up'}: {ms:.1f} ms")
-                if number:
-                    times[side].append(ms)
-    return logic.export_row(cell, times["reference"], times["candidate"])
+    with ExitStack() as scratch:
+        for series in range(MAX_SERIES):
+            first = series * PAIRS_PER_SERIES + 1
+            with series_host():
+                if series == 0:
+                    photos, recipes, edit = inputs(cell)
+                    tmp = Path(scratch.enter_context(tempfile.TemporaryDirectory(dir=folder)))
+                    for side in SIDES:
+                        (tmp / side).mkdir()
+                        (tmp / f"{side}.json").write_text(json.dumps(adjustments(edit, fixtures[side])))
+                for number in range(first if series else 0, first + PAIRS_PER_SERIES):
+                    # Keep alternating who goes first across series boundaries.
+                    for side in (SIDES[::-1] if number and number % 2 == 0 else SIDES):
+                        ms = launch(binaries[side], photos, recipes, tmp / f"{side}.json", tmp / side, cell)
+                        say(f"{cell} {side} {number or 'warm-up'}: {ms:.1f} ms")
+                        if number:
+                            times[side].append(ms)
+            row = logic.export_row(cell, times["reference"], times["candidate"])
+            if not logic.undecided([row]):
+                break
+    return row

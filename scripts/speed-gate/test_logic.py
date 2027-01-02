@@ -297,7 +297,7 @@ class RecordTests(unittest.TestCase):
         args = argparse.Namespace(**{"candidate": "c" * 40, "reference": None, "matrix": matrix, "cells": "",
                                      "blocks": None, "exports_only": False, **options})
 
-        def measure(_):
+        def measure(_, accepted):
             if isinstance(result, Exception):
                 raise result
             return logic.compare(result), [("c", "gpu")]
@@ -378,6 +378,36 @@ class RecordTests(unittest.TestCase):
             self.assertIsNone(gate.recorded("c" * 40)[0])
 
 
+    def measure_blocks(self, accepted):
+        args = argparse.Namespace(candidate="c" * 40, reference=None, matrix="merge", cells="Rotation,Exposure",
+                                  blocks=None, exports_only=False)
+        measured = []
+
+        def turn(_, side, steps, label):
+            measured.append(label)
+            samples = []
+            for cell, name in gate.expected(steps):
+                value = 20
+                if cell.endswith("Rotation") and name == "first" and side == "candidate":
+                    value = 55
+                if cell.endswith("Exposure") and name == "gpu" and label[0] == "1":
+                    value = 18 if label[1] in "ab" else 22
+                samples.append((cell, name, value))
+            return samples
+
+        with self.host(), patch.object(gate, "approved", return_value=accepted), patch.object(gate, "say"), \
+                patch("builtins.print"), patch.object(gate.Run, "prepare"), patch.object(gate.Run, "turn", turn):
+            return gate.judge(args), measured
+
+    def test_approved_over_does_not_stop_unclear_preview(self):
+        result, measured = self.measure_blocks({("small Fit z6 Rotation", "first"): 35})
+        self.assertEqual((result, measured), (2, ["1a", "1b", "1c", "1d", "2a", "2b", "2c", "2d"]))
+
+    def test_unapproved_over_stops_unclear_preview(self):
+        result, measured = self.measure_blocks({})
+        self.assertEqual((result, measured), (1, ["1a", "1b", "1c", "1d"]))
+
+
 class ExportTests(unittest.TestCase):
     def test_medians_limit_noise_and_approval(self):
         key = ("exp19", "export")
@@ -394,17 +424,59 @@ class ExportTests(unittest.TestCase):
             with self.assertRaises(logic.Invalid):
                 result(times)
 
-    def test_warm_up_and_three_alternating_rounds(self):
-        order = []
+    def measure(self, reference, candidate):
+        values = {"A": iter([9000] + reference), "B": iter([9000] + candidate)}
+        series = []
+        held = False
+
+        @contextlib.contextmanager
+        def series_host():
+            nonlocal held
+            self.assertFalse(held)
+            held = True
+            series.append([])
+            try:
+                yield
+            finally:
+                held = False
+
         def launch(side, *_):
-            order.append(side)
-            return 9000 if len(order) <= 2 else 1000
+            self.assertTrue(held)
+            series[-1].append(side)
+            return next(values[side])
+
         with tempfile.TemporaryDirectory() as tmp, patch.object(exports, "launch", launch), \
                 patch.object(exports, "inputs", return_value=(None, None, {})):
             row = exports.measure("exp19", dict(zip(exports.SIDES, "AB")),
-                                  dict.fromkeys(exports.SIDES, {"toneVersion": 1}), Path(tmp), lambda _: None)
-        self.assertEqual("".join(order), "ABABBAAB")
+                                  dict.fromkeys(exports.SIDES, {"toneVersion": 1}), Path(tmp), lambda _: None,
+                                  series_host)
+        return row, ["".join(order) for order in series]
+
+    def test_warm_up_and_three_alternating_rounds(self):
+        row, series = self.measure([1000]*3, [1000]*3)
+        self.assertEqual(series, ["ABABBAAB"])
         self.assertEqual(row["samples"], ([1000]*3, [1000]*3))
+
+    def test_unclear_export_pools_further_launches(self):
+        reference = [1000, 1051, 1000, 1050, 1050, 1050]
+        candidate = [1050] * 6
+        row, series = self.measure(reference, candidate)
+        self.assertEqual(series, ["ABABBAAB", "BAABBA"])
+        self.assertEqual(row["samples"], (reference, candidate))
+        self.assertEqual(row["launches"], [6, 6])
+        self.assertEqual(logic.verdict([row], [("exp19", "export")])[0], "pass")
+
+    def test_export_still_unclear_at_the_cap_is_no_result(self):
+        reference, candidate = [1000] * 12, [1000, 1100, 1000] * 4
+        row, series = self.measure(reference, candidate)
+        self.assertEqual(series, ["ABABBAAB", "BAABBA", "ABBAAB", "BAABBA"])
+        self.assertEqual(row["samples"], (reference, candidate))
+        self.assertEqual(logic.verdict([row], [("exp19", "export")])[0], "invalid")
+
+    def test_over_export_stops(self):
+        row, series = self.measure([1000]*3, [1052, 1100, 1200])
+        self.assertEqual(series, ["ABABBAAB"])
+        self.assertEqual(logic.verdict([row], [("exp19", "export")])[0], "fail")
 
     def test_version_keys_and_missing_inputs(self):
         self.assertEqual(exports.adjustments({"clarity": 15, "oldVersion": 3}, {"adjustments": {"toneVersion": 28}}),
@@ -476,7 +548,7 @@ class FreeSpace(unittest.TestCase):
                 patch.object(gate, "host", host), patch.object(gate, "say"), \
                 patch.object(run, "prepare"), patch.object(run, "block", lambda *a: begun.append(a)):
             with self.assertRaisesRegex(logic.Invalid, "full"):
-                run.measure()
+                run.measure({})
         self.assertEqual(begun, [])
 
 
